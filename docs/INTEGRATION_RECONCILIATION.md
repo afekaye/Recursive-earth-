@@ -76,6 +76,20 @@ The three ownership helper functions currently have an empty configured search p
 
 Performance and health issue checks returned no findings at the time of this audit. This does not replace schema-level index and query-plan review.
 
+
+## Follow-up repairs committed on the audit branch
+
+Since the initial inventory, the branch now also:
+- distinguishes explicit missing-table errors from permission/schema/transport verification failures;
+- reports verification errors separately from missing tables and does not label an unconfigured project as if every table were confirmed missing;
+- links the verified Supabase Auth UUID to the local profile during successful Supabase fallback authentication;
+- hardens the unapplied `re_is_owner()` helper and aligns UCRE/RECOIN identity predicates;
+- removes mutating connectivity and anonymous-write probes from automatic server startup;
+- makes the anonymous RLS check read-only and explicitly marks anonymous write behavior as untested;
+- ensures a failed explicit write-probe read-back attempts exact cleanup and reports cleanup failure as an unsuccessful verification.
+
+No live SQL was applied. The audit branch is still unmerged and not deployed.
+
 ## Primary integration defect
 
 The current application sync layer expects a different schema family from the live database.
