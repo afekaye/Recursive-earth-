@@ -16,7 +16,7 @@ A request must be authorized at the server/API or database boundary. Client visi
 
 ## 2. Runtime sector inventory
 
-The current `server/store.ts` seed defines seven runtime sectors. These are the verified existing sector identities; do not silently rename, duplicate, or replace them.
+The current `server/store.ts` seed defines seven default sector records. A previously reported local persisted-state snapshot contained eight sectors. These counts describe different sources and must not be collapsed: the seven defaults are the code-defined baseline, while the eighth persisted record must be identified from the preserved state/backup before any migration or normalization. Do not silently rename, duplicate, drop, or replace any persisted sector.
 
 | Code | Runtime sector | Primary responsibilities | Core relationships |
 |---|---|---|---|
@@ -28,7 +28,11 @@ The current `server/store.ts` seed defines seven runtime sectors. These are the 
 | `RECOIN-SECTOR` | Universal RECOIN, LOVE & ULVEES Economy | wallets, ledger, login awards, contributions, exchange, generosity and limits | identities, verified outcomes, treasury/reserve, audit |
 | `ATOMIC-EARTH` | Atomic Earth, Scale Layer & Digital Twins | atomic-to-planetary models, CAD/BOM, digital twins and reinvestment | experiments, descendants, capabilities, budgets, business intelligence |
 
-## 3. Cross-cutting capabilities — not duplicate sectors
+## 3. Sector-count reconciliation gate
+
+Before applying this contract to live state, inventory every persisted sector by stable ID, code, name, status, access policy, allowed users, descendants, app references, audit references and version history. Reconcile the eight-sector snapshot against the seven seed defaults. Preserve any eighth record and all relationships until its provenance and intended status are established. Do not treat absence from the seed as permission to delete a persisted sector.
+
+## 4. Cross-cutting capabilities — not duplicate sectors
 
 These capabilities are shared services and must not grow competing identity, policy, lineage, or audit stores:
 
@@ -42,7 +46,7 @@ These capabilities are shared services and must not grow competing identity, pol
 - **Backup, recovery and audit:** common append-only evidence, pre-operation checkpoints, verified restoration and protected history.
 - **Multilingual, accessibility and presentation services:** common user preferences and translation interfaces; never alter sector authorization.
 
-## 4. Standard relationship rules
+## 5. Standard relationship rules
 
 1. **Identity:** distinguish Supabase Auth UUID, internal Recursive Earth identity UUID, and app/descendant IDs. Never compare unlike identifiers or use email as the stable foreign key.
 2. **Authority:** roles establish a ceiling; explicit capabilities, consent, sector policy, resource policy and Owner restrictions further narrow access. A role alone does not grant every operation.
@@ -57,7 +61,7 @@ These capabilities are shared services and must not grow competing identity, pol
 11. **Synchronization:** each record has a stable ID, source-of-truth rule, revision/provenance, idempotency key and conflict policy. Stale remote state must never silently overwrite newer local state.
 12. **Deletion and retention:** root, descendant, version, lineage, financial, audit and backup history are protected. Use status transitions, tombstones or governed archival instead of destructive cascades for business history.
 
-## 5. Desktop and app integration contract
+## 6. Desktop and app integration contract
 
 The desktop is a presentation and orchestration layer over the shared server contract. Each app tile/window must resolve to a stable app identifier, sector identifier, capability requirement, data dependencies, and supported routes/actions.
 
@@ -68,7 +72,7 @@ The desktop is a presentation and orchestration layer over the shared server con
 - Dock pins, favorites and shortcuts are preferences, not access grants.
 - Game, RECOIN, Social, OS Intelligence, Atomic Earth and Owner Authority must be discoverable through the same registry and policy checks.
 
-## 6. Supabase consolidation direction
+## 7. Supabase consolidation direction
 
 The live database already has identity, app-instance, ownership, access, lineage, version, capability, cooperation, experiment, intelligence and governance concepts. The current TypeScript sync adapter's eight `re_*` tables are absent from the live project.
 
@@ -80,11 +84,11 @@ Preferred engineering direction is shared-core and additive-domain:
 - do not create a parallel `re_*` universe or apply existing SQL files wholesale;
 - do not change production SQL, RLS, grants, identities, root registry or descendants as part of this documentation consolidation.
 
-## 7. Planned capabilities not represented in the seven current seed sectors
+## 8. Planned capabilities not represented in the seven current seed sectors
 
 The Master Blueprint includes additional domains and global capabilities, including a dedicated Medical/Hospital/Pharmaceutical and Organic Medicine sector, broader universal business ecosystem functions, and further global service catalogues. They are **approved architecture direction, not verified runtime sectors in this branch**. Their implementation must use the same identity, consent, validation, audit, resource, and interoperability contracts above; do not claim they are already operational.
 
-## 8. Release acceptance gates
+## 9. Release acceptance gates
 
 - One canonical identity mapping and a tested Owner/delegation matrix.
 - No client-only authorization; every privileged route and data operation is server/database enforced.
