@@ -1,0 +1,230 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+
+export interface ProjectArchiveResult {
+  filename: string;
+  buffer: Buffer;
+  fileCount: number;
+  rawBytes: number;
+  zipBytes: number;
+  sha256: string;
+  entries: string[];
+}
+
+const EXCLUDED_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.git',
+  'backups',
+  '.tmp',
+  'tmp',
+]);
+
+const EXCLUDED_EXACT_FILES = new Set(['.DS_Store', 'Thumbs.db', 'debug.keystore']);
+
+const MAX_ARCHIVE_FILES = 10_000;
+const MAX_ARCHIVE_RAW_BYTES = 128 * 1024 * 1024; // 128 MB safety ceiling
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function toDosDateTime(mtime: Date): { dosTime: number; dosDate: number } {
+  const year = Math.max(1980, Math.min(2107, mtime.getFullYear()));
+  const month = mtime.getMonth() + 1;
+  const day = mtime.getDate();
+  const hours = mtime.getHours();
+  const minutes = mtime.getMinutes();
+  const seconds = Math.floor(mtime.getSeconds() / 2);
+
+  const dosTime = ((hours & 0x1f) << 11) | ((minutes & 0x3f) << 5) | (seconds & 0x1f);
+  const dosDate = (((year - 1980) & 0x7f) << 9) | ((month & 0x0f) << 5) | (day & 0x1f);
+  return { dosTime, dosDate };
+}
+
+function shouldExcludeFile(name: string, relativePath = ''): boolean {
+  const lower = name.toLowerCase();
+  const lowerRel = relativePath.toLowerCase();
+  if (EXCLUDED_EXACT_FILES.has(name) || EXCLUDED_EXACT_FILES.has(lower)) return true;
+  if (lower.startsWith('.env') && lower !== '.env.example') return true;
+  if (lower.includes('.recursive-earth-state')) return true;
+  if (lowerRel.startsWith('public/assets/aistudio/') || lowerRel.includes('/assets/aistudio/')) {
+    return true;
+  }
+  if (
+    lower.endsWith('.rebackup') ||
+    lower.endsWith('.rebackup.json') ||
+    lower.endsWith('.zip') ||
+    lower.endsWith('.log') ||
+    lower.endsWith('.map') ||
+    lower.endsWith('.keystore') ||
+    lower.endsWith('.jks') ||
+    lower.endsWith('.p12') ||
+    lower.endsWith('.pfx') ||
+    lower.endsWith('.pem') ||
+    lower.endsWith('.key') ||
+    lower.endsWith('.der') ||
+    lower.endsWith('.mobileprovision')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function collectProjectFiles(
+  projectRoot: string,
+  currentDir: string,
+  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }>,
+  state: { totalRawBytes: number }
+): void {
+  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+
+    const absPath = path.resolve(currentDir, entry.name);
+    if (!absPath.startsWith(projectRoot + path.sep)) {
+      continue;
+    }
+
+    const lstat = fs.lstatSync(absPath);
+    if (lstat.isSymbolicLink()) continue;
+
+    if (lstat.isDirectory()) {
+      if (EXCLUDED_DIRS.has(entry.name)) continue;
+      collectProjectFiles(projectRoot, absPath, out, state);
+      continue;
+    }
+
+    if (!lstat.isFile()) continue;
+    const relPath = path.relative(projectRoot, absPath).split(path.sep).join('/');
+    if (shouldExcludeFile(entry.name, relPath)) continue;
+
+    if (out.length >= MAX_ARCHIVE_FILES) {
+      throw new Error('Project archive exceeds maximum file count safety limit.');
+    }
+    state.totalRawBytes += lstat.size;
+    if (state.totalRawBytes > MAX_ARCHIVE_RAW_BYTES) {
+      throw new Error('Project archive exceeds maximum total uncompressed size safety limit.');
+    }
+
+    out.push({
+      relativePath: relPath,
+      absolutePath: absPath,
+      mtime: lstat.mtime,
+      size: lstat.size,
+    });
+  }
+}
+
+export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
+  const projectRoot = path.resolve(rootDir);
+  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }> = [];
+  const walkState = { totalRawBytes: 0 };
+
+  collectProjectFiles(projectRoot, projectRoot, collected, walkState);
+  collected.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+  const localChunks: Buffer[] = [];
+  const centralChunks: Buffer[] = [];
+  let offset = 0;
+
+  for (const item of collected) {
+    const raw = fs.readFileSync(item.absolutePath);
+    const nameBuf = Buffer.from(item.relativePath, 'utf8');
+    const checksum = crc32(raw);
+    const { dosTime, dosDate } = toDosDateTime(item.mtime);
+
+    const deflated = raw.length > 0 ? zlib.deflateRawSync(raw, { level: 6 }) : raw;
+    const useDeflate = raw.length > 0 && deflated.length < raw.length;
+    const method = useDeflate ? 8 : 0;
+    const payload = useDeflate ? deflated : raw;
+
+    // Local File Header (30 bytes + filename)
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0); // Local file header signature
+    localHeader.writeUInt16LE(20, 4); // Version needed to extract (2.0)
+    localHeader.writeUInt16LE(0x0800, 6); // General purpose bit flag (UTF-8 filename)
+    localHeader.writeUInt16LE(method, 8); // Compression method
+    localHeader.writeUInt16LE(dosTime, 10); // Last mod file time
+    localHeader.writeUInt16LE(dosDate, 12); // Last mod file date
+    localHeader.writeUInt32LE(checksum, 14); // CRC-32
+    localHeader.writeUInt32LE(payload.length, 18); // Compressed size
+    localHeader.writeUInt32LE(raw.length, 22); // Uncompressed size
+    localHeader.writeUInt16LE(nameBuf.length, 26); // File name length
+    localHeader.writeUInt16LE(0, 28); // Extra field length
+
+    localChunks.push(localHeader, nameBuf, payload);
+
+    // Central Directory Header (46 bytes + filename)
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0); // Central directory signature
+    centralHeader.writeUInt16LE(0x031e, 4); // Version made by (UNIX / 3.0)
+    centralHeader.writeUInt16LE(20, 6); // Version needed to extract (2.0)
+    centralHeader.writeUInt16LE(0x0800, 8); // General purpose bit flag (UTF-8 filename)
+    centralHeader.writeUInt16LE(method, 10); // Compression method
+    centralHeader.writeUInt16LE(dosTime, 12); // Last mod file time
+    centralHeader.writeUInt16LE(dosDate, 14); // Last mod file date
+    centralHeader.writeUInt32LE(checksum, 16); // CRC-32
+    centralHeader.writeUInt32LE(payload.length, 20); // Compressed size
+    centralHeader.writeUInt32LE(raw.length, 24); // Uncompressed size
+    centralHeader.writeUInt16LE(nameBuf.length, 28); // File name length
+    centralHeader.writeUInt16LE(0, 30); // Extra field length
+    centralHeader.writeUInt16LE(0, 32); // File comment length
+    centralHeader.writeUInt16LE(0, 34); // Disk number start
+    centralHeader.writeUInt16LE(0, 36); // Internal file attributes
+    centralHeader.writeUInt32LE((0o100644 << 16) >>> 0, 38); // External file attributes
+    centralHeader.writeUInt32LE(offset, 42); // Relative offset of local header
+
+    centralChunks.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + payload.length;
+  }
+
+  const centralDirBuffer = Buffer.concat(centralChunks);
+
+  // End of Central Directory Record (22 bytes)
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // EOCD signature
+  eocd.writeUInt16LE(0, 4); // Number of this disk
+  eocd.writeUInt16LE(0, 6); // Disk where central directory starts
+  eocd.writeUInt16LE(collected.length, 8); // Entries on this disk
+  eocd.writeUInt16LE(collected.length, 10); // Total entries
+  eocd.writeUInt32LE(centralDirBuffer.length, 12); // Size of central directory
+  eocd.writeUInt32LE(offset, 16); // Offset of start of central directory
+  eocd.writeUInt16LE(0, 20); // Comment length
+
+  const buffer = Buffer.concat([...localChunks, centralDirBuffer, eocd]);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+
+  return {
+    filename: `recursive-earth-project-${stamp}.zip`,
+    buffer,
+    fileCount: collected.length,
+    rawBytes: walkState.totalRawBytes,
+    zipBytes: buffer.length,
+    sha256,
+    entries: collected.map((c) => c.relativePath),
+  };
+}
