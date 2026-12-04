@@ -546,21 +546,21 @@ export function buildDesktopAppRegistry(
     if (
       app.id === 'app:game_sector' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_game_sector === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_game_sector !== true)
     ) {
       return false;
     }
     if (
       app.id === 'app:recoin_economy' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_recoin === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_recoin !== true)
     ) {
       return false;
     }
     if (
       app.id === 'app:atomic_earth' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_atomic_earth === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_atomic_earth !== true)
     ) {
       return false;
     }
