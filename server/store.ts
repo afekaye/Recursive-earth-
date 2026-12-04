@@ -6138,6 +6138,13 @@ export class RecursiveEarthStore {
     initialGenerosity = 0
   ): RecoinWallet {
     if (!Array.isArray(this.state.recoin_wallets) || this.state.recoin_wallets.length === 0) {
+      const ledgerHasHistory =
+        Array.isArray(this.state.recoin_ledger) && this.state.recoin_ledger.length > 0;
+      if (ledgerHasHistory) {
+        throw new Error(
+          'RECOIN wallet records are missing while ledger history exists; automatic wallet reinitialization is blocked to protect balances.'
+        );
+      }
       this.state.recoin_wallets = createDefaultWallets(
         new Date().toISOString(),
         this.state.users.map((u) => this.sanitizeUser(u)),
