@@ -100,3 +100,33 @@ The Master Blueprint includes additional domains and global capabilities, includ
 - Desktop registry, windows, dirty-state protections and all sector entry points compile and pass integration tests.
 - Supabase schema mapping is tested against a disposable development project before any production migration.
 - Build, typecheck, regression, security, migration-contract and restore-drill checks pass before release.
+
+
+## 10. Current implementation and verification status — 4 December 2026
+
+This section separates verified code paths from registry declarations and architecture-only plans. A registry entry is not proof that its window component is present or that its complete user journey works.
+
+| Area | Present code / evidence | Current verification | Remaining limitation |
+|---|---|---|---|
+| Core governance and identity | `AuthGate`, `OwnerAuthorityView`, server policy and audit routes | Role/capability and desktop-registry access suites; server-focused TypeScript check | Full desktop launch and end-to-end Owner workflows await the missing desktop orchestrator |
+| Descendant Forge | `DescendantForgeView`, server create/evolve and lineage logic | Descendant access suite; offline idempotency, stale revision, persistence-failure, chronological replay, and same-batch revision tests | Durable idempotency beyond the 2,000-ID window and multi-device conflict drills remain open |
+| Quantum | `QuantumSectorView`, classical/statevector/hybrid simulation routes | Capability and role tests; hardware is policy/credential gated | Physical QPU execution remains disabled unless separately Owner-authorized; no real hardware execution was claimed |
+| Authorized Reverse Engineering | `ReverseEngineeringView`, explicit scope/reference/attestation and server clearance | Reverse Engineering access tests | Full desktop window wiring awaits exact desktop source |
+| Game | `GameSectorView`, direct-ID and sector-visibility checks | Game-sector access tests | Full desktop launch and complete gameplay journey await desktop orchestrator recovery |
+| RECOIN and Atomic Earth | `RecoinEconomyView`, actor-scoped wallet/ledger and atomic access paths | Economy/Atomic access tests; non-Owner transfers remain restricted to the canonical Treasury | Peer-to-peer transfers remain paused pending Verified Loved Ones verification, recipient consent, and Owner authorization; full Atomic Earth window wiring remains unverified |
+| Social Hub, OS Intelligence, WILL, Sponsorship, Creation Registry | Stable registry entries and some server/API capabilities exist | Role/capability and registry access checks cover selected boundaries | Exact app modules/orchestration are missing or not verifiably wired; do not claim complete user journeys |
+| Medical/Hospital/Pharmaceutical/Organic Medicine | Master Blueprint and approved architecture direction | No runtime acceptance tests in this branch | Architecture-only; requires qualified clinical, safety, regulatory, validation, and data-governance plans |
+| Global Business Intelligence and Universal Business Ecosystem/Sustainability | Master Blueprint and approved architecture direction | No runtime acceptance tests in this branch | Architecture-only; consolidated P&L, liquidity separation, controls, and sustainability workflows remain to be implemented |
+| VOTE and further global catalogues | Architecture direction | No runtime acceptance tests in this branch | Future scope; no runtime feature is claimed |
+
+### Cross-cutting verification snapshot
+
+The latest completed code workflow for the audit branch (`47326520117`, commit `b109e809c37ae73b49afeb02185e4406e9fab0f9`) reported **53 passed, 0 failed, 2 intentional local-only skips**. Focused server/registry TypeScript validation passed. Full application TypeScript validation and production build remain blocked by the missing `src/components/desktop/DesktopEnvironment` import in `src/App.tsx`.
+
+### Offline-write scope
+
+The current offline replay allowlist is intentionally narrow: descendant creation and descendant version evolution only. Other sector operations must be explicitly classified and approved before replay support is added. In particular, Owner governance, RECOIN transfers, physical hardware, Reverse Engineering, and external connections must revalidate server authority, consent, idempotency, and conflict state at replay time.
+
+### Release rule
+
+Do not label the project complete or release-ready until exact desktop sources are recovered, every registered app resolves to a real component, the full build passes, and each runtime sector's primary/denied/consent/recovery flows pass integration tests. Architecture-only domains must remain clearly labelled as planned until implemented and validated.
