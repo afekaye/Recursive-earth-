@@ -1267,11 +1267,32 @@ async function startServer() {
       }
     }
 
-    if (policies.require_owner_approval_for_re && user.role !== 'owner' && authorizationScope === 'owner_authorized_internal') {
-      // Check descendant target permissions if specified
-      if (targetDescendantId) {
-        const targetDesc = store.getDescendantById(targetDescendantId);
-        if (targetDesc && !targetDesc.permissions.allow_reverse_engineering) {
+    if (targetDescendantId) {
+      const targetDesc = store.getDescendantById(targetDescendantId);
+      if (!targetDesc) {
+        res.status(404).json({ error: 'Target descendant was not found.' });
+        return;
+      }
+
+      if (user.role !== 'owner') {
+        const visibleToActor = store
+          .listDescendantsForUser(user)
+          .some((descendant) => descendant.id === targetDescendantId);
+        const isCreator = targetDesc.owner_id === user.id;
+        const selfOwnedScopeMismatch = authorizationScope === 'self_owned' && !isCreator;
+        const reverseEngineeringNotPermitted =
+          !isCreator && !targetDesc.permissions.allow_reverse_engineering;
+        const ownerApprovalPermissionMissing =
+          policies.require_owner_approval_for_re &&
+          authorizationScope === 'owner_authorized_internal' &&
+          !targetDesc.permissions.allow_reverse_engineering;
+
+        if (
+          !visibleToActor ||
+          selfOwnedScopeMismatch ||
+          reverseEngineeringNotPermitted ||
+          ownerApprovalPermissionMissing
+        ) {
           store.recordSecurityIncident({
             category: 'source_extraction_attempt',
             severity: 'critical',
@@ -1279,12 +1300,12 @@ async function startServer() {
             actor_email: user.email,
             source_ip: getClientIp(req),
             endpoint: req.originalUrl,
-            details: `Blocked reverse engineering of protected descendant "${targetDesc.name}".`,
+            details: `Blocked reverse engineering request against descendant "${targetDesc.name}" because target visibility, ownership, or reverse-engineering permission was not satisfied.`,
             action_taken: 'blocked_403',
             trackAnomaly: true,
           });
           res.status(403).json({
-            error: `Target descendant "${targetDesc.name}" has Reverse Engineering locked by its owner.`,
+            error: 'Reverse Engineering access denied: the target descendant is not visible, not self-owned for this scope, or has not permitted this operation.',
           });
           return;
         }
