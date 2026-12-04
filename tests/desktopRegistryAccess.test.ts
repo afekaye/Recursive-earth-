@@ -150,3 +150,21 @@ test('Quantum and Reverse Engineering desktop apps require explicit capabilities
   assert.equal(loveWithClearance.includes('app:quantum'), true);
   assert.equal(loveWithClearance.includes('app:reverse_engineering'), true);
 });
+
+
+test('RECOIN desktop controls fail closed unless capability is explicitly true', () => {
+  const componentSource = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/desktop/RecoinEconomyView.tsx'),
+    'utf8'
+  );
+  assert.match(
+    componentSource,
+    /user\.role === 'owner' \|\| user\.permissions\.can_access_recoin === true/,
+    'RECOIN controls must require explicit Owner or per-user capability'
+  );
+  assert.doesNotMatch(
+    componentSource,
+    /user\.permissions\.can_access_recoin !== false/,
+    'missing capability must never default to UI write access'
+  );
+});
