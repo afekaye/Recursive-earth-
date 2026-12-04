@@ -103,3 +103,65 @@ test('GAME-SECTOR direct-ID play requests enforce module visibility policies', (
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('restricted and suspended roles cannot enter cross-sector privileged workflows', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-role-boundaries-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const love = store.listUsersForOwner().find((user) => user.role === 'love')!;
+    const community = store.createSocialCommunity({
+      name: 'Role Boundary Test',
+      description: 'Private test community',
+      visibility: 'internal_loves',
+    }, love);
+    assert.equal(community.ok, true);
+
+    for (const role of ['restricted', 'suspended'] as const) {
+      const restricted = {
+        ...love,
+        role,
+        permissions: {
+          ...love.permissions,
+          can_use_will: true,
+          can_use_os_intelligence: true,
+          can_manage_sponsorship: true,
+        },
+      } as EcosystemUser;
+
+      assert.equal(store.hasWillAccess(restricted), false);
+      assert.equal(store.hasOsIntelligenceAccess(restricted), false);
+      assert.deepEqual(store.listOsProfiles(restricted), []);
+      assert.deepEqual(store.listSocialCommunities(restricted), []);
+      assert.equal(
+        store.postSocialMessage(community.community!.id, 'Should be denied', 'internal_network', restricted).ok,
+        false
+      );
+      assert.equal(
+        store.createSponsorshipRequest({
+          sponsor_name: 'Unauthorized',
+          category: 'research_grant',
+          target_scope: 'test',
+          requested_support: 'test support',
+        }, restricted).ok,
+        false
+      );
+      assert.equal(
+        store.executeNegativeChallenge({
+          target_scope: 'test',
+          target_title: 'Restricted role test',
+          challenge_thesis: 'This challenge should be denied for restricted roles.',
+        }, restricted).ok,
+        false
+      );
+      assert.deepEqual(store.listUcreRecords(restricted), []);
+    }
+    assert.equal(store.hasOsIntelligenceAccess(owner), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
