@@ -483,7 +483,7 @@ test('descendant policy edits never promote malformed truthy permission values',
       allow_commercialization: false,
       allow_external_share: false,
     });
-    assert.equal(updated.descendant?.export_locked, false);
+    assert.equal(updated.descendant?.export_locked, true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
