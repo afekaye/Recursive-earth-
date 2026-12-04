@@ -34,6 +34,7 @@ jobs:
           git status --short
           test -f .env.example
           grep -q "dropConsole" vite.config.ts
+          grep -q "minify: 'oxc' as const" vite.config.ts
           grep -q "dropDebugger" vite.config.ts
           test -f tests/supabaseMigrationContract.test.ts
 
