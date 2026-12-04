@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { buildDesktopAppRegistry } from '../src/lib/desktopRegistry';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
@@ -68,5 +70,30 @@ test('system telemetry is Owner-only in the desktop app registry and server rout
     serverSource,
     /app\.get\('\/api\/system\/telemetry',\s*requireAuth,\s*requireOwner/,
     'telemetry API must enforce Owner authorization independently of desktop visibility'
+  );
+});
+
+
+test('OS Intelligence desktop app requires explicit Owner-granted access', () => {
+  assert.equal(registryFor('love', {}).includes('app:os_intelligence'), false);
+  assert.equal(
+    registryFor('love', { can_use_os_intelligence: true }).includes('app:os_intelligence'),
+    true
+  );
+  assert.equal(
+    registryFor('restricted', { can_use_os_intelligence: true }).includes('app:os_intelligence'),
+    false
+  );
+  assert.equal(registryFor('owner', {}).includes('app:os_intelligence'), true);
+});
+
+test('System Monitor and telemetry endpoint are Owner-only', () => {
+  assert.equal(registryFor('love', {}).includes('app:system_monitor'), false);
+  assert.equal(registryFor('owner', {}).includes('app:system_monitor'), true);
+  const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(
+    serverSource,
+    /app\.get\('\/api\/system\/telemetry',\s*requireAuth,\s*requireOwner/,
+    'system telemetry API must independently enforce Owner authorization'
   );
 });
