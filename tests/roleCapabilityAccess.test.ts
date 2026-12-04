@@ -291,6 +291,11 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(storeSource, /desc\.permissions\.allow_external_share === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external !== true/);
+  assert.match(storeSource, /allow_fork: params\.permissions\.allow_fork === true/);
+  assert.match(storeSource, /allow_reverse_engineering: params\.permissions\.allow_reverse_engineering === true/);
+  assert.match(serverSource, /targetDesc\.permissions\.allow_reverse_engineering !== true/);
+  assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
+  assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
   assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
   assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
 
@@ -311,4 +316,57 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.ok(sponsorshipStart >= 0 && sponsorshipEnd > sponsorshipStart);
   const sponsorshipRoute = serverSource.slice(sponsorshipStart, sponsorshipEnd);
   assert.match(sponsorshipRoute, /user\.permissions\.can_manage_sponsorship !== true/);
+});
+
+
+test('descendant creation never promotes malformed truthy permission values', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-strict-permissions-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const actor = {
+      ...steward,
+      permissions: { ...steward.permissions, can_create_descendant: true },
+    } as EcosystemUser;
+    const sector = store.listSectorsForUser(actor).find((item) => item.status === 'active');
+    assert.ok(sector, 'fixture actor must have an active visible sector');
+
+    const created = store.createDescendant({
+      name: 'Malformed Permission Payload Test',
+      purpose: 'Verifies string booleans never become descendant grants.',
+      sector_id: sector.id,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: 'true',
+        allow_export: 'true',
+        allow_reverse_engineering: 'true',
+        allow_commercialization: 'true',
+        allow_external_share: 'true',
+      } as unknown as {
+        allow_fork: boolean;
+        allow_export: boolean;
+        allow_reverse_engineering: boolean;
+        allow_commercialization: boolean;
+        allow_external_share: boolean;
+      },
+      protected_resources: [],
+      runtime: 'contained-test',
+      modules: ['test'],
+    }, actor);
+
+    assert.equal(created.ok, true);
+    assert.deepEqual(created.descendant?.permissions, {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    });
+    assert.equal(created.descendant?.export_locked, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
