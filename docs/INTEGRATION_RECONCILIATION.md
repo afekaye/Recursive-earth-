@@ -224,3 +224,9 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 - Security advisor still reports four authenticated-executable SECURITY DEFINER functions, the mutable search_path warning on evaluate_love_generation, and leaked-password protection disabled. The known create_child_app ownership-level check and active-identity checks remain proposed fixes.
 - Performance advisor still reports 61 foreign keys without suitable leading-column indexes and two unused indexes; health advisor reports no findings.
 - No SQL/DDL, data, RLS, grants, Auth settings, deployment, canonical-root, historical-root, or re_descendants changes were made.
+
+
+### Latest verification update
+- PR run 47320336703 on commit d2a1fa07f02306444c14c53415820c01b946d522: 48 passed, 0 failed, 2 intentional local-only skips.
+- Supabase sync now refuses writes and snapshot hydration unless every required table is verified. Repository SQL migrations are identical to main; the PR has no SQL file diffs.
+- RECOIN default wallets are seeded only when both wallet records and ledger history are empty; missing wallet records with existing ledger history fail closed.
