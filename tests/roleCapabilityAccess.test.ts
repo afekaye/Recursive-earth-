@@ -169,3 +169,56 @@ test('failed sign-ins feed the anomaly rate limiter and return 429 when triggere
   assert.match(loginRoute, /anomalyTriggeredRateLimit \|\| failedSignIn\.temporaryIsolationApplied/);
   assert.match(loginRoute, /res\.status\(429\)/);
 });
+
+
+test('first-run Owner claim requires a strong environment secret and verifies it in constant time', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-claim-secret-'));
+  const previousSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+  try {
+    delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    const unconfigured = new RecursiveEarthStore({
+      dataFile: join(root, 'unconfigured-state.json'),
+      backupRoot: join(root, 'unconfigured-backups'),
+    });
+    const owner = unconfigured.listUsersForOwner().find((user) => user.role === 'owner')!;
+    assert.equal(unconfigured.isOwnerAuthConfigured().claimSecretConfigured, false);
+    assert.equal(
+      unconfigured.claimOwnerPassword(owner.email, 'StrongOwnerPassword123!', 'guess').ok,
+      false
+    );
+
+    const secret = 'recursive-earth-first-run-claim-secret-2026';
+    process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = secret;
+    const configured = new RecursiveEarthStore({
+      dataFile: join(root, 'configured-state.json'),
+      backupRoot: join(root, 'configured-backups'),
+    });
+    const configuredOwner = configured.listUsersForOwner().find((user) => user.role === 'owner')!;
+    assert.equal(configured.isOwnerAuthConfigured().claimSecretConfigured, true);
+    assert.equal(
+      configured.claimOwnerPassword(configuredOwner.email, 'StrongOwnerPassword123!', 'wrong-secret').ok,
+      false
+    );
+    assert.equal(
+      configured.claimOwnerPassword(configuredOwner.email, 'StrongOwnerPassword123!', secret).ok,
+      true
+    );
+    assert.equal(configured.isOwnerAuthConfigured().ownerClaimed, true);
+  } finally {
+    if (previousSecret === undefined) delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    else process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = previousSecret;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Owner claim route never accepts email and password alone', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const start = source.indexOf("app.post('/api/auth/claim-owner'");
+  const end = source.indexOf("app.post('/api/auth/login'", start);
+  assert.ok(start >= 0 && end > start);
+  const route = source.slice(start, end);
+  assert.match(route, /req\.body\?\.claim_secret/);
+  assert.match(route, /claimOwnerPassword\(email, password, claimSecret\)/);
+  assert.match(route, /category: 'authentication_failure'/);
+  assert.match(route, /trackAnomaly: true/);
+});
