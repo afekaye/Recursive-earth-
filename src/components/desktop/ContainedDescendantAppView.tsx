@@ -632,8 +632,8 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
             <button
               type="button"
               onClick={handleExport}
-              disabled={exporting}
-              className="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg flex items-center gap-1.5"
+              disabled={exporting || !allowed_actions.can_export}
+              className="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Download className="w-3.5 h-3.5 text-cyan-400" />
               <span>{exporting ? 'Checking Clearance…' : 'Request Controlled Export'}</span>
@@ -663,9 +663,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
               </p>
               <p className="font-mono text-slate-400">
                 Account Export Clearance:{' '}
-                {user.role === 'owner' || user.permissions.can_export_protected
-                  ? 'Granted'
-                  : 'Denied'}
+                {allowed_actions.can_export ? 'Granted' : 'Denied'}
               </p>
             </div>
           </div>
