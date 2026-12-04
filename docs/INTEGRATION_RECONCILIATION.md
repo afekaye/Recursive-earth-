@@ -153,3 +153,29 @@ Commit `618b51fde912ff28e54e202d8da13e412c67d482` hardens encrypted restore fail
 Follow-up commit `1b47283098f2670784d704d92ec830186e920194` removes the obsolete mutation flag after the rollback redesign. The existing regression suite passes in CI (13 passed, 0 failed, 2 intentional skips); however, the overall CI job remains failed because the exact `DesktopEnvironment` module is absent, blocking both TypeScript and Vite build. No successful build is claimed.
 
 The new `docs/SECTOR_RELATIONSHIP_CONTRACT.md` records the seven currently seeded runtime sectors, common cross-sector capabilities, canonical identity/ownership/lineage/connection/ledger/audit/sync relationships, the additive Supabase mapping direction, and the distinction between current runtime sectors and approved future architecture.
+
+## Latest audit continuation — 4 December 2026
+
+The source recovery and access-control review continued after the earlier 14-test run.
+
+### Current verified changes
+- Desktop registry catalogue entries for GAME-SECTOR, RECOIN, and Atomic Earth now fail closed for non-Owners unless their specific permission flag is explicitly true.
+- sector_scoped descendants inherit the actual visible-sector set, including archived status, Owner-only policy, and allowed_user_ids. Non-Owner creation is blocked unless the target sector is visible.
+- Direct-ID launch/compute, export, inter-descendant bridge, and integrity-verification paths now enforce descendant visibility; supplying a known UUID does not bypass list filtering.
+- Reverse Engineering validates a supplied target descendant, requires visibility, checks self_owned scope against the actual creator, and enforces the descendant's reverse-engineering permission.
+- Added dedicated runtime/source-contract regression tests for these paths.
+- Added a runtime restore fault-injection test: it throws after primary candidate write and before .last-good promotion, then verifies exact original primary and .last-good bytes, in-memory state retention, and restoration of the prior persistence-blocked flag.
+- Added tsconfig.validation.json and bun run lint:server; the focused server/registry typecheck passes independently of the missing desktop entry component.
+- Verification workflow permissions are read-only (contents: read).
+
+### Latest completed CI
+Run 47310159557, commit 362baf3bc632a376dfaaf54f438970f315430e6d:
+- Regression tests: 23 passed, 0 failed, 2 intentional local-only skips.
+- Focused server/registry TypeScript validation: passed.
+- Full application TypeScript validation: blocked by src/App.tsx importing missing src/components/desktop/DesktopEnvironment.
+- Vite production build: blocked by that same unresolved import.
+- No full build or release readiness is claimed.
+
+The latest source inventory and per-file provenance are maintained in docs/SOURCE_RECOVERY_LEDGER.md. Exact user-supplied desktop modules remain unrecovered; no placeholder or substitute was created. The audit branch remains draft/unmerged, 113 commits ahead of main; review the full branch diff before any merge decision.
+
+No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissions, or root registry records were changed. Proposed live database fixes remain documentation-only and require separate Owner approval.
