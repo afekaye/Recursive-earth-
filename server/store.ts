@@ -2954,10 +2954,15 @@ export class RecursiveEarthStore {
 
   public listSectorsForUser(user: EcosystemUser): EcosystemSector[] {
     if (user.role === 'owner') return this.state.sectors;
-    return this.state.sectors.filter((s) => {
-      if (s.status === 'archived') return false;
-      if (s.access_policy === 'owner_only') return false;
-      if (s.allowed_user_ids.length > 0 && !s.allowed_user_ids.includes(user.id)) return false;
+    if (user.role === 'suspended') return [];
+    return this.state.sectors.filter((sector) => {
+      if (sector.status === 'archived') return false;
+      if (sector.access_policy === 'owner_only') return false;
+      const explicitlyAllowed = sector.allowed_user_ids.includes(user.id);
+      if (user.role === 'restricted') {
+        return sector.access_policy === 'public_read' || explicitlyAllowed;
+      }
+      if (sector.allowed_user_ids.length > 0 && !explicitlyAllowed) return false;
       return true;
     });
   }
@@ -3075,9 +3080,14 @@ export class RecursiveEarthStore {
 
   public listDescendantsForUser(user: EcosystemUser): DescendantApp[] {
     if (user.role === 'owner') return this.state.descendants;
+    if (user.role === 'suspended') return [];
     const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return this.state.descendants
       .filter((d) => {
+        if (user.role === 'restricted') {
+          if (d.access_policy === 'owner_only') return false;
+          return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
+        }
         if (d.owner_id === user.id) return true;
         if (d.access_policy === 'owner_only') return false;
         if (d.access_policy === 'sector_scoped') {
@@ -3111,6 +3121,9 @@ export class RecursiveEarthStore {
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot create descendants.' };
+    }
     const face: PrimaryEcosystemId = params.ecosystem_face === 'negative' ? 'negative' : 'positive';
     const faceCfg = this.getEcosystemConfigs()[face];
     if (faceCfg && faceCfg.status !== 'active' && actor.role !== 'owner') {
@@ -3395,6 +3408,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; payload?: Record<string, unknown>; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot export descendant resources.' };
+    }
 
     const isOwner = actor.role === 'owner';
     const isDescOwner = desc.owner_id === actor.id;
@@ -3737,6 +3753,7 @@ export class RecursiveEarthStore {
   public listConnectionChannelsForUser(user: EcosystemUser): ConnectionGovernanceChannel[] {
     const all = this.state.connection_channels || [];
     if (user.role === 'owner') return all;
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const allowedDescendantIds = new Set(this.listDescendantsForUser(user).map((d) => d.id));
     const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return all.filter((channel) => {
@@ -3791,6 +3808,15 @@ export class RecursiveEarthStore {
       'Server-side Connection Governance Gateway',
       'No independent descendant public endpoints',
     ];
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return {
+        allowed: false,
+        decision: 'blocked_by_user_permission',
+        reasons: ['Restricted accounts cannot use the Connection Governance Gateway.'],
+        enforced_controls: ['Restricted/Suspended role boundary'],
+        evaluated_at: now,
+      };
+    }
 
     // SSRF & unsafe scheme check for any external target string
     if (input.external_uri && input.external_uri.trim()) {
@@ -4320,6 +4346,13 @@ export class RecursiveEarthStore {
         evaluated_at: now,
       },
     });
+
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return denyChannelScope(
+        'Restricted accounts cannot invoke governed connection channels.',
+        'Restricted/Suspended role boundary'
+      );
+    }
 
     if (actor.role !== 'owner' && ch.allowed_user_ids && ch.allowed_user_ids.length > 0 && !ch.allowed_user_ids.includes(actor.id)) {
       return denyChannelScope(
@@ -4909,6 +4942,9 @@ export class RecursiveEarthStore {
     const targetDesc = this.getDescendantById(targetDescId);
     if (!sourceDesc || !targetDesc) {
       return { ok: false, error: 'Source or target descendant application not found.' };
+    }
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot invoke inter-descendant bridge calls.' };
     }
 
     if (actor.role !== 'owner') {
