@@ -577,7 +577,7 @@ async function startServer() {
       ucre_records: store.listUcreRecords(user),
       negative_challenges: store.listNegativeChallenges(),
       economy_overview: store.getEconomyOverview(user),
-      atomic_overview: store.getAtomicEarthOverview(),
+      atomic_overview: store.getAtomicEarthOverview(user),
       owner_passkeys: user.role === 'owner' ? store.listOwnerPasskeys() : [],
       sync_revision: store.getCurrentDescendantSyncRevision(),
     });
@@ -2214,7 +2214,12 @@ async function startServer() {
   // RECOIN Internal Economic Intelligence
   // ---------------------------------------------------------------------------
   app.get('/api/recoin/status', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json(store.getRecoinState(req.authUser!));
+    const user = req.authUser!;
+    if (!store.hasRecoinAccess(user)) {
+      res.status(403).json({ error: 'RECOIN access requires explicit Owner-granted permission.' });
+      return;
+    }
+    res.json(store.getRecoinState(user));
   });
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2690,7 +2695,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/economy/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2699,7 +2704,7 @@ async function startServer() {
 
   app.post('/api/economy/love-contributions', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2736,7 +2741,7 @@ async function startServer() {
 
   app.post('/api/economy/value-registry', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2774,7 +2779,7 @@ async function startServer() {
 
   app.post('/api/economy/transfer', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2803,16 +2808,16 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/atomic-earth/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_atomic_earth === false) {
+    if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access denied by Owner permissions.' });
       return;
     }
-    res.json(store.getAtomicEarthOverview());
+    res.json(store.getAtomicEarthOverview(user));
   });
 
   app.post('/api/atomic-earth/projects', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_atomic_earth === false) {
+    if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access denied by Owner permissions.' });
       return;
     }
@@ -2872,6 +2877,10 @@ async function startServer() {
 
   app.patch('/api/atomic-earth/projects/:id/lifecycle', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (!store.hasAtomicEarthAccess(user)) {
+      res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
+      return;
+    }
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const validStages: CreationLifecycleStage[] = [
       'concept',
@@ -2896,6 +2905,10 @@ async function startServer() {
 
   app.post('/api/atomic-earth/reinvestments', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (!store.hasAtomicEarthAccess(user)) {
+      res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
+      return;
+    }
     const body = req.body ?? {};
     const out = store.recordReinvestment(
       {
