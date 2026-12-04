@@ -1427,10 +1427,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_create_descendant')}
                       className={`font-mono ${
-                        u.permissions.can_create_descendant ? 'text-emerald-400' : 'text-slate-500'
+                        u.permissions.can_create_descendant === true ? 'text-emerald-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_create_descendant ? 'Allow' : 'Deny'}
+                      {u.permissions.can_create_descendant === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1439,12 +1439,12 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_use_reverse_engineering')}
                       className={`font-mono ${
-                        u.permissions.can_use_reverse_engineering
+                        u.permissions.can_use_reverse_engineering === true
                           ? 'text-emerald-400'
                           : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_use_reverse_engineering ? 'Allow' : 'Deny'}
+                      {u.permissions.can_use_reverse_engineering === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1453,10 +1453,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_run_quantum_sim')}
                       className={`font-mono ${
-                        u.permissions.can_run_quantum_sim ? 'text-emerald-400' : 'text-slate-500'
+                        u.permissions.can_run_quantum_sim === true ? 'text-emerald-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_run_quantum_sim ? 'Allow' : 'Deny'}
+                      {u.permissions.can_run_quantum_sim === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1465,10 +1465,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_use_will')}
                       className={`font-mono ${
-                        u.permissions.can_use_will ? 'text-teal-400' : 'text-slate-500'
+                        u.permissions.can_use_will === true ? 'text-teal-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_use_will ? 'Allow' : 'Deny'}
+                      {u.permissions.can_use_will === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1477,10 +1477,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_access_game_sector')}
                       className={`font-mono ${
-                        u.permissions.can_access_game_sector !== false ? 'text-emerald-400' : 'text-slate-500'
+                        u.permissions.can_access_game_sector === true ? 'text-emerald-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_access_game_sector !== false ? 'Allow' : 'Deny'}
+                      {u.permissions.can_access_game_sector === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1489,10 +1489,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_access_recoin')}
                       className={`font-mono ${
-                        u.permissions.can_access_recoin !== false ? 'text-amber-300' : 'text-slate-500'
+                        u.permissions.can_access_recoin === true ? 'text-amber-300' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_access_recoin !== false ? 'Allow' : 'Deny'}
+                      {u.permissions.can_access_recoin === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1501,10 +1501,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_access_atomic_earth')}
                       className={`font-mono ${
-                        u.permissions.can_access_atomic_earth !== false ? 'text-cyan-300' : 'text-slate-500'
+                        u.permissions.can_access_atomic_earth === true ? 'text-cyan-300' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_access_atomic_earth !== false ? 'Allow' : 'Deny'}
+                      {u.permissions.can_access_atomic_earth === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1513,10 +1513,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_share_external')}
                       className={`font-mono ${
-                        u.permissions.can_share_external ? 'text-emerald-400' : 'text-slate-500'
+                        u.permissions.can_share_external === true ? 'text-emerald-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_share_external ? 'Allow' : 'Deny'}
+                      {u.permissions.can_share_external === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">
@@ -1525,10 +1525,10 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       disabled={u.role === 'owner'}
                       onClick={() => handleToggleUserPermission(u, 'can_export_protected')}
                       className={`font-mono ${
-                        u.permissions.can_export_protected ? 'text-amber-400' : 'text-slate-500'
+                        u.permissions.can_export_protected === true ? 'text-amber-400' : 'text-slate-500'
                       }`}
                     >
-                      {u.permissions.can_export_protected ? 'Allow' : 'Locked'}
+                      {u.permissions.can_export_protected === true ? 'Allow' : 'Locked'}
                     </button>
                   </td>
                   <td className="py-3 pl-3 text-right">
