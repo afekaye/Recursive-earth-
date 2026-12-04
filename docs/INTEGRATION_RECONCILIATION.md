@@ -183,3 +183,7 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 - Governed channel probes now enforce Owner-configured allowed sector IDs, descendant IDs, and action names as well as the existing user allowlist and read/write/rate/quota/expiry controls.
 - The runtime test confirms explicitly permitted reads pass while mismatched descendant, sector, and action allowlists deny the probe.
 - Latest completed run 47310953066: 24 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+### Connection channel listing confidentiality follow-up
+- Channel listings are now filtered by actor user, sector, and descendant allowlists before returning channel metadata. This closes a metadata-disclosure path where a user could previously see channel details despite not being eligible to invoke the channel.
+- Runtime tests verify the permitted listing and that mismatched user, sector, or descendant allowlists hide the channel.
+- Latest completed run 47311142742: 24 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
