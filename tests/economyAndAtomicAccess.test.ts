@@ -187,6 +187,8 @@ test('RECOIN personal economy views isolate contribution, value, and ULVEES reco
 
     const stewardView = store.getEconomyOverview(permittedSteward);
     const loveView = store.getEconomyOverview(permittedLove);
+    assert.ok(stewardView.wallets.every((wallet) => wallet.owner_type === 'user' && wallet.owner_id === steward.id));
+    assert.ok(loveView.wallets.every((wallet) => wallet.owner_type === 'user' && wallet.owner_id === love.id));
     assert.ok(stewardView.love_contributions.every((record) => record.contributor_id === steward.id));
     assert.ok(loveView.love_contributions.every((record) => record.contributor_id === love.id));
     assert.ok(stewardView.value_registry.every((item) => item.attribution === steward.email));
