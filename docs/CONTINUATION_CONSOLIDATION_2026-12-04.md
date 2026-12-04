@@ -166,3 +166,25 @@ These requirements retain their existing approval and implementation states. Arc
 - Record every item as requirement, approved architecture, proposed, implementation-authorized, implemented, tested, or deployed. Advance status only with evidence.
 
 **Current conclusion:** substantial server-side hardening is present and regression-tested on the isolated audit branch, but Recursive Earth is not yet a verified complete release. Exact desktop source recovery, full application build, Supabase contract reconciliation, and Netlify backend verification remain release blockers.
+
+
+## 10. Additional public-endpoint exposure found during route audit
+
+A static review of the Express route declarations and public handlers identified two diagnostic responses that disclose more information than their public purpose requires:
+
+- `GET /api/auth/bootstrap-status` is intentionally unauthenticated for first-run UI discovery, but currently returns `ownerEmail`, `claimSecretConfigured`, `envPasscodeActive`, and `ownerClaimed`. The Owner email is personal account information, and revealing claim-secret configuration provides unnecessary reconnaissance value.
+- `GET /api/health` is intentionally public, but currently returns internal Supabase schema diagnostics, missing table names, verification error strings, and read/write/RLS probe details in addition to boolean configuration indicators. These details belong in the existing Owner-only `GET /api/owner/supabase-status` diagnostics path, not a public health response.
+
+Recommended repair: retain the minimal public bootstrap/health behavior needed by the UI, but return only the minimum safe status (for example, an Owner-claimed boolean and a generic health indicator). Keep Owner email, secret-presence metadata, table names, raw errors, and RLS diagnostics behind authenticated Owner authorization. Add regression tests asserting that public responses never include those fields and that the Owner-only diagnostics route retains the detailed information.
+
+The project-archive route is not an unauthenticated bypass: it performs its own session-token validation and explicitly requires the resolved user to have the Owner role. Other reviewed privileged API routes generally use `requireAuth` and, where appropriate, `requireOwner`. This is a static route review; runtime endpoint testing remains part of the release verification matrix.
+
+### Latest CI confirmation after this documentation commit
+
+Workflow run `47338959619` on commit `af3f00371b3381a43e7d55aee88483959de197d3` completed:
+- Regression suite: 63 tests, 61 passed, 0 failed, 2 intentional skips.
+- Focused server/registry TypeScript validation: passed.
+- Full application TypeScript validation: failed only at the missing `src/components/desktop/DesktopEnvironment` import.
+- Vite production build: failed at the same unresolved import.
+
+The documentation-only commit introduced no new test or build failure. The release blocker remains exact desktop source recovery.
