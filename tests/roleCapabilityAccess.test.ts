@@ -391,3 +391,47 @@ test('desktop permission indicators and editors fail closed on malformed capabil
   assert.match(containedDescendant, /setAllowFork\(d\.permissions\.allow_fork === true\)/);
   assert.match(containedDescendant, /setAllowExport\(d\.permissions\.allow_export === true\)/);
 });
+
+
+test('Owner governance rejects malformed permission updates before mutating stored users', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-permission-validation-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+    const originalExternalShare = steward.permissions.can_share_external;
+
+    const malformed = store.updateUserGovernance(steward.id, {
+      permissions: { can_share_external: 'true' } as never,
+    }, owner);
+    assert.equal(malformed.ok, false);
+    assert.equal(
+      store.listUsersForOwner().find((user) => user.id === steward.id)?.permissions.can_share_external,
+      originalExternalShare,
+      'malformed permission payload must not mutate stored grants'
+    );
+
+    const unknownKey = store.updateUserGovernance(steward.id, {
+      permissions: { is_superuser: true } as never,
+    }, owner);
+    assert.equal(unknownKey.ok, false);
+
+    const invalidRole = store.updateUserGovernance(steward.id, {
+      role: 'superuser' as never,
+    }, owner);
+    assert.equal(invalidRole.ok, false);
+
+    const valid = store.updateUserGovernance(steward.id, {
+      permissions: { can_share_external: true },
+    }, owner);
+    assert.equal(valid.ok, true);
+    assert.equal(valid.user?.permissions.can_share_external, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
