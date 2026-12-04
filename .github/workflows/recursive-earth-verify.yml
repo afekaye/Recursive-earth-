@@ -28,6 +28,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Record exact source revision
+        run: |
+          git rev-parse HEAD
+          git status --short
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
