@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
@@ -229,6 +229,40 @@ test('restricted and suspended roles cannot enter cross-sector privileged workfl
       assert.deepEqual(store.listUcreRecords(restricted), []);
     }
     assert.equal(store.hasOsIntelligenceAccess(owner), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('restricted and suspended roles cannot run NEGATIVE sandboxes or BALANCE evaluations', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-balance-role-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const love = store.listUsersForOwner().find((user) => user.role === 'love')!;
+    store.updateEcosystemConfig('negative', {
+      status: 'active',
+      allow_destructive_sandbox: true,
+    }, owner);
+
+    for (const role of ['restricted', 'suspended'] as const) {
+      const blocked = { ...love, role } as EcosystemUser;
+      assert.equal(store.runNegativeSandboxSimulation({
+        scenario_type: 'permission_probe',
+        title: 'Role boundary probe',
+        target_model: 'isolated test',
+      }, blocked).ok, false);
+    }
+
+    const serverSource = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+    assert.match(
+      serverSource,
+      /app\.post\('\/api\/balance\/evaluate',\s*requireAuth,[\s\S]*?user\.role === 'restricted'[\s\S]*?user\.role === 'suspended'[\s\S]*?res\.status\(403\)/
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
