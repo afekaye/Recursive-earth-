@@ -9,7 +9,7 @@ on:
       - audit/supabase-application-reconciliation
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: recursive-earth-verify-${{ github.ref }}
@@ -41,20 +41,6 @@ jobs:
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
-
-      - name: Regenerate Bun lockfile
-        run: bun install --lockfile-only
-
-      - name: Commit refreshed Bun lockfile on the audit branch
-        if: github.event_name == 'push' && github.ref == 'refs/heads/audit/supabase-application-reconciliation'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet -- bun.lock; then
-            git add bun.lock
-            git commit -m "chore: refresh Bun dependency lockfile"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
 
       - name: Install locked dependencies
         id: install
