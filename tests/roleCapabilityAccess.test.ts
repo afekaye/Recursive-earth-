@@ -295,6 +295,7 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(storeSource, /allow_reverse_engineering: params\.permissions\.allow_reverse_engineering === true/);
   assert.match(serverSource, /targetDesc\.permissions\.allow_reverse_engineering !== true/);
   assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
+  assert.match(serverSource, /policies\.allow_afekaye_collective_answer === true && enable_collective_answer === true/);
   assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
   assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
   assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
