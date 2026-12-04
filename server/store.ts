@@ -6137,7 +6137,7 @@ export class RecursiveEarthStore {
     ownerLabel: string,
     initialGenerosity = 0
   ): RecoinWallet {
-    if (!Array.isArray(this.state.recoin_wallets)) {
+    if (!Array.isArray(this.state.recoin_wallets) || this.state.recoin_wallets.length === 0) {
       this.state.recoin_wallets = createDefaultWallets(
         new Date().toISOString(),
         this.state.users.map((u) => this.sanitizeUser(u)),
