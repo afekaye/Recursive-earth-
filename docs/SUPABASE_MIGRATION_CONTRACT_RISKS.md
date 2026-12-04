@@ -45,6 +45,22 @@ The sync payload and database schema must be reconciled field by field before ap
 7. Run tests as anonymous, authenticated Owner, authenticated Love, suspended identity, and service role in an isolated development database.
 8. Only then prepare a non-destructive production migration with backup, preflight assertions, postflight assertions, and rollback strategy.
 
+
+## Repairs now committed to the isolated audit branch
+
+The following code/migration-source corrections have been committed on `audit/supabase-application-reconciliation`; none has been applied to the live database:
+
+- Supabase fallback login now checks that the returned Auth user's normalized email matches the requested account and passes only the server-verified Auth UUID into profile synchronization.
+- Both bearer-token and archive-session Supabase fallback paths now persist the verified Auth UUID into `re_profiles.auth_user_id` when that table is available.
+- `re_is_owner()` now uses an empty search path, schema-qualified references, and is executable by authenticated/service roles rather than PUBLIC/anon.
+- UCRE and wallet read policies now resolve the Auth UUID through `re_profiles.auth_user_id`, not by comparing it to the independent local profile UUID.
+- Extension policies now use the same `re_is_owner()` helper rather than a second live-schema Owner helper.
+- Supabase readiness now distinguishes missing tables from other verification errors and reports both categories.
+- Startup no longer invokes the write/read-back/delete connectivity probe or an anonymous write probe. RLS checking is read-only; anonymous write denial is explicitly reported as untested.
+- The explicit Owner connectivity probe now attempts exact-ID cleanup after a failed read-back and does not report success when cleanup fails.
+
+These are source-level corrections, not proof of runtime correctness. The branch still requires TypeScript/build tests and isolated Supabase integration tests. The live project remains unchanged.
+
 ## Non-negotiable preservation
 
 Do not alter the existing `app_instances`, `identities`, `app_owners`, `app_access`, or root registry records during identity reconciliation. Preserve the canonical root and both historical duplicate records. Do not modify `re_descendants` without explicit approval.
