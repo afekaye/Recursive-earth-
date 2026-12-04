@@ -411,6 +411,7 @@ async function startServer() {
         rlsOk: Boolean(lastStartupStage1Check.rls?.ok),
         anonReadsBlocked: Boolean(lastStartupStage1Check.rls?.anonReadsBlocked),
         anonWritesBlocked: Boolean(lastStartupStage1Check.rls?.anonWritesBlocked),
+        anonWritesTested: Boolean(lastStartupStage1Check.rls?.anonWritesTested),
         details: lastStartupStage1Check.readWrite?.details || null,
         rlsDetails: lastStartupStage1Check.rls?.details || null,
       },
@@ -2955,23 +2956,20 @@ async function startServer() {
     });
   }
 
-  // Hydrate existing Supabase data non-destructively on startup if configured
+  // Startup performs readiness inspection and the existing guarded sync only.
+  // Mutating diagnostic probes are reserved for an explicit Owner verification request.
   if (isSupabaseConfigured()) {
     const syncOut = await store.hydrateAndSyncSupabase();
-    const [rw, rls] = await Promise.all([
-      verifySupabaseReadWrite('startup-check@recursive.earth'),
-      verifySupabaseRlsProtection(),
-    ]);
     lastStartupStage1Check = {
       tablesReady: syncOut.status.tablesReady,
       connected: syncOut.status.connected,
       missingTables: syncOut.status.missingTables,
       verificationErrors: syncOut.status.verificationErrors,
-      readWrite: rw,
-      rls,
+      readWrite: null,
+      rls: null,
     };
     console.log(
-      `[Supabase Stage1] tablesReady=${syncOut.status.tablesReady} read=${rw.readOk} write=${rw.writeOk} readBack=${rw.readBackOk} rls=${rls.ok}`
+      `[Supabase Stage1] configured=${syncOut.status.configured} connected=${syncOut.status.connected} tablesReady=${syncOut.status.tablesReady} missing=${syncOut.status.missingTables.length} verificationErrors=${syncOut.status.verificationErrors.length}`
     );
   }
 
