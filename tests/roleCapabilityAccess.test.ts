@@ -276,3 +276,37 @@ test('WILL and sponsorship server authorization reject non-boolean truthy capabi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('server capability gates reject malformed truthy values across descendant, export, bridge, quantum, and sponsorship paths', () => {
+  const storeSource = readFileSync(join(process.cwd(), 'server/store.ts'), 'utf8');
+  const serverSource = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+
+  assert.match(storeSource, /actor\.permissions\.can_create_descendant !== true/);
+  assert.match(storeSource, /parent\.permissions\.allow_fork !== true/);
+  assert.match(storeSource, /desc\.permissions\.allow_export !== true/);
+  assert.match(storeSource, /actor\.permissions\.can_export_protected !== true/);
+  assert.match(storeSource, /user\.permissions\.can_use_reverse_engineering !== true/);
+  assert.match(storeSource, /desc\.permissions\.allow_fork === true && actor\.permissions\.can_create_descendant === true/);
+  assert.match(storeSource, /desc\.permissions\.allow_external_share === true/);
+  assert.match(storeSource, /actor\.permissions\.can_share_external === true/);
+  assert.match(storeSource, /actor\.permissions\.can_share_external !== true/);
+
+  const overviewStart = serverSource.indexOf("app.get('/api/ecosystem/overview'");
+  const overviewEnd = serverSource.indexOf("\n  });", overviewStart);
+  assert.ok(overviewStart >= 0 && overviewEnd > overviewStart);
+  const overviewRoute = serverSource.slice(overviewStart, overviewEnd);
+  assert.match(overviewRoute, /user\.role === 'owner' \|\| user\.permissions\.can_manage_sponsorship === true/);
+
+  const computeStart = serverSource.indexOf("app.post('/api/descendants/:id/compute'");
+  const computeEnd = serverSource.indexOf("//", computeStart + 1);
+  assert.ok(computeStart >= 0 && computeEnd > computeStart);
+  const computeRoute = serverSource.slice(computeStart, computeEnd);
+  assert.match(computeRoute, /user\.permissions\.can_run_quantum_sim !== true/);
+
+  const sponsorshipStart = serverSource.indexOf("app.get('/api/sponsorship/overview'");
+  const sponsorshipEnd = serverSource.indexOf("app.post('/api/owner/launch-governance'", sponsorshipStart);
+  assert.ok(sponsorshipStart >= 0 && sponsorshipEnd > sponsorshipStart);
+  const sponsorshipRoute = serverSource.slice(sponsorshipStart, sponsorshipEnd);
+  assert.match(sponsorshipRoute, /user\.permissions\.can_manage_sponsorship !== true/);
+});
