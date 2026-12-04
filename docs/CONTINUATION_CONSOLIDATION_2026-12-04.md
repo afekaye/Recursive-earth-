@@ -1,0 +1,168 @@
+# Recursive Earth — Continuation Audit & Consolidation
+**Recorded:** 4 December 2026  
+**Repository:** `afekaye/Recursive-earth-`  
+**Baseline:** `main` at `c80c3ffd1fe404c41fef30a72db096eb0d8158fb`  
+**Working branch:** `audit/supabase-application-reconciliation`  
+**Audited branch head at inspection:** `e0f4ee3ec99cc3269572dfd1fc0344d0b50e0e81`  
+**PR:** #1 — open, draft, unmerged  
+**Status:** additive documentation only; no application code, database, permissions, secrets, or deployment changed by this record.
+
+## 1. Governing authority — Owner sovereignty
+
+The Owner is the supreme and final project authority for Recursive Earth: ownership, direction, architecture, project policy, delegated permissions, sector governance, descendants, AI capabilities, integrations, commercialization, sharing, exports, releases, and project-level decisions.
+
+Internal offices, sector authorities, administrators, AI systems, and external specialists or institutions may operate as **secondary operators** within expressly delegated scope. They may research, coordinate, administer, test, audit, validate, advise, and execute authorized work. They do not acquire superior project ownership or a competing supreme decision right.
+
+External validation is an independent assurance and evidence channel, not a transfer of project sovereignty or an automatic project-level veto. Internal and external results must disclose scope, evidence, date, limitations, and status. No operator may silently expand its permissions, override Owner-controlled policies, or convert a recommendation into an execution.
+
+This governance principle does not waive applicable law, mandatory safety obligations, professional licensing, or jurisdiction-specific requirements for real-world operations. Such requirements remain constraints on lawful operation; they do not make an external institution the owner or supreme governor of the Recursive Earth project.
+
+### Delegation and autonomy rules
+- Owner authorization is the source of delegated project permissions.
+- Delegation is scoped, auditable, revocable, and cannot be self-expanded by the delegate.
+- AI autonomy may research, analyze, simulate, and recommend within its scope; protected code changes, permission changes, destructive operations, external sharing, commercialization, and deployment remain Owner-controlled.
+- External validators may report findings and evidence; the Owner retains project-level decisions while respecting mandatory real-world requirements.
+- Internal validation and external validation remain distinct; simulation is never represented as external certification.
+
+## 2. Live GitHub state
+
+- The existing repository is accessible; no replacement repository was created.
+- `main` remains at `c80c3ffd1fe404c41fef30a72db096eb0d8158fb`.
+- The audit branch is `audit/supabase-application-reconciliation`, inspected at `e0f4ee3ec99cc3269572dfd1fc0344d0b50e0e81`.
+- PR #1 remains open, draft, unmerged, and undeployed.
+- The latest inspected workflow run was `47336024422`. Dependency installation and the regression suite succeeded. The suite reported 63 tests, 61 passed, 0 failed, and 2 intentional local-only skips. Focused server/registry TypeScript validation passed.
+- Full application TypeScript validation and the Vite production build both fail at the unresolved import `src/components/desktop/DesktopEnvironment` from `src/App.tsx`. This is a verified source-recovery blocker, not a passing release build.
+
+## 3. Desktop source recovery — exact provenance
+
+The current repository tree and both branches do not contain these modules:
+- `src/components/desktop/DesktopEnvironment.tsx` — user supplied a 1,772-line source in a prior conversation; the complete body is not currently retrievable from repository, Library, or accessible conversation artifacts.
+- `src/components/desktop/EcosystemHubApps.tsx` — user supplied a 1,163-line source; the complete body is not currently retrievable.
+- `src/components/desktop/DualEcosystemApps.tsx` — user supplied a 942-line source; the complete body is not currently retrievable, and completeness of the prior visible paste was not established.
+- `src/components/desktop/SystemApps.tsx` — expected by the desktop integration, but no exact source body has been recovered.
+
+The repository's path history returned no commit for `DesktopEnvironment.tsx`. The source recovery ledger records prior checks of both branches, repository paths, Library entries, and older ZIP archives. The ZIP archives are older prototypes and are not substitutes for these current TSX modules.
+
+Present desktop modules include `WindowManager.tsx`, `DesktopAppIcon.tsx`, `ContainedDescendantAppView.tsx`, `GameSectorView.tsx`, `RecoinEconomyView.tsx`, and `ProjectArchiveDownloadGate.tsx`, together with the desktop registry and other current components.
+
+**Required:** recover the exact original modules and compare their imports, props, exports, registry entries, and window contracts before repairing the desktop integration. Do not fabricate placeholders or remove the unresolved import merely to make the build green.
+
+## 4. Verified application hardening on the audit branch
+
+### Persistence, backup, and restore
+The current audited `server/store.ts` restore path:
+1. Captures the exact original primary and `.last-good` file bytes and their SHA-256 values before restore writes.
+2. Writes the restored candidate to the primary file only, leaving `.last-good` and in-memory state unchanged.
+3. Reads back and independently verifies the primary file hash, structure, and record counts.
+4. Promotes the verified primary bytes to `.last-good` and commits in-memory state only after verification.
+5. On failure, restores each original file independently and verifies its exact SHA-256. It does not serialize a failed candidate or promote it to `.last-good`.
+6. Blocks further persistence if exact rollback cannot be verified.
+
+The backup manager's atomic file writer uses a unique same-directory temporary file, restrictive file mode, write completion, file fsync, rename, and best-effort directory fsync. The latest regression run includes the injected failure test after primary write and before last-good promotion.
+
+### Authorization and data boundaries
+The audit branch includes regression-tested hardening for:
+- strict literal-boolean permission checks rather than truthy coercion;
+- Restricted/Suspended role denial across privileged APIs and desktop capabilities;
+- sector-scoped descendant visibility and creation checks;
+- explicit capability requirements for Quantum, Reverse Engineering, RECOIN, OS Intelligence, and other privileged desktop surfaces;
+- Owner-only security/system telemetry surfaces;
+- actor-scoped personal RECOIN and contribution records;
+- ledger-preserving fail-closed behavior when wallet rows are missing despite existing ledger history;
+- offline queue read/write failure handling, chronological replay, idempotency, and revision-conflict protection;
+- Supabase sync readiness gates that prevent partial writes or snapshot hydration when required tables are missing.
+
+Offline replay remains explicitly limited to descendant creation and version evolution. Other sectors and sensitive operations must not be silently treated as offline-write capable.
+
+## 5. Fresh live Supabase inspection
+
+Project `nekhagvhliunivnqyeje` (`Recursive app`) returned `ACTIVE_HEALTHY`.
+
+- 40 public tables were returned; all 40 have RLS enabled.
+- No public `re_*` tables exist, although the current application sync adapter expects them.
+- The migration-list endpoint returned no migration records. This does not by itself prove how the existing schema was originally created.
+- The current root registry contains the canonical root `a4252bc8-47ab-423b-b391-bd22c7c06c1c` and historical roots `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c`. All three point to the canonical root.
+- Three `app_owners` rows are Owner-level; one identity row is currently active.
+- No `re_descendants` table was returned in the public-table inventory. No descendant or root data was changed.
+
+### Current live security findings
+- `public.is_recursive_earth_owner()` and `public.is_recursive_network_owner(uuid)` do not require `identities.status = 'active'`. The network loan helper delegates to the network-owner helper.
+- `public.create_child_app(...)` checks active identity status, but its `app_owners` branch does not explicitly require `ownership_level = 'owner'`. Current rows are all Owner-level, so this is a latent authorization-boundary defect, not evidence of an existing non-Owner exploit.
+- Four SECURITY DEFINER functions are executable by `authenticated`; the three Owner/network helpers and `create_child_app` require continued caller-authorization and grant review. Their current search paths are empty.
+- `public.evaluate_love_generation(uuid)` is SECURITY INVOKER, has a mutable search path, and is executable by `anon` and `authenticated`. Neither role currently has direct SELECT or UPDATE table privileges on `public.love_evaluations`; the current RLS policy is authenticated Owner-only. This presently fails closed at the table privilege boundary.
+- Supabase security advisors report the mutable search path, four authenticated-executable SECURITY DEFINER functions, and leaked-password protection disabled.
+- Performance advisors report 61 unindexed foreign keys and 2 unused indexes. Current row counts are small; index changes require workload, query-plan, and growth review rather than blanket index creation.
+- The health advisor returned no findings.
+
+### Required Supabase direction
+Do not apply the three local `re_*` migrations wholesale. The preferred direction remains a shared-core, additive-domain mapping: reuse existing identity, app, ownership, lineage, version, capability, and event records where semantics match; introduce only the minimum reviewed bridge/domain objects that are genuinely missing. Keep offline state as a continuity layer until ownership, idempotency, conflict resolution, and sync contracts are proven.
+
+All live SQL/DDL, grants, RLS, Auth settings, functions, indexes, data, roots, and descendant records remain unchanged. The documented security patch is a proposal only.
+
+## 6. Netlify integration inspection
+
+The connected Netlify project is `recursive-earth-app`.
+- Team-login SSO is required for all project deploy contexts.
+- The deploy listing returned no deploy records; the published deploy details were not available for verification.
+- Site-level and team-level environment-variable listings returned empty arrays.
+- The inspected GitHub tree contains no `netlify.toml`, `netlify/server/`, `netlify/functions/`, `_redirects`, or `_headers` paths.
+- The application package currently starts its Express backend with `tsx server.ts` and builds the Vite frontend with `vite build`. The CI workflow uses Node.js 22.
+
+**Integration risk:** if Netlify is intended to host the complete application, the repository currently contains no checked-in Netlify server or Functions entry point for the Express API. A Vite static build alone does not establish that the Express API is deployed.
+
+Current Netlify documentation describes two possible backend patterns:
+- Netlify Server Early Access can host a long-lived Express server from `netlify/server/index.ts`, but requires Node.js 24+ for build and runtime.
+- Netlify Functions can host an Express adapter such as `serverless-http`, but that is a request-oriented serverless model.
+
+Neither option should be implemented by blindly carrying the local JSON state file into an ephemeral or multi-instance runtime. Netlify Server instances scale to zero and local temporary storage is not durable shared storage. The persistent source of truth must be the existing Supabase project or another explicitly approved durable service. Supabase schema reconciliation is therefore a prerequisite to a safe full-stack Netlify release.
+
+Do not remove SSO protection, create new environment variables, change build settings, or deploy without a reviewed plan and Owner authorization.
+
+## 7. Consolidated architecture status
+
+The existing Master Blueprint and additive architecture documents remain in force, including:
+- unified POSITIVE / NEGATIVE / BALANCE ecosystem functions;
+- Owner Command Centre and Owner Creation Registry;
+- Universal Architecture and Systems Coordination Office;
+- Universal Data Governance and Interoperability Authority;
+- Universal Operating System and contained desktop environment;
+- Social Intelligence and Connectivity Hub;
+- Descendant Forge, Reverse Engineering, Quantum, AFEKAYE, WILL, and offline-first synchronization;
+- RECOIN and Verified Loved Ones Network;
+- Global Business Intelligence and Universal Business Ecosystem & Sustainability Sector;
+- separate Medical, Hospital, Pharmaceutical, and Organic Medicine capabilities;
+- Universal Positive Values Framework;
+- VOTE as a planned application;
+- multilingual/global operation and curated sector/application discovery.
+
+These requirements retain their existing approval and implementation states. Architecture approval does not mean runtime implementation, and a proposed feature is not recorded as deployed.
+
+## 8. Priority recovery and completion queue
+
+| Priority | Item | Completion evidence |
+|---|---|---|
+| P0 | Recover exact desktop source modules | Original source provenance and hashes; no fabricated replacements |
+| P0 | Repair desktop close-path bypass | Parent close handler respects dirty state, save/discard, force-close, and mobile navigation tests |
+| P0 | Complete frontend TypeScript validation and Vite build | Full checks pass on the exact reviewed candidate |
+| P0 | Reconcile Netlify backend architecture with the actual Express/API runtime | Verified server/Functions deployment path, Node compatibility, persistent data design, and private environment configuration |
+| P1 | Correct live Owner-helper active-identity checks | Isolated database tests for active, disabled, expired, Owner, and non-Owner identities |
+| P1 | Correct `create_child_app` Owner/delegation boundary | Owner and explicitly delegated roles tested separately |
+| P1 | Harden `evaluate_love_generation` function search path and execution grants | Least-privilege ACL tests and authenticated/anonymous denial tests |
+| P1 | Enable leaked-password protection after reviewed Auth impact assessment | Verified Auth setting and sign-in regression tests |
+| P1 | Reconcile application sync contract with existing Supabase tables | Exact schema mapping, identity mapping, idempotency, conflict, and read/write integration tests |
+| P1 | Verify every desktop registry entry against its real component and server authorization | End-to-end sector launch, visibility, and action tests |
+| P2 | Stage foreign-key indexes based on workload | Query-plan evidence, measured benefit, and safe migration |
+| P2 | Complete all-sector functional and recovery matrix | Unit, integration, role, offline/online, restore, and E2E evidence |
+| P2 | Implement the Owner oversight and discovery roadmap | Separately authorized, tested increments with traceable status |
+
+## 9. Non-negotiable preservation and release gates
+
+- Do not modify the canonical root or either historical duplicate root.
+- Do not modify `re_descendants` or apply live SQL/DDL, RLS, grants, Auth settings, or data changes without a separately reviewed and approved change set.
+- Do not merge the draft PR or deploy while P0 release gates remain open.
+- Do not overwrite original source with placeholders, prototypes, or guessed implementations.
+- Preserve all backups, local state, lineage, versions, audit history, and unresolved work.
+- Keep the audit branch separate from `main` until the exact source is recovered and all mandatory checks pass.
+- Record every item as requirement, approved architecture, proposed, implementation-authorized, implemented, tested, or deployed. Advance status only with evidence.
+
+**Current conclusion:** substantial server-side hardening is present and regression-tested on the isolated audit branch, but Recursive Earth is not yet a verified complete release. Exact desktop source recovery, full application build, Supabase contract reconciliation, and Netlify backend verification remain release blockers.
