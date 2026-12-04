@@ -283,3 +283,17 @@ This is not permission to replay every API call generically. RECOIN transfers, O
 | P2 | Bound reconciliation batch size and add chunked replay | Prevent oversized queue requests while retaining deterministic order and per-item idempotency. |
 
 **No generic offline replay was enabled for privileged sectors.** Existing Owner checks, RECOIN ledger controls, external-bridge defaults, and hardware gates remain in force.
+
+
+## Live Supabase advisor refresh — 4 December 2026, 11:36 UTC
+
+A fresh Supabase `get_issues(type=all, severity=info)` check completed with security, performance, and health checks all marked complete.
+
+- **Security:** leaked-password protection disabled (1 warning); authenticated role can execute four `SECURITY DEFINER` functions (`create_child_app`, `is_recursive_earth_owner()`, `is_recursive_network_owner(uuid)`, `is_recursive_network_loan_owner(uuid))); `evaluate_love_generation(uuid)` has mutable `search_path`.
+- **Performance:** 61 unindexed foreign-key warnings and 2 unused-index warnings. Do not add/drop indexes wholesale; use the existing workload-based review and development-clone process.
+- **Health:** no findings in this snapshot.
+- Read-only function-definition inspection confirms `create_child_app` does not require `app_owners.ownership_level = 'owner'` in its owner branch, while `app_access` has a distinct explicit delegation branch. Current live `app_owners` rows are all Owner-level, so this is a latent authorization defect, not evidence of an existing non-Owner row exploiting it.
+- `is_recursive_earth_owner()` and `is_recursive_network_owner(uuid)` omit the active-identity predicate; `create_child_app` already checks active identity. `is_recursive_network_loan_owner(uuid)` delegates to the network-owner helper.
+- No SQL, function, grant, policy, index, Auth setting, row, root, or descendant was changed. Remediation remains proposal-only and must be tested in a development clone, with exact rollback, before separate Owner approval.
+
+The complete proposed function corrections and performance staging guidance remain in `docs/PROPOSED_LIVE_SUPABASE_SECURITY_PATCH.md` and `docs/SUPABASE_PERFORMANCE_REVIEW.md`.

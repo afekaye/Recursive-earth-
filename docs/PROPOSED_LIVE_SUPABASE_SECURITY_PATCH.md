@@ -427,3 +427,18 @@ Read-only revalidation against project nekhagvhliunivnqyeje confirms:
 - Security advisors still report four authenticated-executable SECURITY DEFINER functions, one mutable search_path warning on evaluate_love_generation, and leaked-password protection disabled. The function bodies confirm create_child_app still omits ownership_level='owner' in its app_owners branch; both owner helper functions still omit identities.status='active'.
 - Performance advisors still report 61 unindexed foreign keys and two unused indexes. Health advisors report no findings.
 - No SQL, DDL, data, RLS, grant, Auth setting, or deployment changes were made. The proposed fixes remain documentation-only pending explicit approval.
+
+
+## Live advisor refresh — 2026-12-04 11:36 UTC
+
+A fresh Supabase issues check completed all three categories (security, performance, health). The current findings remain:
+
+- Leaked-password protection disabled (warning).
+- Four authenticated-executable `SECURITY DEFINER` functions: `create_child_app`, `is_recursive_earth_owner()`, `is_recursive_network_owner(uuid)`, and `is_recursive_network_loan_owner(uuid)`.
+- Mutable search path on `evaluate_love_generation(uuid)`.
+- 61 unindexed foreign keys and 2 unused indexes.
+- No health findings.
+
+Read-only inspection reconfirmed that the `create_child_app` owner branch does not test `app_owners.ownership_level = 'owner'`, while its separate `app_access` delegation branch has explicit access-level/capability checks. Current `app_owners` rows are all Owner-level, so the defect is latent. The two Owner helper functions still omit active-identity status; the loan-owner helper delegates to the network-owner helper.
+
+No live SQL or Auth configuration was changed. These are still proposed corrections only; follow the preconditions and explicit approval gate above.
