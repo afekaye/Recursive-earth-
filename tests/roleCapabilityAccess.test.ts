@@ -81,3 +81,66 @@ test('Quantum simulation, advisor, and hardware routes enforce separate capabili
     /can_use_os_intelligence:[\s\S]*?body\.role === 'owner' \|\| body\.role === 'steward'/
   );
 });
+
+
+test('restricted owners of existing descendants cannot evolve, edit policy, or receive mutation-capable launch actions', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-restricted-descendant-mutation-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const creator = {
+      ...steward,
+      permissions: { ...steward.permissions, can_create_descendant: true },
+    } as EcosystemUser;
+    const sector = store.listSectorsForUser(creator).find((item) => item.status === 'active');
+    assert.ok(sector, 'creator must have at least one active visible sector');
+
+    const created = store.createDescendant({
+      name: 'Restricted Mutation Test Descendant',
+      purpose: 'Verifies that a restricted creator cannot mutate an existing descendant.',
+      sector_id: sector.id,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: true,
+        allow_export: true,
+        allow_reverse_engineering: true,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'contained-test',
+      modules: ['test'],
+    }, creator);
+    assert.equal(created.ok, true);
+    const descendantId = created.descendant!.id;
+    const restricted = { ...creator, role: 'restricted' } as EcosystemUser;
+
+    assert.equal(
+      store.evolveDescendantVersion(descendantId, {
+        new_version: '1.0.1',
+        changelog: 'Must be denied for restricted role.',
+      }, restricted).ok,
+      false
+    );
+    assert.equal(
+      store.updateDescendantPolicy(descendantId, {
+        access_policy: 'owner_only',
+        permissions: { allow_fork: false },
+      }, restricted).ok,
+      false
+    );
+
+    const launch = store.launchDescendantContained(descendantId, restricted);
+    assert.equal(launch.ok, true, 'read-only contained launch may remain available for the creator');
+    assert.equal(launch.launch?.allowed_actions.can_evolve, false);
+    assert.equal(launch.launch?.allowed_actions.can_fork, false);
+    assert.equal(launch.launch?.allowed_actions.can_export, false);
+    assert.equal(launch.launch?.allowed_actions.can_edit_policy, false);
+    assert.equal(launch.launch?.allowed_actions.can_request_external_bridge, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
