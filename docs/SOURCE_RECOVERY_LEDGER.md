@@ -142,3 +142,11 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 - Latest completed PR check 47315382639 on commit dba1091ebd0e8e5e471c7341c8015731ac2d6660: 39 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by missing desktop source files.
 - Supabase read-only recheck: 40/40 public tables have RLS enabled; no re_* tables exist; root registry still contains the same canonical root and two historical duplicates; three app_owners rows remain owner-level; one linked identity is active; app_access is empty. Security advisor still reports the known function/search-path/password-protection warnings; performance advisor still reports 61 unindexed foreign keys and two unused indexes. No live Supabase change was made.
 - The Verified Loved Ones Network still lacks the relationship-verification, recipient-consent, and Owner-authorization records/workflow; RECOIN transfer hardening is partial and must not be called complete.
+
+
+## Authentication perimeter hardening — 4 December 2026
+
+- First-run Owner claiming now requires a server-side RECURSIVE_EARTH_OWNER_CLAIM_SECRET of at least 32 characters, compared with constant-time byte equality. The secret is never persisted or logged. AuthGate requests it only during unclaimed first-run bootstrap; already-claimed Owner accounts and deployments using RECURSIVE_EARTH_OWNER_PASSCODE are unaffected.
+- Failed Owner claims and failed local/Supabase sign-ins now create security incidents and feed the configured anomaly rate limiter; rate-limited or temporarily isolated IPs receive HTTP 429.
+- IP security decisions now use Express req.ip and only trust forwarded addresses when RECURSIVE_EARTH_TRUST_PROXY_HOPS is explicitly set to a supported 1–3 hop count. Raw client-supplied X-Forwarded-For is no longer trusted directly.
+- Latest completed PR check 47316366097: 43 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full frontend typecheck/build remain blocked by the missing desktop source modules listed above.
