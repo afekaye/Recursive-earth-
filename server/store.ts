@@ -5330,6 +5330,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
+    }
     const negConfig = this.getEcosystemConfigs().negative;
     if (negConfig.status !== 'active' && actor.role !== 'owner') {
       return {
