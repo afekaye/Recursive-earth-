@@ -217,3 +217,38 @@ PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a03720
 - Focused server/registry TypeScript validation passed. Full application typecheck and Vite production build still fail only at the unresolved import for the missing DesktopEnvironment.tsx.
 - RECOIN wallet initialization now fails closed if wallet rows are absent while ledger history exists; it seeds defaults only for a genuinely empty wallet-and-ledger state.
 - The three SQL migration files remain restored to main; the PR has no .sql file diffs.
+
+
+## Whole-project continuation audit — 4 December 2026
+
+### Verified Stage 1A-2 encrypted-import repair
+
+- Updated `server/backupManager.ts` to require safe integer scrypt parameters, a power-of-two `N` within the existing supported range, bounded integer `r`/`p`, and the existing 32-byte derived key length.
+- Encrypted-backup manifests must now carry correctly sized hexadecimal salt (32 bytes), AES-GCM IV (12 bytes), and authentication tag (16 bytes).
+- Scrypt key-derivation failures now return a structured failed-verification result instead of escaping before the normal decrypt error handling.
+- Added regression cases for non-power-of-two and fractional parameters and malformed salt/IV/tag lengths. The same test verifies a valid bundle created with the existing format still previews successfully.
+- Commits: `ee59fd81ed2cafd1198289b586933295d7f3ee44` (implementation), `8e7bc1191a3ed3b300c9229590b17b47ffe810be` (tests).
+- GitHub Actions run `47325423317`, attempt 2: **48 passed, 0 failed, 2 intentional local-only skips**. Focused server/registry TypeScript validation passed. Full application TypeScript validation and Vite production build still fail at the unresolved import `src/components/desktop/DesktopEnvironment`; no other build blocker was reported in this run.
+
+### Read-only live Supabase inventory
+
+- Project `Recursive app` (`nekhagvhliunivnqyeje`) was inspected without writes.
+- The live `public` schema contains 40 tables; all 40 report RLS enabled. The existing policies are predominantly Owner-gated; the resource-loan policy uses its dedicated network-loan ownership predicate, and root-registry access is Owner-read only.
+- The current application sync adapter intentionally expects eight `re_*` tables. Those tables are absent from this live schema, so the adapter's existing readiness gate must continue to prevent domain writes and snapshot hydration. No migration, DDL, RLS, grants, or data writes were performed.
+- The root registry still contains exactly three records: canonical root `a4252bc8-47ab-423b-b391-bd22c7c06c1c`, and historical duplicates `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c`. All three still point to the same canonical root. No root or descendant was modified.
+
+### Open corrections and future-update queue
+
+| Priority | Item | Why it remains open | Safe completion evidence |
+|---|---|---|---|
+| P0 | Recover exact `DesktopEnvironment.tsx` source (1,772 lines) | User supplied it in chat, but its full body is not available in the current repository, Library, or retrievable conversation artifacts | Restore the exact original source and compare its imports/props with current registry and WindowManager; no fabricated replacement |
+| P0 | Recover exact `EcosystemHubApps.tsx` (1,163 lines) and `DualEcosystemApps.tsx` (942 lines) | Supplied in earlier chat, but complete bodies are not currently retrievable | Restore exact originals and verify their exported app definitions against the current desktop registry |
+| P0 | Locate original `SystemApps.tsx` | No exact source body has been confirmed | Recover from original workspace/device backup or design a new module only after a separately reviewed specification |
+| P0 | Complete application typecheck and production build | Both are blocked by the missing DesktopEnvironment import | Full TypeScript validation and production build pass on the exact release candidate |
+| P1 | Full desktop/window functional verification | Parent desktop orchestration source is missing, so dirty-close, restore ordering, active-window recovery, and workspace bounds cannot be verified end-to-end | Tests cover close/force-close, save/discard, app-registry readiness, stale active IDs, bounds clamping, reload recovery, and unsaved-work preservation |
+| P1 | Reconcile sync adapter with live Supabase schema | Eight required `re_*` tables are absent; current fail-closed behaviour is correct and must not be bypassed | Field/cardinality/identity mapping proven against a disposable development project; explicit migration review and Owner approval before any live change |
+| P1 | Cross-sector integration verification | Current server/registry and sector-specific access suites cover important boundaries, but the full desktop entry points are blocked | End-to-end tests prove identity, capability, consent, sector visibility, audit, resource, offline queue, and recovery invariants across every runtime sector |
+| P2 | Approved future domains | Medical/Hospital/Pharmaceutical/Organic Medicine and broader business capabilities are architecture direction, not verified runtime sectors | Separate approved implementation plans, qualified validation paths, data governance, safety controls, and sector-specific acceptance tests |
+| P2 | Android-local source recovery | ChatGPT has no direct filesystem access to the user's private Android storage in this session | Use an authorized file picker/share/upload or a connected storage integration; verify hashes and provenance before restoring source |
+
+**Preservation rule:** unresolved work stays visible in this queue. Do not bypass missing modules with placeholders, change existing values to make tests pass, apply SQL to the live project, alter the canonical root or historical duplicates, or claim release readiness while the P0 gates remain open.
