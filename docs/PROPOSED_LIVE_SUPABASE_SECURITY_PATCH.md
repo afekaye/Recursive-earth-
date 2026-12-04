@@ -186,3 +186,43 @@ $function$;
 Leaked-password protection is currently disabled according to the Supabase security advisor. This is an Auth configuration change rather than SQL. Review the expected sign-up/password-reset behavior and explicitly approve it before enabling.
 
 No live Supabase setting, function, grant, RLS policy, table, or row was changed while preparing this proposal.
+
+
+## Expanded live review — 2026-12-04 09:11 UTC
+
+The live function bodies and current relationship values were inspected read-only.
+
+### Confirmed additional authorization gap in `create_child_app`
+
+The function checks that a caller has a matching active identity in `app_owners`, but its owner branch does **not** constrain `app_owners.ownership_level = 'owner'`. The separate `app_access` branch intentionally recognizes an explicit `owner`/`admin` access level or a `create_descendants` capability.
+
+Current live data contains three `app_owners` rows and all three currently have `ownership_level = 'owner'`; `app_access` currently has zero rows. Therefore, this is a **latent authorization defect**, not evidence of an existing non-owner exploiting the function. The function should distinguish true ownership from delegated capability so a future delegated `app_owners` row cannot silently acquire creation authority.
+
+Required owner-branch predicate:
+
+```sql
+WHERE o.app_id = p_parent_app_id
+  AND o.ownership_level = 'owner'
+  AND i.external_auth_id = (SELECT auth.uid())
+  AND i.status = 'active'
+```
+
+Keep the explicit `app_access` branch as a separately governed delegation path; do not equate `admin` or a capability grant with ownership.
+
+### Active-identity consistency
+
+The live `is_recursive_earth_owner()` and `is_recursive_network_owner(uuid)` helpers compare the verified Supabase Auth UUID to `identities.external_auth_id` and require `ownership_level = 'owner'`, but omit `identities.status = 'active'`. The `create_child_app` path already checks active identity status. This inconsistency can leave Owner-only RLS policies accepting a disabled identity.
+
+Add `AND i.status = 'active'` to both helpers. The loan-owner helper delegates to the network-owner helper, so it inherits the correction. Preserve signatures, return types, empty search paths, SECURITY DEFINER mode and existing grants. All dependent RLS policies must be tested before production replacement.
+
+### Live security advisor snapshot
+
+- One mutable search-path warning: `evaluate_love_generation(uuid)` (currently SECURITY INVOKER). Pin its search path to the empty string; retain invoker rights and its schema-qualified table references.
+- Four authenticated-executable SECURITY DEFINER functions: `create_child_app`, `is_recursive_earth_owner`, `is_recursive_network_owner`, `is_recursive_network_loan_owner`. Their exposure is intentional only if their authorization checks are sound; do not blanket-revoke them because the RLS policies depend on the Owner helpers.
+- Leaked-password protection is disabled. This is an Auth configuration change requiring a separate behavior review and approval.
+- Performance advisor reports 61 foreign keys without covering indexes. The FK columns were independently enumerated. Many affected tables are currently empty; the core live tables have only three app instances, three owner rows, three version rows, one identity, and three root-registry rows. Do not blindly add 61 indexes: prioritize actual query/delete paths, inspect existing index definitions and expected growth, then propose a staged index migration with `CREATE INDEX CONCURRENTLY` where supported.
+- Health advisor returned no findings at this snapshot.
+
+### Preservation and execution boundary
+
+This review has not changed any live function, grant, policy, table, row, index, Auth setting, root record, or descendant. Production execution remains gated on an isolated development test, explicit backup/rollback verification, Owner sign-off, and a post-change RLS/function/ACL regression pass.
