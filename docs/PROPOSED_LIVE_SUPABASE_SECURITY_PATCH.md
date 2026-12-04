@@ -416,3 +416,14 @@ $function$;
 ```
 
 Test the following identities before production application: active canonical Owner succeeds; inactive Owner fails; active non-owner without a delegated capability fails; active `app_access` delegate with explicit `create_descendants` succeeds within the same resource/generation ceilings; unrelated app owner fails; service-role behavior is unchanged. Also verify the three root-registry records and descendant counts remain unchanged.
+
+
+## Live recheck — 4 December 2026, 10:23 UTC
+
+Read-only revalidation against project nekhagvhliunivnqyeje confirms:
+- 40 public tables; RLS enabled on all 40; no public table has RLS disabled.
+- No public tables with the re_ prefix exist, so the eight re_* tables expected by the current Recursive Earth sync adapter are still absent.
+- recursive_earth_root_registry still contains exactly three records: canonical root a4252bc8-47ab-423b-b391-bd22c7c06c1c and historical duplicates 85d5804d-64d8-456a-af45-faf925095bcf and 719a93a6-6468-4847-a143-68086c88169c. All three app_owners rows remain ownership_level='owner'; the single linked identity remains active; app_access has zero rows.
+- Security advisors still report four authenticated-executable SECURITY DEFINER functions, one mutable search_path warning on evaluate_love_generation, and leaked-password protection disabled. The function bodies confirm create_child_app still omits ownership_level='owner' in its app_owners branch; both owner helper functions still omit identities.status='active'.
+- Performance advisors still report 61 unindexed foreign keys and two unused indexes. Health advisors report no findings.
+- No SQL, DDL, data, RLS, grant, Auth setting, or deployment changes were made. The proposed fixes remain documentation-only pending explicit approval.
