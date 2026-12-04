@@ -187,3 +187,8 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 - Channel listings are now filtered by actor user, sector, and descendant allowlists before returning channel metadata. This closes a metadata-disclosure path where a user could previously see channel details despite not being eligible to invoke the channel.
 - Runtime tests verify the permitted listing and that mismatched user, sector, or descendant allowlists hide the channel.
 - Latest completed run 47311142742: 24 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+### RECOIN and Atomic Earth access boundary
+- Server-side access predicates now require explicit true permission flags for non-Owners and deny Restricted/Suspended accounts.
+- RECOIN APIs and store mutations enforce access; unauthorized users receive empty private wallet/ledger/economy collections.
+- Atomic Earth overviews are creator-scoped for non-Owners, while Owner retains full visibility. Project creation, lifecycle changes, and reinvestments enforce explicit permission and creator boundaries.
+- Run 47312663015: 27 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
