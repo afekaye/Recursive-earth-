@@ -480,6 +480,45 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
   }
 });
 
+test('WS-2.3: offline queued descendant evolution is replayed through the server authorization path', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-evolve-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'Offline Evolution Anchor',
+        purpose: 'Verify offline version evolution replay.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.descendant);
+
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const reconciled = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-offline-evolve',
+          transaction_id: `tx-${crypto.randomUUID()}`,
+          base_revision: baseRevision,
+          endpoint: `/api/descendants/${created.descendant!.id}/evolve`,
+          method: 'POST',
+          payload: { new_version: '2.0.0', changelog: 'Queued while offline.' },
+          created_at: new Date().toISOString(),
+          label: 'Evolve Offline Evolution Anchor',
+        },
+      ],
+      owner
+    );
+
+    assert.equal(reconciled.results[0].status, 'applied');
+    const evolved = store.listDescendantsForUser(owner).find((item) => item.id === created.descendant!.id);
+    assert.equal(evolved?.version, '2.0.0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, never truncates if archive write fails, and preserves encrypted restore round-trip', () => {
   const { dir, store, owner } = createIsolatedStore('re-ws2-audit-');
   try {

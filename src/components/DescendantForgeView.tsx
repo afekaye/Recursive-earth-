@@ -160,6 +160,30 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
     setFeedback(null);
     setSubmitting(true);
     try {
+      if (!isOnline) {
+        await enqueueOfflineMutation({
+          id: crypto.randomUUID(),
+          transaction_id: crypto.randomUUID(),
+          base_revision: syncRevision,
+          retry_count: 0,
+          last_error: null,
+          status: 'pending',
+          endpoint: `/api/descendants/${selected.id}/evolve`,
+          method: 'POST',
+          payload: { new_version: evolveVersion, changelog: evolveNotes },
+          created_at: new Date().toISOString(),
+          label: `Evolve descendant "${selected.name}" to ${evolveVersion}`,
+        });
+        await onQueueUpdated();
+        setEvolveVersion('');
+        setEvolveNotes('');
+        setFeedback({
+          type: 'ok',
+          text: `Offline mode: queued evolution of "${selected.name}" for server permission and revision verification upon reconnect.`,
+        });
+        return;
+      }
+
       const res = await apiRequest<{ descendant: DescendantApp }>(
         `/api/descendants/${selected.id}/evolve`,
         {
