@@ -137,3 +137,16 @@ test('connection governance and security consoles are Owner-only', () => {
   assert.equal(ownerApps.includes('app:connections'), true);
   assert.equal(ownerApps.includes('app:security'), true);
 });
+
+
+test('Quantum and Reverse Engineering desktop apps require explicit capabilities', () => {
+  const loveWithoutClearance = registryFor('love', {});
+  const loveWithClearance = registryFor('love', {
+    can_run_quantum_sim: true,
+    can_use_reverse_engineering: true,
+  });
+  assert.equal(loveWithoutClearance.includes('app:quantum'), false);
+  assert.equal(loveWithoutClearance.includes('app:reverse_engineering'), false);
+  assert.equal(loveWithClearance.includes('app:quantum'), true);
+  assert.equal(loveWithClearance.includes('app:reverse_engineering'), true);
+});
