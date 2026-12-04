@@ -118,6 +118,13 @@ A safe `.env.example` template has been added with blank placeholders only; no l
 
 The original user-supplied `DesktopEnvironment.tsx` and `SystemApps.tsx` bodies are not available in the current GitHub tree or the file-retrieval results. Their prior supply is acknowledged; they must be recovered from the original conversation source before integration. No substitute component or placeholder has been created.
 
+
+## Additional live-schema and performance review
+
+- Added `docs/SUPABASE_LIVE_SCHEMA_MAPPING.md` after inspecting live identity, app ownership/access, instance, lineage, version, experiment, intelligence-session, and governance columns. It recommends reusing the live core and adding only genuinely missing domain structures, rather than applying a duplicate `re_*` schema wholesale.
+- Added `docs/SUPABASE_PERFORMANCE_REVIEW.md`. The database advisor reports 61 unindexed foreign-key warnings and 2 unused indexes. A separate strict public-schema coverage scan produced a smaller candidate set, so advisor methodology must be reconciled before any index changes. Current affected tables are mostly tiny/empty; no bulk index creation or index deletion is justified without workload evidence.
+- The proposed production Owner-helper patch remains separate and unapplied. It adds active-identity checks to the live Owner/network Owner helpers and pins the search path on the invoker evaluation function.
+
 ## Required next implementation sequence
 
 1. Recover exact historical source for the four missing desktop components; do not ask the Owner to resend files already supplied.
