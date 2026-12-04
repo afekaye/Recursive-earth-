@@ -7387,6 +7387,10 @@ export class RecursiveEarthStore {
     }
 
     const processedSet = new Set(this.state.processed_tx_ids);
+    // Every mutation in one queued batch was authored against the same last-known
+    // server revision. Compare against this fixed batch baseline, not the revision
+    // incremented by earlier successful mutations in this same batch.
+    const reconciliationBaseRevision = this.state.sync_revisions.descendants || 1;
 
     for (const m of mutations) {
       const serverRev = this.state.sync_revisions?.descendants || 1;
@@ -7424,12 +7428,17 @@ export class RecursiveEarthStore {
         continue;
       }
 
-      if (typeof m.base_revision === 'number' && m.base_revision < serverRev) {
+      if (
+        !Number.isSafeInteger(m.base_revision) ||
+        m.base_revision !== reconciliationBaseRevision
+      ) {
         results.push({
           id: m.id,
           transaction_id: txId,
           status: 'conflict_review',
-          message: `Revision conflict: queued against rev ${m.base_revision}, server is at rev ${serverRev}. Review before retrying.`,
+          message: Number.isSafeInteger(m.base_revision)
+            ? `Revision conflict: queued against rev ${m.base_revision}, server batch began at rev ${reconciliationBaseRevision}. Review before retrying.`
+            : 'Offline mutation is missing a valid base_revision. Review before retrying.',
           current_revision: serverRev,
         });
         continue;

@@ -532,6 +532,70 @@ test('WS-2.3: offline queued descendant evolution is replayed through the server
   }
 });
 
+test('WS-2.3: a queued batch accepts sequential mutations sharing one base revision', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-batch-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'Offline Batch Evolution Anchor',
+        purpose: 'Verify multiple queued evolutions from one offline revision.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: false,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Offline-First Web + Node Sync',
+        modules: ['OfflineQueue', 'PolicyGuard'],
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.descendant);
+
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const endpoint = `/api/descendants/${created.descendant!.id}/evolve`;
+    const reconciled = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-offline-batch-1',
+          transaction_id: 'tx-offline-batch-1',
+          base_revision: baseRevision,
+          endpoint,
+          method: 'POST',
+          payload: { new_version: '2.0.0', changelog: 'First queued evolution.' },
+          created_at: '2026-01-01T00:00:01.000Z',
+          label: 'First queued evolution',
+        },
+        {
+          id: 'mut-offline-batch-2',
+          transaction_id: 'tx-offline-batch-2',
+          base_revision: baseRevision,
+          endpoint,
+          method: 'POST',
+          payload: { new_version: '3.0.0', changelog: 'Second queued evolution.' },
+          created_at: '2026-01-01T00:00:02.000Z',
+          label: 'Second queued evolution',
+        },
+      ],
+      owner
+    );
+
+    assert.deepEqual(reconciled.results.map((result) => result.status), ['applied', 'applied']);
+    assert.equal(reconciled.current_revision, baseRevision + 2);
+    const evolved = store.listDescendantsForUser(owner).find((item) => item.id === created.descendant!.id);
+    assert.equal(evolved?.version, '3.0.0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, never truncates if archive write fails, and preserves encrypted restore round-trip', () => {
   const { dir, store, owner } = createIsolatedStore('re-ws2-audit-');
   try {

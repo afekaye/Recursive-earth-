@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot } from '../src/lib/offlineSync';
+import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import type { OfflineMutation } from '../src/types/recursiveEarth';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
@@ -27,4 +28,27 @@ test('offline snapshot persistence reports unavailable browser storage instead o
       Reflect.deleteProperty(globalThis, 'indexedDB');
     }
   }
+});
+
+test('offline queue entries are replayed in creation order, not random IndexedDB key order', () => {
+  const queued = [
+    {
+      id: 'later',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: {},
+      created_at: '2026-01-01T00:00:02.000Z',
+      label: 'later',
+    },
+    {
+      id: 'earlier',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: {},
+      created_at: '2026-01-01T00:00:01.000Z',
+      label: 'earlier',
+    },
+  ] as OfflineMutation[];
+
+  assert.deepEqual(sortOfflineMutations(queued).map((item) => item.id), ['earlier', 'later']);
 });

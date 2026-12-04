@@ -72,13 +72,19 @@ export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise
   });
 }
 
+export function sortOfflineMutations(mutations: OfflineMutation[]): OfflineMutation[] {
+  return [...mutations].sort(
+    (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+  );
+}
+
 export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
   try {
     const db = await openOfflineDb();
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_QUEUE, 'readonly');
       const req = tx.objectStore(STORE_QUEUE).getAll();
-      req.onsuccess = () => resolve((req.result as OfflineMutation[]) || []);
+      req.onsuccess = () => resolve(sortOfflineMutations((req.result as OfflineMutation[]) || []));
       req.onerror = () => reject(req.error);
     });
   } catch {
