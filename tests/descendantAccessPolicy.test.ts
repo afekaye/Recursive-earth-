@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
-import type { DescendantApp, EcosystemSector } from '../src/types/recursiveEarth';
+import type { ConnectionGovernanceChannel, DescendantApp, EcosystemSector } from '../src/types/recursiveEarth';
 
 test('sector-scoped descendants inherit sector visibility and fail closed', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-sector-access-'));
@@ -190,6 +190,119 @@ test('non-Owner descendant creation requires visibility of the target sector', (
     sector.allowed_user_ids = [owner.id, steward.id];
     const allowed = store.createDescendant(params, steward);
     assert.equal(allowed.ok, true, 'an explicitly permitted Steward may create in the sector');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('governed connection probes enforce user, sector, descendant, and action allowlists', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-channel-scope-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        connection_channels: ConnectionGovernanceChannel[];
+      };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [steward.id];
+
+    const descendant = {
+      id: 'channel-scope-descendant',
+      slug: 'channel-scope-descendant',
+      name: 'Channel Scope Descendant',
+      purpose: 'Fixture for connection-channel allowlist checks.',
+      owner_id: owner.id,
+      owner_name: owner.display_name,
+      sector_id: sector.id,
+      parent_descendant_id: null,
+      lineage_path: ['Recursive Earth', 'Channel Scope'],
+      generation_number: 1,
+      version: '1.0.0',
+      version_history: [],
+      access_policy: 'sector_scoped',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      export_locked: true,
+      blueprint_spec: { runtime: 'test', modules: [], security_invariants: [] },
+      created_at: new Date(0).toISOString(),
+      updated_at: new Date(0).toISOString(),
+    } as unknown as DescendantApp;
+    internal.state.descendants.push(descendant);
+
+    const channel = {
+      id: 'channel-scope-allowlist-test',
+      name: 'Channel Scope Allowlist Test',
+      direction: 'internal_to_internal',
+      source_kind: 'descendant_app',
+      source_id: descendant.id,
+      source_label: descendant.name,
+      target_kind: 'core_sector',
+      target_id: sector.id,
+      target_label: sector.name,
+      data_scope: 'Read-only test metadata',
+      can_read: true,
+      can_write: false,
+      allowed_actions: ['read_metadata'],
+      allowed_user_ids: [steward.id],
+      allowed_sector_ids: [sector.id],
+      allowed_descendant_ids: [descendant.id],
+      persistence_mode: 'persistent',
+      expires_at: null,
+      rate_limit_rpm: 30,
+      daily_usage_quota: 500,
+      usage_count: 0,
+      data_sharing_restriction: 'Test only',
+      last_connected_at: null,
+      last_error: null,
+      revoked_at: null,
+      status: 'approved',
+      owner_approved: true,
+      isolation_enforced: true,
+      last_evaluated_at: new Date(0).toISOString(),
+      notes: 'Isolated test fixture',
+    } as unknown as ConnectionGovernanceChannel;
+    internal.state.connection_channels.push(channel);
+
+    const permitted = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
+    assert.equal(permitted.ok, true, 'explicitly allowed read probe should pass');
+
+    channel.allowed_descendant_ids = ['different-descendant'];
+    const descendantDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
+    assert.equal(descendantDenied.ok, false);
+    assert.ok(descendantDenied.evaluation.reasons.some((reason) => reason.includes('descendant allowlist')));
+
+    channel.allowed_descendant_ids = [descendant.id];
+    channel.allowed_sector_ids = ['different-sector'];
+    const sectorDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
+    assert.equal(sectorDenied.ok, false);
+    assert.ok(sectorDenied.evaluation.reasons.some((reason) => reason.includes('sector allowlist')));
+
+    channel.allowed_sector_ids = [sector.id];
+    channel.allowed_actions = ['write_state'];
+    const actionDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
+    assert.equal(actionDenied.ok, false);
+    assert.ok(actionDenied.evaluation.reasons.some((reason) => reason.includes('action allowlist')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
