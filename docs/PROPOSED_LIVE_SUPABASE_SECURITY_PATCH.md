@@ -226,3 +226,193 @@ Add `AND i.status = 'active'` to both helpers. The loan-owner helper delegates t
 ### Preservation and execution boundary
 
 This review has not changed any live function, grant, policy, table, row, index, Auth setting, root record, or descendant. Production execution remains gated on an isolated development test, explicit backup/rollback verification, Owner sign-off, and a post-change RLS/function/ACL regression pass.
+
+
+### Proposed `create_child_app` correction (preserve delegated access)
+
+The following is the minimal authorization correction to the live function body. It retains the current signature, locking, canonical-root validation, autonomy ceilings, inserts, and separate explicit `app_access` delegation path. The only authorization change is requiring true owner-level status in the `app_owners` branch.
+
+```sql
+CREATE OR REPLACE FUNCTION public.create_child_app(
+    p_parent_app_id uuid,
+    p_name text,
+    p_purpose text DEFAULT NULL::text,
+    p_creation_method text DEFAULT 'autonomous'::text,
+    p_specification jsonb DEFAULT '{}'::jsonb
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+    v_parent public.app_instances%ROWTYPE;
+    v_profile public.autonomy_profiles%ROWTYPE;
+    v_child_id uuid;
+    v_child_count integer;
+    v_child_depth integer;
+BEGIN
+    IF p_name IS NULL OR length(trim(p_name)) = 0 THEN
+        RAISE EXCEPTION 'A child application name is required';
+    END IF;
+
+    SELECT *
+    INTO v_parent
+    FROM public.app_instances
+    WHERE id = p_parent_app_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Parent application not found';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.recursive_earth_root_registry r
+        WHERE r.root_id = COALESCE(v_parent.root_id, v_parent.id)
+          AND r.record_role = 'canonical'
+          AND r.canonical_root_id = r.root_id
+    ) THEN
+        RAISE EXCEPTION
+            'This application does not belong to the canonical Recursive Earth root';
+    END IF;
+
+    IF v_parent.status <> 'active' THEN
+        RAISE EXCEPTION 'Parent application is not active';
+    END IF;
+
+    SELECT *
+    INTO v_profile
+    FROM public.autonomy_profiles
+    WHERE app_id = p_parent_app_id;
+
+    IF NOT FOUND OR NOT v_profile.can_create_descendants THEN
+        RAISE EXCEPTION
+            'Parent does not have descendant creation permission';
+    END IF;
+
+    IF COALESCE(auth.role(), '') <> 'service_role'
+       AND NOT EXISTS (
+            SELECT 1
+            FROM public.app_owners o
+            JOIN public.identities i
+              ON i.id = o.identity_id
+            WHERE o.app_id = p_parent_app_id
+              AND o.ownership_level = 'owner'
+              AND i.external_auth_id = auth.uid()
+              AND i.status = 'active'
+       )
+       AND NOT EXISTS (
+            SELECT 1
+            FROM public.app_access a
+            JOIN public.identities i
+              ON i.id = a.identity_id
+            WHERE a.app_id = p_parent_app_id
+              AND i.external_auth_id = auth.uid()
+              AND i.status = 'active'
+              AND a.status = 'active'
+              AND (
+                  a.access_level IN ('owner', 'admin')
+                  OR a.permissions @>
+                     '{"create_descendants": true}'::jsonb
+              )
+       )
+    THEN
+        RAISE EXCEPTION
+            'You are not authorised to create descendants for this application';
+    END IF;
+
+    v_child_depth := v_parent.generation + 1;
+
+    IF v_profile.max_generation_depth IS NOT NULL
+       AND v_child_depth > v_profile.max_generation_depth
+    THEN
+        RAISE EXCEPTION 'Maximum generation depth reached';
+    END IF;
+
+    IF v_profile.hard_max_generation_depth IS NOT NULL
+       AND v_child_depth > v_profile.hard_max_generation_depth
+    THEN
+        RAISE EXCEPTION 'Hard maximum generation depth reached';
+    END IF;
+
+    SELECT count(*)::integer
+    INTO v_child_count
+    FROM public.app_instances
+    WHERE parent_id = p_parent_app_id
+      AND status = 'active';
+
+    IF v_profile.max_active_children IS NOT NULL
+       AND v_child_count >= v_profile.max_active_children
+    THEN
+        RAISE EXCEPTION 'Maximum active children limit reached';
+    END IF;
+
+    IF v_profile.hard_max_active_children IS NOT NULL
+       AND v_child_count >= v_profile.hard_max_active_children
+    THEN
+        RAISE EXCEPTION
+            'Hard maximum active descendant limit reached';
+    END IF;
+
+    INSERT INTO public.app_instances (
+        parent_id, root_id, name, generation, instance_type, purpose, status
+    )
+    VALUES (
+        v_parent.id,
+        COALESCE(v_parent.root_id, v_parent.id),
+        trim(p_name),
+        v_child_depth,
+        'generated',
+        p_purpose,
+        'active'
+    )
+    RETURNING id INTO v_child_id;
+
+    INSERT INTO public.autonomy_profiles (
+        app_id, can_create_descendants, can_evolve_independently,
+        can_create_prototypes, can_cooperate, max_generation_depth,
+        max_active_children, autonomy_level, restrictions,
+        adaptive_generation_enabled, hard_max_generation_depth,
+        hard_max_active_children
+    )
+    VALUES (
+        v_child_id, v_profile.can_create_descendants,
+        v_profile.can_evolve_independently, v_profile.can_create_prototypes,
+        v_profile.can_cooperate, v_profile.max_generation_depth,
+        v_profile.max_active_children, v_profile.autonomy_level,
+        v_profile.restrictions, v_profile.adaptive_generation_enabled,
+        v_profile.hard_max_generation_depth, v_profile.hard_max_active_children
+    );
+
+    INSERT INTO public.generation_lineage (
+        parent_app_id, child_app_id, generation, creation_method, differences
+    )
+    VALUES (
+        v_parent.id, v_child_id, v_child_depth, p_creation_method,
+        COALESCE(p_specification, '{}'::jsonb)
+    );
+
+    INSERT INTO public.descendant_creation_events (
+        creator_app_id, descendant_app_id, generation, creation_reason,
+        creation_specification, status
+    )
+    VALUES (
+        v_parent.id, v_child_id, v_child_depth, p_purpose,
+        COALESCE(p_specification, '{}'::jsonb), 'created'
+    );
+
+    INSERT INTO public.evolution_events (
+        app_id, parent_app_id, generation, event_type, description
+    )
+    VALUES (
+        v_child_id, v_parent.id, v_child_depth,
+        'child_generation_created', 'New autonomous descendant created'
+    );
+
+    RETURN v_child_id;
+END;
+$function$;
+```
+
+Test the following identities before production application: active canonical Owner succeeds; inactive Owner fails; active non-owner without a delegated capability fails; active `app_access` delegate with explicit `create_descendants` succeeds within the same resource/generation ceilings; unrelated app owner fails; service-role behavior is unchanged. Also verify the three root-registry records and descendant counts remain unchanged.
