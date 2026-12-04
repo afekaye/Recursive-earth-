@@ -200,3 +200,27 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 - Restricted/Suspended accounts cannot regain privileged workflows by carrying stale true permission flags; WILL, OS, social, sponsorship, UCRE, and NEGATIVE challenge boundaries are enforced server-side.
 - System Monitor and telemetry are Owner-only.
 - Latest PR run 47313773933: 35 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by missing DesktopEnvironment.
+
+## Latest implementation checkpoint — 4 December 2026
+
+### Application hardening completed on the audit branch
+- Restricted/Suspended role boundaries now cover descendant mutation and action flags, social/sponsorship/UCRE/NEGATIVE/BALANCE/RECOIN/Atomic Earth/Game/OS/WILL/Quantum/Reverse Engineering surfaces, and privileged desktop-app visibility.
+- Desktop app registry now makes Security and System Monitor Owner-only, requires explicit Quantum and Reverse Engineering capabilities, preserves Love connection requests for Owner review, and prevents Restricted/Suspended roles from seeing privileged apps even with stale permission flags.
+- RECOIN reward issuance requires explicit access. Non-Owner wallet rows and personal records are scoped to the actor; global treasury/circulation figures remain aggregate-only. Non-Owner transfers may target only the canonical Treasury; Owner may move funds to system wallets; peer-to-peer transfers remain paused pending the Verified Loved Ones consent/verification/Owner-authorization workflow.
+- Empty RECOIN wallet state now seeds the default system and user wallets. This restores the existing Treasury contribution workflow in fresh local stores.
+- First-run Owner claim requires a server-side 32+ character secret; failed login/claim attempts feed the anomaly limiter. IP and secure-cookie decisions trust Express's configured proxy chain, never raw forwarded headers.
+- Project archive download object URLs are revoked after a short delay rather than synchronously; descendant export UI follows server-derived authorization flags.
+- Encrypted restore rollback has a runtime-injected failure test verifying exact primary/last-good restoration after the primary write and before last-good promotion.
+
+### Latest verification
+- PR check 47318643188: 46 passed, 0 failed, 2 intentional local-only skips.
+- Focused server/registry TypeScript validation passed.
+- Full application typecheck and Vite production build remain blocked by missing exact desktop source files. Current repository trees (main and audit) do not contain DesktopEnvironment.tsx, EcosystemHubApps.tsx, DualEcosystemApps.tsx, or SystemApps.tsx. WindowManager.tsx and DesktopAppIcon.tsx are present. The missing 1,772-line DesktopEnvironment.tsx was pasted in conversation, but its complete body is not retrievable from current history/library/repository sources; no replacement was fabricated.
+- Five Library ZIP archives were inspected and contain older HTML prototypes, not the missing TSX sources.
+
+### Live Supabase recheck (read-only)
+- 40/40 public tables have RLS enabled; no public re_ tables exist, so the current sync adapter's expected re_ table set remains absent.
+- The root registry still has the same canonical root and two historical duplicates; all three app_owners rows remain Owner-level, one linked identity remains active, and app_access has zero rows.
+- Security advisor still reports four authenticated-executable SECURITY DEFINER functions, the mutable search_path warning on evaluate_love_generation, and leaked-password protection disabled. The known create_child_app ownership-level check and active-identity checks remain proposed fixes.
+- Performance advisor still reports 61 foreign keys without suitable leading-column indexes and two unused indexes; health advisor reports no findings.
+- No SQL/DDL, data, RLS, grants, Auth settings, deployment, canonical-root, historical-root, or re_descendants changes were made.
