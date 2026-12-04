@@ -106,3 +106,10 @@ Route-level contract regression now verifies that the RECOIN status/economy/tran
 - System Monitor desktop visibility and system telemetry API are Owner-only.
 
 Run 47313773933 on commit 00cc829be3825cd57eb3f1869b4a1b9254cfc43a: 35 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by the exact missing DesktopEnvironment import.
+## Restricted/Suspended role boundary completion
+
+- Restricted users now see only public-read or explicitly assigned sectors and only descendants within their visible sectors (plus their own records); Suspended users receive no sector/descendant listings.
+- Restricted/Suspended roles are denied descendant creation/export, inter-descendant bridge calls, Connection Governance evaluation/channel probes, Reverse Engineering, and descendant integrity metadata even if stale permission flags are true.
+- NEGATIVE sandbox execution and BALANCE evaluation are blocked for Restricted/Suspended roles; related role-boundary tests cover stale true flags.
+
+Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da6e5: 38 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app typecheck/build remain blocked by the missing DesktopEnvironment module.
