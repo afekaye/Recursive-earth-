@@ -6145,7 +6145,7 @@ export class RecursiveEarthStore {
       billing_enabled:
         typeof patch.billing_enabled === 'boolean'
           ? patch.billing_enabled
-          : Boolean(current.billing_enabled),
+          : current.billing_enabled === true,
       launch_day_project_valuation_units:
         typeof patch.launch_day_project_valuation_units === 'number'
           ? Math.max(0, patch.launch_day_project_valuation_units)
@@ -7202,7 +7202,7 @@ export class RecursiveEarthStore {
           status: ov.status,
           lifecycle_state: ov.lifecycle_state,
           security_state: 'owner_only',
-          permissions_summary: `owner_only · collective=${Boolean(a.collective_enabled)}`,
+          permissions_summary: `owner_only · collective=${a.collective_enabled === true}`,
           dependencies: ['AFEKAYE'],
           descendant_count: 0,
           modifications_count: 1,
@@ -7690,9 +7690,8 @@ export class RecursiveEarthStore {
         .digest('hex')
         .slice(0, 16),
       testing_status: enforcedStage === 'validated' || enforcedStage === 'production' ? 'validated' : 'simulated_only',
-      physical_validation_required: Boolean(
-        input.physical_validation_required || input.domain_classification !== 'digital'
-      ),
+      physical_validation_required:
+        input.physical_validation_required === true || input.domain_classification !== 'digital',
       created_at: now,
       updated_at: now,
     };
