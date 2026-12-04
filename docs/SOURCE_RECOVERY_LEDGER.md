@@ -46,7 +46,9 @@ A server-side review found that `listDescendantsForUser()` previously treated a 
 
 ## Latest CI verification
 
-Run `47308507115` on commit `5aa580746242c39248b22d2ebb7e101ccec7ecea` completed with **20 passed, 0 failed, 2 intentional local-only skips**. Both new descendant sector authorization tests passed, as did all four desktop registry permission tests and the existing restore/Supabase hardening tests. TypeScript and Vite production build remain blocked by the unresolved exact-source import `src/components/desktop/DesktopEnvironment` in `src/App.tsx`. No full build or release readiness is claimed.
+- Run `47308507115` on commit `5aa580746242c39248b22d2ebb7e101ccec7ecea`: **20 passed, 0 failed, 2 intentional local-only skips**. Both new descendant sector authorization tests passed, as did all four desktop registry permission tests and the existing restore/Supabase hardening tests.
+- Run `47308771447` on commit `1552ae84125120cb137d1e5dcdf9747f2661a8d6`: regression tests passed; the new focused server/registry TypeScript validation passed. The full application TypeScript check and Vite production build remain blocked by the unresolved exact-source import `src/components/desktop/DesktopEnvironment` in `src/App.tsx`.
+- No full build or release readiness is claimed.
 
 ## Build gate
 
