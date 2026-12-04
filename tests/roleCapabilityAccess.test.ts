@@ -370,3 +370,24 @@ test('descendant creation never promotes malformed truthy permission values', ()
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('desktop permission indicators and editors fail closed on malformed capability values', () => {
+  const overview = readFileSync(join(process.cwd(), 'src/components/OverviewSectorsView.tsx'), 'utf8');
+  const reverseEngineering = readFileSync(join(process.cwd(), 'src/components/ReverseEngineeringView.tsx'), 'utf8');
+  const descendantForge = readFileSync(join(process.cwd(), 'src/components/DescendantForgeView.tsx'), 'utf8');
+  const ownerAuthority = readFileSync(join(process.cwd(), 'src/components/OwnerAuthorityView.tsx'), 'utf8');
+  const containedDescendant = readFileSync(join(process.cwd(), 'src/components/desktop/ContainedDescendantAppView.tsx'), 'utf8');
+
+  assert.match(overview, /user\.permissions\.can_use_reverse_engineering === true/);
+  assert.match(reverseEngineering, /user\.permissions\.can_use_reverse_engineering === true/);
+  assert.match(reverseEngineering, /d\.permissions\.allow_reverse_engineering === true/);
+  assert.match(descendantForge, /selected\.permissions\.allow_fork === true/);
+  assert.match(descendantForge, /selected\.permissions\.allow_export === true/);
+  assert.match(ownerAuthority, /u\.permissions\.can_access_game_sector === true/);
+  assert.match(ownerAuthority, /u\.permissions\.can_access_recoin === true/);
+  assert.match(ownerAuthority, /u\.permissions\.can_access_atomic_earth === true/);
+  assert.doesNotMatch(ownerAuthority, /permissions\.can_(?:access_game_sector|access_recoin|access_atomic_earth) !== false/);
+  assert.match(containedDescendant, /setAllowFork\(d\.permissions\.allow_fork === true\)/);
+  assert.match(containedDescendant, /setAllowExport\(d\.permissions\.allow_export === true\)/);
+});
