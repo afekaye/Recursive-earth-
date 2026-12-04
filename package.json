@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "tsx --test ws1_ws2_hardening.test.ts tests/supabaseMigrationContract.test.ts tests/desktopRegistryAccess.test.ts tests/descendantAccessPolicy.test.ts",
+    "test": "tsx --test ws1_ws2_hardening.test.ts tests/supabaseMigrationContract.test.ts tests/desktopRegistryAccess.test.ts tests/descendantAccessPolicy.test.ts tests/reverseEngineeringAccess.test.ts",
     "lint": "tsc --noEmit",
     "lint:server": "tsc --noEmit -p tsconfig.validation.json"
   },
