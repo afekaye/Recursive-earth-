@@ -54,6 +54,7 @@ A server-side review found that `listDescendantsForUser()` previously treated a 
 - Run `47310659224` on commit `e8045054e82f2a5ddac30e45d340aa3e02c83e48`: **23 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The new connection-gateway sector visibility assertions passed.
 - Run `47310953066` on commit `0e3e2f5397c690a3a28aa1aec22d3b8ae0342814`: **24 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The new channel sector/descendant/action allowlist tests passed.
 - Run `47311142742` on commit `efc5ab83cd295f6f16e51a2e26715079528ff23e`: **24 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The new channel-listing metadata visibility checks passed.
+- Run `47311433824` on commit `024550900233ddaaa5add518ce61e42ebb350cfc`: **24 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The probe test verifies scope denial occurs before status disclosure and returns no channel metadata.
 - No full build or release readiness is claimed.
 
 ## Build gate
