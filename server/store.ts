@@ -8383,8 +8383,16 @@ export class RecursiveEarthStore {
       };
     }
 
-    const previousState = this.state;
+    // Snapshot exact on-disk bytes before any audit or restore write. Rollback must
+    // restore these bytes, not serialize an in-memory candidate or promote it to last-good.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const previousBlockedFlag = this.persistenceBlockedOnCorruption;
+    const previousPrimaryExists = fs.existsSync(this.dataFile);
+    const previousPrimaryRaw = previousPrimaryExists ? fs.readFileSync(this.dataFile, 'utf-8') : null;
+    const previousLastGoodExists = fs.existsSync(this.lastGoodFile);
+    const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
+    const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
+    const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
     let primaryFileMutated = false;
 
     try {
@@ -8537,17 +8545,46 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Encrypted backup restoration failed for ${staged.backupId}: ${msg}`,
       });
-      if (primaryFileMutated) {
-        this.persistToDisk(previousState, { skipLastGood: true });
-        if (!this.lastPersistError && fs.existsSync(this.dataFile)) {
-          try {
-            atomicWriteFile(this.lastGoodFile, fs.readFileSync(this.dataFile, 'utf-8'));
-          } catch {
-            // Preserve pre-restore .last-good if updating it fails during rollback
+      // Restore each original file independently and verify its exact SHA-256.
+      // Never call persistToDisk here: it may be blocked by corruption protection,
+      // serializes mutable state, and must not promote a failed candidate to .last-good.
+      let rollbackVerified = true;
+      try {
+        if (previousPrimaryExists && previousPrimaryRaw !== null) {
+          atomicWriteFile(this.dataFile, previousPrimaryRaw);
+          const restoredPrimary = fs.readFileSync(this.dataFile, 'utf-8');
+          if (sha256Hex(restoredPrimary) !== previousPrimarySha256) {
+            throw new Error('Primary state rollback SHA-256 mismatch.');
           }
+        } else {
+          fs.rmSync(this.dataFile, { force: true });
+          if (fs.existsSync(this.dataFile)) throw new Error('Primary state rollback could not restore original absence.');
         }
+      } catch (rollbackError) {
+        rollbackVerified = false;
+        this.lastPersistError = `Primary state rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+      }
+      try {
+        if (previousLastGoodExists && previousLastGoodRaw !== null) {
+          atomicWriteFile(this.lastGoodFile, previousLastGoodRaw);
+          const restoredLastGood = fs.readFileSync(this.lastGoodFile, 'utf-8');
+          if (sha256Hex(restoredLastGood) !== previousLastGoodSha256) {
+            throw new Error('.last-good rollback SHA-256 mismatch.');
+          }
+        } else {
+          fs.rmSync(this.lastGoodFile, { force: true });
+          if (fs.existsSync(this.lastGoodFile)) throw new Error('.last-good rollback could not restore original absence.');
+        }
+      } catch (rollbackError) {
+        rollbackVerified = false;
+        this.lastPersistError = `.last-good rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+      }
+      if (rollbackVerified) {
+        this.persistenceBlockedOnCorruption = previousBlockedFlag;
+        this.lastPersistError = null;
       } else {
-        this.persistToDisk(previousState, { skipLastGood: false });
+        // Fail closed. Keep the verified last-good copy untouched wherever possible.
+        this.persistenceBlockedOnCorruption = true;
       }
       void syncAuditLogToSupabase(failAudit);
       return { ok: false, error: msg };
