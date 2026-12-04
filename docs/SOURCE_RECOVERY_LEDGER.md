@@ -1,0 +1,47 @@
+# Recursive Earth — Source Recovery Ledger
+
+**Updated:** 4 December 2026  
+**Working branch:** `audit/supabase-application-reconciliation`  
+**Repository:** `afekaye/Recursive-earth-`  
+**Rule:** never replace a supplied module with a fabricated placeholder or an older prototype.
+
+## Current desktop source inventory
+
+| Module | Evidence | Repository state | Recovery / next action |
+|---|---|---|---|
+| `src/components/desktop/DesktopEnvironment.tsx` | User supplied a 1,772-line source in the 4 December conversation; source was referenced again in the review sequence | Missing from the current branch tree; no matching path/commit found in repository search | Exact body must be recovered from the original conversation artifact or original development workspace. Preserve the import in `src/App.tsx`; do not stub it. |
+| `src/components/desktop/WindowManager.tsx` | Directly fetched from the current audit branch; 354 lines | Present | Keep as the existing window-management implementation. Apply the approved safety changes only after reviewing its exact code and integration with the recovered desktop environment. |
+| `src/components/desktop/DesktopAppIcon.tsx` | Confirmed in current branch tree | Present | Retain and verify its props against the recovered desktop source. |
+| `src/components/desktop/EcosystemHubApps.tsx` | User supplied a 1,163-line source in prior conversation | Missing from current branch tree; no matching repository code-search result | Recover exact supplied source; do not recreate from a feature summary. |
+| `src/components/desktop/DualEcosystemApps.tsx` | User supplied a 942-line source in prior conversation | Missing from current branch tree; no matching repository code-search result | Recover exact supplied source; do not recreate from a feature summary. |
+| `src/components/desktop/SystemApps.tsx` | Identified as an expected desktop integration module during source inventory | Missing from current branch tree; no exact source body confirmed in the currently accessible artifacts | Search original development workspace and conversation artifacts; do not invent an implementation. |
+| `src/components/desktop/ContainedDescendantAppView.tsx` | Confirmed in current branch tree | Present | Retain; validate integration after the desktop parent is recovered. |
+| `src/components/desktop/GameSectorView.tsx` | Confirmed in current branch tree | Present | Retain; verify discoverability and desktop registration after parent recovery. |
+| `src/components/desktop/RecoinEconomyView.tsx` | Confirmed in current branch tree | Present | Retain; verify registration and permissions after parent recovery. |
+
+## Recovery searches completed
+
+- Inspected the current audit-branch tree at commit `317540b5ca4b7e90f8b586b90a10accca66a48e2`.
+- Searched repository code for `DesktopEnvironment`, `EcosystemHubApps`, `DualEcosystemApps`, and `SystemApps`; no matching indexed source results were returned.
+- Searched the accessible ChatGPT Library recursively. It contains three older Recursive Earth ZIP prototypes, a large SQL schema export, and audit/blueprint documents, but no current TypeScript desktop source tree.
+- The older ZIP archives are explicitly reference-only. They are not the current canonical TypeScript application and must not be used to replace its modules.
+- The 20-line “Interfaces & Arrays” TypeScript example supplied in this review sequence is a standalone teaching example; it is not a Recursive Earth module.
+
+## Approved desktop acceptance requirements
+
+1. Restore saved descendant windows only after the descendant/window registry is ready.
+2. Prevent accidental closure of windows containing unsaved changes; make the confirmation and save/discard behavior explicit.
+3. Validate a restored active-window ID against the actual restored window set; fall back safely when the ID is stale.
+4. Preserve window state and user work across minimize, restore, switching, and reload.
+5. Keep Owner-only controls and permissions enforced by the server, not only hidden in the desktop UI.
+6. Keep game, RECOIN, contained descendant, ecosystem hub, and system apps discoverable through the existing desktop registry without duplicating app definitions.
+
+## Build gate
+
+The current workflow runs regression tests successfully (14 passed, 0 failed, 2 intentional local-only skips). TypeScript and Vite production build are blocked at the first unresolved import:
+
+```text
+src/App.tsx(3,36): Cannot find module './components/desktop/DesktopEnvironment'
+```
+
+Do not suppress this diagnostic, remove the import, create a placeholder component, or claim release readiness. Full verification resumes after the exact canonical desktop source is restored.
