@@ -315,10 +315,13 @@ test('governed connection probes enforce user, sector, descendant, and action al
     assert.equal(permitted.ok, true, 'explicitly allowed read probe should pass');
 
     channel.allowed_descendant_ids = ['different-descendant'];
+    channel.status = 'owner_review_required';
     const descendantDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
     assert.equal(descendantDenied.ok, false);
+    assert.equal(descendantDenied.channel, undefined, 'scope-denied probes must not return channel metadata');
     assert.ok(descendantDenied.evaluation.reasons.some((reason) => reason.includes('descendant allowlist')));
 
+    channel.status = 'approved';
     channel.allowed_descendant_ids = [descendant.id];
     channel.allowed_sector_ids = ['different-sector'];
     const sectorDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
