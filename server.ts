@@ -1521,7 +1521,7 @@ async function startServer() {
       readWrite: result,
       rls,
     };
-    res.json({ verification: result, rls });
+    res.json({ verification: result, rls, status });
   });
 
   // ---------------------------------------------------------------------------
