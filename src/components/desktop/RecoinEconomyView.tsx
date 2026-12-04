@@ -398,8 +398,10 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
             </div>
             <p className="text-slate-400">
               Only verified <strong>earned RECOIN</strong> ({userWallet?.earned_balance ?? 0} RC
-              available) can be transferred. 15-Year Generosity balances stay ring-fenced inside your
-              ecosystem account.
+              available) can be transferred. Non-Owner transfers are limited to the canonical Treasury.
+              Peer-to-peer transfers remain paused until Verified Loved Ones relationship verification,
+              recipient consent, and Owner authorization are recorded. 15-Year Generosity balances stay
+              ring-fenced inside your ecosystem account.
             </p>
             <div>
               <label className="block text-slate-400 mb-1">Destination Wallet ID</label>
@@ -408,8 +410,11 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                 onChange={(e) => setTransferTo(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 font-mono"
               >
+                {user.role !== 'owner' && (
+                  <option value="wallet-treasury">Ecosystem Treasury (contribution)</option>
+                )}
                 {wallets
-                  .filter((w) => w.id !== userWallet?.id)
+                  .filter((w) => w.id !== userWallet?.id && w.owner_type !== 'user')
                   .map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.owner_label} ({w.id})
