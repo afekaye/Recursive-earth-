@@ -1,18 +1,20 @@
-# Recursive Earth
+<div align="center">
+<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+</div>
 
-Recursive Earth is a modular ecosystem for research, descendant applications, quantum experimentation, and authorized reverse engineering, governed by owner-controlled permissions.
+# Run and deploy your AI Studio app
 
-## Development
+This contains everything you need to run your app locally.
 
-**Prerequisites:** Node.js compatible with the installed Vite version.
+View your app in AI Studio: https://ai.studio/apps/1761c73c-83ae-4c41-a14a-bd651035ef07
 
-1. Install dependencies: `npm install`
-2. Configure required environment variables in your local environment file. Keep secrets out of Git.
-3. Start the development server: `npm run dev`
-4. Create a production build: `npm run build`
-5. Run TypeScript checks: `npm run lint`
-6. Run the available hardening tests: `npm test`
+## Run Locally
 
-## Project identity
+**Prerequisites:**  Node.js
 
-The application package is `recursive-earth`, version `2.4.0`. Preserve the existing application data, authentication, server-side authorization, and project history when making changes.
+
+1. Install dependencies:
+   `npm install`
+2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+3. Run the app:
+   `npm run dev`

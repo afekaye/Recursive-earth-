@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "recursive-earth",
+      "name": "react-example",
       "dependencies": {
         "@google/genai": "^3.6.1",
         "@supabase/supabase-js": "^2.119.2",
