@@ -29,7 +29,7 @@ test('OS Intelligence registration requires explicit per-user capability', () =>
         name: 'Denied OS Profile',
         architecture_kind: 'desktop',
         os_family: 'TestOS',
-        sandbox_mode: 'strict',
+        sandbox_mode: 'strict_container',
         capabilities: ['metadata'],
         notes: 'Must be denied without explicit access.',
       }, missing).ok,
@@ -46,7 +46,7 @@ test('OS Intelligence registration requires explicit per-user capability', () =>
         name: 'Allowed OS Profile',
         architecture_kind: 'desktop',
         os_family: 'TestOS',
-        sandbox_mode: 'strict',
+        sandbox_mode: 'strict_container',
         capabilities: ['metadata'],
         notes: 'Owner-reviewed profile.',
       }, allowed).ok,
@@ -62,11 +62,17 @@ test('OS Intelligence registration requires explicit per-user capability', () =>
 test('Quantum simulation, advisor, and hardware routes enforce separate capabilities', () => {
   const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
   const simulateStart = source.indexOf("app.post('/api/quantum/simulate'");
-  const adviseStart = source.indexOf("app.post('/api/quantum/advise'");
   const adaptersStart = source.indexOf("app.get('/api/quantum/adapters'");
-  assert.ok(simulateStart >= 0 && adviseStart > simulateStart && adaptersStart > adviseStart);
-  const simulateRoute = source.slice(simulateStart, adviseStart);
-  const adviseRoute = source.slice(adviseStart, adaptersStart);
+  const adviseStart = source.indexOf("app.post('/api/quantum/advise'");
+  const reverseEngineeringStart = source.indexOf('// Authorized Reverse Engineering Department Routes', adviseStart);
+  assert.ok(
+    simulateStart >= 0 &&
+    adaptersStart > simulateStart &&
+    adviseStart > adaptersStart &&
+    reverseEngineeringStart > adviseStart
+  );
+  const simulateRoute = source.slice(simulateStart, adaptersStart);
+  const adviseRoute = source.slice(adviseStart, reverseEngineeringStart);
   assert.match(simulateRoute, /can_run_quantum_sim !== true/);
   assert.match(simulateRoute, /can_connect_quantum_hardware !== true/);
   assert.match(adviseRoute, /can_run_quantum_sim !== true/);
