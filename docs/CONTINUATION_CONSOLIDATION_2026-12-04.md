@@ -188,3 +188,21 @@ Workflow run `47338959619` on commit `af3f00371b3381a43e7d55aee88483959de197d3` 
 - Vite production build: failed at the same unresolved import.
 
 The documentation-only commit introduced no new test or build failure. The release blocker remains exact desktop source recovery.
+
+
+## 11. Netlify adapter feasibility — deeper source-level check
+
+The current `server.ts` is not directly compatible with Netlify Server as written:
+
+- It hardcodes `const PORT = 3000` rather than listening on the platform-provided `process.env.PORT`.
+- It invokes `startServer()` at module load, so importing the file from a platform entry point starts the server as a side effect.
+- The same Express app serves API routes and the Vite frontend. In production it reads `dist` through `express.static` and a catch-all SPA route.
+- No Netlify Server entry file exists to own `/api/*`, and no Functions adapter/routing exists.
+
+Netlify Server documentation requires a single `netlify/server/index.ts` entry and a self-started server must listen on the supplied `PORT` within the startup window. Static assets are routed before the server, so the clean separation is to serve the Vite frontend from Netlify's static CDN and route API paths to a dedicated backend entry. The current `server.ts` must first be separated into an import-safe app factory/API layer and a local development launcher; the server must not auto-start on import.
+
+The Netlify Server option also requires Node.js 24+, while the existing GitHub workflow currently validates on Node.js 22. A platform migration therefore requires an aligned build/runtime version and fresh full regression coverage.
+
+**Data persistence is the harder constraint:** Netlify Server instances can scale to zero and run as multiple instances; local instance storage is not a durable shared source of truth. The existing local JSON store cannot simply be treated as production persistence there. The backend must use the existing Supabase project through a verified, non-duplicative schema mapping (or another separately approved durable store) before this hosting route can be considered safe.
+
+This is a source-level compatibility assessment, not a deployment test. No Netlify settings, environment variables, runtime entry points, or deployments were changed.
