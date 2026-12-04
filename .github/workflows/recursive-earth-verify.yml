@@ -33,6 +33,8 @@ jobs:
           git rev-parse HEAD
           git status --short
           test -f .env.example
+          grep -q "dropConsole" vite.config.ts
+          grep -q "dropDebugger" vite.config.ts
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
