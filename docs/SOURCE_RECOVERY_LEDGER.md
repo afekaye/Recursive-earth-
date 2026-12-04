@@ -209,3 +209,11 @@ PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a03720
 - Current live Supabase has no re_* tables, so the adapter remains fail-closed and the local durable store remains authoritative. No sync writes were attempted against the live project.
 - Repository SQL migrations 001/002/003 are identical to main; the PR contains no SQL file diffs and no re_descendants policy changes.
 - Latest PR check 47320010111: 47 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full typecheck/build remain blocked by the missing desktop source.
+
+
+## Latest full regression confirmation — 4 December 2026
+
+- PR check 47320336703 on commit d2a1fa07f02306444c14c53415820c01b946d522: 48 passed, 0 failed, 2 intentional local-only skips.
+- Focused server/registry TypeScript validation passed. Full application typecheck and Vite production build still fail only at the unresolved import for the missing DesktopEnvironment.tsx.
+- RECOIN wallet initialization now fails closed if wallet rows are absent while ledger history exists; it seeds defaults only for a genuinely empty wallet-and-ledger state.
+- The three SQL migration files remain restored to main; the PR has no .sql file diffs.
