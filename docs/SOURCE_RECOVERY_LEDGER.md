@@ -117,7 +117,7 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 ## RECOIN privacy, transfer boundaries, and latest sector verification — 4 December 2026
 
 - Non-Owner RECOIN views now return only the actor's own contribution records, value-registry records, ULVEES exchanges, and canonical user wallet. Treasury, reserve, intelligence, and descendant wallet records remain Owner-only.
-- RECOIN transfer destinations are restricted to canonical user wallets belonging to active users with explicit RECOIN access. System wallets (treasury, reserve, intelligence, descendant) are rejected.
+- Non-Owner transfers may go only to the canonical ecosystem Treasury; only the Owner may move RECOIN to reserve, intelligence, or descendant wallets. Peer-to-peer user-wallet transfers are paused until the Verified Loved Ones relationship-verification, recipient-consent, and Owner-authorization workflow exists.
 - Important remaining gap: the approved Verified Loved Ones Network's privacy-preserving relationship verification, recipient consent, and Owner authorization records are not yet represented in the current schema/runtime. The transfer hardening above is not a substitute for that full consent workflow; do not describe the network as implemented or fully compliant yet.
 - GAME-SECTOR now enforces owner_only and sector_scoped visibility in catalogue listing and direct-ID play; parent-module references must resolve to a module visible to the actor.
 - Restricted/suspended role denials now cover WILL, OS Intelligence, Social, Sponsorship, NEGATIVE challenge/sandbox, BALANCE route, UCRE, game, RECOIN, Atomic Earth, descendant and reverse-engineering surfaces; system telemetry is Owner-only.
@@ -158,3 +158,13 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 - Listed all 69 Library entries and inspected five Recursive Earth ZIP archives. They contain older HTML/CSS/JS prototypes and no TSX desktop source. The Library has no conversation attachment containing the missing TSX files; the 159-byte main.tsx is only the React bootstrap. Personal-context retrieval confirms the 1,772-line DesktopEnvironment.tsx was pasted in chat but only an excerpt/metadata is retrievable, not its full body. No replacement was fabricated.
 - IP security now uses req.ip and Express trust proxy only when RECURSIVE_EARTH_TRUST_PROXY_HOPS is explicitly configured. Secure archive-cookie mode now relies on req.secure, not a raw X-Forwarded-Proto header.
 - Latest PR verification run 47316930916: 43 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed; full application typecheck and production build remain blocked by the first missing desktop import.
+
+
+## RECOIN transfer policy correction and desktop UI consistency — 4 December 2026
+
+- The RECOIN UI's original default destination is the ecosystem Treasury. The backend now preserves non-Owner Treasury contributions, permits Owner-directed transfers to reserve/intelligence/descendant system wallets, and pauses peer-to-peer user-wallet transfers until the approved Verified Loved Ones verification, recipient-consent, and Owner-authorization workflow exists.
+- Non-Owner wallet records remain personal-only; global treasury/circulation values are aggregate transparency metrics only. The returned wallet rows do not expose system wallet records.
+- RecoinEconomyView now offers the Treasury option to non-Owners and only system destinations to Owners; it no longer presents unverified peer-wallet transfers.
+- ContainedDescendantAppView now uses server-derived allowed_actions.can_export and disables export when the server has not granted clearance.
+- Desktop registry now hides privileged apps from Restricted/Suspended roles, requires explicit Quantum and Reverse Engineering capabilities, makes Security and System Monitor Owner-only, and preserves Love connection-request access for Owner review.
+- Latest completed PR check 47318643188: 46 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed; full application typecheck/build still stop at the missing desktop source files listed above.
