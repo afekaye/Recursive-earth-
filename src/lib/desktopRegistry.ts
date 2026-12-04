@@ -542,7 +542,8 @@ export function buildDesktopAppRegistry(
 
   return [...coreApps, ...clonedApps].filter((app) => {
     if (app.ownerOnly && user.role !== 'owner') return false;
-    if (app.id === 'app:will' && user.role !== 'owner' && !user.permissions.can_use_will) return false;
+    if (app.id === 'app:os_intelligence' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_os_intelligence !== true)) return false;
+    if (app.id === 'app:will' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || !user.permissions.can_use_will)) return false;
     if (app.id === 'app:sponsorship' && user.role !== 'owner' && !user.permissions.can_manage_sponsorship) return false;
     if (
       app.id === 'app:game_sector' &&
