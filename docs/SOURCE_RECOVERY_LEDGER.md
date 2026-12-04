@@ -189,3 +189,8 @@ Missing from both repository branches and not recoverable from inspected Library
 - src/components/desktop/SystemApps.tsx — no exact source recovered.
 - The desktop build remains blocked until these exact sources are restored. WindowManager and the other present files are not substitutes for the missing parent/app modules.
 - Latest PR check 47318909953: 46 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full typecheck/build stop at the first unresolved DesktopEnvironment import.
+
+
+## Latest documentation-only CI confirmation
+
+PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a037208d91cbb1ca repeated the same result: 46 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck and Vite build still stop at the missing DesktopEnvironment import. No application code changed in this documentation commit.
