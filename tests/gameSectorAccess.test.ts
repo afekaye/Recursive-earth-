@@ -97,8 +97,46 @@ test('GAME-SECTOR direct-ID play requests enforce module visibility policies', (
     const denied = store.recordGamePlay(moduleId, 100, 3, 'completed', permittedSteward);
     assert.equal(denied.ok, false, 'direct-ID play must not bypass owner_only policy');
 
+    const hiddenParentChild = store.createGameModule({
+      name: 'Child of Hidden Parent',
+      genre: 'ecosystem_sim',
+      description: 'Must not attach to a parent outside the actor visible module set.',
+      parent_module_id: moduleId,
+    }, permittedSteward);
+    assert.equal(hiddenParentChild.ok, false, 'a direct parent module ID must not bypass module visibility');
+
     const ownerPlay = store.recordGamePlay(moduleId, 100, 3, 'completed', owner);
     assert.equal(ownerPlay.ok, true, 'Owner retains access to Owner-only module');
+
+    const hiddenSector = internal.state.sectors.find((sector) => sector.code !== 'GAME-SECTOR');
+    assert.ok(hiddenSector, 'a second sector must exist for sector-scoped module isolation');
+    hiddenSector.status = 'active';
+    hiddenSector.access_policy = 'owner_only';
+    hiddenSector.allowed_user_ids = [owner.id];
+
+    const scopedModule = store.createGameModule({
+      name: 'Hidden Sector Module',
+      genre: 'ecosystem_sim',
+      description: 'Must be hidden when its assigned sector is not visible.',
+    }, owner);
+    assert.equal(scopedModule.ok, true);
+    const internalModules = store as unknown as {
+      state: { game_modules: { id: string; access_policy: string; sector_id: string }[] };
+    };
+    const scopedRecord = internalModules.state.game_modules.find((module) => module.id === scopedModule.module!.id)!;
+    scopedRecord.access_policy = 'sector_scoped';
+    scopedRecord.sector_id = hiddenSector.id;
+
+    assert.equal(
+      store.listGameModules(permittedSteward).some((module) => module.id === scopedRecord.id),
+      false,
+      'sector_scoped module must be hidden when its sector is not visible'
+    );
+    assert.equal(
+      store.recordGamePlay(scopedRecord.id, 10, 1, 'completed', permittedSteward).ok,
+      false,
+      'direct-ID play must not bypass sector-scoped visibility'
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
