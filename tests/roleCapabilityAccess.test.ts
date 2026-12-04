@@ -435,3 +435,56 @@ test('Owner governance rejects malformed permission updates before mutating stor
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('descendant policy edits never promote malformed truthy permission values', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-policy-strict-permissions-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const sector = store.listSectorsForUser(owner).find((item) => item.status === 'active');
+    assert.ok(sector, 'Owner fixture must have an active sector');
+
+    const created = store.createDescendant({
+      name: 'Malformed Policy Update Test',
+      purpose: 'Verifies policy edits reject string-valued grants.',
+      sector_id: sector.id,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: true,
+        allow_export: true,
+        allow_reverse_engineering: true,
+        allow_commercialization: true,
+        allow_external_share: true,
+      },
+      protected_resources: [],
+      runtime: 'contained-test',
+      modules: ['test'],
+    }, owner);
+    assert.equal(created.ok, true);
+
+    const updated = store.updateDescendantPolicy(created.descendant!.id, {
+      permissions: {
+        allow_fork: 'true',
+        allow_export: 'true',
+        allow_reverse_engineering: 'true',
+        allow_commercialization: 'true',
+        allow_external_share: 'true',
+      } as never,
+    }, owner);
+    assert.equal(updated.ok, true);
+    assert.deepEqual(updated.descendant?.permissions, {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    });
+    assert.equal(updated.descendant?.export_locked, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
