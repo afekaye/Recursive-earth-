@@ -37,6 +37,7 @@ jobs:
           grep -q "minify: 'oxc' as const" vite.config.ts
           grep -q "dropDebugger" vite.config.ts
           test -f tests/supabaseMigrationContract.test.ts
+          grep -q "await syncProfileToSupabase" server.ts
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
