@@ -57,7 +57,7 @@ The following code/migration-source corrections have been committed on `audit/su
 - UCRE/RECOIN policy corrections are repeatable: only their migration-owned named policies are dropped and recreated with the corrected Auth-ID predicates.
 - UCRE and wallet read policies now resolve the Auth UUID through `re_profiles.auth_user_id`, not by comparing it to the independent local profile UUID.
 - Extension policies now use the same `re_is_owner()` helper rather than a second live-schema Owner helper.
-- Game, community, OS-profile, WILL-session, and RECOIN-ledger read policies now require a mapped active application profile; WILL and RECOIN self-access is resolved through the local profile UUID rather than assuming it equals the Supabase Auth UUID.
+- Game, community, OS-profile, WILL-session, and RECOIN-ledger read policies now require a mapped eligible application profile; WILL and RECOIN self-access is resolved through the local profile UUID rather than assuming it equals the Supabase Auth UUID.
 - Supabase readiness now distinguishes missing tables from other verification errors and reports both categories.
 - Startup no longer invokes the write/read-back/delete connectivity probe or an anonymous write probe. RLS checking is read-only; anonymous write denial is explicitly reported as untested.
 - The explicit Owner connectivity probe now attempts exact-ID cleanup after a failed read-back and does not report success when cleanup fails.
