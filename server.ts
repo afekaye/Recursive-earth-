@@ -2564,7 +2564,7 @@ async function startServer() {
   app.patch('/api/social/messages/:id/moderate', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const moderated = Boolean(req.body?.moderated);
+    const moderated = req.body?.moderated === true;
     const out = store.moderateSocialMessage(id, moderated, owner);
     if (!out.ok) {
       res.status(404).json({ error: out.error });
@@ -2717,7 +2717,7 @@ async function startServer() {
           : [],
         parent_ucre_id: typeof body.parent_ucre_id === 'string' ? body.parent_ucre_id : null,
         lifecycle_stage: stage,
-        physical_validation_required: Boolean(body.physical_validation_required),
+        physical_validation_required: body.physical_validation_required === true,
       },
       user
     );
