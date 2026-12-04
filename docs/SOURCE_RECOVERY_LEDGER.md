@@ -113,3 +113,13 @@ Run 47313773933 on commit 00cc829be3825cd57eb3f1869b4a1b9254cfc43a: 35 passed, 0
 - NEGATIVE sandbox execution and BALANCE evaluation are blocked for Restricted/Suspended roles; related role-boundary tests cover stale true flags.
 
 Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da6e5: 38 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app typecheck/build remain blocked by the missing DesktopEnvironment module.
+
+## RECOIN privacy, transfer boundaries, and latest sector verification — 4 December 2026
+
+- Non-Owner RECOIN views now return only the actor's own contribution records, value-registry records, ULVEES exchanges, and canonical user wallet. Treasury, reserve, intelligence, and descendant wallet records remain Owner-only.
+- RECOIN transfer destinations are restricted to canonical user wallets belonging to active users with explicit RECOIN access. System wallets (treasury, reserve, intelligence, descendant) are rejected.
+- Important remaining gap: the approved Verified Loved Ones Network's privacy-preserving relationship verification, recipient consent, and Owner authorization records are not yet represented in the current schema/runtime. The transfer hardening above is not a substitute for that full consent workflow; do not describe the network as implemented or fully compliant yet.
+- GAME-SECTOR now enforces owner_only and sector_scoped visibility in catalogue listing and direct-ID play; parent-module references must resolve to a module visible to the actor.
+- Restricted/suspended role denials now cover WILL, OS Intelligence, Social, Sponsorship, NEGATIVE challenge/sandbox, BALANCE route, UCRE, game, RECOIN, Atomic Earth, descendant and reverse-engineering surfaces; system telemetry is Owner-only.
+- Latest completed verification run 47314836271, commit 464d534b3b03ca62d984533420b58e2c51355a7c: 38 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full app typecheck and Vite build still fail solely at the missing exact source import src/components/desktop/DesktopEnvironment in src/App.tsx.
+- GitHub tree audit at the latest commit still shows these desktop files missing: DesktopEnvironment.tsx, EcosystemHubApps.tsx, DualEcosystemApps.tsx, SystemApps.tsx. WindowManager.tsx and DesktopAppIcon.tsx are present. Conversation-history search confirms the user's 1,772-line DesktopEnvironment.tsx was pasted, but no complete retrievable body or complete copies of the other three files were found. No replacement was fabricated.
