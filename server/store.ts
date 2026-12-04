@@ -8058,16 +8058,21 @@ export class RecursiveEarthStore {
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
-    if (toWallet.owner_type !== 'user') {
-      return { ok: false, error: 'RECOIN transfers may target only an authorized user wallet, never treasury, reserve, intelligence, or descendant wallets.' };
+    if (toWallet.owner_type === 'user') {
+      return {
+        ok: false,
+        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
+      };
     }
-    const recipient = this.getUserById(toWallet.owner_id);
-    if (
-      !recipient ||
-      !this.hasRecoinAccess(recipient) ||
-      toWallet.id !== `wallet-user-${recipient.id}`
-    ) {
-      return { ok: false, error: 'Destination must be the canonical wallet of an active user with explicit RECOIN access.' };
+    if (toWallet.owner_type === 'treasury') {
+      if (toWallet.id !== 'wallet-treasury') {
+        return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
+      }
+    } else if (actor.role !== 'owner') {
+      return {
+        ok: false,
+        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
+      };
     }
     if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
 
