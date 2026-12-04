@@ -262,9 +262,8 @@ export function buildDesktopAppRegistry(
       id: 'app:connections',
       title: 'Connection Governance Gateway',
       shortTitle: 'Connections',
-      subtitle: 'Unified internal/external integration control',
+      subtitle: 'Submit connection requests for Owner review',
       category: 'system',
-      ownerOnly: true,
       icon: 'network',
       accentBg: 'bg-cyan-500/15',
       accentText: 'text-cyan-300',
@@ -554,6 +553,7 @@ export function buildDesktopAppRegistry(
         'app:social_hub',
         'app:sponsorship',
         'app:creation_registry',
+        'app:connections',
       ]).has(app.id)
     ) {
       return false;
