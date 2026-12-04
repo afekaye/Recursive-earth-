@@ -152,3 +152,78 @@ test('RECOIN and Atomic Earth HTTP routes enforce the server access predicates',
   assert.match(source, /app\.post\('\/api\/atomic-earth\/projects'[\s\S]*?hasAtomicEarthAccess\(user\)/);
   assert.match(source, /atomic_overview:\s*store\.getAtomicEarthOverview\(user\)/);
 });
+
+
+test('RECOIN personal economy views isolate contribution, value, and ULVEES records', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-private-views-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const permittedLove = {
+      ...love,
+      permissions: { ...love.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+
+    assert.equal(store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Steward private contribution',
+      description: 'A steward-only contribution used to verify personal record isolation.',
+    }, permittedSteward).ok, true);
+    assert.equal(store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Love private contribution',
+      description: 'A Love-only contribution used to verify personal record isolation.',
+    }, permittedLove).ok, true);
+
+    const stewardView = store.getEconomyOverview(permittedSteward);
+    const loveView = store.getEconomyOverview(permittedLove);
+    assert.ok(stewardView.love_contributions.every((record) => record.contributor_id === steward.id));
+    assert.ok(loveView.love_contributions.every((record) => record.contributor_id === love.id));
+    assert.ok(stewardView.value_registry.every((item) => item.attribution === steward.email));
+    assert.ok(loveView.value_registry.every((item) => item.attribution === love.email));
+    assert.ok(stewardView.ulvees_exchanges.every((record) =>
+      record.to_wallet_id === `wallet-user-${steward.id}`
+    ));
+    assert.ok(loveView.ulvees_exchanges.every((record) =>
+      record.to_wallet_id === `wallet-user-${love.id}`
+    ));
+    assert.equal(store.getEconomyOverview(owner).love_contributions.length >= 2, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfers reject system and non-user destination wallets', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-wallet-target-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'must be blocked' }, permittedSteward).ok,
+      false
+    );
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 10, note: 'must be blocked' }, permittedSteward).ok,
+      false
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
