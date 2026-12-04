@@ -269,3 +269,14 @@ The 40 existing public tables are all owned by `postgres`. The default ACL inspe
 - The existing 40 public tables are not owned by `supabase_admin`; their current ACLs were inspected separately. The broader `supabase_admin` default therefore describes a future object-creation risk, not a current blanket DML grant on the existing 40 tables.
 
 Do not change platform-managed default privileges blindly. For every future public table or view, the migration must explicitly establish RLS, revoke unnecessary grants, grant only required operations, and add role-by-role allow/deny tests. Confirm the effective owner and default ACL of the migration execution role before applying the migration. This is especially important if an object is created by `supabase_admin` rather than `postgres`.
+
+
+## 16. Netlify environment and session-signing compatibility
+
+The Netlify site-level and team-level environment-variable listings both returned empty arrays. The application requires server-side configuration including `SESSION_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GEMINI_API_KEY` for the corresponding session, persistence/sync, and AI capabilities. A first-run Owner claim also requires `RECURSIVE_EARTH_OWNER_CLAIM_SECRET` when the Owner has not already been claimed and no environment-managed Owner passcode is configured.
+
+A source-level session risk is also confirmed: `server/security.ts` generates a random process-local `EPHEMERAL_SIGNING_KEY` whenever `SESSION_SECRET` is absent. On a multi-instance or scale-to-zero host, tokens signed by one instance may fail verification on another, and a process restart invalidates all sessions signed with the prior ephemeral key. A stable, private, high-entropy `SESSION_SECRET` is therefore mandatory before a multi-instance deployment.
+
+This compounds the existing Netlify persistence issue: a stable signing secret solves cross-instance token verification, but it does not make the local JSON state and backup directories durable or shared. The durable data store and audit/backup architecture must be resolved separately.
+
+No secret values were requested, retrieved, displayed, or changed. No Netlify variables were created.
