@@ -56,6 +56,11 @@ jobs:
         if: always() && steps.install.outcome == 'success'
         run: bun run lint
 
+      - name: Focused server and registry TypeScript validation
+        id: focused_typecheck
+        if: always() && steps.install.outcome == 'success'
+        run: bun run lint:server
+
       - name: Production build
         id: build
         if: always() && steps.install.outcome == 'success'
