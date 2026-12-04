@@ -239,3 +239,23 @@ The seven code-defined sectors are:
 The desktop registry contains application entries and cross-cutting tools; an application count is not a sector count. Medical/Hospital/Pharmaceutical/Organic Medicine and the expanded Business Ecosystem remain architecture direction, not verified current runtime sectors.
 
 **Required:** inventory persisted sectors by stable ID, code, name, status, access policy, allowed users, descendant relationships, application references, audit references, and version history. Identify the eighth record from the preserved state/backup before any migration or normalization. Do not silently drop, rename, duplicate, or replace it.
+
+
+## 14. Supabase table ACL review — confirmed excess non-DML privileges
+
+A direct PostgreSQL ACL inspection (not just the Advisor summary) found that the `postgres` grantor has granted `TRUNCATE`, `REFERENCES`, `TRIGGER`, and on the current PostgreSQL version `MAINTAIN` to both `anon` and `authenticated` on 39 of the 40 public tables. The root registry table is the exception: `authenticated` has SELECT, while `anon` has no table privilege there.
+
+For the other 39 tables:
+- `anon` and `authenticated` do **not** currently have ordinary SELECT, INSERT, UPDATE, or DELETE privileges.
+- They do have the non-DML privileges above; `TRUNCATE` and `REFERENCES` are not constrained by row-level security.
+- Neither role can log in directly, neither has CREATE on schema `public`, and neither has TEMP privilege on the database only as a result of schema CREATE (the roles do have database TEMP).
+- The public-schema function scan found no function body containing dynamic `EXECUTE` or `TRUNCATE` statements, and the four SECURITY DEFINER functions are not executable by `anon`.
+
+This is a confirmed least-privilege defect and unnecessary attack surface, but the inspection did **not** establish a currently reachable anonymous REST/API truncate exploit. PostgREST does not expose a raw SQL endpoint for a caller to issue arbitrary `TRUNCATE`, and the current public function scan did not find an RPC path that performs it. Do not exaggerate this finding into a confirmed data-loss incident.
+
+**Required repair proposal:** prepare a reviewed, additive privilege-hardening migration that revokes `TRUNCATE`, `REFERENCES`, `TRIGGER`, and unnecessary `MAINTAIN` from `anon` and `authenticated` on the affected public tables; retain only the exact SELECT/INSERT/UPDATE/DELETE grants required by the application and policies; preserve service-role and Owner workflows; and test both allowed and denied operations for anon/authenticated. Review default privileges so future tables do not recreate the excessive grants. Do not execute this migration until separately reviewed and authorized.
+
+Technical basis: PostgreSQL documents that whole-table operations such as `TRUNCATE` and `REFERENCES` are not subject to RLS, and Supabase requires grants and RLS policies to be designed together:
+- https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+- https://www.postgresql.org/docs/current/sql-grant.html
+- https://supabase.com/docs/guides/database/postgres/row-level-security
