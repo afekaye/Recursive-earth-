@@ -8387,6 +8387,8 @@ export class RecursiveEarthStore {
     // restore these bytes, not serialize an in-memory candidate or promote it to last-good.
     const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const previousBlockedFlag = this.persistenceBlockedOnCorruption;
+    const previousPersistError = this.lastPersistError;
+    const previousPersistAt = this.lastPersistAt;
     const previousPrimaryExists = fs.existsSync(this.dataFile);
     const previousPrimaryRaw = previousPrimaryExists ? fs.readFileSync(this.dataFile, 'utf-8') : null;
     const previousLastGoodExists = fs.existsSync(this.lastGoodFile);
@@ -8579,7 +8581,8 @@ export class RecursiveEarthStore {
       }
       if (rollbackVerified) {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
-        this.lastPersistError = null;
+        this.lastPersistError = previousPersistError;
+        this.lastPersistAt = previousPersistAt;
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
