@@ -144,3 +144,28 @@ test('restricted owners of existing descendants cannot evolve, edit policy, or r
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('client IP security decisions trust only the configured Express proxy chain', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const ipStart = source.indexOf('function getClientIp');
+  const ipEnd = source.indexOf('function extractBearerToken', ipStart);
+  assert.ok(ipStart >= 0 && ipEnd > ipStart);
+  const ipHelper = source.slice(ipStart, ipEnd);
+  assert.match(ipHelper, /req\.ip/);
+  assert.doesNotMatch(ipHelper, /headers\[['"]x-forwarded-for['"]\]/i);
+  assert.match(source, /RECURSIVE_EARTH_TRUST_PROXY_HOPS/);
+  assert.match(source, /app\.set\('trust proxy',\s*trustedProxyHops\)/);
+});
+
+test('failed sign-ins feed the anomaly rate limiter and return 429 when triggered', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const loginStart = source.indexOf("app.post('/api/auth/login'");
+  const logoutStart = source.indexOf("app.post('/api/auth/logout'", loginStart);
+  assert.ok(loginStart >= 0 && logoutStart > loginStart);
+  const loginRoute = source.slice(loginStart, logoutStart);
+  assert.match(loginRoute, /category: 'authentication_failure'/);
+  assert.match(loginRoute, /trackAnomaly: true/);
+  assert.match(loginRoute, /anomalyTriggeredRateLimit \|\| failedSignIn\.temporaryIsolationApplied/);
+  assert.match(loginRoute, /res\.status\(429\)/);
+});
