@@ -3810,10 +3810,24 @@ export class RecursiveEarthStore {
     // Descendant isolation checks
     const checkDescendantIsolation = (descId: string, roleLabel: string): boolean => {
       const desc = this.getDescendantById(descId);
-      if (!desc) return true;
+      if (!desc) {
+        reasons.push(`${roleLabel} descendant does not exist.`);
+        return false;
+      }
       enforced.push(`Descendant isolation (${desc.name}: ${desc.access_policy})`);
+      if (
+        actor.role !== 'owner' &&
+        !this.listDescendantsForUser(actor).some((visibleDescendant) => visibleDescendant.id === descId)
+      ) {
+        reasons.push(`${roleLabel} descendant "${desc.name}" is not visible under the actor's current access policy.`);
+        return false;
+      }
       if (actor.role !== 'owner' && desc.access_policy === 'owner_only') {
         reasons.push(`${roleLabel} descendant "${desc.name}" is locked to Original Owner only.`);
+        return false;
+      }
+      if (desc.access_policy === 'sector_scoped' && !this.state.sectors.some((sector) => sector.id === desc.sector_id)) {
+        reasons.push(`${roleLabel} descendant "${desc.name}" references a missing host sector.`);
         return false;
       }
       if (
@@ -3840,10 +3854,13 @@ export class RecursiveEarthStore {
 
     const checkSectorAccess = (sectorId: string, roleLabel: string): boolean => {
       const sector = this.state.sectors.find((s) => s.id === sectorId);
-      if (!sector) return true;
+      if (!sector) {
+        reasons.push(`${roleLabel} sector does not exist.`);
+        return false;
+      }
       enforced.push(`Sector boundary (${sector.code}: ${sector.access_policy})`);
-      if (actor.role !== 'owner' && sector.access_policy === 'owner_only') {
-        reasons.push(`${roleLabel} sector "${sector.name}" is restricted to Original Owner only.`);
+      if (actor.role !== 'owner' && !this.listSectorsForUser(actor).some((visibleSector) => visibleSector.id === sectorId)) {
+        reasons.push(`${roleLabel} sector "${sector.name}" is not visible under the actor's current access policy.`);
         return false;
       }
       return true;
