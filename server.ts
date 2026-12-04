@@ -97,11 +97,9 @@ function extractArchiveCookieToken(req: Request): string | null {
 }
 
 function setArchiveSessionCookie(req: Request, res: Response, token: string): void {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const isHttps = req.secure || forwardedProto === 'https';
+  // req.secure respects only the explicitly configured Express proxy chain.
+  // Do not trust a client-supplied X-Forwarded-Proto header directly.
+  const isHttps = req.secure;
   const attrs = [
     `${ARCHIVE_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
