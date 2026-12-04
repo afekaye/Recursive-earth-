@@ -192,3 +192,6 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 - RECOIN APIs and store mutations enforce access; unauthorized users receive empty private wallet/ledger/economy collections.
 - Atomic Earth overviews are creator-scoped for non-Owners, while Owner retains full visibility. Project creation, lifecycle changes, and reinvestments enforce explicit permission and creator boundaries.
 - Run 47312663015: 27 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+### Latest permission-gate route contract
+- Route-level assertions now cover the RECOIN and Atomic Earth access predicates and confirm the initial ecosystem snapshot passes the actor to Atomic Earth filtering.
+- Latest run 47312982400: 28 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app TypeScript/build remain blocked by the missing DesktopEnvironment source.
