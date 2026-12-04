@@ -23,7 +23,7 @@ export default defineConfig(() => {
   return {
     build: {
       sourcemap: false,
-      minify: 'oxc',
+      minify: 'oxc' as const,
       rolldownOptions: {
         output: {
           minify: {
