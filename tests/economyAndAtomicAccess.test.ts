@@ -42,6 +42,21 @@ test('RECOIN and Atomic Earth require explicit permissions and scope private rec
     delete (missingFlags.permissions as unknown as Record<string, unknown>).can_access_atomic_earth;
 
     assert.equal(store.hasRecoinAccess(missingFlags), false);
+    assert.equal(
+      store.awardVerifiedRecoin({
+        recipient: missingFlags,
+        amount: 10,
+        reason: 'Unauthorized reward attempt',
+        verified_source_type: 'test',
+        verified_source_id: 'no-access',
+        dedupeKey: 'no-access-reward',
+      }).entry,
+      null
+    );
+    assert.equal(
+      store.awardLoginCoin(missingFlags, 'no-access-login-session').awarded,
+      false
+    );
     assert.equal(store.getRecoinState(missingFlags).ledger.length, 0);
     assert.deepEqual(store.getRecoinState(missingFlags).balances, {});
     assert.equal(store.getEconomyOverview(missingFlags).wallets.length, 0);
