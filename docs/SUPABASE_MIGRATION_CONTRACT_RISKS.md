@@ -51,7 +51,7 @@ The sync payload and database schema must be reconciled field by field before ap
 The following code/migration-source corrections have been committed on `audit/supabase-application-reconciliation`; none has been applied to the live database:
 
 - Supabase fallback login now checks that the returned Auth user's normalized email matches the requested account and passes only the server-verified Auth UUID into profile synchronization.
-- Both bearer-token and archive-session Supabase fallback paths now persist the verified Auth UUID into `re_profiles.auth_user_id` when that table is available.
+- The Supabase password-fallback login path persists the verified Auth UUID into `re_profiles.auth_user_id` when that table is available. Per-request bearer authorization deliberately does not perform profile writes.
 - `re_is_owner()` now uses an empty search path, schema-qualified references, and is executable by authenticated/service roles rather than PUBLIC/anon.
 - Owner-helper policies in migrations 001/002 are scoped to `authenticated`, matching the function's EXECUTE grants and avoiding anonymous policy-evaluation errors.
 - UCRE/RECOIN policy corrections are repeatable: only their migration-owned named policies are dropped and recreated with the corrected Auth-ID predicates.
