@@ -83,67 +83,41 @@ ALTER TABLE public.re_value_registry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.re_atomic_projects ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.re_digital_twins ENABLE ROW LEVEL SECURITY;
 
--- All user-facing policies resolve the Supabase Auth UUID through the
--- canonical re_profiles.auth_user_id mapping. re_profiles.id remains the
--- ecosystem's internal identity and must never be compared directly to auth.uid().
--- DROP/CREATE keeps this migration corrective and repeatable if an earlier
--- version of these named policies was applied in a development environment.
-DROP POLICY IF EXISTS re_ucre_owner_read ON public.re_ucre_records;
-CREATE POLICY re_ucre_owner_read ON public.re_ucre_records
-  FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.re_profiles AS profile
-      WHERE profile.auth_user_id = (SELECT auth.uid())
-        AND profile.role IN ('owner', 'steward', 'love')
-    )
-  );
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 're_ucre_records' AND policyname = 're_ucre_owner_read') THEN
+    CREATE POLICY re_ucre_owner_read ON public.re_ucre_records
+      FOR SELECT USING (
+        EXISTS (SELECT 1 FROM public.re_profiles p WHERE p.id = auth.uid() AND p.role IN ('owner', 'steward', 'love'))
+      );
+  END IF;
 
-DROP POLICY IF EXISTS re_wallets_self_or_owner ON public.re_wallets;
-CREATE POLICY re_wallets_self_or_owner ON public.re_wallets
-  FOR SELECT TO authenticated
-  USING (
-    public.re_is_owner()
-    OR (
-      owner_type = 'user'
-      AND EXISTS (
-        SELECT 1 FROM public.re_profiles AS profile
-        WHERE profile.auth_user_id = (SELECT auth.uid())
-          AND profile.id::text = re_wallets.owner_id
-          AND profile.role IN ('owner', 'steward', 'love')
-      )
-    )
-  );
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 're_wallets' AND policyname = 're_wallets_self_or_owner') THEN
+    CREATE POLICY re_wallets_self_or_owner ON public.re_wallets
+      FOR SELECT USING (
+        owner_id = auth.uid()::text OR
+        EXISTS (SELECT 1 FROM public.re_profiles p WHERE p.id = auth.uid() AND p.role = 'owner')
+      );
+  END IF;
 
-DROP POLICY IF EXISTS re_value_auth_read ON public.re_value_registry;
-CREATE POLICY re_value_auth_read ON public.re_value_registry
-  FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.re_profiles AS profile
-      WHERE profile.auth_user_id = (SELECT auth.uid())
-        AND profile.role IN ('owner', 'steward', 'love')
-    )
-  );
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 're_value_registry' AND policyname = 're_value_auth_read') THEN
+    CREATE POLICY re_value_auth_read ON public.re_value_registry
+      FOR SELECT USING (
+        EXISTS (SELECT 1 FROM public.re_profiles p WHERE p.id = auth.uid() AND p.role IN ('owner', 'steward', 'love'))
+      );
+  END IF;
 
-DROP POLICY IF EXISTS re_atomic_auth_read ON public.re_atomic_projects;
-CREATE POLICY re_atomic_auth_read ON public.re_atomic_projects
-  FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.re_profiles AS profile
-      WHERE profile.auth_user_id = (SELECT auth.uid())
-        AND profile.role IN ('owner', 'steward', 'love')
-    )
-  );
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 're_atomic_projects' AND policyname = 're_atomic_auth_read') THEN
+    CREATE POLICY re_atomic_auth_read ON public.re_atomic_projects
+      FOR SELECT USING (
+        EXISTS (SELECT 1 FROM public.re_profiles p WHERE p.id = auth.uid() AND p.role IN ('owner', 'steward', 'love'))
+      );
+  END IF;
 
-DROP POLICY IF EXISTS re_twins_auth_read ON public.re_digital_twins;
-CREATE POLICY re_twins_auth_read ON public.re_digital_twins
-  FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.re_profiles AS profile
-      WHERE profile.auth_user_id = (SELECT auth.uid())
-        AND profile.role IN ('owner', 'steward', 'love')
-    )
-  );
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 're_digital_twins' AND policyname = 're_twins_auth_read') THEN
+    CREATE POLICY re_twins_auth_read ON public.re_digital_twins
+      FOR SELECT USING (
+        EXISTS (SELECT 1 FROM public.re_profiles p WHERE p.id = auth.uid() AND p.role IN ('owner', 'steward', 'love'))
+      );
+  END IF;
+END $$;
