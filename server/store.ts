@@ -8407,6 +8407,9 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner explicitly approved live state restoration from verified encrypted backup ${staged.backupId}.`,
       });
+      // Keep the approval event in the rollback snapshot and in the restored
+      // candidate's merged audit history, while retaining pre-write disk bytes.
+      previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
 
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
