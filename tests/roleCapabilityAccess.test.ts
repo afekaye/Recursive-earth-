@@ -174,8 +174,10 @@ test('failed sign-ins feed the anomaly rate limiter and return 429 when triggere
 test('first-run Owner claim requires a strong environment secret and verifies it in constant time', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-claim-secret-'));
   const previousSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+  const previousPasscode = process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
   try {
     delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
     const unconfigured = new RecursiveEarthStore({
       dataFile: join(root, 'unconfigured-state.json'),
       backupRoot: join(root, 'unconfigured-backups'),
@@ -207,6 +209,8 @@ test('first-run Owner claim requires a strong environment secret and verifies it
   } finally {
     if (previousSecret === undefined) delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
     else process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = previousSecret;
+    if (previousPasscode === undefined) delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    else process.env.RECURSIVE_EARTH_OWNER_PASSCODE = previousPasscode;
     rmSync(root, { recursive: true, force: true });
   }
 });
