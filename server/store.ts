@@ -3075,13 +3075,16 @@ export class RecursiveEarthStore {
 
   public listDescendantsForUser(user: EcosystemUser): DescendantApp[] {
     if (user.role === 'owner') return this.state.descendants;
+    const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return this.state.descendants
       .filter((d) => {
         if (d.owner_id === user.id) return true;
         if (d.access_policy === 'owner_only') return false;
         if (d.access_policy === 'sector_scoped') {
-          const sec = this.state.sectors.find((s) => s.id === d.sector_id);
-          if (sec && sec.access_policy === 'owner_only') return false;
+          // Sector-scoped descendants inherit the complete sector visibility
+          // decision, including archived/owner-only status and allowed_user_ids.
+          // A missing or invisible sector must fail closed.
+          return visibleSectorIds.has(d.sector_id);
         }
         return true;
       })
