@@ -156,6 +156,12 @@ test('client IP security decisions trust only the configured Express proxy chain
   assert.doesNotMatch(ipHelper, /headers\[['"]x-forwarded-for['"]\]/i);
   assert.match(source, /RECURSIVE_EARTH_TRUST_PROXY_HOPS/);
   assert.match(source, /app\.set\('trust proxy',\s*trustedProxyHops\)/);
+  const cookieStart = source.indexOf('function setArchiveSessionCookie');
+  const cookieEnd = source.indexOf('\n}', cookieStart);
+  assert.ok(cookieStart >= 0 && cookieEnd > cookieStart);
+  const cookieHelper = source.slice(cookieStart, cookieEnd);
+  assert.match(cookieHelper, /req\.secure/);
+  assert.doesNotMatch(cookieHelper, /headers\[['"]x-forwarded-proto['"]\]/i);
 });
 
 test('failed sign-ins feed the anomaly rate limiter and return 429 when triggered', () => {
