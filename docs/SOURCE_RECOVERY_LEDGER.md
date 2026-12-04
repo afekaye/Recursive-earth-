@@ -150,3 +150,11 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 - Failed Owner claims and failed local/Supabase sign-ins now create security incidents and feed the configured anomaly rate limiter; rate-limited or temporarily isolated IPs receive HTTP 429.
 - IP security decisions now use Express req.ip and only trust forwarded addresses when RECURSIVE_EARTH_TRUST_PROXY_HOPS is explicitly set to a supported 1–3 hop count. Raw client-supplied X-Forwarded-For is no longer trusted directly.
 - Latest completed PR check 47316366097: 43 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full frontend typecheck/build remain blocked by the missing desktop source modules listed above.
+
+
+## Desktop source recovery sweep and authentication proxy follow-up — 4 December 2026
+
+- Rechecked both GitHub branches (main and audit), all repository paths with case-insensitive filename matching, and GitHub releases (none). The four missing desktop files remain absent: DesktopEnvironment.tsx, EcosystemHubApps.tsx, DualEcosystemApps.tsx, and SystemApps.tsx. WindowManager.tsx and DesktopAppIcon.tsx are present.
+- Listed all 69 Library entries and inspected five Recursive Earth ZIP archives. They contain older HTML/CSS/JS prototypes and no TSX desktop source. The Library has no conversation attachment containing the missing TSX files; the 159-byte main.tsx is only the React bootstrap. Personal-context retrieval confirms the 1,772-line DesktopEnvironment.tsx was pasted in chat but only an excerpt/metadata is retrievable, not its full body. No replacement was fabricated.
+- IP security now uses req.ip and Express trust proxy only when RECURSIVE_EARTH_TRUST_PROXY_HOPS is explicitly configured. Secure archive-cookie mode now relies on req.secure, not a raw X-Forwarded-Proto header.
+- Latest PR verification run 47316930916: 43 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed; full application typecheck and production build remain blocked by the first missing desktop import.
