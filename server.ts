@@ -589,7 +589,7 @@ async function startServer() {
     res.json({ desktop_preferences: updated });
   });
 
-  app.get('/api/system/telemetry', requireAuth, (_req: AuthenticatedRequest, res) => {
+  app.get('/api/system/telemetry', requireAuth, requireOwner, (_req: AuthenticatedRequest, res) => {
     res.json({
       telemetry: store.getSystemTelemetry(),
       supabaseVerification: {
