@@ -618,11 +618,13 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     }, owner);
     assert.equal(added.ok, true);
 
-    const originalPrimary = fs.readFileSync(dataFile, 'utf8');
-    const originalLastGood = fs.readFileSync(lastGoodFile, 'utf8');
     const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
     assert.equal(preview.ok, true);
     assert.ok(preview.preview?.verification.valid_and_recoverable);
+
+    // Snapshot after preview, immediately before confirmation mutates live state.
+    const originalPrimary = fs.readFileSync(dataFile, 'utf8');
+    const originalLastGood = fs.readFileSync(lastGoodFile, 'utf8');
 
     type PersistHook = (
       targetState?: unknown,
