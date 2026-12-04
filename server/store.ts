@@ -3399,6 +3399,20 @@ export class RecursiveEarthStore {
     const isOwner = actor.role === 'owner';
     const isDescOwner = desc.owner_id === actor.id;
 
+    if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
+      this.recordAudit({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'PROTECTED_EXPORT_BLOCKED',
+        severity: 'warning',
+        resource_type: 'descendant',
+        resource_id: desc.id,
+        outcome: 'denied',
+        details: 'Blocked direct-ID export because the descendant is not visible under the actor’s access policy.',
+      });
+      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+    }
+
     if (!isOwner) {
       if (desc.access_policy === 'owner_only') {
         this.recordAudit({
@@ -3529,6 +3543,19 @@ export class RecursiveEarthStore {
     }
     const isOwner = actor.role === 'owner';
     const isCreator = desc.owner_id === actor.id;
+    if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
+      this.recordAudit({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
+        severity: 'warning',
+        resource_type: 'descendant',
+        resource_id: desc.id,
+        outcome: 'denied',
+        details: 'Blocked direct-ID launch because the descendant is not visible under the actor’s access policy.',
+      });
+      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+    }
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
@@ -4782,6 +4809,23 @@ export class RecursiveEarthStore {
     const targetDesc = this.getDescendantById(targetDescId);
     if (!sourceDesc || !targetDesc) {
       return { ok: false, error: 'Source or target descendant application not found.' };
+    }
+
+    if (actor.role !== 'owner') {
+      const visibleDescendantIds = new Set(this.listDescendantsForUser(actor).map((item) => item.id));
+      if (!visibleDescendantIds.has(sourceDescId) || !visibleDescendantIds.has(targetDescId)) {
+        this.recordSecurityIncident({
+          category: 'inter_descendant_leak_blocked',
+          severity: 'warning',
+          actor_id: actor.id,
+          actor_email: actor.email,
+          source_ip: 'internal',
+          endpoint: `/api/descendants/${sourceDescId}/bridge-call`,
+          details: 'Blocked direct-ID bridge request because one or both descendants are not visible to the actor.',
+          action_taken: 'blocked_403',
+        });
+        return { ok: false, error: 'Access denied: one or both descendants are not available to your account.' };
+      }
     }
 
     if (requestedAction === 'read_source_internals') {
