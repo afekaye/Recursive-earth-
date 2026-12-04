@@ -1897,7 +1897,7 @@ async function startServer() {
 
     const policies = store.getPolicies();
     const collectiveAuthorized =
-      Boolean(policies.allow_afekaye_collective_answer) && Boolean(enable_collective_answer);
+      policies.allow_afekaye_collective_answer === true && enable_collective_answer === true;
     const voiceLang = typeof voice_language === 'string' && voice_language.trim()
       ? voice_language.trim()
       : 'en-US';
