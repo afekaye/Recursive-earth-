@@ -6388,7 +6388,7 @@ export class RecursiveEarthStore {
     }
     if (user.role === 'owner') return true;
     // "love" role NEVER auto-grants WILL privileges; explicit permission required
-    return Boolean(user.permissions.can_use_will);
+    return user.permissions.can_use_will === true;
   }
 
   public listWillSessions(user: EcosystemUser): WillSession[] {
@@ -6903,7 +6903,7 @@ export class RecursiveEarthStore {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot manage sponsorship requests.' };
     }
-    if (actor.role !== 'owner' && !actor.permissions.can_manage_sponsorship) {
+    if (actor.role !== 'owner' && actor.permissions.can_manage_sponsorship !== true) {
       return { ok: false, error: 'Sponsorship management clearance is required.' };
     }
     if (this.state.policies.allow_sponsorship_intelligence === false) {
