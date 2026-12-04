@@ -6291,6 +6291,7 @@ export class RecursiveEarthStore {
   // WILL Intelligence (Bounded, Distinct Identity, Explicit Permission)
   // ---------------------------------------------------------------------------
   public hasWillAccess(user: EcosystemUser): boolean {
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
     if (this.state.policies.allow_will_assistant === false && user.role !== 'owner') {
       return false;
     }
@@ -6489,6 +6490,7 @@ export class RecursiveEarthStore {
   // Universal OS Intelligence Layer
   // ---------------------------------------------------------------------------
   public listOsProfiles(user: EcosystemUser): OsInteroperabilityProfile[] {
+    if (!this.hasOsIntelligenceAccess(user)) return [];
     const all = this.state.os_profiles || [];
     if (user.role === 'owner') return all;
     return all.filter((p) => p.status === 'authorized');
@@ -6577,6 +6579,7 @@ export class RecursiveEarthStore {
   // Social Intelligence & Connectivity Hub
   // ---------------------------------------------------------------------------
   public listSocialCommunities(user: EcosystemUser): SocialCommunity[] {
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const all = this.state.social_communities || [];
     if (user.role === 'owner') return all;
     return all.filter((c) => {
@@ -6642,6 +6645,9 @@ export class RecursiveEarthStore {
     scope: SocialMessage['scope'],
     actor: EcosystemUser
   ): { ok: boolean; message?: SocialMessage; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot post social messages.' };
+    }
     const allowed = this.listSocialCommunities(actor).find((c) => c.id === communityId);
     if (!allowed) return { ok: false, error: 'Community not found or unauthorized.' };
     if (allowed.status !== 'active' && actor.role !== 'owner') {
@@ -6788,6 +6794,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot manage sponsorship requests.' };
+    }
     if (actor.role !== 'owner' && !actor.permissions.can_manage_sponsorship) {
       return { ok: false, error: 'Sponsorship management clearance is required.' };
     }
@@ -7441,6 +7450,7 @@ export class RecursiveEarthStore {
   // UCRE (Universal Creation Representation) & Creation DNA
   // ---------------------------------------------------------------------------
   public listUcreRecords(actor: EcosystemUser): UcreCreationDna[] {
+    if (actor.role === 'restricted' || actor.role === 'suspended') return [];
     if (!Array.isArray(this.state.ucre_records) || this.state.ucre_records.length === 0) {
       this.state.ucre_records = buildSeedUcreRecords(
         new Date().toISOString(),
@@ -7550,6 +7560,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE challenges.' };
+    }
     const negCfg = this.getEcosystemConfigs().negative;
     if (negCfg.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `NEGATIVE ecosystem is ${negCfg.status} by Owner governance.` };
