@@ -220,25 +220,63 @@ test('RECOIN personal economy views isolate contribution, value, and ULVEES reco
   }
 });
 
-test('RECOIN transfers reject system and non-user destination wallets', () => {
+test('RECOIN preserves Treasury deposits and pauses unverified peer/system transfers', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-wallet-target-'));
   try {
     const store = new RecursiveEarthStore({
       dataFile: join(root, 'state.json'),
       backupRoot: join(root, 'backups'),
     });
-    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const users = store.listUsersForOwner();
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const owner = users.find((user) => user.role === 'owner')!;
     const permittedSteward = {
       ...steward,
       permissions: { ...steward.permissions, can_access_recoin: true },
     } as EcosystemUser;
+    const permittedLove = {
+      ...love,
+      permissions: { ...love.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: permittedSteward,
+      amount: 50,
+      reason: 'Verified test reward',
+      verified_source_type: 'test',
+      verified_source_id: 'treasury-transfer-test',
+      dedupeKey: 'treasury-transfer-test',
+    }).awardedAmount > 0);
+
     assert.equal(
-      store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'must be blocked' }, permittedSteward).ok,
-      false
+      store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'Treasury contribution' }, permittedSteward).ok,
+      true,
+      'non-Owner users may contribute earned RECOIN to the canonical Treasury'
     );
     assert.equal(
-      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 10, note: 'must be blocked' }, permittedSteward).ok,
+      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 10, note: 'must be Owner-only' }, permittedSteward).ok,
       false
+    );
+
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: permittedLove,
+      amount: 10,
+      reason: 'Recipient test wallet seed',
+      verified_source_type: 'test',
+      verified_source_id: 'peer-transfer-test',
+      dedupeKey: 'peer-transfer-test',
+    }).awardedAmount > 0);
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: `wallet-user-${love.id}`, amount: 5, note: 'peer transfer' }, permittedSteward).ok,
+      false,
+      'peer transfers stay paused until relationship verification, recipient consent, and Owner authorization are recorded'
+    );
+
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 1, note: 'Owner-authorized system movement' }, owner).ok,
+      true,
+      'Owner retains authority over internal system wallet transfers'
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
