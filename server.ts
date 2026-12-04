@@ -176,9 +176,6 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
       return;
     }
-    // Persist only the Auth UUID returned by Supabase's server-side getUser(token).
-    // This establishes the local-profile/Auth identity link used by database RLS.
-    void syncProfileToSupabase(user, false, sbIdentity.authUserId);
     if (user.role !== 'owner') {
       const userIso = store.getActiveActorIsolation(user.id);
       if (userIso) {
@@ -1723,7 +1720,6 @@ async function startServer() {
         if (sbIdentity) {
           const candidate = store.getUserByEmail(sbIdentity.email);
           if (candidate && candidate.role !== 'suspended') {
-            void syncProfileToSupabase(candidate, false, sbIdentity.authUserId);
             resolvedUser = candidate;
           }
         }
