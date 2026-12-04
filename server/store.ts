@@ -2911,9 +2911,59 @@ export class RecursiveEarthStore {
   ): { ok: boolean; user?: EcosystemUser; error?: string } {
     const target = this.state.users.find((u) => u.id === targetUserId);
     if (!target) return { ok: false, error: 'User not found.' };
+
+    const allowedRoles: EcosystemUser['role'][] = [
+      'owner',
+      'steward',
+      'love',
+      'restricted',
+      'suspended',
+    ];
+    if (updates.role !== undefined && !allowedRoles.includes(updates.role)) {
+      return { ok: false, error: 'Invalid account role.' };
+    }
     if (target.role === 'owner' && updates.role && updates.role !== 'owner') {
       return { ok: false, error: 'Original Owner authority cannot be downgraded.' };
     }
+    if (updates.clearance_tier !== undefined &&
+      (typeof updates.clearance_tier !== 'number' || !Number.isFinite(updates.clearance_tier))) {
+      return { ok: false, error: 'Clearance tier must be a finite number.' };
+    }
+    if (updates.new_password !== undefined &&
+      (typeof updates.new_password !== 'string' || updates.new_password.length < 8)) {
+      return { ok: false, error: 'New password must contain at least eight characters.' };
+    }
+    if (updates.permissions !== undefined) {
+      const allowedPermissionKeys: (keyof UserPermissions)[] = [
+        'can_create_descendant',
+        'can_use_reverse_engineering',
+        'can_run_quantum_sim',
+        'can_connect_quantum_hardware',
+        'can_export_protected',
+        'can_share_external',
+        'can_modify_sectors',
+        'can_use_will',
+        'can_access_game_sector',
+        'can_manage_sponsorship',
+        'can_use_os_intelligence',
+        'can_access_recoin',
+        'can_access_atomic_earth',
+      ];
+      const rawPermissions = updates.permissions as unknown;
+      if (!rawPermissions || typeof rawPermissions !== 'object' || Array.isArray(rawPermissions)) {
+        return { ok: false, error: 'Permission updates must be an object of boolean capabilities.' };
+      }
+      const permissionEntries = Object.entries(rawPermissions as Record<string, unknown>);
+      if (permissionEntries.some(([key, value]) =>
+        !allowedPermissionKeys.includes(key as keyof UserPermissions) || typeof value !== 'boolean'
+      )) {
+        return {
+          ok: false,
+          error: 'Permission updates must use known capability keys and literal boolean values.',
+        };
+      }
+    }
+
     this.createPreOperationBackup(
       'pre_user_governance',
       actor.email,
@@ -2925,10 +2975,10 @@ export class RecursiveEarthStore {
     if (typeof updates.clearance_tier === 'number') {
       target.clearance_tier = target.role === 'owner' ? 10 : Math.max(1, Math.min(9, updates.clearance_tier));
     }
-    if (updates.permissions) {
+    if (updates.permissions !== undefined) {
       target.permissions = { ...target.permissions, ...updates.permissions };
     }
-    if (updates.new_password && updates.new_password.length >= 8) {
+    if (typeof updates.new_password === 'string') {
       target.password_hash = hashSecret(updates.new_password);
     }
     target.updated_at = new Date().toISOString();
