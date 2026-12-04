@@ -1,0 +1,142 @@
+import crypto from 'crypto';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+// Ephemeral in-memory fallback signing secret when SESSION_SECRET isn't configured in env.
+// Never hardcoded; regenerated securely on boot if unset.
+const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
+
+function getSigningKey(): string {
+  return process.env.SESSION_SECRET || EPHEMERAL_SIGNING_KEY;
+}
+
+export function hashSecret(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifySecret(plain: string, storedHash: string): boolean {
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') {
+    return false;
+  }
+  const [, salt, originalHex] = parts;
+  const derived = crypto.scryptSync(plain, salt, 64);
+  const originalBuf = Buffer.from(originalHex, 'hex');
+  if (derived.length !== originalBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(derived, originalBuf);
+}
+
+export interface SessionTokenPayload {
+  uid: string;
+  email: string;
+  role: string;
+  sid: string;
+  exp: number;
+}
+
+export function signSessionToken(payload: Omit<SessionTokenPayload, 'exp'>): string {
+  const fullPayload: SessionTokenPayload = {
+    ...payload,
+    exp: Date.now() + 1000 * 60 * 60 * 12, // 12 hours
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SessionTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encoded)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionTokenPayload;
+    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+let cachedSupabaseAdmin: SupabaseClient | null | undefined = undefined;
+
+export function getNormalizedSupabaseUrl(): string | null {
+  const raw = process.env.SUPABASE_URL?.trim();
+  if (!raw) return null;
+  const unquoted =
+    (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))
+      ? raw.slice(1, -1).trim()
+      : raw;
+  try {
+    const parsed = new URL(unquoted);
+    if (parsed.hostname.endsWith('.supabase.co')) {
+      return parsed.origin;
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return unquoted;
+  }
+}
+
+export function getSupabaseAdmin(): SupabaseClient | null {
+  if (cachedSupabaseAdmin !== undefined) {
+    return cachedSupabaseAdmin;
+  }
+  const url = getNormalizedSupabaseUrl();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!url || !serviceRoleKey) {
+    cachedSupabaseAdmin = null;
+    return null;
+  }
+  cachedSupabaseAdmin = createClient(url, serviceRoleKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+  return cachedSupabaseAdmin;
+}
+
+export function getSupabaseAnon(): SupabaseClient | null {
+  const url = getNormalizedSupabaseUrl();
+  const anonKey = process.env.SUPABASE_ANON_KEY?.trim();
+  if (!url || !anonKey) {
+    return null;
+  }
+  return createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
+export function isSupabaseConfigured(): boolean {
+  return Boolean(getNormalizedSupabaseUrl() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
+}
+
+export function getSafeErrorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    // Strip any accidental env/token patterns before sending to client
+    return err.message.replace(/(AIza|sk-|eyJ)[A-Za-z0-9_\-.]+/g, '[redacted]');
+  }
+  return 'An unexpected server error occurred.';
+}
