@@ -36,7 +36,7 @@ Preservation constraints remain in force:
   - `002_recursive_earth_extensions.sql`
   - `003_recursive_earth_ucre_recoin_atomic.sql`
 - These SQL files define the `re_*` schema family and additional creation/game/WILL/social/OS/RECOIN/UCRE structures.
-- The desktop source recovery remains a separate integration blocker: the five existing desktop components are present, while `DesktopEnvironment.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx`, and `SystemApps.tsx` were not present in the current GitHub tree at audit time. Supplied conversation source should be recovered from history before considering any replacement.
+- The desktop source recovery remains a separate integration blocker: `WindowManager.tsx` (354 lines) and `DesktopAppIcon.tsx` are present in `src/components/desktop/`; `DesktopEnvironment.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx`, and `SystemApps.tsx` are not present in the current GitHub tree. The exact 1,772-line `DesktopEnvironment.tsx` was supplied in conversation history, but the verbatim body is not currently exposed to the GitHub file-writing operation. Do not fabricate a replacement or remove its import; restore the exact user-supplied source before treating the frontend as buildable.
 
 ## Verified live Supabase facts
 
@@ -139,3 +139,17 @@ The original user-supplied `DesktopEnvironment.tsx` and `SystemApps.tsx` bodies 
 ## Audit result
 
 The repository and Supabase project are now being treated as one coordinated system. The most important confirmed blocker is schema-contract drift between the current server sync layer and the live Supabase database. The next engineering task is to complete the column-level mapping and privilege review, then prepare the approved non-destructive correction path.
+
+
+## Additional repair committed on this branch
+
+Commit `618b51fde912ff28e54e202d8da13e412c67d482` hardens encrypted restore failure handling in `server/store.ts`:
+- snapshots the exact primary and `.last-good` file bytes and SHA-256 values before restore writes;
+- restores the original bytes independently on failure instead of serializing mutable in-memory state;
+- verifies both restored file hashes;
+- never promotes a failed restore candidate into `.last-good`;
+- fails closed by blocking persistence if either rollback cannot be verified.
+
+Follow-up commit `1b47283098f2670784d704d92ec830186e920194` removes the obsolete mutation flag after the rollback redesign. The existing regression suite passes in CI (13 passed, 0 failed, 2 intentional skips); however, the overall CI job remains failed because the exact `DesktopEnvironment` module is absent, blocking both TypeScript and Vite build. No successful build is claimed.
+
+The new `docs/SECTOR_RELATIONSHIP_CONTRACT.md` records the seven currently seeded runtime sectors, common cross-sector capabilities, canonical identity/ownership/lineage/connection/ledger/audit/sync relationships, the additive Supabase mapping direction, and the distinction between current runtime sectors and approved future architecture.
