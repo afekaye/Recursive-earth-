@@ -3744,6 +3744,10 @@ export class RecursiveEarthStore {
         channel.allowed_user_ids?.length &&
         !channel.allowed_user_ids.includes(user.id)
       ) return false;
+      if (
+        (channel.source_kind === 'external_service' || channel.target_kind === 'external_service') &&
+        user.permissions.can_share_external !== true
+      ) return false;
 
       const endpointDescendantIds = [
         ...(channel.source_kind === 'descendant_app' ? [channel.source_id] : []),
@@ -4321,6 +4325,15 @@ export class RecursiveEarthStore {
       return denyChannelScope(
         'Your account is not in this channel’s Owner-approved user allowlist.',
         'User allowlist filter'
+      );
+    }
+
+    const usesExternalEndpoint =
+      ch.source_kind === 'external_service' || ch.target_kind === 'external_service';
+    if (usesExternalEndpoint && actor.permissions.can_share_external !== true) {
+      return denyChannelScope(
+        'External sharing requires explicit Owner-granted per-user permission.',
+        'External sharing permission'
       );
     }
 
@@ -6481,6 +6494,12 @@ export class RecursiveEarthStore {
     return all.filter((p) => p.status === 'authorized');
   }
 
+  public hasOsIntelligenceAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_use_os_intelligence === true;
+  }
+
   public registerOsProfile(
     input: {
       name: string;
@@ -6492,6 +6511,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+    if (!this.hasOsIntelligenceAccess(actor)) {
+      return { ok: false, error: 'OS Intelligence access requires explicit Owner-granted permission.' };
+    }
     if (this.state.policies.allow_os_interoperability === false && actor.role !== 'owner') {
       return { ok: false, error: 'Universal OS Interoperability is locked by Owner policy.' };
     }
