@@ -179,3 +179,7 @@ Run 47310159557, commit 362baf3bc632a376dfaaf54f438970f315430e6d:
 The latest source inventory and per-file provenance are maintained in docs/SOURCE_RECOVERY_LEDGER.md. Exact user-supplied desktop modules remain unrecovered; no placeholder or substitute was created. The audit branch remains draft/unmerged, 113 commits ahead of main; review the full branch diff before any merge decision.
 
 No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissions, or root registry records were changed. Proposed live database fixes remain documentation-only and require separate Owner approval.
+### Connection channel scope follow-up
+- Governed channel probes now enforce Owner-configured allowed sector IDs, descendant IDs, and action names as well as the existing user allowlist and read/write/rate/quota/expiry controls.
+- The runtime test confirms explicitly permitted reads pass while mismatched descendant, sector, and action allowlists deny the probe.
+- Latest completed run 47310953066: 24 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
