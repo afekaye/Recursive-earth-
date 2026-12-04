@@ -3356,6 +3356,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
+    }
     if (actor.role !== 'owner' && desc.owner_id !== actor.id) {
       this.recordAudit({
         actor_id: actor.id,
@@ -3558,6 +3561,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Descendant application not found.' };
     }
     const isOwner = actor.role === 'owner';
+    const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
     const isCreator = desc.owner_id === actor.id;
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
       this.recordAudit({
@@ -3651,18 +3655,23 @@ export class RecursiveEarthStore {
         descendant: this.sanitizeDescendantForActor(desc, actor),
         sector,
         allowed_actions: {
-          can_evolve: isOwner || isCreator,
-          can_fork: isOwner || isCreator || (desc.permissions.allow_fork && actor.permissions.can_create_descendant),
+          can_evolve: isOwner || (!isRestricted && isCreator),
+          can_fork:
+            isOwner ||
+            (!isRestricted &&
+              (isCreator || (desc.permissions.allow_fork && actor.permissions.can_create_descendant))),
           can_export:
             isOwner ||
-            (!desc.export_locked &&
+            (!isRestricted &&
+              !desc.export_locked &&
               desc.permissions.allow_export &&
               this.state.policies.allow_protected_exports &&
               (isCreator || actor.permissions.can_export_protected)),
-          can_edit_policy: isOwner || isCreator,
+          can_edit_policy: isOwner || (!isRestricted && isCreator),
           can_request_external_bridge:
             isOwner ||
-            (this.state.policies.allow_external_integrations &&
+            (!isRestricted &&
+              this.state.policies.allow_external_integrations &&
               desc.permissions.allow_external_share &&
               actor.permissions.can_share_external),
         },
@@ -3683,6 +3692,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot alter descendant policies.' };
+    }
 
     const isOwner = actor.role === 'owner';
     if (!isOwner && desc.owner_id !== actor.id) {
