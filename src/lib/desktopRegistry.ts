@@ -560,6 +560,16 @@ export function buildDesktopAppRegistry(
     }
     if (app.id === 'app:os_intelligence' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_os_intelligence !== true)) return false;
     if (app.id === 'app:will' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || !user.permissions.can_use_will)) return false;
+    if (
+      app.id === 'app:quantum' &&
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) return false;
+    if (
+      app.id === 'app:reverse_engineering' &&
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
+    ) return false;
     if (app.id === 'app:sponsorship' && user.role !== 'owner' && !user.permissions.can_manage_sponsorship) return false;
     if (
       app.id === 'app:game_sector' &&
