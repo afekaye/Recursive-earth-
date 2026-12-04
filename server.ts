@@ -721,8 +721,10 @@ async function startServer() {
     const user = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     if (
-      user.role !== 'owner' &&
-      !store.listDescendantsForUser(user).some((descendant) => descendant.id === id)
+      user.role === 'restricted' ||
+      user.role === 'suspended' ||
+      (user.role !== 'owner' &&
+        !store.listDescendantsForUser(user).some((descendant) => descendant.id === id))
     ) {
       res.status(404).json({ error: 'Descendant application not found.' });
       return;
@@ -1212,7 +1214,10 @@ async function startServer() {
     const user = req.authUser!;
     const policies = store.getPolicies();
 
-    if (user.role !== 'owner' && !user.permissions.can_use_reverse_engineering) {
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
+    ) {
       store.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
