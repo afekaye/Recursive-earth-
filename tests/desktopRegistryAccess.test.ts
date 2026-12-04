@@ -53,3 +53,20 @@ test('Owner retains access to Owner-governed sector apps independently of Love f
     assert.equal(visible.includes(appId), true, `${appId} remains Owner-accessible`);
   }
 });
+
+
+test('system telemetry is Owner-only in the desktop app registry and server route', async () => {
+  const visibleToLove = registryFor('love', {});
+  const visibleToOwner = registryFor('owner', {});
+  assert.equal(visibleToLove.includes('app:system_monitor'), false);
+  assert.equal(visibleToOwner.includes('app:system_monitor'), true);
+
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(
+    serverSource,
+    /app\.get\('\/api\/system\/telemetry',\s*requireAuth,\s*requireOwner/,
+    'telemetry API must enforce Owner authorization independently of desktop visibility'
+  );
+});
