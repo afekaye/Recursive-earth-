@@ -168,3 +168,24 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 - ContainedDescendantAppView now uses server-derived allowed_actions.can_export and disables export when the server has not granted clearance.
 - Desktop registry now hides privileged apps from Restricted/Suspended roles, requires explicit Quantum and Reverse Engineering capabilities, makes Security and System Monitor Owner-only, and preserves Love connection-request access for Owner review.
 - Latest completed PR check 47318643188: 46 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed; full application typecheck/build still stop at the missing desktop source files listed above.
+
+
+## Verified desktop source inventory — latest PR check 47318909953
+
+Present and reviewed/updated on the audit branch:
+- src/components/desktop/WindowManager.tsx — dirty-window close confirmation is present.
+- src/components/desktop/DesktopAppIcon.tsx.
+- src/components/ProjectArchiveDownloadGate.tsx — object URL revocation is deferred for browser download reliability.
+- src/components/desktop/GameSectorView.tsx — governance controls remain Owner-only.
+- src/components/desktop/RecoinEconomyView.tsx — transfer options align with Treasury/Owner/peer-transfer policy.
+- src/components/desktop/ContainedDescendantAppView.tsx — export UI follows server-derived allowed_actions.
+- src/components/AuthGate.tsx — secure first-run Owner claim secret.
+- src/lib/desktopRegistry.ts — role and capability visibility gates.
+
+Missing from both repository branches and not recoverable from inspected Library archives:
+- src/components/desktop/DesktopEnvironment.tsx — 1,772-line source was pasted in conversation, but complete body cannot currently be retrieved.
+- src/components/desktop/EcosystemHubApps.tsx — user supplied 1,163-line source in prior chat; complete body not currently retrievable.
+- src/components/desktop/DualEcosystemApps.tsx — user supplied 942-line source in prior chat; complete body not currently retrievable.
+- src/components/desktop/SystemApps.tsx — no exact source recovered.
+- The desktop build remains blocked until these exact sources are restored. WindowManager and the other present files are not substitutes for the missing parent/app modules.
+- Latest PR check 47318909953: 46 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full typecheck/build stop at the first unresolved DesktopEnvironment import.
