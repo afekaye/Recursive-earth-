@@ -28,6 +28,19 @@ jobs:
         with:
           node-version: 22
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Regenerate Bun lockfile
+        run: bun install --lockfile-only
+
+      - name: Publish regenerated Bun lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: recursive-earth-bun-lock
+          path: bun.lock
+          if-no-files-found: error
+
       - name: Install dependencies
         run: npm install --no-package-lock --no-audit --no-fund
 
