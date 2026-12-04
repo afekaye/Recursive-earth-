@@ -15,6 +15,7 @@ export interface SupabaseStatusReport {
   connected: boolean;
   tablesReady: boolean;
   missingTables: string[];
+  verificationErrors: string[];
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -41,6 +42,7 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       connected: false,
       tablesReady: false,
       missingTables: [...REQUIRED_TABLES],
+      verificationErrors: [],
       lastSyncAt,
       lastError: null,
     };
@@ -53,6 +55,7 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       connected: false,
       tablesReady: false,
       missingTables: [...REQUIRED_TABLES],
+      verificationErrors: [],
       lastSyncAt,
       lastError: 'Supabase admin client could not be initialized.',
     };
@@ -111,8 +114,13 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     connected,
     tablesReady,
     missingTables,
+    verificationErrors,
     lastSyncAt,
-    lastError,
+    lastError: verificationErrors.length > 0
+      ? verificationErrors.join('; ')
+      : missingTables.length > 0
+        ? `Missing required tables: ${missingTables.join(', ')}`
+        : lastError,
   };
 }
 
@@ -135,7 +143,8 @@ export async function verifySupabaseAccessToken(
 
 export async function syncProfileToSupabase(
   user: EcosystemUser,
-  ignoreDuplicates = false
+  ignoreDuplicates = false,
+  verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb) return false;
@@ -146,6 +155,7 @@ export async function syncProfileToSupabase(
     role: user.role,
     clearance_tier: user.clearance_tier,
     permissions: user.permissions,
+    ...(verifiedAuthUserId ? { auth_user_id: verifiedAuthUserId } : {}),
     created_at: user.created_at,
     updated_at: user.updated_at,
   };
