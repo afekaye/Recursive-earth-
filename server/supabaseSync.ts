@@ -33,8 +33,10 @@ const REQUIRED_TABLES = [
 
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
+let schemaReady = false;
 
 export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
+  schemaReady = false;
   const configured = isSupabaseConfigured();
   if (!configured) {
     return {
@@ -106,6 +108,7 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
 
   const tablesReady =
     connected && missingTables.length === 0 && verificationErrors.length === 0;
+  schemaReady = tablesReady;
 
   if (tablesReady) lastError = null;
 
@@ -147,7 +150,7 @@ export async function syncProfileToSupabase(
   verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: user.id,
     email: user.email,
@@ -175,7 +178,7 @@ export async function syncPoliciesToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: 'global',
     allow_new_descendants: policies.allow_new_descendants,
@@ -204,7 +207,7 @@ export async function syncSectorToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: sector.id,
     code: sector.code,
@@ -233,7 +236,7 @@ export async function syncDescendantToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: desc.id,
     slug: desc.slug,
@@ -270,7 +273,7 @@ export async function syncReCaseToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: reCase.id,
     title: reCase.title,
@@ -303,7 +306,7 @@ export async function syncQuantumExperimentToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: exp.id,
     title: exp.title,
@@ -337,7 +340,7 @@ export async function syncAfekayeSessionToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: session.id,
     owner_id: ownerId,
@@ -359,7 +362,7 @@ export async function syncAfekayeSessionToSupabase(
 
 export async function syncAuditLogToSupabase(entry: AuditLogEntry): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: entry.id,
     actor_id: entry.actor_id,
@@ -394,7 +397,7 @@ export interface HydratedSupabaseSnapshot {
 
 export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot | null> {
   const sb = getSupabaseAdmin();
-  if (!sb) return null;
+  if (!sb || !schemaReady) return null;
 
   try {
     const [
