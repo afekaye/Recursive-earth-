@@ -296,6 +296,10 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(serverSource, /targetDesc\.permissions\.allow_reverse_engineering !== true/);
   assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
   assert.match(serverSource, /policies\.allow_afekaye_collective_answer === true && enable_collective_answer === true/);
+  assert.match(serverSource, /const moderated = req\.body\?\.moderated === true/);
+  assert.match(serverSource, /physical_validation_required: body\.physical_validation_required === true/);
+  assert.match(storeSource, /billing_enabled:[\s\S]*?: current\.billing_enabled === true/);
+  assert.match(storeSource, /physical_validation_required:[\s\S]*?input\.physical_validation_required === true \|\| input\.domain_classification !== 'digital'/);
   assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
   assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
   assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
