@@ -297,3 +297,16 @@ A fresh Supabase `get_issues(type=all, severity=info)` check completed with secu
 - No SQL, function, grant, policy, index, Auth setting, row, root, or descendant was changed. Remediation remains proposal-only and must be tested in a development clone, with exact rollback, before separate Owner approval.
 
 The complete proposed function corrections and performance staging guidance remain in `docs/PROPOSED_LIVE_SUPABASE_SECURITY_PATCH.md` and `docs/SUPABASE_PERFORMANCE_REVIEW.md`.
+
+
+### Known desktop dirty-close bypass — blocked on exact source recovery
+
+The earlier read-only review of the user-supplied 1,772-line `DesktopEnvironment.tsx` identified a concrete parent/child close-path mismatch:
+
+- `WindowManager.tsx` contains dirty-window confirmation and a `force` close path.
+- The supplied desktop parent handler `handleCloseWindow(instanceId)` removed the window unconditionally and did not forward/use the optional `force` argument.
+- The app manager passed that parent handler as `onCloseWindow`, allowing the parent path to bypass the WindowManager dirty-close guard.
+
+No patch was made because the exact parent source is no longer retrievable from the repository, Library, or current conversation artifacts. Once the original file is recovered, reconcile the parent handler with the WindowManager close contract and test ordinary close, dirty close, explicit discard, save-before-close, forced shutdown, app-manager close, and mobile/browser navigation. Do not patch WindowManager alone or replace the parent with a reduced placeholder.
+
+Also re-verify desktop-state restoration against registry readiness, restored active-window IDs, persisted bounds, and unsaved-work preservation after the exact source is restored.
