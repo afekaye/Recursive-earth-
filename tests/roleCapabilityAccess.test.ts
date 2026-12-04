@@ -291,6 +291,8 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(storeSource, /desc\.permissions\.allow_external_share === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external !== true/);
+  assert.doesNotMatch(serverSource, /Boolean\(body\.permissions\?/);
+  assert.doesNotMatch(storeSource, /Boolean\(\(p\.permissions as Record<string, unknown>\)\?\.allow_fork\)/);
 
   const overviewStart = serverSource.indexOf("app.get('/api/ecosystem/overview'");
   const overviewEnd = serverSource.indexOf("\n  });", overviewStart);
