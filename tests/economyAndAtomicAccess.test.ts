@@ -267,6 +267,14 @@ test('RECOIN preserves Treasury deposits and pauses unverified peer/system trans
       verified_source_id: 'peer-transfer-test',
       dedupeKey: 'peer-transfer-test',
     }).awardedAmount > 0);
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: owner,
+      amount: 10,
+      reason: 'Owner system-wallet test seed',
+      verified_source_type: 'test',
+      verified_source_id: 'owner-system-transfer-test',
+      dedupeKey: 'owner-system-transfer-test',
+    }).awardedAmount > 0);
     assert.equal(
       store.transferRecoin({ to_wallet_id: `wallet-user-${love.id}`, amount: 5, note: 'peer transfer' }, permittedSteward).ok,
       false,
