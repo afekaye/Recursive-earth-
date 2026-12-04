@@ -486,8 +486,12 @@ async function startServer() {
           data.user.email?.trim().toLowerCase() === normalizedEmail
         ) {
           // The Auth UUID comes only from the verified Supabase sign-in response.
-          // Store it alongside the local profile mapping for the RLS identity contract.
-          void syncProfileToSupabase(profile, false, data.user.id);
+          // Await the mapping attempt so subsequent requests cannot race it. A missing
+          // optional schema does not block the established local authentication path.
+          const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
+          if (!profileSyncOk) {
+            console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
+          }
           const sid = crypto.randomUUID();
           const token = signSessionToken({
             uid: profile.id,
