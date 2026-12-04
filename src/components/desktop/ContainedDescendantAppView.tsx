@@ -78,11 +78,11 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
 
   const syncPolicyForm = (d: DescendantApp) => {
     setAccessPolicy(d.access_policy);
-    setAllowFork(d.permissions.allow_fork);
-    setAllowExport(d.permissions.allow_export);
-    setAllowRe(d.permissions.allow_reverse_engineering);
-    setAllowCommercialization(d.permissions.allow_commercialization);
-    setAllowExternalShare(d.permissions.allow_external_share);
+    setAllowFork(d.permissions.allow_fork === true);
+    setAllowExport(d.permissions.allow_export === true);
+    setAllowRe(d.permissions.allow_reverse_engineering === true);
+    setAllowCommercialization(d.permissions.allow_commercialization === true);
+    setAllowExternalShare(d.permissions.allow_external_share === true);
     setExportLocked(d.export_locked);
   };
 
@@ -115,11 +115,11 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
     const d = launchData.descendant;
     const policyModified =
       accessPolicy !== d.access_policy ||
-      allowFork !== d.permissions.allow_fork ||
-      allowExport !== d.permissions.allow_export ||
-      allowRe !== d.permissions.allow_reverse_engineering ||
-      allowCommercialization !== d.permissions.allow_commercialization ||
-      allowExternalShare !== d.permissions.allow_external_share ||
+      allowFork !== (d.permissions.allow_fork === true) ||
+      allowExport !== (d.permissions.allow_export === true) ||
+      allowRe !== (d.permissions.allow_reverse_engineering === true) ||
+      allowCommercialization !== (d.permissions.allow_commercialization === true) ||
+      allowExternalShare !== (d.permissions.allow_external_share === true) ||
       exportLocked !== d.export_locked;
     const dirty = Boolean(newVersion.trim() || changelog.trim() || policyModified);
     onDirtyChangeRef.current(dirty);
@@ -659,7 +659,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
                 Export Locked: {descendant.export_locked ? 'Yes (Blocked)' : 'Unlocked'}
               </p>
               <p className="font-mono text-slate-200">
-                Descendant Export Flag: {descendant.permissions.allow_export ? 'Enabled' : 'Disabled'}
+                Descendant Export Flag: {descendant.permissions.allow_export === true ? 'Enabled' : 'Disabled'}
               </p>
               <p className="font-mono text-slate-400">
                 Account Export Clearance:{' '}
