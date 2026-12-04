@@ -310,3 +310,21 @@ The earlier read-only review of the user-supplied 1,772-line `DesktopEnvironment
 No patch was made because the exact parent source is no longer retrievable from the repository, Library, or current conversation artifacts. Once the original file is recovered, reconcile the parent handler with the WindowManager close contract and test ordinary close, dirty close, explicit discard, save-before-close, forced shutdown, app-manager close, and mobile/browser navigation. Do not patch WindowManager alone or replace the parent with a reduced placeholder.
 
 Also re-verify desktop-state restoration against registry readiness, restored active-window IDs, persisted bounds, and unsaved-work preservation after the exact source is restored.
+
+
+## Strict boolean capability audit — 4 December 2026
+
+A follow-up scan covered the server authorization store, Express routes, all 17 TypeScript/TSX files under `src/components` and `src/lib`, and the related regression tests.
+
+- Server capability gates now require literal boolean `true` for descendant creation/forking, protected export, Reverse Engineering, external sharing/bridges, quantum compute, and sponsorship access.
+- Descendant permission payloads are normalized with strict boolean comparisons. Truthy strings such as `"true"` no longer become grants through `Boolean(...)` coercion. Offline descendant permission reconciliation uses the same strict rule.
+- Reverse Engineering target permission checks require explicit `allow_reverse_engineering === true`.
+- Desktop permission indicators and policy editors now interpret grants only when the source value is literal boolean `true`; Owner Authority displays no longer treat a missing or malformed flag as an affirmative grant.
+- Added regression coverage for malformed descendant permission payloads, route authorization, and desktop permission indicators. Updated the existing Reverse Engineering route test to assert the new strict rule.
+
+Latest verification run **47335347022** on commit **006a96c40e640d9a2d78d3f6ef07c1ac0a1c20ce**:
+- Regression suite: **61 tests, 59 passed, 0 failed, 2 intentional skips**.
+- Focused server/registry TypeScript validation: passed.
+- Full TypeScript validation and Vite production build: blocked only by the missing original `src/components/desktop/DesktopEnvironment.tsx` import in `src/App.tsx`.
+
+No placeholder was added. The original desktop source recovery blocker remains. The audit branch remains unmerged; no production deploy or Supabase/database mutation was performed.
