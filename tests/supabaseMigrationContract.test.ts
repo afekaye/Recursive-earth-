@@ -26,6 +26,13 @@ test('the application sync adapter never creates or alters database schema', () 
   assert.doesNotMatch(serverSource, ddl);
 });
 
+test('all Supabase writes and snapshot hydration require a fully verified schema', () => {
+  assert.match(syncSource, /let schemaReady = false/);
+  assert.match(syncSource, /schemaReady = tablesReady/);
+  assert.equal((syncSource.match(/if \(!sb \|\| !schemaReady\) return false;/g) || []).length, 8);
+  assert.match(syncSource, /if \(!sb \|\| !schemaReady\) return null/);
+});
+
 test('sync writes are limited to the declared application tables and never create tables', () => {
   const required = [
     're_profiles',
