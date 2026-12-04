@@ -5197,12 +5197,19 @@ export class RecursiveEarthStore {
     return this.state.ecosystem_configs;
   }
 
-  public getDualEcosystemSnapshot() {
+  public getDualEcosystemSnapshot(user: EcosystemUser) {
+    const isOwner = user.role === 'owner';
     return {
       ecosystem_configs: this.getEcosystemConfigs(),
-      sandbox_simulations: (this.state.sandbox_simulations || []).slice(0, 40),
-      balance_reports: (this.state.balance_reports || []).slice(0, 40),
-      ecosystem_checkpoints: (this.state.ecosystem_checkpoints || []).slice(0, 30),
+      sandbox_simulations: (this.state.sandbox_simulations || [])
+        .filter((record) => isOwner || record.created_by === user.email)
+        .slice(0, 40),
+      balance_reports: (this.state.balance_reports || [])
+        .filter((record) => isOwner || record.created_by === user.email)
+        .slice(0, 40),
+      ecosystem_checkpoints: (this.state.ecosystem_checkpoints || [])
+        .filter((checkpoint) => isOwner || checkpoint.created_by === user.email)
+        .slice(0, 30),
     };
   }
 
