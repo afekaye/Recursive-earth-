@@ -72,3 +72,8 @@ Do not suppress this diagnostic, remove the import, create a placeholder compone
 The authenticated ecosystem overview previously returned all NEGATIVE sandbox runs, BALANCE comparison reports, and ecosystem checkpoints to every signed-in user. These records carry creator attribution and checkpoints may include full descendant snapshots. The snapshot method now takes the authenticated actor and filters those collections to the creator's records; the Owner retains full visibility. Ecosystem face configuration remains shared. Runtime tests verify Steward isolation and Owner-wide visibility.
 
 Latest completed run 47311775193 on commit b328d8a93f994767c0be0c2f733bc80a2f0d764b: 25 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+## GAME-SECTOR server permission repair
+
+The server's hasGameAccess() check previously treated a missing can_access_game_sector flag as permission granted and did not apply the sector's allowed_user_ids. It now requires explicit true for non-Owners and requires the GAME-SECTOR to be present in the actor's visible-sector set. Restricted/Suspended roles remain denied; Owner retains the existing override.
+
+Run 47312006874 on commit a416b3f599b883e9272b74deb285716490e6724b: 26 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
