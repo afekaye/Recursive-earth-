@@ -97,3 +97,42 @@ test('System Monitor and telemetry endpoint are Owner-only', () => {
     'system telemetry API must independently enforce Owner authorization'
   );
 });
+
+
+test('restricted roles cannot see privileged desktop apps even with stale capability flags', () => {
+  const stalePermissions = {
+    can_manage_sponsorship: true,
+    can_run_quantum_sim: true,
+    can_access_game_sector: true,
+    can_use_os_intelligence: true,
+    can_use_will: true,
+    can_access_recoin: true,
+    can_access_atomic_earth: true,
+  };
+  const restrictedApps = registryFor('restricted', stalePermissions);
+  for (const id of [
+    'app:neg_sandbox',
+    'app:balance',
+    'app:quantum',
+    'app:reverse_engineering',
+    'app:social_hub',
+    'app:sponsorship',
+    'app:creation_registry',
+    'app:game_sector',
+    'app:os_intelligence',
+    'app:will',
+    'app:recoin_economy',
+    'app:atomic_earth',
+  ]) {
+    assert.equal(restrictedApps.includes(id), false, `${id} must remain hidden from Restricted accounts`);
+  }
+});
+
+test('connection governance and security consoles are Owner-only', () => {
+  const loveApps = registryFor('love', {});
+  const ownerApps = registryFor('owner', {});
+  assert.equal(loveApps.includes('app:connections'), false);
+  assert.equal(loveApps.includes('app:security'), false);
+  assert.equal(ownerApps.includes('app:connections'), true);
+  assert.equal(ownerApps.includes('app:security'), true);
+});
