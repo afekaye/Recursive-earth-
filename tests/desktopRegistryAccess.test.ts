@@ -131,8 +131,9 @@ test('restricted roles cannot see privileged desktop apps even with stale capabi
 test('connection governance and security consoles are Owner-only', () => {
   const loveApps = registryFor('love', {});
   const ownerApps = registryFor('owner', {});
-  assert.equal(loveApps.includes('app:connections'), false);
+  assert.equal(loveApps.includes('app:connections'), true, 'Loves may submit connection requests for Owner review');
   assert.equal(loveApps.includes('app:security'), false);
+  assert.equal(registryFor('restricted', {}).includes('app:connections'), false);
   assert.equal(ownerApps.includes('app:connections'), true);
   assert.equal(ownerApps.includes('app:security'), true);
 });
