@@ -100,3 +100,21 @@ Every requirement must be tracked separately as one of:
 Evidence is required before advancing a status. Architecture approval alone does not authorize implementation. Any future implementation must include dependency and impact analysis, data-preservation review, security and permission review, rollback plan, tests, and explicit approval appropriate to its risk.
 
 **Current effect:** documentation only. No application code, database, Supabase project, authentication, permissions, persisted data, canonical root, historical duplicate, deployment, or production behaviour is changed by this document.
+
+
+## 12. Personal Verification Framework
+
+Plan exactly three user-facing verification tiers:
+- **Basic**
+- **Standard**
+- **Enhanced**
+
+All three tiers may participate in permitted transactions, subject to tier-appropriate transaction limits, risk controls, evidence requirements, and applicable policy. Verification tier is not itself an Owner role or a grant of privileged authority. Owner authorization and the relevant participant's explicit consent remain separate controls wherever required; neither may be inferred from a verification tier.
+
+The future design must specify privacy minimization, identity-proofing evidence, verification status and expiry, review/appeal, revocation, auditability, fraud controls, and cross-border/legal adaptation. Avoid collecting or retaining unnecessary identity evidence. No live identity-provider integration, user reclassification, transaction-limit change, or persisted-data migration is authorized by this blueprint entry.
+
+## 13. VOTE Application
+
+Retain VOTE as a planned application within the existing Recursive Earth ecosystem. It must use the shared identity, authorization, consent, audit, data-governance, and offline-synchronization contracts rather than creating a competing identity or permission system.
+
+The application scope, eligible participants, voting/polling modes, confidentiality model, integrity and anti-coercion controls, quorum/eligibility rules, dispute handling, result publication, retention, and jurisdiction-specific legal requirements remain design items for a separate Owner-reviewed specification. A vote result must not silently grant system permissions, execute a destructive action, alter ownership, or override existing Owner authority. No VOTE runtime, election, poll, or governance action is enabled by this architecture entry.
