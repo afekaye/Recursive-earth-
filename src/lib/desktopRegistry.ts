@@ -336,6 +336,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Monitor',
       subtitle: 'Server runtime, memory, DB health & window tasks',
       category: 'system',
+      ownerOnly: true,
       icon: 'activity',
       accentBg: 'bg-emerald-500/15',
       accentText: 'text-emerald-300',
