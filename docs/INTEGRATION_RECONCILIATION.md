@@ -106,9 +106,9 @@ No option should be selected by inference. The chosen path must preserve the exi
 
 ## Build and regression verification (latest completed run)
 
-GitHub Actions run `47301631113` completed with:
+GitHub Actions run `47304725309` (push) completed with:
 - Dependency installation: passed using the regenerated, committed `bun.lock`.
-- Combined hardening and Supabase migration-contract regression suite: **13 passed, 0 failed, 2 skipped**. The two skips are the local-only protected specification backups and signing keystore, which are intentionally not committed to GitHub. The ZIP exclusion test passed.
+- Combined hardening and Supabase migration-contract regression suite: **14 passed, 0 failed, 2 skipped**. The new restore rollback guard and restore approval/completion audit assertions passed. The two skips are the local-only protected specification backups and signing keystore, which are intentionally not committed to GitHub. The ZIP exclusion test passed.
 - TypeScript: blocked by one unresolved import, `src/components/desktop/DesktopEnvironment`.
 - Production build: blocked by the same missing entry component. The Vite bundle otherwise transformed 16 modules before stopping at that import.
 
