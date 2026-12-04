@@ -3192,7 +3192,7 @@ export class RecursiveEarthStore {
       });
       return { ok: false, error: 'Descendant creation is locked by Owner policy.' };
     }
-    if (!actor.permissions.can_create_descendant && actor.role !== 'owner') {
+    if (actor.role !== 'owner' && actor.permissions.can_create_descendant !== true) {
       this.recordAudit({
         actor_id: actor.id,
         actor_email: actor.email,
@@ -3219,7 +3219,7 @@ export class RecursiveEarthStore {
         return { ok: false, error: 'Parent descendant not found.' };
       }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
-        if (parent.access_policy === 'owner_only' || !parent.permissions.allow_fork) {
+        if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
           this.recordAudit({
             actor_id: actor.id,
             actor_email: actor.email,
@@ -3475,9 +3475,9 @@ export class RecursiveEarthStore {
       }
       if (
         desc.export_locked ||
-        !desc.permissions.allow_export ||
+        desc.permissions.allow_export !== true ||
         !this.state.policies.allow_protected_exports ||
-        (!isDescOwner && !actor.permissions.can_export_protected)
+        (!isDescOwner && actor.permissions.can_export_protected !== true)
       ) {
         this.recordAudit({
           actor_id: actor.id,
@@ -3539,7 +3539,7 @@ export class RecursiveEarthStore {
 
   public listReverseEngineeringCases(user: EcosystemUser): ReverseEngineeringCase[] {
     if (user.role === 'owner') return this.state.reverse_engineering_cases;
-    if (!user.permissions.can_use_reverse_engineering) return [];
+    if (user.permissions.can_use_reverse_engineering !== true) return [];
     return this.state.reverse_engineering_cases.filter((c) => c.created_by === user.id);
   }
 
@@ -3686,21 +3686,21 @@ export class RecursiveEarthStore {
           can_fork:
             isOwner ||
             (!isRestricted &&
-              (isCreator || (desc.permissions.allow_fork && actor.permissions.can_create_descendant))),
+              (isCreator || (desc.permissions.allow_fork === true && actor.permissions.can_create_descendant === true))),
           can_export:
             isOwner ||
             (!isRestricted &&
               !desc.export_locked &&
-              desc.permissions.allow_export &&
+              desc.permissions.allow_export === true &&
               this.state.policies.allow_protected_exports &&
-              (isCreator || actor.permissions.can_export_protected)),
+              (isCreator || actor.permissions.can_export_protected === true)),
           can_edit_policy: isOwner || (!isRestricted && isCreator),
           can_request_external_bridge:
             isOwner ||
             (!isRestricted &&
               this.state.policies.allow_external_integrations &&
-              desc.permissions.allow_external_share &&
-              actor.permissions.can_share_external),
+              desc.permissions.allow_external_share === true &&
+              actor.permissions.can_share_external === true),
         },
         connected_channels: channels,
       },
@@ -3925,7 +3925,7 @@ export class RecursiveEarthStore {
       }
       if (
         (input.direction === 'internal_to_external' || input.direction === 'external_to_internal') &&
-        !desc.permissions.allow_external_share &&
+        desc.permissions.allow_external_share !== true &&
         actor.role !== 'owner'
       ) {
         reasons.push(`Descendant "${desc.name}" prohibits external bridges (allow_external_share=false).`);
@@ -4029,7 +4029,7 @@ export class RecursiveEarthStore {
       input.direction === 'positive_to_negative' || input.direction === 'negative_to_positive';
     if (isCrossEcosystem) {
       enforced.push('Cross-ecosystem POSITIVE ↔ NEGATIVE non-leakage boundary');
-      if (actor.role !== 'owner' && !actor.permissions.can_share_external) {
+      if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
         return {
           allowed: false,
           decision: 'blocked_by_owner_policy',
@@ -4062,7 +4062,7 @@ export class RecursiveEarthStore {
           evaluated_at: now,
         };
       }
-      if (actor.role !== 'owner' && !actor.permissions.can_share_external) {
+      if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
         this.recordAudit({
           actor_id: actor.id,
           actor_email: actor.email,
@@ -6764,7 +6764,7 @@ export class RecursiveEarthStore {
         actor.role !== 'owner' &&
         (!this.state.policies.allow_social_external_bridges ||
           !this.state.policies.allow_external_integrations ||
-          !actor.permissions.can_share_external)
+          actor.permissions.can_share_external !== true)
       ) {
         return {
           ok: false,
