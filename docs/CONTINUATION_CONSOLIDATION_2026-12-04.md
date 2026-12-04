@@ -218,3 +218,24 @@ This is a source-level compatibility assessment, not a deployment test. No Netli
 - Supabase Advisor findings and search-path guidance: https://supabase.com/docs/guides/observability/advisors
 
 These references support the proposed repair direction. They do not authorize changes to the live project.
+
+
+## 13. Sector inventory reconciliation gate
+
+A further comparison of the current `server/store.ts` seed and the earlier preserved local-state snapshot confirms a count discrepancy:
+- The current code-defined seed contains **7 default sectors**.
+- The earlier preserved local-state report recorded **8 sectors**.
+- The eighth persisted sector has not yet been identified and reconciled against the seven code-defined defaults.
+
+The seven code-defined sectors are:
+1. `CORE-GOVERNANCE` — Core Platform & Governance.
+2. `DESCENDANT-FORGE` — Descendant Applications Forge.
+3. `QUANTUM-SOLVER` — Quantum Computation & Problem-Solving.
+4. `REVERSE-ENG-DEPT` — Authorized Reverse Engineering.
+5. `GAME-SECTOR` — Interactive Game & Simulation.
+6. `RECOIN-SECTOR` — Universal RECOIN, LOVE & ULVEES Economy.
+7. `ATOMIC-EARTH` — Atomic Earth, Scale Layer & Digital Twins.
+
+The desktop registry contains application entries and cross-cutting tools; an application count is not a sector count. Medical/Hospital/Pharmaceutical/Organic Medicine and the expanded Business Ecosystem remain architecture direction, not verified current runtime sectors.
+
+**Required:** inventory persisted sectors by stable ID, code, name, status, access policy, allowed users, descendant relationships, application references, audit references, and version history. Identify the eighth record from the preserved state/backup before any migration or normalization. Do not silently drop, rename, duplicate, or replace it.
