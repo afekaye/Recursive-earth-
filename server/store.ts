@@ -6155,6 +6155,9 @@ export class RecursiveEarthStore {
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
   }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
+    if (!this.hasRecoinAccess(params.recipient)) {
+      return { awardedAmount: 0, entry: null };
+    }
     const policy = this.getRecoinState().policy;
     if (!policy.enabled || params.amount <= 0) {
       return { awardedAmount: 0, entry: null };
@@ -6250,6 +6253,9 @@ export class RecursiveEarthStore {
     user: EcosystemUser,
     sessionId: string
   ): { awarded: boolean; amount: number; reason: string; entry?: RecoinLedgerEntry | null } {
+    if (!this.hasRecoinAccess(user)) {
+      return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
