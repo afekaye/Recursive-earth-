@@ -103,6 +103,21 @@ The correct fix is not to blindly apply the three root-level SQL files. First de
 
 No option should be selected by inference. The chosen path must preserve the existing app registry, identity records, canonical root registry, historical duplicates, and all current data.
 
+
+## Build and regression verification (latest completed run)
+
+GitHub Actions run `47301214005` completed with:
+- Dependency installation: passed using the regenerated, committed `bun.lock`.
+- Existing hardening regression suite: **6 passed, 0 failed, 2 skipped**. The two skips are the local-only protected specification backups and signing keystore, which are intentionally not committed to GitHub. The ZIP exclusion test passed.
+- TypeScript: blocked by one unresolved import, `src/components/desktop/DesktopEnvironment`.
+- Production build: blocked by the same missing entry component. The Vite bundle otherwise transformed 16 modules before stopping at that import.
+
+The TypeScript project scope now targets the actual Vite app (`src/`), Express server (`server/`), Vite config, and the existing hardening test. It no longer type-checks unrelated root-level legacy duplicate TSX files. The remaining TypeScript failure is therefore a real app integration dependency, not the former duplicate-file noise.
+
+A safe `.env.example` template has been added with blank placeholders only; no live secrets were copied. The package's esbuild peer dependency was aligned with Vite 8, the Bun lockfile was regenerated and committed, and the Vite config was migrated from deprecated esbuild options to Oxc/Rolldown. The Oxc config change is newer than the completed run and still needs a fresh CI pass.
+
+The original user-supplied `DesktopEnvironment.tsx` and `SystemApps.tsx` bodies are not available in the current GitHub tree or the file-retrieval results. Their prior supply is acknowledged; they must be recovered from the original conversation source before integration. No substitute component or placeholder has been created.
+
 ## Required next implementation sequence
 
 1. Recover exact historical source for the four missing desktop components; do not ask the Owner to resend files already supplied.
