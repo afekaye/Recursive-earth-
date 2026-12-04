@@ -2603,16 +2603,27 @@ export class RecursiveEarthStore {
     }
   }
 
-  public isOwnerAuthConfigured(): { envPasscodeActive: boolean; ownerClaimed: boolean; ownerEmail: string } {
+  public isOwnerAuthConfigured(): {
+    envPasscodeActive: boolean;
+    ownerClaimed: boolean;
+    ownerEmail: string;
+    claimSecretConfigured: boolean;
+  } {
     const envPasscodeActive = Boolean(process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim());
+    const claimSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET?.trim() || '';
     return {
       envPasscodeActive,
       ownerClaimed: this.state.owner_claimed,
       ownerEmail: this.state.owner_email,
+      claimSecretConfigured: claimSecret.length >= 32,
     };
   }
 
-  public claimOwnerPassword(email: string, password: string): { ok: boolean; error?: string; user?: EcosystemUser } {
+  public claimOwnerPassword(
+    email: string,
+    password: string,
+    suppliedClaimSecret?: string
+  ): { ok: boolean; error?: string; user?: EcosystemUser } {
     const envPass = process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim();
     if (envPass) {
       return {
@@ -2625,6 +2636,22 @@ export class RecursiveEarthStore {
         ok: false,
         error: 'Original Owner credentials have already been claimed. Please sign in.',
       };
+    }
+    const configuredClaimSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET?.trim() || '';
+    if (configuredClaimSecret.length < 32) {
+      return {
+        ok: false,
+        error: 'First-run Owner claim is disabled until RECURSIVE_EARTH_OWNER_CLAIM_SECRET is configured with at least 32 characters.',
+      };
+    }
+    const suppliedSecret = typeof suppliedClaimSecret === 'string' ? suppliedClaimSecret : '';
+    const expectedBytes = Buffer.from(configuredClaimSecret, 'utf8');
+    const suppliedBytes = Buffer.from(suppliedSecret, 'utf8');
+    if (
+      suppliedBytes.length !== expectedBytes.length ||
+      !crypto.timingSafeEqual(suppliedBytes, expectedBytes)
+    ) {
+      return { ok: false, error: 'Invalid first-run Owner claim authorization secret.' };
     }
     const normalizedEmail = email.trim().toLowerCase();
     if (normalizedEmail !== this.state.owner_email) {
