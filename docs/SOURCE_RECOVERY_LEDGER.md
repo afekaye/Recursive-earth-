@@ -50,6 +50,7 @@ A server-side review found that `listDescendantsForUser()` previously treated a 
 - Run `47308771447` on commit `1552ae84125120cb137d1e5dcdf9747f2661a8d6`: regression tests passed; the new focused server/registry TypeScript validation passed. The full application TypeScript check and Vite production build remain blocked by the unresolved exact-source import `src/components/desktop/DesktopEnvironment` in `src/App.tsx`.
 - Run `47309349499` on commit `a52ebe7facde8737f7907bd0ed7181ef24abe38d`: **21 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The new Reverse Engineering target-access guard test passed. Full application typecheck/build remain blocked only by the missing DesktopEnvironment source.
 - Run `47309505077` on commit `8d05618789b311ee9331f140016a873fa784f9bb`: **22 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The descendant integrity metadata visibility test passed. Full app typecheck/build remain blocked by the exact missing DesktopEnvironment module.
+- Run `47310159557` on commit `362baf3bc632a376dfaaf54f438970f315430e6d`: **23 passed, 0 failed, 2 intentional local-only skips**; focused server/registry TypeScript validation passed. The new injected mid-restore failure test passed, proving exact-byte rollback after primary-write failure.
 - No full build or release readiness is claimed.
 
 ## Build gate
