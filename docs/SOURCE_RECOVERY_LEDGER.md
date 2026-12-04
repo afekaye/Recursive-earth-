@@ -96,3 +96,13 @@ Route-level contract regression now verifies that the RECOIN status/economy/tran
 - Restricted and suspended roles are denied WILL, OS Intelligence, Social community/message access, Sponsorship overview/request creation, NEGATIVE challenge submission, and UCRE listing/creation, even if stale or manually supplied capability flags are true.
 - Added runtime tests for direct-ID GAME-SECTOR access and restricted/suspended cross-sector boundaries, plus desktop registry and telemetry route checks.
 - Run 47313773933 on commit 00cc829be3825cd57eb3f1869b4a1b9254cfc43a: 35 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full application typecheck and production build remain blocked by the exact missing src/components/desktop/DesktopEnvironment source.
+
+## Remaining role-capability and restricted-account hardening
+
+- OS Intelligence now requires explicit access in the desktop registry, store registration/listing, and API route; newly created users default to Owner/Steward only unless the Owner explicitly grants the flag.
+- Quantum simulation and Quantum Advisor routes require the quantum-simulation capability for non-Owners. Physical QPU requests additionally require the global hardware policy and explicit per-user can_connect_quantum_hardware=true; missing flags deny.
+- External connection channels require explicit per-user can_share_external=true; channel listing and direct probes enforce this before exposing channel details.
+- Restricted/Suspended accounts are explicitly denied WILL, OS Intelligence, social community visibility/posting, sponsorship governance/request creation, UCRE registration, and NEGATIVE challenge execution even if a stale permission flag is true.
+- System Monitor desktop visibility and system telemetry API are Owner-only.
+
+Run 47313773933 on commit 00cc829be3825cd57eb3f1869b4a1b9254cfc43a: 35 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by the exact missing DesktopEnvironment import.
