@@ -7754,14 +7754,12 @@ export class RecursiveEarthStore {
       policy.generosity_allocation_per_user ?? 100000
     );
     const wallets = this.state.recoin_wallets || [];
+    // Non-Owners receive only their own canonical user wallet. System treasury,
+    // reserve, intelligence, and descendant wallets remain Owner-governed records.
     const visibleWallets =
       actor.role === 'owner'
         ? wallets
-        : wallets.filter((w) =>
-            w.owner_type === 'user'
-              ? w.owner_id === actor.id
-              : w.owner_type === 'intelligence' || w.owner_type === 'treasury'
-          );
+        : wallets.filter((wallet) => wallet.owner_type === 'user' && wallet.owner_id === actor.id);
 
     const ledgerForIntelligence = actor.role === 'owner' ? this.state.recoin_ledger || [] : recoin_state.ledger;
     const walletsForIntelligence = actor.role === 'owner' ? wallets : visibleWallets;
