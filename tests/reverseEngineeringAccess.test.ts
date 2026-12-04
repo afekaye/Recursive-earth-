@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+test('reverse-engineering target IDs enforce visibility, self-ownership, and per-descendant permission', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const routeStart = source.indexOf("app.post('/api/reverse-engineering/analyze'");
+  const routeEnd = source.indexOf('// ---------------------------------------------------------------------------\n  // Offline Synchronization Reconciliation Route', routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart, 'reverse-engineering route must exist');
+  const route = source.slice(routeStart, routeEnd);
+
+  assert.match(route, /if \(targetDescendantId\)[\s\S]*?getDescendantById\(targetDescendantId\)/);
+  assert.match(route, /if \(!targetDesc\)[\s\S]*?status\(404\)/);
+  assert.match(route, /listDescendantsForUser\(user\)[\s\S]*?visibleToActor/);
+  assert.match(route, /authorizationScope === 'self_owned' && !isCreator/);
+  assert.match(route, /!isCreator && !targetDesc\.permissions\.allow_reverse_engineering/);
+  assert.match(route, /recordSecurityIncident\([\s\S]*?source_extraction_attempt/);
+});
