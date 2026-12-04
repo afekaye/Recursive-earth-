@@ -3738,9 +3738,33 @@ export class RecursiveEarthStore {
     const all = this.state.connection_channels || [];
     if (user.role === 'owner') return all;
     const allowedDescendantIds = new Set(this.listDescendantsForUser(user).map((d) => d.id));
-    return all.filter((c) => {
-      if (c.source_kind === 'descendant_app' && !allowedDescendantIds.has(c.source_id)) return false;
-      if (c.target_kind === 'descendant_app' && !allowedDescendantIds.has(c.target_id)) return false;
+    const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
+    return all.filter((channel) => {
+      if (
+        channel.allowed_user_ids?.length &&
+        !channel.allowed_user_ids.includes(user.id)
+      ) return false;
+
+      const endpointDescendantIds = [
+        ...(channel.source_kind === 'descendant_app' ? [channel.source_id] : []),
+        ...(channel.target_kind === 'descendant_app' ? [channel.target_id] : []),
+      ];
+      if (endpointDescendantIds.some((id) => !allowedDescendantIds.has(id))) return false;
+      if (
+        channel.allowed_descendant_ids?.length &&
+        endpointDescendantIds.some((id) => !channel.allowed_descendant_ids!.includes(id))
+      ) return false;
+
+      const endpointSectorIds = [
+        ...(channel.source_kind === 'core_sector' ? [channel.source_id] : []),
+        ...(channel.target_kind === 'core_sector' ? [channel.target_id] : []),
+      ];
+      if (endpointSectorIds.some((id) => !visibleSectorIds.has(id))) return false;
+      if (
+        channel.allowed_sector_ids?.length &&
+        endpointSectorIds.some((id) => !channel.allowed_sector_ids!.includes(id))
+      ) return false;
+
       return true;
     });
   }
