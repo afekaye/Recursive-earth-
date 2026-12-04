@@ -194,3 +194,10 @@ Missing from both repository branches and not recoverable from inspected Library
 ## Latest documentation-only CI confirmation
 
 PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a037208d91cbb1ca repeated the same result: 46 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck and Vite build still stop at the missing DesktopEnvironment import. No application code changed in this documentation commit.
+
+
+## SQL migration preservation correction — 4 December 2026
+
+- The three repository migration files 001_recursive_earth_rls.sql, 002_recursive_earth_extensions.sql, and 003_recursive_earth_ucre_recoin_atomic.sql were restored byte-for-byte to their current main-branch contents. The draft PR now contains no .sql file diffs and no re_descendants policy changes.
+- tests/supabaseMigrationContract.test.ts now validates read-only Supabase readiness behavior and absence of startup DDL, rather than requiring migration edits.
+- Live Supabase remains read-only; proposed SQL fixes remain documentation-only.
