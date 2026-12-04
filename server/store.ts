@@ -4342,18 +4342,65 @@ export class RecursiveEarthStore {
       };
     }
 
+    const denyChannelScope = (reason: string, control: string) => ({
+      ok: false as const,
+      channel: ch,
+      evaluation: {
+        allowed: false as const,
+        decision: 'blocked_by_user_permission' as const,
+        reasons: [reason],
+        enforced_controls: [control],
+        evaluated_at: now,
+      },
+    });
+
     if (actor.role !== 'owner' && ch.allowed_user_ids && ch.allowed_user_ids.length > 0 && !ch.allowed_user_ids.includes(actor.id)) {
-      return {
-        ok: false,
-        channel: ch,
-        evaluation: {
-          allowed: false,
-          decision: 'blocked_by_user_permission',
-          reasons: ['Your account is not in this channel’s Owner-approved user allowlist.'],
-          enforced_controls: ['User allowlist filter'],
-          evaluated_at: now,
-        },
-      };
+      return denyChannelScope(
+        'Your account is not in this channel’s Owner-approved user allowlist.',
+        'User allowlist filter'
+      );
+    }
+
+    if (actor.role !== 'owner') {
+      const endpointSectorIds = [
+        ...(ch.source_kind === 'core_sector' ? [ch.source_id] : []),
+        ...(ch.target_kind === 'core_sector' ? [ch.target_id] : []),
+      ];
+      if (
+        ch.allowed_sector_ids?.length &&
+        endpointSectorIds.some((sectorId) => !ch.allowed_sector_ids!.includes(sectorId))
+      ) {
+        return denyChannelScope(
+          'One or more channel sectors are outside the Owner-approved sector allowlist.',
+          'Sector allowlist filter'
+        );
+      }
+
+      const endpointDescendantIds = [
+        ...(ch.source_kind === 'descendant_app' ? [ch.source_id] : []),
+        ...(ch.target_kind === 'descendant_app' ? [ch.target_id] : []),
+      ];
+      if (
+        ch.allowed_descendant_ids?.length &&
+        endpointDescendantIds.some((descendantId) => !ch.allowed_descendant_ids!.includes(descendantId))
+      ) {
+        return denyChannelScope(
+          'One or more channel descendants are outside the Owner-approved descendant allowlist.',
+          'Descendant allowlist filter'
+        );
+      }
+    }
+
+    if (ch.allowed_actions?.length) {
+      const permittedActions = requestedAction === 'read'
+        ? ['read', 'read_metadata', 'read_status', 'read_public_status']
+        : ['write', 'write_state', 'write_metadata'];
+      if (!ch.allowed_actions.some((action) => permittedActions.includes(action))) {
+        return denyChannelScope(
+          `The channel action allowlist does not permit ${requestedAction} operations.`,
+          'Action allowlist filter'
+        );
+      }
     }
 
     if (requestedAction === 'read' && ch.can_read === false) {
