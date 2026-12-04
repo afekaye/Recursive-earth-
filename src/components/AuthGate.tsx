@@ -7,6 +7,7 @@ interface BootstrapStatus {
   envPasscodeActive: boolean;
   ownerClaimed: boolean;
   ownerEmail: string;
+  claimSecretConfigured: boolean;
 }
 
 interface AuthGateProps {
@@ -24,6 +25,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [claimSecret, setClaimSecret] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
       .then((res) => {
         setStatus(res);
         setEmail(res.ownerEmail);
-        if (!res.envPasscodeActive && !res.ownerClaimed) {
+        if (!res.envPasscodeActive && !res.ownerClaimed && res.claimSecretConfigured) {
           setMode('claim');
         } else {
           setMode('login');
@@ -45,6 +47,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
           envPasscodeActive: false,
           ownerClaimed: true,
           ownerEmail: '',
+          claimSecretConfigured: false,
         });
       });
   }, []);
@@ -62,6 +65,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
         setError('Passwords do not match.');
         return;
       }
+      if (claimSecret.length < 32) {
+        setError('Enter the one-time Owner claim secret configured by the server (minimum 32 characters).');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -74,7 +81,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
         login_coin?: { awarded: boolean; amount: number; reason: string } | null;
       }>(endpoint, {
         method: 'POST',
-        body: { email, password },
+        body: { email, password, ...(mode === 'claim' ? { claim_secret: claimSecret } : {}) },
       });
       setAuthToken(data.token);
       onAuthenticated({ user: data.user, policies: data.policies, login_coin: data.login_coin || null });
@@ -141,7 +148,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
         {/* Authentication Column */}
         <section className="lg:col-span-5 flex flex-col justify-center p-8 lg:p-14 bg-[#0B0E17]">
           <div className="w-full max-w-md mx-auto">
-            {status && !status.envPasscodeActive && !status.ownerClaimed && (
+            {status && !status.envPasscodeActive && !status.ownerClaimed && status.claimSecretConfigured && (
               <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg mb-6">
                 <button
                   type="button"
@@ -149,6 +156,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
                     setMode('claim');
                     setEmail(status.ownerEmail);
                     setError(null);
+                    setClaimSecret('');
                   }}
                   className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     mode === 'claim'
@@ -197,6 +205,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
               <div className="mb-5 p-3.5 rounded-lg bg-cyan-950/40 border border-cyan-500/40 text-cyan-200 text-xs leading-relaxed">
                 Sign in with your verified Owner account to automatically download the full
                 Recursive Earth project ZIP archive.
+              </div>
+            )}
+
+            {status && !status.envPasscodeActive && !status.ownerClaimed && !status.claimSecretConfigured && (
+              <div role="alert" className="mb-5 p-3.5 rounded-lg bg-amber-950/40 border border-amber-700/60 text-amber-200 text-xs leading-relaxed">
+                First-run Owner claiming is locked. Configure RECURSIVE_EARTH_OWNER_CLAIM_SECRET on the server
+                with at least 32 characters, then reload this page. This secret is never stored in the project database.
               </div>
             )}
 
@@ -251,6 +266,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
                   </button>
                 </div>
               </div>
+
+              {mode === 'claim' && (
+                <div>
+                  <label htmlFor="auth-claim-secret" className="block text-xs font-medium text-slate-300 mb-1.5">
+                    One-Time Owner Claim Secret (min 32 characters)
+                  </label>
+                  <input
+                    id="auth-claim-secret"
+                    type="password"
+                    required
+                    minLength={32}
+                    autoComplete="off"
+                    value={claimSecret}
+                    onChange={(e) => setClaimSecret(e.target.value)}
+                    placeholder="Enter server-configured claim secret"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-900/90 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              )}
 
               {mode === 'claim' && (
                 <div>
