@@ -131,3 +131,14 @@ Latest completed run 47314486924 on commit dcaf228c6fe9ee3abc696ea664fb20e8262da
 - Contained descendant launches for Restricted/Suspended users expose no evolve, fork, export, policy-edit, or external-bridge actions; read-only launch visibility remains governed by descendant and sector visibility.
 - RECOIN verified rewards and login rewards now require explicit RECOIN access. This prevents users without Owner-granted RECOIN capability from receiving ledger entries or orphan wallets.
 - Latest completed run 47315382639 (PR check), commit dba1091ebd0e8e5e471c7341c8015731ac2d6660: 39 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed; full application typecheck/build still stop at the missing desktop source files listed above.
+
+
+## Final authorization and integration checkpoint — 4 December 2026
+
+- Descendant mutation paths now deny Restricted/Suspended users even when they own the descendant or retain stale capability flags: version evolution and policy edits fail closed. Contained launches remain read-only for these roles, with evolve/fork/export/policy-edit/external-bridge actions all false.
+- RECOIN issuance paths (verified rewards and login rewards) require explicit Owner-granted RECOIN access. Non-Owner wallet listings expose only the actor's own canonical user wallet; treasury/reserve/intelligence/descendant wallets and other users' contribution/value/exchange records remain hidden.
+- GAME-SECTOR direct-ID play, parent-module linkage, owner_only and sector_scoped catalogue visibility are aligned.
+- Restricted/Suspended role checks cover sector/descendant, reverse-engineering, quantum, WILL, OS Intelligence, Social, Sponsorship, NEGATIVE, BALANCE, UCRE, Game, RECOIN, and Atomic Earth surfaces.
+- Latest completed PR check 47315382639 on commit dba1091ebd0e8e5e471c7341c8015731ac2d6660: 39 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by missing desktop source files.
+- Supabase read-only recheck: 40/40 public tables have RLS enabled; no re_* tables exist; root registry still contains the same canonical root and two historical duplicates; three app_owners rows remain owner-level; one linked identity is active; app_access is empty. Security advisor still reports the known function/search-path/password-protection warnings; performance advisor still reports 61 unindexed foreign keys and two unused indexes. No live Supabase change was made.
+- The Verified Loved Ones Network still lacks the relationship-verification, recipient-consent, and Owner-authorization records/workflow; RECOIN transfer hardening is partial and must not be called complete.
