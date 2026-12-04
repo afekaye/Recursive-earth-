@@ -1203,6 +1203,7 @@ export interface DigitalTwinRecord {
 export interface ReinvestmentRecord {
   id: string;
   source_creation: string;
+  created_by?: string;
   income_units: number;
   reinvestment_target: string;
   allocation_pct: number;
