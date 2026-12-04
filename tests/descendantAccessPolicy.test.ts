@@ -65,6 +65,28 @@ test('sector-scoped descendants inherit sector visibility and fail closed', () =
       false,
       'a Steward excluded by sector.allowed_user_ids must not receive the descendant'
     );
+    assert.equal(
+      store.launchDescendantContained(descendant.id, steward).ok,
+      false,
+      'direct-ID launch must not bypass sector visibility'
+    );
+    assert.equal(
+      store.attemptDescendantExport(descendant.id, steward).ok,
+      false,
+      'direct-ID export must not bypass sector visibility'
+    );
+    const hiddenTarget = { ...descendant, id: 'sector-scoped-hidden-target', slug: 'sector-scoped-hidden-target' };
+    internal.state.descendants.push(hiddenTarget);
+    assert.equal(
+      store.executeInterDescendantBridgeCall(
+        descendant.id,
+        hiddenTarget.id,
+        'read_public_status',
+        steward
+      ).ok,
+      false,
+      'direct-ID bridge calls must not bypass visibility of either descendant'
+    );
 
     sector.allowed_user_ids = [owner.id, steward.id];
     assert.equal(
