@@ -12,7 +12,7 @@ test('reverse-engineering target IDs enforce visibility, self-ownership, and per
 
   assert.match(route, /if \(targetDescendantId\)[\s\S]*?getDescendantById\(targetDescendantId\)/);
   assert.match(route, /if \(!targetDesc\)[\s\S]*?status\(404\)/);
-  assert.match(route, /listDescendantsForUser\(user\)[\s\S]*?visibleToActor/);
+  assert.match(route, /visibleToActor = store[\s\S]*?listDescendantsForUser\(user\)/);
   assert.match(route, /authorizationScope === 'self_owned' && !isCreator/);
   assert.match(route, /!isCreator && !targetDesc\.permissions\.allow_reverse_engineering/);
   assert.match(route, /recordSecurityIncident\([\s\S]*?source_extraction_attempt/);
