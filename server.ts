@@ -544,7 +544,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/ecosystem/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const dual = store.getDualEcosystemSnapshot();
+    const dual = store.getDualEcosystemSnapshot(user);
     const sponsorship = store.getSponsorshipSnapshot();
     res.json({
       user,
