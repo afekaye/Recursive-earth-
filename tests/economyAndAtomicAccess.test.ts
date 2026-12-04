@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
@@ -140,4 +140,15 @@ test('RECOIN and Atomic Earth require explicit permissions and scope private rec
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('RECOIN and Atomic Earth HTTP routes enforce the server access predicates', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(source, /app\.get\('\/api\/recoin\/status'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.get\('\/api\/economy\/overview'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.post\('\/api\/economy\/transfer'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.get\('\/api\/atomic-earth\/overview'[\s\S]*?hasAtomicEarthAccess\(user\)/);
+  assert.match(source, /app\.post\('\/api\/atomic-earth\/projects'[\s\S]*?hasAtomicEarthAccess\(user\)/);
+  assert.match(source, /atomic_overview:\s*store\.getAtomicEarthOverview\(user\)/);
 });
