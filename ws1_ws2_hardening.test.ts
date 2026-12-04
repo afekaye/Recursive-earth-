@@ -570,6 +570,40 @@ test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, ne
   }
 });
 
+test('Stage 1A-2: malformed encrypted-backup KDF and nonce fields are rejected safely', () => {
+  const { store, owner } = createIsolatedStore('re-ws1a2-kdf-');
+  const passphrase = 'Validated-Recovery-Passphrase-8842!';
+  const exported = store.exportEncryptedBackup(owner, passphrase);
+  assert.equal(exported.ok, true);
+  assert.ok(exported.bundle);
+
+  const invalidCases: Array<{
+    name: string;
+    mutate: (candidate: any) => void;
+  }> = [
+    { name: 'non-power-of-two N', mutate: (candidate) => { candidate.crypto.kdf_params.N = 20000; } },
+    { name: 'fractional N', mutate: (candidate) => { candidate.crypto.kdf_params.N = 32768.5; } },
+    { name: 'fractional r', mutate: (candidate) => { candidate.crypto.kdf_params.r = 8.5; } },
+    { name: 'fractional p', mutate: (candidate) => { candidate.crypto.kdf_params.p = 1.5; } },
+    { name: 'invalid salt length', mutate: (candidate) => { candidate.crypto.salt_hex = 'abcd'; } },
+    { name: 'invalid IV length', mutate: (candidate) => { candidate.crypto.iv_hex = 'abcd'; } },
+    { name: 'invalid authentication-tag length', mutate: (candidate) => { candidate.crypto.auth_tag_hex = 'abcd'; } },
+  ];
+
+  for (const invalidCase of invalidCases) {
+    const candidate = JSON.parse(JSON.stringify(exported.bundle));
+    invalidCase.mutate(candidate);
+    assert.doesNotThrow(() => {
+      const result = store.previewEncryptedBackupImport(owner, candidate, passphrase);
+      assert.equal(result.ok, false, `${invalidCase.name} must be rejected`);
+    }, `${invalidCase.name} must return a structured rejection, not throw`);
+  }
+
+  const validPreview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+  assert.equal(validPreview.ok, true, 'existing valid backup parameters must remain import-compatible');
+  assert.ok(validPreview.preview?.verification.valid_and_recoverable);
+});
+
 test('Stage 1A-2: encrypted restore rollback restores exact original files and verifies both hashes', () => {
   const storeSource = fs.readFileSync(path.join(PROJECT_ROOT, 'server/store.ts'), 'utf8');
   const start = storeSource.indexOf('public confirmEncryptedBackupRestore(');
