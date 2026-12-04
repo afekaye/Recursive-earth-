@@ -3794,17 +3794,17 @@ export class RecursiveEarthStore {
     if (patch.permissions) {
       const next = { ...desc.permissions, ...patch.permissions };
       desc.permissions = {
-        allow_fork: Boolean(next.allow_fork),
+        allow_fork: next.allow_fork === true,
         allow_export: isOwner
-          ? Boolean(next.allow_export)
-          : Boolean(next.allow_export) && this.state.policies.allow_protected_exports,
-        allow_reverse_engineering: Boolean(next.allow_reverse_engineering),
+          ? next.allow_export === true
+          : next.allow_export === true && this.state.policies.allow_protected_exports,
+        allow_reverse_engineering: next.allow_reverse_engineering === true,
         allow_commercialization: isOwner
-          ? Boolean(next.allow_commercialization)
-          : Boolean(next.allow_commercialization) && this.state.policies.allow_commercialization,
+          ? next.allow_commercialization === true
+          : next.allow_commercialization === true && this.state.policies.allow_commercialization,
         allow_external_share: isOwner
-          ? Boolean(next.allow_external_share)
-          : Boolean(next.allow_external_share) && this.state.policies.allow_cross_user_sharing,
+          ? next.allow_external_share === true
+          : next.allow_external_share === true && this.state.policies.allow_cross_user_sharing,
       };
     }
     if (typeof patch.export_locked === 'boolean') {
