@@ -292,3 +292,28 @@ test('RECOIN preserves Treasury deposits and pauses unverified peer/system trans
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN does not reseed empty wallets when ledger history exists', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-missing-wallet-history-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: { recoin_wallets: unknown[]; recoin_ledger: unknown[] };
+    };
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [{ id: 'historical-entry-must-be-preserved' }];
+    assert.throws(
+      () => store.getEconomyOverview(owner),
+      /wallet records are missing while ledger history exists/
+    );
+    assert.equal(internal.state.recoin_wallets.length, 0, 'must not invent replacement balances');
+    assert.equal(internal.state.recoin_ledger.length, 1, 'must preserve existing ledger history');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
