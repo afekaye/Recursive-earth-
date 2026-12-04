@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RecursiveEarthStore } from '../server/store';
+import type { DescendantApp, EcosystemSector } from '../src/types/recursiveEarth';
+
+test('sector-scoped descendants inherit sector visibility and fail closed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-sector-access-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id];
+
+    const descendant: DescendantApp = {
+      id: 'sector-scoped-access-regression',
+      slug: 'sector-scoped-access-regression',
+      name: 'Sector Scoped Regression',
+      purpose: 'Regression fixture for sector-scoped descendant visibility.',
+      owner_id: owner.id,
+      owner_name: owner.display_name,
+      sector_id: sector.id,
+      parent_descendant_id: null,
+      lineage_path: ['Recursive Earth', 'Regression'],
+      generation_number: 1,
+      version: '1.0.0',
+      version_history: [],
+      access_policy: 'sector_scoped',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      export_locked: true,
+      blueprint_spec: {
+        runtime: 'test',
+        modules: [],
+        security_invariants: [],
+      },
+      created_at: new Date(0).toISOString(),
+      updated_at: new Date(0).toISOString(),
+    };
+    internal.state.descendants.push(descendant);
+
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'a Steward excluded by sector.allowed_user_ids must not receive the descendant'
+    );
+
+    sector.allowed_user_ids = [owner.id, steward.id];
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      true,
+      'an explicitly allowed Steward may receive the sector-scoped descendant'
+    );
+
+    sector.status = 'archived';
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'archived sectors must not expose their scoped descendants'
+    );
+
+    sector.status = 'active';
+    sector.access_policy = 'owner_only';
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'owner-only sectors must not expose their scoped descendants'
+    );
+
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [];
+    internal.state.sectors = internal.state.sectors.filter((item) => item.id !== sector.id);
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'a missing sector must fail closed for a sector-scoped descendant'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
