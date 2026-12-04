@@ -488,6 +488,19 @@ test('WS-2.3: offline queued descendant evolution is replayed through the server
         name: 'Offline Evolution Anchor',
         purpose: 'Verify offline version evolution replay.',
         sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: false,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Offline-First Web + Node Sync',
+        modules: ['OfflineQueue', 'PolicyGuard'],
       },
       owner
     );
