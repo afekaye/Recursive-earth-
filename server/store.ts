@@ -5893,6 +5893,12 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // RECOIN Internal Economic Intelligence (Configurable & Anti-Gaming)
   // ---------------------------------------------------------------------------
+  public hasRecoinAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_access_recoin === true;
+  }
+
   public getRecoinState(actor?: EcosystemUser): {
     policy: RecoinPolicy;
     ledger: RecoinLedgerEntry[];
@@ -5903,6 +5909,9 @@ export class RecursiveEarthStore {
     }
     if (!Array.isArray(this.state.recoin_ledger)) {
       this.state.recoin_ledger = [];
+    }
+    if (actor && !this.hasRecoinAccess(actor)) {
+      return { policy: this.state.recoin_policy, ledger: [], balances: {} };
     }
     if (actor && actor.role !== 'owner') {
       const actorWalletId = `wallet-user-${actor.id}`;
@@ -7605,6 +7614,33 @@ export class RecursiveEarthStore {
   } {
     const recoin_state = this.getRecoinState(actor);
     const policy = recoin_state.policy;
+    if (!this.hasRecoinAccess(actor)) {
+      const intelligence: EconomicIntelligenceSnapshot = {
+        total_circulating: 0,
+        generosity_issued: 0,
+        treasury_reserve: 0,
+        login_coins_issued: 0,
+        positive_earnings: 0,
+        negative_earnings: 0,
+        balance_earnings: 0,
+        love_earnings: 0,
+        launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
+        billing_status: policy.billing_enabled
+          ? 'Commercial Billing Active'
+          : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
+        sustainability_index: 0,
+        fraud_flags_count: 0,
+        recommendations: [],
+      };
+      return {
+        recoin_state,
+        wallets: [],
+        love_contributions: [],
+        value_registry: [],
+        ulvees_exchanges: [],
+        intelligence,
+      };
+    }
     this.ensureWallet(
       `wallet-user-${actor.id}`,
       'user',
@@ -7682,6 +7718,9 @@ export class RecursiveEarthStore {
     ulvees_record?: UlveesExchangeRecord;
     error?: string;
   } {
+    if (!this.hasRecoinAccess(actor)) {
+      return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const title = input.title.trim();
     const description = input.description.trim();
     if (title.length < 4 || description.length < 12) {
@@ -7797,6 +7836,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): UniversalValueRegistryItem {
+    if (!this.hasRecoinAccess(actor)) {
+      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+    }
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     const item: UniversalValueRegistryItem = {
@@ -7828,6 +7870,9 @@ export class RecursiveEarthStore {
     input: { to_wallet_id: string; amount: number; note: string },
     actor: EcosystemUser
   ): { ok: boolean; error?: string } {
+    if (!this.hasRecoinAccess(actor)) {
+      return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const amount = Math.round(Number(input.amount) || 0);
     if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
 
@@ -7891,7 +7936,13 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Atomic Earth, Universal Scale Layer, Machine Generation & Digital Twins
   // ---------------------------------------------------------------------------
-  public getAtomicEarthOverview() {
+  public hasAtomicEarthAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_access_atomic_earth === true;
+  }
+
+  public getAtomicEarthOverview(actor?: EcosystemUser) {
     const now = new Date().toISOString();
     const seed = createDefaultAtomicSeed(now, this.state.owner_email);
     if (!Array.isArray(this.state.atomic_projects) || this.state.atomic_projects.length === 0) {
@@ -7900,10 +7951,26 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.digital_twins) || this.state.digital_twins.length === 0) {
       this.state.digital_twins = seed.twins;
     }
+    const denied = actor ? !this.hasAtomicEarthAccess(actor) : false;
+    const isOwner = !actor || actor.role === 'owner';
+    const visibleProjects = denied
+      ? []
+      : isOwner
+        ? this.state.atomic_projects
+        : this.state.atomic_projects.filter((project) => project.created_by === actor!.email);
+    const visibleProjectIds = new Set(visibleProjects.map((project) => project.id));
     return {
-      projects: this.state.atomic_projects,
-      digital_twins: this.state.digital_twins,
-      reinvestments: this.state.reinvestments || [],
+      projects: visibleProjects,
+      digital_twins: denied
+        ? []
+        : isOwner
+          ? this.state.digital_twins
+          : this.state.digital_twins.filter((twin) => visibleProjectIds.has(twin.project_id)),
+      reinvestments: denied
+        ? []
+        : isOwner
+          ? this.state.reinvestments || []
+          : (this.state.reinvestments || []).filter((record) => record.created_by === actor!.email),
       capability_notice:
         'Virtual Atomic Earth & Digital Twin telemetry are strictly simulated until Owner connects and authorizes verified physical lab/manufacturing hardware.',
     };
@@ -7924,6 +7991,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna } {
+    if (!this.hasAtomicEarthAccess(actor)) {
+      throw new Error('ATOMIC-EARTH access requires explicit Owner-granted permission.');
+    }
     const now = new Date().toISOString();
     const projId = crypto.randomUUID();
     const twinId = crypto.randomUUID();
@@ -8040,6 +8110,12 @@ export class RecursiveEarthStore {
     ];
     const project = (this.state.atomic_projects || []).find((p) => p.id === projectId);
     if (!project) return { ok: false, error: 'Atomic Earth project not found.' };
+    if (!this.hasAtomicEarthAccess(actor)) {
+      return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
+    }
+    if (actor.role !== 'owner' && project.created_by !== actor.email) {
+      return { ok: false, error: 'Only the project creator or Original Owner may advance this Atomic Earth project.' };
+    }
 
     const curIdx = order.indexOf(project.lifecycle_stage);
     const nextIdx = order.indexOf(nextStage);
@@ -8117,6 +8193,19 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; record?: ReinvestmentRecord; error?: string } {
+    if (!this.hasAtomicEarthAccess(actor)) {
+      return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
+    }
+    if (actor.role !== 'owner') {
+      const ownProject = (this.state.atomic_projects || []).some(
+        (project) =>
+          project.created_by === actor.email &&
+          (project.id === input.source_creation || project.title === input.source_creation.trim())
+      );
+      if (!ownProject) {
+        return { ok: false, error: 'Reinvestment source must be a project created by your account.' };
+      }
+    }
     const units = Math.max(0, Number(input.income_units) || 0);
     const pct = Math.max(1, Math.min(100, Number(input.allocation_pct) || 50));
     if (!input.source_creation.trim() || !input.reinvestment_target.trim()) {
@@ -8125,6 +8214,7 @@ export class RecursiveEarthStore {
     const rec: ReinvestmentRecord = {
       id: crypto.randomUUID(),
       source_creation: input.source_creation.trim(),
+      created_by: actor.email,
       income_units: units,
       reinvestment_target: input.reinvestment_target.trim(),
       allocation_pct: pct,
