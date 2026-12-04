@@ -526,6 +526,9 @@ test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, ne
     });
     assert.equal(restored.ok, true);
     assert.equal(restored.result?.verified_post_restore, true);
+    const restoreAuditTypes = store.listAuditLogs(owner).map((entry) => entry.event_type);
+    assert.ok(restoreAuditTypes.includes('BACKUP_RESTORE_APPROVED'));
+    assert.ok(restoreAuditTypes.includes('BACKUP_RESTORE_COMPLETED'));
     assert.equal(fs.existsSync(path.join(dir, '.recursive-earth-state.json.last-good')), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
