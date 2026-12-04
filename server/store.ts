@@ -6392,6 +6392,22 @@ export class RecursiveEarthStore {
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    // Enforce the same module-level visibility rule used by listGameModules().
+    // Direct-ID requests must not bypass owner_only or sector_scoped access.
+    if (
+      actor.role !== 'owner' &&
+      mod.access_policy === 'owner_only' &&
+      mod.creator_id !== actor.id
+    ) {
+      return { ok: false, error: 'This game module is restricted to its Owner or creator.' };
+    }
+    if (
+      actor.role !== 'owner' &&
+      mod.access_policy === 'sector_scoped' &&
+      !this.listSectorsForUser(actor).some((sector) => sector.id === mod.sector_id)
+    ) {
+      return { ok: false, error: 'This game module belongs to a sector you cannot access.' };
+    }
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
