@@ -666,11 +666,11 @@ async function startServer() {
           ? body.access_policy
           : 'authorized_loves',
         permissions: {
-          allow_fork: Boolean(body.permissions?.allow_fork),
-          allow_export: Boolean(body.permissions?.allow_export),
-          allow_reverse_engineering: Boolean(body.permissions?.allow_reverse_engineering),
-          allow_commercialization: Boolean(body.permissions?.allow_commercialization),
-          allow_external_share: Boolean(body.permissions?.allow_external_share),
+          allow_fork: body.permissions?.allow_fork === true,
+          allow_export: body.permissions?.allow_export === true,
+          allow_reverse_engineering: body.permissions?.allow_reverse_engineering === true,
+          allow_commercialization: body.permissions?.allow_commercialization === true,
+          allow_external_share: body.permissions?.allow_external_share === true,
         },
         protected_resources: Array.isArray(body.protected_resources)
           ? body.protected_resources.filter((x: unknown): x is string => typeof x === 'string')
@@ -1453,19 +1453,19 @@ async function startServer() {
       clearance_tier: Number(body.clearance_tier) || 2,
       password: String(body.password || ''),
       permissions: {
-        can_create_descendant: Boolean(body.permissions?.can_create_descendant),
-        can_use_reverse_engineering: Boolean(body.permissions?.can_use_reverse_engineering),
-        can_run_quantum_sim: Boolean(body.permissions?.can_run_quantum_sim),
-        can_connect_quantum_hardware: Boolean(body.permissions?.can_connect_quantum_hardware),
-        can_export_protected: Boolean(body.permissions?.can_export_protected),
-        can_share_external: Boolean(body.permissions?.can_share_external),
-        can_modify_sectors: Boolean(body.permissions?.can_modify_sectors),
-        can_use_will: Boolean(body.permissions?.can_use_will),
+        can_create_descendant: body.permissions?.can_create_descendant === true,
+        can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
+        can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
+        can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
+        can_export_protected: body.permissions?.can_export_protected === true,
+        can_share_external: body.permissions?.can_share_external === true,
+        can_modify_sectors: body.permissions?.can_modify_sectors === true,
+        can_use_will: body.permissions?.can_use_will === true,
         can_access_game_sector:
           typeof body.permissions?.can_access_game_sector === 'boolean'
             ? body.permissions.can_access_game_sector
             : true,
-        can_manage_sponsorship: Boolean(body.permissions?.can_manage_sponsorship),
+        can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
         can_use_os_intelligence:
           typeof body.permissions?.can_use_os_intelligence === 'boolean'
             ? body.permissions.can_use_os_intelligence
