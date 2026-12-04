@@ -201,3 +201,11 @@ PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a03720
 - The three repository migration files 001_recursive_earth_rls.sql, 002_recursive_earth_extensions.sql, and 003_recursive_earth_ucre_recoin_atomic.sql were restored byte-for-byte to their current main-branch contents. The draft PR now contains no .sql file diffs and no re_descendants policy changes.
 - tests/supabaseMigrationContract.test.ts now validates read-only Supabase readiness behavior and absence of startup DDL, rather than requiring migration edits.
 - Live Supabase remains read-only; proposed SQL fixes remain documentation-only.
+
+
+## Supabase sync readiness gate — 4 December 2026
+
+- The sync adapter now caches the complete required-table probe and refuses every domain sync write and snapshot hydration unless the database is connected and all required tables pass verification. This prevents partial writes against a partially provisioned schema.
+- Current live Supabase has no re_* tables, so the adapter remains fail-closed and the local durable store remains authoritative. No sync writes were attempted against the live project.
+- Repository SQL migrations 001/002/003 are identical to main; the PR contains no SQL file diffs and no re_descendants policy changes.
+- Latest PR check 47320010111: 47 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full typecheck/build remain blocked by the missing desktop source.
