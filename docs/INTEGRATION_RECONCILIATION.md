@@ -195,3 +195,8 @@ No production Supabase SQL/DDL, data, RLS, grants, Auth configuration, permissio
 ### Latest permission-gate route contract
 - Route-level assertions now cover the RECOIN and Atomic Earth access predicates and confirm the initial ecosystem snapshot passes the actor to Atomic Earth filtering.
 - Latest run 47312982400: 28 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app TypeScript/build remain blocked by the missing DesktopEnvironment source.
+### Role-capability and restricted-account follow-up
+- OS Intelligence, Quantum Advisor/simulation, physical QPU, and external sharing now enforce explicit per-user capability flags alongside the applicable global Owner policy.
+- Restricted/Suspended accounts cannot regain privileged workflows by carrying stale true permission flags; WILL, OS, social, sponsorship, UCRE, and NEGATIVE challenge boundaries are enforced server-side.
+- System Monitor and telemetry are Owner-only.
+- Latest PR run 47313773933: 35 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full application typecheck/build remain blocked by missing DesktopEnvironment.
