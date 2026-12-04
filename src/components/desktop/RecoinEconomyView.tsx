@@ -88,7 +88,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin !== false;
+  const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin === true;
   const userWallet = useMemo(
     () => wallets.find((w) => w.owner_type === 'user' && w.owner_id === user.id) || null,
     [wallets, user.id]
