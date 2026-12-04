@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadOfflineSnapshot, saveOfflineSnapshot } from '../src/lib/offlineSync';
+import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot } from '../src/lib/offlineSync';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
@@ -17,6 +17,9 @@ test('offline snapshot persistence reports unavailable browser storage instead o
 
     const loaded = await loadOfflineSnapshot('snapshot-storage-unavailable');
     assert.equal(loaded, null, 'unavailable storage must not fabricate a cached snapshot');
+
+    const queued = await listOfflineMutations();
+    assert.equal(queued, null, 'an unreadable queue must not be mistaken for a genuinely empty queue');
   } finally {
     if (originalDescriptor) {
       Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);

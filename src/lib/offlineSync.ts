@@ -72,7 +72,7 @@ export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise
   });
 }
 
-export async function listOfflineMutations(): Promise<OfflineMutation[]> {
+export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
   try {
     const db = await openOfflineDb();
     return await new Promise((resolve, reject) => {
@@ -82,7 +82,8 @@ export async function listOfflineMutations(): Promise<OfflineMutation[]> {
       req.onerror = () => reject(req.error);
     });
   } catch {
-    return [];
+    // null distinguishes an unreadable queue from a genuinely empty queue.
+    return null;
   }
 }
 
