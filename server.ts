@@ -1041,7 +1041,10 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/quantum/simulate', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && !user.permissions.can_run_quantum_sim) {
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) {
       res.status(403).json({ error: 'Quantum simulation permission not granted for your account.' });
       return;
     }
@@ -1061,7 +1064,7 @@ async function startServer() {
       );
       if (
         !policies.allow_quantum_hardware_connectors ||
-        (user.role !== 'owner' && !user.permissions.can_connect_quantum_hardware)
+        user.permissions.can_connect_quantum_hardware !== true
       ) {
         store.recordAudit({
           actor_id: user.id,
@@ -1181,6 +1184,14 @@ async function startServer() {
   });
 
   app.post('/api/quantum/advise', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) {
+      res.status(403).json({ error: 'Quantum Intelligence permission not granted for your account.' });
+      return;
+    }
     const { problem_statement } = req.body ?? {};
     if (typeof problem_statement !== 'string' || problem_statement.trim().length < 10) {
       res.status(400).json({ error: 'Provide a clear scientific or mathematical problem statement (min 10 chars).' });
@@ -1422,7 +1433,7 @@ async function startServer() {
         can_use_os_intelligence:
           typeof body.permissions?.can_use_os_intelligence === 'boolean'
             ? body.permissions.can_use_os_intelligence
-            : true,
+            : body.role === 'owner' || body.role === 'steward',
         can_access_recoin:
           typeof body.permissions?.can_access_recoin === 'boolean'
             ? body.permissions.can_access_recoin
