@@ -280,3 +280,46 @@ A source-level session risk is also confirmed: `server/security.ts` generates a 
 This compounds the existing Netlify persistence issue: a stable signing secret solves cross-instance token verification, but it does not make the local JSON state and backup directories durable or shared. The durable data store and audit/backup architecture must be resolved separately.
 
 No secret values were requested, retrieved, displayed, or changed. No Netlify variables were created.
+
+
+## 17. Master Blueprint requirements preserved in the consolidated architecture
+
+The following requirements remain part of the Master Blueprint. Their presence here records the requirements and approval direction; it does not claim that every capability is implemented or release-ready.
+
+### Universal operating foundation
+- Recursive Earth remains one unified ecosystem with shared identity, authorization, provenance, audit, data governance, resource, billing, synchronization, and security contracts.
+- POSITIVE, NEGATIVE, and BALANCE are first-class complementary operating functions: creation/improvement; challenge, adversarial testing and protection; and neutral comparison/reconciliation.
+- The Universal Operating System direction covers authorized interoperability and reverse engineering across desktop, mobile, server/cloud, embedded, virtualized, and hardware environments. It must remain non-destructive, permission-scoped, and contained; it must not bypass host security, licences, or Owner-controlled safeguards.
+- A contained alternate desktop environment is required, with application windows, task management, window restoration, and unsaved-work preservation across close, reload, restore, and navigation paths.
+- Social Intelligence & Connectivity Hub, Owner Creation Registry/UCRE, modular billing, and cross-sector intelligence remain shared ecosystem capabilities rather than competing identity or governance systems.
+- The application/sector catalogue should support curated discovery and acquisition of applications, tools, products, services, and business opportunities across the world, including Cloning/Descendant Forge and Reverse Engineering catalogues.
+- VOTE remains a planned application. Sponsorship/launch intelligence remains subject to the previously approved sunset and launch-governance rules, not indefinite uncontrolled operation.
+
+### Identity, verification, consent, and participation
+- Personal Verification has exactly three tiers: **Basic, Standard, and Enhanced**.
+- Each verification tier may transact within its own limits. Verification tier is separate from Owner authorization, capability grants, and explicit consent; it never grants Owner authority.
+- Verified Loved Ones Network participation requires privacy-preserving verification, explicit consent, and Owner-authorized ecosystem permissions.
+- WILL and AFEKAYE retain their distinct governed roles and Novice, Amateur, and Professional modes where applicable.
+- WILL/AFEKAYE presentation retains the persistent sun-like human avatar concept, with hide, undo, mute, and explanatory motion behavior. Presentation must remain accessible and must not change authorization.
+- Global multilingual and country-level operation is required. Language, geography, and cultural settings must not silently change rights, permissions, or ownership.
+
+### Economy, business, and sustainability
+- RECOIN supports governed ecosystem transfers, borrowing, lending, wallets, limits, consolidated accounting, and auditable ledger history.
+- Verified Loved Ones Network transactions remain subject to privacy-preserving verification, consent, Owner authorization, and clear borrowing/lending terms.
+- Rewards are based on verified defensive value and outcomes, with caps, evidence, dispute handling, and idempotent accounting.
+- Global Business Intelligence & Ecosystem Engine and Universal Business Ecosystem & Sustainability Sector remain part of the approved architecture direction.
+- Business functions include generated business cycles, a consolidated ecosystem profit/loss view, separately visible liquidity, obligations and restricted funds, self-management intelligence, and quantum-assisted business experiments where authorized.
+- No financial unit, simulated balance, or internal RECOIN value is represented as external redeemable currency or a regulated financial product without the necessary lawful basis and explicit Owner approval.
+
+### Medical and health architecture
+- Medical remains a separate sector direction, with Hospital as a flagship capability and complete department and patient-care pathways.
+- Patient-care pathways distinguish appropriately qualified external clinicians from Recursive-qualified clinicians; credential and scope checks are required before real-world clinical activity.
+- Advanced simulation, research, resuscitation/emergency-care scenarios, Pharmaceutical and Organic Medicine capabilities, worldwide local-ingredient discovery, and translation services remain in the roadmap.
+- These are architecture requirements, not a claim of clinical readiness or regulatory approval. Real-world care, diagnosis, treatment, dispensing, and clinical research must meet applicable legal, professional, safety, consent, and evidence requirements.
+
+### Validation and continuous improvement
+- Every sector supports internal capability validation and an optional external professional/institutional validation channel where appropriate.
+- Internal validation verifies implementation and operational capability; external validation contributes independent evidence and specialist assurance. Neither transfers project sovereignty or silently becomes a competing Owner.
+- Universal Positive Values Framework remains an approved constitutional chapter covering dignity and rights, fairness, accessibility, language and culture, transparency, accountability, and responsible development.
+- Universal Scale Adaptation and Digital, Physical, and Planetary Engineering Worlds retain their previously recorded proposal/approval status. Do not silently promote architecture proposals into implemented sectors.
+- Innovation and Upgrade Discovery remains continuous: research, prototype, test, compare, document, and recommend. REI may discover and prepare proposals autonomously; protected implementation, permissions, destructive operations, external sharing, commercialization, and deployment remain Owner-controlled.
