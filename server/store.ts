@@ -3272,23 +3272,23 @@ export class RecursiveEarthStore {
       ],
       access_policy: params.access_policy,
       permissions: {
-        allow_fork: params.permissions.allow_fork,
+        allow_fork: params.permissions.allow_fork === true,
         allow_export:
           actor.role === 'owner'
-            ? params.permissions.allow_export
-            : params.permissions.allow_export && this.state.policies.allow_protected_exports,
-        allow_reverse_engineering: params.permissions.allow_reverse_engineering,
+            ? params.permissions.allow_export === true
+            : params.permissions.allow_export === true && this.state.policies.allow_protected_exports,
+        allow_reverse_engineering: params.permissions.allow_reverse_engineering === true,
         allow_commercialization:
           actor.role === 'owner'
-            ? params.permissions.allow_commercialization
-            : params.permissions.allow_commercialization && this.state.policies.allow_commercialization,
+            ? params.permissions.allow_commercialization === true
+            : params.permissions.allow_commercialization === true && this.state.policies.allow_commercialization,
         allow_external_share:
           actor.role === 'owner'
-            ? params.permissions.allow_external_share
-            : params.permissions.allow_external_share && this.state.policies.allow_cross_user_sharing,
+            ? params.permissions.allow_external_share === true
+            : params.permissions.allow_external_share === true && this.state.policies.allow_cross_user_sharing,
       },
       protected_resources: params.protected_resources.filter(Boolean),
-      export_locked: !params.permissions.allow_export,
+      export_locked: params.permissions.allow_export !== true,
       blueprint_spec: {
         runtime: params.runtime || 'Cross-Platform Web + Node Sync',
         modules: params.modules.length > 0 ? params.modules : ['CoreIdentity', 'PolicyGuard', 'SyncEngine'],
