@@ -40,6 +40,10 @@
 
 A review of the existing `src/lib/desktopRegistry.ts` found that three non-Owner sector visibility checks denied access only when a permission flag was explicitly `false`. Missing or undefined flags therefore failed open in the desktop catalogue. The audit branch now requires explicit `true` for non-Owner access to `app:game_sector`, `app:recoin_economy`, and `app:atomic_earth`; Owner access remains governed by the existing Owner role branch, and Restricted/Suspended users remain excluded. A dedicated regression suite covers missing flags, explicit grants, restricted users, and Owner access. This is UI visibility hardening only; server-side authorization remains mandatory.
 
+## Descendant/sector authorization repair
+
+A server-side review found that `listDescendantsForUser()` previously treated a `sector_scoped` descendant as visible to any non-Owner whenever its sector was not explicitly `owner_only`; it did not inherit the sector's `allowed_user_ids` or archived-state filter, and a missing sector could fall through as visible. The audit branch now derives the visible sector ID set from `listSectorsForUser()` and requires a scoped descendant's sector to be in that set. Owner-owned descendants retain the existing owner path; `owner_only` descendants remain excluded from non-Owners; `authorized_loves` retains its existing behavior. A runtime regression test covers excluded/allowed users, archived and owner-only sectors, and missing sectors. This is a server-side access-control repair, not merely UI hiding.
+
 ## Build gate
 
 The current workflow runs regression tests successfully (14 passed, 0 failed, 2 intentional local-only skips). TypeScript and Vite production build are blocked at the first unresolved import:
