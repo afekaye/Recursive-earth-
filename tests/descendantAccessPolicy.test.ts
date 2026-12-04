@@ -188,6 +188,14 @@ test('non-Owner descendant creation requires visibility of the target sector', (
     assert.match(denied.error || '', /do not have access/i);
 
     sector.allowed_user_ids = [owner.id, steward.id];
+    const noCreatePermission = {
+      ...steward,
+      permissions: { ...steward.permissions, can_create_descendant: false },
+    };
+    const permissionDenied = store.createDescendant(params, noCreatePermission);
+    assert.equal(permissionDenied.ok, false, 'sector visibility alone must not grant descendant creation');
+    assert.match(permissionDenied.error || '', /permission/i);
+
     const allowed = store.createDescendant(params, steward);
     assert.equal(allowed.ok, true, 'an explicitly permitted Steward may create in the sector');
   } finally {
