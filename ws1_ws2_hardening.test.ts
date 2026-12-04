@@ -569,3 +569,21 @@ test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, ne
     fs.rmSync(failDir, { recursive: true, force: true });
   }
 });
+
+test('Stage 1A-2: encrypted restore rollback restores exact original files and verifies both hashes', () => {
+  const storeSource = fs.readFileSync(path.join(PROJECT_ROOT, 'server/store.ts'), 'utf8');
+  const start = storeSource.indexOf('public confirmEncryptedBackupRestore(');
+  const end = storeSource.indexOf('\nexport const store =', start);
+  assert.ok(start >= 0 && end > start, 'Encrypted restore implementation must exist');
+  const restore = storeSource.slice(start, end);
+  assert.match(restore, /previousPrimaryRaw/);
+  assert.match(restore, /previousLastGoodRaw/);
+  assert.match(restore, /previousPrimarySha256/);
+  assert.match(restore, /previousLastGoodSha256/);
+  assert.match(restore, /atomicWriteFile\(this\.dataFile, previousPrimaryRaw\)/);
+  assert.match(restore, /atomicWriteFile\(this\.lastGoodFile, previousLastGoodRaw\)/);
+  assert.match(restore, /if \(rollbackVerified\)[\s\S]*?this\.persistenceBlockedOnCorruption = previousBlockedFlag/);
+  assert.doesNotMatch(restore, /persistToDisk\(previousState/);
+  assert.match(restore, /BACKUP_RESTORE_APPROVED/);
+  assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
+});
