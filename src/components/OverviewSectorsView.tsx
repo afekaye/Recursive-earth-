@@ -180,7 +180,7 @@ export const OverviewSectorsView: React.FC<OverviewSectorsViewProps> = ({
             {reCases.length}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            {user.permissions.can_use_reverse_engineering || user.role === 'owner'
+            {user.permissions.can_use_reverse_engineering === true || user.role === 'owner'
               ? 'Authorized clearance active'
               : 'Requires Owner clearance'}
           </p>
