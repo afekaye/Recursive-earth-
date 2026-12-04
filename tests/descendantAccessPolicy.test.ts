@@ -284,6 +284,33 @@ test('governed connection probes enforce user, sector, descendant, and action al
     } as unknown as ConnectionGovernanceChannel;
     internal.state.connection_channels.push(channel);
 
+    assert.equal(
+      store.listConnectionChannelsForUser(steward).some((item) => item.id === channel.id),
+      true,
+      'a channel should be listed when all endpoint and user allowlists permit the actor'
+    );
+    channel.allowed_descendant_ids = ['different-descendant'];
+    assert.equal(
+      store.listConnectionChannelsForUser(steward).some((item) => item.id === channel.id),
+      false,
+      'channel metadata must be hidden when descendant allowlist does not match'
+    );
+    channel.allowed_descendant_ids = [descendant.id];
+    channel.allowed_sector_ids = ['different-sector'];
+    assert.equal(
+      store.listConnectionChannelsForUser(steward).some((item) => item.id === channel.id),
+      false,
+      'channel metadata must be hidden when sector allowlist does not match'
+    );
+    channel.allowed_sector_ids = [sector.id];
+    channel.allowed_user_ids = ['different-user'];
+    assert.equal(
+      store.listConnectionChannelsForUser(steward).some((item) => item.id === channel.id),
+      false,
+      'channel metadata must be hidden when user allowlist does not match'
+    );
+    channel.allowed_user_ids = [steward.id];
+
     const permitted = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
     assert.equal(permitted.ok, true, 'explicitly allowed read probe should pass');
 
