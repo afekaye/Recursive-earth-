@@ -206,3 +206,15 @@ The Netlify Server option also requires Node.js 24+, while the existing GitHub w
 **Data persistence is the harder constraint:** Netlify Server instances can scale to zero and run as multiple instances; local instance storage is not a durable shared source of truth. The existing local JSON store cannot simply be treated as production persistence there. The backend must use the existing Supabase project through a verified, non-duplicative schema mapping (or another separately approved durable store) before this hosting route can be considered safe.
 
 This is a source-level compatibility assessment, not a deployment test. No Netlify settings, environment variables, runtime entry points, or deployments were changed.
+
+
+## 12. Technical references used in this review
+
+- Netlify Server setup, Express entry points, Node.js 24 requirement, and deploy model: https://docs.netlify.com/build/server/get-started/
+- Netlify Server entry-file API, port handling, and server configuration: https://docs.netlify.com/build/server/api/
+- Netlify Server routing and static-file precedence: https://docs.netlify.com/build/server/configuration/
+- Supabase database-function security, SECURITY DEFINER versus INVOKER, pinned search paths, and function EXECUTE grants: https://supabase.com/docs/guides/database/functions
+- Supabase RLS, table grants, function execution, and least-privilege policy testing: https://supabase.com/docs/guides/database/postgres/row-level-security
+- Supabase Advisor findings and search-path guidance: https://supabase.com/docs/guides/observability/advisors
+
+These references support the proposed repair direction. They do not authorize changes to the live project.
