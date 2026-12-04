@@ -244,12 +244,16 @@ async function startServer() {
 
   let lastStartupStage1Check: {
     tablesReady: boolean;
+    connected: boolean;
     missingTables: string[];
+    verificationErrors: string[];
     readWrite: SupabaseReadWriteCheckResult | null;
     rls: SupabaseRlsCheckResult | null;
   } = {
     tablesReady: false,
+    connected: false,
     missingTables: [],
+    verificationErrors: [],
     readWrite: null,
     rls: null,
   };
@@ -392,9 +396,11 @@ async function startServer() {
       supabaseVerification: {
         urlShape: inspectSupabaseUrlShape(),
         tablesReady: lastStartupStage1Check.tablesReady,
+        connected: lastStartupStage1Check.connected,
         missingTablesCount: lastStartupStage1Check.missingTables.length,
         missingTables: lastStartupStage1Check.missingTables,
-        connected: Boolean(lastStartupStage1Check.readWrite?.configured),
+        verificationErrors: lastStartupStage1Check.verificationErrors,
+        connectedToReadWriteProbe: Boolean(lastStartupStage1Check.readWrite?.configured),
         readOk: Boolean(lastStartupStage1Check.readWrite?.readOk),
         writeOk: Boolean(lastStartupStage1Check.readWrite?.writeOk),
         readBackOk: Boolean(lastStartupStage1Check.readWrite?.readBackOk),
@@ -583,8 +589,11 @@ async function startServer() {
       telemetry: store.getSystemTelemetry(),
       supabaseVerification: {
         tablesReady: lastStartupStage1Check.tablesReady,
+        connected: lastStartupStage1Check.connected,
         missingTablesCount: lastStartupStage1Check.missingTables.length,
-        connected: Boolean(lastStartupStage1Check.readWrite?.configured),
+        missingTables: lastStartupStage1Check.missingTables,
+        verificationErrors: lastStartupStage1Check.verificationErrors,
+        connectedToReadWriteProbe: Boolean(lastStartupStage1Check.readWrite?.configured),
         readOk: Boolean(lastStartupStage1Check.readWrite?.readOk),
         writeOk: Boolean(lastStartupStage1Check.readWrite?.writeOk),
         readBackOk: Boolean(lastStartupStage1Check.readWrite?.readBackOk),
@@ -1495,13 +1504,19 @@ async function startServer() {
 
   app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
-    const [result, rls] = await Promise.all([
+    const [result, rls, status] = await Promise.all([
       verifySupabaseReadWrite(actor.email),
       verifySupabaseRlsProtection(),
+      store.getSupabaseStatus(),
     ]);
     lastStartupStage1Check = {
-      tablesReady: result.ok,
-      missingTables: [],
+      tablesReady: status.tablesReady && result.ok,
+      connected: status.connected,
+      missingTables: status.missingTables,
+      verificationErrors: [
+        ...status.verificationErrors,
+        ...(!result.ok ? [result.details] : []),
+      ],
       readWrite: result,
       rls,
     };
@@ -2945,7 +2960,9 @@ async function startServer() {
     ]);
     lastStartupStage1Check = {
       tablesReady: syncOut.status.tablesReady,
+      connected: syncOut.status.connected,
       missingTables: syncOut.status.missingTables,
+      verificationErrors: syncOut.status.verificationErrors,
       readWrite: rw,
       rls,
     };
