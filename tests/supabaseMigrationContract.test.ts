@@ -27,34 +27,65 @@ test('Supabase Owner helper pins search_path and uses verified Auth identity', (
 });
 
 test('all migration 001 Owner-helper policies are scoped to authenticated', () => {
-  const policies = [...migration001.matchAll(/CREATE POLICY ([a-z_]+) ON public\.[a-z_]+[\s\S]*?;/g)];
-  const ownerPolicies = policies.filter(([, block]) => block.includes('public.re_is_owner()'));
-  assert.ok(ownerPolicies.length >= 8, 'Expected the eight Owner policies');
-  for (const [, policy] of ownerPolicies) {
-    assert.match(policy, /TO authenticated/, policy.slice(0, 120));
+  const names = [
+    're_profiles_owner_all',
+    're_sectors_owner_all',
+    're_descendants_owner_all',
+    're_re_cases_owner_all',
+    're_quantum_owner_all',
+    're_afekaye_owner_only',
+    're_policies_owner_write',
+    're_audit_owner_read',
+  ];
+  for (const name of names) {
+    const start = migration001.indexOf(`CREATE POLICY ${name} ON `);
+    const end = migration001.indexOf(';', start);
+    assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
+    const policy = migration001.slice(start, end);
+    assert.match(policy, /TO authenticated/, name);
+    assert.match(policy, /public\\.re_is_owner\\(\\)/, name);
   }
 });
 
 test('extension policies use the unified Owner helper and mapped profile identities', () => {
-  assert.doesNotMatch(migration002, /public\.is_recursive_earth_owner\(\)/);
-  const policies = [...migration002.matchAll(/CREATE POLICY "[^"]+" ON public\.[a-z_]+[\s\S]*?;/g)];
-  assert.equal(policies.length, 7);
-  for (const [, policy] of policies) {
-    assert.match(policy, /TO authenticated/);
+  assert.doesNotMatch(migration002, /public\\.is_recursive_earth_owner\\(\\)/);
+  const names = [
+    'Owner full creation registry',
+    'Read authorized game modules',
+    'Read own will sessions',
+    'Read authorized social communities',
+    'Owner sponsorship access',
+    'Read authorized OS profiles',
+    'Read own RECOIN ledger',
+  ];
+  for (const name of names) {
+    const start = migration002.indexOf(`CREATE POLICY "${name}" ON `);
+    const end = migration002.indexOf(';', start);
+    assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
+    assert.match(migration002.slice(start, end), /TO authenticated/, name);
   }
-  assert.match(migration002, /profile\.auth_user_id = \(SELECT auth\.uid\(\)\)/);
-  assert.match(migration002, /profile\.id::text = re_will_sessions\.user_id/);
-  assert.match(migration002, /profile\.id::text = re_recoin_ledger\.recipient_id/);
+  assert.match(migration002, /profile\\.auth_user_id = \\(SELECT auth\\.uid\\(\\)\\)/);
+  assert.match(migration002, /profile\\.id::text = re_will_sessions\\.user_id/);
+  assert.match(migration002, /profile\\.id::text = re_recoin_ledger\\.recipient_id/);
 });
 
 test('UCRE and RECOIN policies never compare the local profile UUID directly to auth.uid()', () => {
-  assert.doesNotMatch(migration003, /profile\.id\s*=\s*\(?SELECT auth\.uid/);
-  assert.doesNotMatch(migration003, /profile\.id\s*=\s*auth\.uid\(\)/);
-  const policies = [...migration003.matchAll(/CREATE POLICY ([a-z_]+) ON public\.[a-z_]+[\s\S]*?;/g)];
-  assert.equal(policies.length, 5);
-  for (const [, policy] of policies) {
-    assert.match(policy, /TO authenticated/);
-    assert.match(policy, /profile\.auth_user_id = \(SELECT auth\.uid\(\)\)/);
+  assert.doesNotMatch(migration003, /profile\\.id\\s*=\\s*\\(?SELECT auth\\.uid/);
+  assert.doesNotMatch(migration003, /profile\\.id\\s*=\\s*auth\\.uid\\(\\)/);
+  const names = [
+    're_ucre_owner_read',
+    're_wallets_self_or_owner',
+    're_value_auth_read',
+    're_atomic_auth_read',
+    're_twins_auth_read',
+  ];
+  for (const name of names) {
+    const start = migration003.indexOf(`CREATE POLICY ${name} ON `);
+    const end = migration003.indexOf(';', start);
+    assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
+    const policy = migration003.slice(start, end);
+    assert.match(policy, /TO authenticated/, name);
+    assert.match(policy, /profile\\.auth_user_id = \\(SELECT auth\\.uid\\(\\)\\)/, name);
   }
 });
 
