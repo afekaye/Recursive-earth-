@@ -173,7 +173,7 @@ ALTER TABLE public.re_audit_logs ENABLE ROW LEVEL SECURITY;
 -- Policies: Profiles
 DROP POLICY IF EXISTS re_profiles_owner_all ON public.re_profiles;
 CREATE POLICY re_profiles_owner_all ON public.re_profiles
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_profiles_self_read ON public.re_profiles;
 CREATE POLICY re_profiles_self_read ON public.re_profiles
@@ -182,7 +182,7 @@ CREATE POLICY re_profiles_self_read ON public.re_profiles
 -- Policies: Sectors
 DROP POLICY IF EXISTS re_sectors_owner_all ON public.re_sectors;
 CREATE POLICY re_sectors_owner_all ON public.re_sectors
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_sectors_authorized_read ON public.re_sectors;
 CREATE POLICY re_sectors_authorized_read ON public.re_sectors
@@ -202,7 +202,7 @@ CREATE POLICY re_sectors_authorized_read ON public.re_sectors
 -- Policies: Descendants
 DROP POLICY IF EXISTS re_descendants_owner_all ON public.re_descendants;
 CREATE POLICY re_descendants_owner_all ON public.re_descendants
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_descendants_love_read ON public.re_descendants;
 CREATE POLICY re_descendants_love_read ON public.re_descendants
@@ -221,7 +221,7 @@ CREATE POLICY re_descendants_love_read ON public.re_descendants
 -- Policies: Reverse Engineering
 DROP POLICY IF EXISTS re_re_cases_owner_all ON public.re_reverse_engineering_cases;
 CREATE POLICY re_re_cases_owner_all ON public.re_reverse_engineering_cases
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_re_cases_self_authorized ON public.re_reverse_engineering_cases;
 CREATE POLICY re_re_cases_self_authorized ON public.re_reverse_engineering_cases
@@ -237,7 +237,7 @@ CREATE POLICY re_re_cases_self_authorized ON public.re_reverse_engineering_cases
 -- Policies: Quantum Experiments
 DROP POLICY IF EXISTS re_quantum_owner_all ON public.re_quantum_experiments;
 CREATE POLICY re_quantum_owner_all ON public.re_quantum_experiments
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_quantum_self_read ON public.re_quantum_experiments;
 CREATE POLICY re_quantum_self_read ON public.re_quantum_experiments
@@ -251,12 +251,12 @@ CREATE POLICY re_quantum_self_read ON public.re_quantum_experiments
 -- Policies: AFEKAYE (Strictly Owner-Exclusive)
 DROP POLICY IF EXISTS re_afekaye_owner_only ON public.re_afekaye_sessions;
 CREATE POLICY re_afekaye_owner_only ON public.re_afekaye_sessions
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 -- Policies: Platform Policies (Owner modifies, authenticated reads)
 DROP POLICY IF EXISTS re_policies_owner_write ON public.re_platform_policies;
 CREATE POLICY re_policies_owner_write ON public.re_platform_policies
-  FOR ALL USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner()) WITH CHECK (public.re_is_owner());
 
 DROP POLICY IF EXISTS re_policies_auth_read ON public.re_platform_policies;
 CREATE POLICY re_policies_auth_read ON public.re_platform_policies
@@ -265,4 +265,4 @@ CREATE POLICY re_policies_auth_read ON public.re_platform_policies
 -- Policies: Audit Logs (Owner reads all, service role writes)
 DROP POLICY IF EXISTS re_audit_owner_read ON public.re_audit_logs;
 CREATE POLICY re_audit_owner_read ON public.re_audit_logs
-  FOR SELECT USING (public.re_is_owner());
+  FOR SELECT TO authenticated USING (public.re_is_owner());
