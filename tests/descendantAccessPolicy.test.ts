@@ -65,6 +65,26 @@ test('sector-scoped descendants inherit sector visibility and fail closed', () =
       false,
       'a Steward excluded by sector.allowed_user_ids must not receive the descendant'
     );
+    const descendantGateway = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'descendant_app',
+      source_id: descendant.id,
+      target_kind: 'core_sector',
+      target_id: sector.id,
+    }, steward);
+    assert.equal(descendantGateway.allowed, false, 'connection gateway must not expose a hidden sector-scoped descendant');
+    assert.ok(descendantGateway.reasons.some((reason) => reason.includes('not visible')));
+
+    const sectorGateway = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: sector.id,
+      target_kind: 'core_sector',
+      target_id: sector.id,
+    }, steward);
+    assert.equal(sectorGateway.allowed, false, 'connection gateway must enforce sector allowed_user_ids');
+    assert.ok(sectorGateway.reasons.some((reason) => reason.includes('not visible')));
+
     assert.equal(
       store.launchDescendantContained(descendant.id, steward).ok,
       false,
