@@ -2408,6 +2408,10 @@ async function startServer() {
   // Universal OS Intelligence Layer Routes
   // ---------------------------------------------------------------------------
   app.get('/api/os-intelligence/profiles', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!store.hasOsIntelligenceAccess(req.authUser!)) {
+      res.status(403).json({ error: 'OS Intelligence access requires explicit Owner-granted permission.' });
+      return;
+    }
     res.json({ profiles: store.listOsProfiles(req.authUser!) });
   });
 
@@ -2534,6 +2538,10 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/sponsorship/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot access sponsorship governance.' });
+      return;
+    }
     if (user.role !== 'owner' && !user.permissions.can_manage_sponsorship) {
       res.status(403).json({ error: 'Sponsorship Intelligence requires explicit Owner clearance.' });
       return;
@@ -2620,6 +2628,10 @@ async function startServer() {
 
   app.post('/api/ucre', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot register UCRE records.' });
+      return;
+    }
     const body = req.body ?? {};
     if (typeof body.creation_title !== 'string' || !body.creation_title.trim()) {
       res.status(400).json({ error: 'creation_title is required.' });
