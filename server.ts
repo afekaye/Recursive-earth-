@@ -2119,6 +2119,10 @@ async function startServer() {
 
   app.post('/api/balance/evaluate', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot execute BALANCE evaluations.' });
+      return;
+    }
     const body = req.body ?? {};
     const validScopes: BalanceEvaluationScope[] = ['individual', 'sector', 'ecosystem'];
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
