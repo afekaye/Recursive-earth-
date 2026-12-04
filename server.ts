@@ -12,7 +12,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
-import { verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -473,7 +473,14 @@ async function startServer() {
           email: normalizedEmail,
           password,
         });
-        if (!error && data.user?.email) {
+        if (
+          !error &&
+          data.user?.id &&
+          data.user.email?.trim().toLowerCase() === normalizedEmail
+        ) {
+          // The Auth UUID comes only from the verified Supabase sign-in response.
+          // Store it alongside the local profile mapping for the RLS identity contract.
+          void syncProfileToSupabase(profile, false, data.user.id);
           const sid = crypto.randomUUID();
           const token = signSessionToken({
             uid: profile.id,
