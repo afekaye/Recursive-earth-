@@ -226,6 +226,21 @@ export async function verifySupabaseReadWrite(
       checkedAt,
     };
   } catch (err) {
+    // If an unexpected exception occurs after insertion, make one final exact-ID
+    // cleanup attempt before reporting the diagnostic probe as potentially retained.
+    if (probeAuditId && !cleanupOk) {
+      try {
+        const { error: cleanupError } = await supabase
+          .from('re_audit_logs')
+          .delete()
+          .eq('id', probeAuditId)
+          .eq('event_type', 'SUPABASE_CONNECTIVITY_VERIFIED')
+          .eq('resource_id', 'supabase_check');
+        cleanupOk = !cleanupError;
+      } catch {
+        cleanupOk = false;
+      }
+    }
     return {
       ok: false,
       configured: true,
@@ -235,8 +250,8 @@ export async function verifySupabaseReadWrite(
       readBackOk,
       cleanupOk,
       latencyMs: Date.now() - startedAt,
-      probeAuditId,
-      details: `Supabase connectivity exception: ${sanitizeError(err)}`,
+      probeAuditId: cleanupOk ? null : probeAuditId,
+      details: `Supabase connectivity exception: ${sanitizeError(err)}; ${probeAuditId ? (cleanupOk ? 'temporary probe cleaned up' : 'temporary probe cleanup failed; row may remain') : 'no probe row was confirmed inserted'}`,
       checkedAt,
     };
   }
