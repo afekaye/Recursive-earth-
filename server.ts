@@ -718,7 +718,15 @@ async function startServer() {
   });
 
   app.get('/api/descendants/:id/verify-integrity', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (
+      user.role !== 'owner' &&
+      !store.listDescendantsForUser(user).some((descendant) => descendant.id === id)
+    ) {
+      res.status(404).json({ error: 'Descendant application not found.' });
+      return;
+    }
     const integrity = store.verifyDescendantIntegrity(id);
     if (integrity.tampered) {
       store.recordSecurityIncident({
