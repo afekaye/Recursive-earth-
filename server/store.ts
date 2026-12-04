@@ -7807,7 +7807,9 @@ export class RecursiveEarthStore {
         : wallets.filter((wallet) => wallet.owner_type === 'user' && wallet.owner_id === actor.id);
 
     const ledgerForIntelligence = actor.role === 'owner' ? this.state.recoin_ledger || [] : recoin_state.ledger;
-    const walletsForIntelligence = actor.role === 'owner' ? wallets : visibleWallets;
+    // Global totals are aggregate-only transparency metrics; individual system wallet
+    // records remain excluded from the non-Owner wallets array returned below.
+    const walletsForIntelligence = wallets;
     const sumCat = (cat: RecoinIssuanceCategory) =>
       ledgerForIntelligence
         .filter((e) => e.status === 'awarded' && e.issuance_category === cat)
