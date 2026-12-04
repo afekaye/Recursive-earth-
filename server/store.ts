@@ -8393,7 +8393,6 @@ export class RecursiveEarthStore {
     const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
-    let primaryFileMutated = false;
 
     try {
       this.recordAudit({
@@ -8476,7 +8475,6 @@ export class RecursiveEarthStore {
       if (this.lastPersistError || !fs.existsSync(this.dataFile)) {
         throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
       }
-      primaryFileMutated = true;
 
       // Phase 2: Independent post-restore disk verification from primary state file BEFORE updating .last-good
       const diskRaw = fs.readFileSync(this.dataFile, 'utf-8');
