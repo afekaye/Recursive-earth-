@@ -232,3 +232,47 @@ test('Owner claim route never accepts email and password alone', () => {
   assert.match(route, /category: 'authentication_failure'/);
   assert.match(route, /trackAnomaly: true/);
 });
+
+
+test('WILL and sponsorship server authorization reject non-boolean truthy capability values', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-strict-boolean-capabilities-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const malformed = {
+      ...steward,
+      permissions: {
+        ...steward.permissions,
+        can_use_will: 'true',
+        can_manage_sponsorship: 'true',
+      },
+    } as unknown as EcosystemUser;
+    assert.equal(store.hasWillAccess(malformed), false);
+    assert.equal(store.createSponsorshipRequest({
+      sponsor_name: 'Malformed capability test',
+      category: 'research_grant',
+      target_scope: 'isolated regression test',
+      requested_support: 'No external request is submitted by this test.',
+    }, malformed).ok, false);
+    const explicitlyGranted = {
+      ...steward,
+      permissions: {
+        ...steward.permissions,
+        can_use_will: true,
+        can_manage_sponsorship: true,
+      },
+    } as EcosystemUser;
+    assert.equal(store.hasWillAccess(explicitlyGranted), true);
+    assert.equal(store.createSponsorshipRequest({
+      sponsor_name: 'Explicit capability test',
+      category: 'research_grant',
+      target_scope: 'isolated regression test',
+      requested_support: 'Local test fixture only.',
+    }, explicitlyGranted).ok, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
