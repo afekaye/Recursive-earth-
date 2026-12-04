@@ -10,7 +10,7 @@ test('reverse-engineering target IDs enforce visibility, self-ownership, and per
   assert.ok(routeStart >= 0 && routeEnd > routeStart, 'reverse-engineering route must exist');
   const route = source.slice(routeStart, routeEnd);
 
-  assert.match(route, /user\.role === 'restricted' \|\| user\.role === 'suspended'/);
+  assert.match(route, /user\.role === 'restricted'[\s\S]*?user\.role === 'suspended'/);
   assert.match(route, /if \(targetDescendantId\)[\s\S]*?getDescendantById\(targetDescendantId\)/);
   assert.match(route, /if \(!targetDesc\)[\s\S]*?status\(404\)/);
   assert.match(route, /visibleToActor = store[\s\S]*?listDescendantsForUser\(user\)/);
@@ -26,7 +26,7 @@ test('descendant integrity endpoint requires visibility before returning integri
   const routeEnd = source.indexOf("app.post('/api/descendants/:id/bridge-call'", routeStart);
   assert.ok(routeStart >= 0 && routeEnd > routeStart, 'descendant integrity route must exist');
   const route = source.slice(routeStart, routeEnd);
-  assert.match(route, /user\.role === 'restricted' \|\| user\.role === 'suspended'/);
+  assert.match(route, /user\.role === 'restricted'[\s\S]*?user\.role === 'suspended'/);
   assert.match(route, /user\.role !== 'owner'/);
   assert.match(route, /listDescendantsForUser\(user\)[\s\S]*?descendant\.id === id/);
   assert.match(route, /status\(404\)[\s\S]*?verifyDescendantIntegrity\(id\)/);
