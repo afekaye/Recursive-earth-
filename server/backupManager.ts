@@ -1035,16 +1035,29 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
         `Declared plaintext backup size exceeds bounded import limit (${MAX_IMPORT_PLAINTEXT_BYTES} bytes).`
       );
     }
+    const kdf = b.crypto.kdf_params;
     if (
-      b.crypto.kdf_params.N < 16384 ||
-      b.crypto.kdf_params.N > 131072 ||
-      b.crypto.kdf_params.r < 1 ||
-      b.crypto.kdf_params.r > 16 ||
-      b.crypto.kdf_params.p < 1 ||
-      b.crypto.kdf_params.p > 8 ||
-      b.crypto.kdf_params.key_len !== 32
+      !Number.isSafeInteger(kdf.N) ||
+      kdf.N < 16384 ||
+      kdf.N > 131072 ||
+      (kdf.N & (kdf.N - 1)) !== 0 ||
+      !Number.isSafeInteger(kdf.r) ||
+      kdf.r < 1 ||
+      kdf.r > 16 ||
+      !Number.isSafeInteger(kdf.p) ||
+      kdf.p < 1 ||
+      kdf.p > 8 ||
+      !Number.isSafeInteger(kdf.key_len) ||
+      kdf.key_len !== 32
     ) {
       throw new Error('Unsupported or unsafe scrypt parameters in backup manifest.');
+    }
+    if (
+      !/^[0-9a-f]{64}$/i.test(b.crypto.salt_hex) ||
+      !/^[0-9a-f]{24}$/i.test(b.crypto.iv_hex) ||
+      !/^[0-9a-f]{32}$/i.test(b.crypto.auth_tag_hex)
+    ) {
+      throw new Error('Invalid encrypted backup salt, IV, or authentication-tag encoding/length.');
     }
     parsedBundle = b as EncryptedBackupBundle;
     checks.push({
@@ -1092,7 +1105,30 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   const salt = Buffer.from(parsedBundle.crypto.salt_hex, 'hex');
   const iv = Buffer.from(parsedBundle.crypto.iv_hex, 'hex');
   const authTag = Buffer.from(parsedBundle.crypto.auth_tag_hex, 'hex');
-  const key = deriveScryptKey(passphrase, salt, parsedBundle.crypto.kdf_params);
+  let key: Buffer;
+  try {
+    key = deriveScryptKey(passphrase, salt, parsedBundle.crypto.kdf_params);
+    checks.push({
+      name: 'scrypt_key_derivation',
+      passed: true,
+      detail: 'Recovery key derivation completed with validated scrypt parameters.',
+    });
+  } catch (err) {
+    const msg = `Recovery key derivation failed: ${err instanceof Error ? err.message : 'invalid scrypt parameters'}`;
+    errors.push(msg);
+    checks.push({ name: 'scrypt_key_derivation', passed: false, detail: msg });
+    return {
+      ok: false,
+      verification: {
+        ...failReport(backupId),
+        manifest_ok: true,
+        archive_exists: true,
+        archive_checksum_ok: true,
+      },
+      error: msg,
+    };
+  }
+
   try {
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
     if (parsedBundle.crypto.aad_bound) {
