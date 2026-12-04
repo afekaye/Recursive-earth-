@@ -332,12 +332,19 @@ export default function App() {
       } else {
         setSyncStatus('last_successful_sync');
       }
-      await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      const localSnapshotSaved = await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      if (!localSnapshotSaved) {
+        setSyncBanner(
+          'Cloud data loaded, but the local offline snapshot could not be saved. Offline recovery may be unavailable until browser storage is available.'
+        );
+      }
     } catch (err) {
       const currentUser = userRef.current;
+      let cachedSnapshotLoaded = false;
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
         if (cached) {
+          cachedSnapshotLoaded = true;
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
           setQuantumExperiments(cached.data.quantum_experiments);
@@ -375,8 +382,12 @@ export default function App() {
         }
       }
       if (!navigator.onLine) {
-        setSyncStatus('saved_locally');
-        setSyncBanner('Offline mode active: reading authorized local snapshot.');
+        setSyncStatus(cachedSnapshotLoaded ? 'saved_locally' : 'offline');
+        setSyncBanner(
+          cachedSnapshotLoaded
+            ? 'Offline mode active: reading authorized local snapshot.'
+            : 'Offline mode active, but no readable local snapshot is available. Reconnect to restore the latest data.'
+        );
       } else if (err instanceof Error && err.message.includes('401')) {
         setSyncStatus('sign_in_required');
         setUser(null);

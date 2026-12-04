@@ -22,7 +22,7 @@ function openOfflineDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveOfflineSnapshot(key: string, data: unknown): Promise<void> {
+export async function saveOfflineSnapshot(key: string, data: unknown): Promise<boolean> {
   try {
     const db = await openOfflineDb();
     await new Promise<void>((resolve, reject) => {
@@ -35,8 +35,10 @@ export async function saveOfflineSnapshot(key: string, data: unknown): Promise<v
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    return true;
   } catch {
-    // IndexedDB unavailable in restricted environments
+    // Report persistence failure so the application does not imply that an offline copy exists.
+    return false;
   }
 }
 
