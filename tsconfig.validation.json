@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "server.ts",
+    "vite.config.ts",
+    "server/**/*.ts",
+    "src/lib/desktopRegistry.ts",
+    "src/types/recursiveEarth.ts",
+    "ws1_ws2_hardening.test.ts",
+    "tests/**/*.ts"
+  ],
+  "exclude": ["dist", "backups", "node_modules"]
+}
