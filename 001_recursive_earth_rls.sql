@@ -147,14 +147,14 @@ LANGUAGE sql
 STABLE
 SECURITY DEFINER
 SET search_path = ''
-AS $
+AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.re_profiles AS profile
     WHERE profile.auth_user_id = (SELECT auth.uid())
       AND profile.role = 'owner'
   );
-$;
+$$;
 
 -- The helper is used by authenticated RLS policies. Do not expose it to anon/PUBLIC.
 REVOKE ALL ON FUNCTION public.re_is_owner() FROM PUBLIC;
