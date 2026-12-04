@@ -7463,7 +7463,7 @@ export class RecursiveEarthStore {
                     typeof p.parent_descendant_id === 'string' ? p.parent_descendant_id : null,
                   access_policy: 'authorized_loves',
                   permissions: {
-                    allow_fork: Boolean((p.permissions as Record<string, unknown>)?.allow_fork),
+                    allow_fork: (p.permissions as Record<string, unknown>)?.allow_fork === true,
                     allow_export: false,
                     allow_reverse_engineering: false,
                     allow_commercialization: false,
