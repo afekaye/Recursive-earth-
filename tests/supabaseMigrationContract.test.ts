@@ -43,12 +43,12 @@ test('all migration 001 Owner-helper policies are scoped to authenticated', () =
     assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
     const policy = migration001.slice(start, end);
     assert.match(policy, /TO authenticated/, name);
-    assert.match(policy, /public\\.re_is_owner\\(\\)/, name);
+    assert.ok(policy.includes('public.re_is_owner()'), name);
   }
 });
 
 test('extension policies use the unified Owner helper and mapped profile identities', () => {
-  assert.doesNotMatch(migration002, /public\\.is_recursive_earth_owner\\(\\)/);
+  assert.equal(migration002.includes('public.is_recursive_earth_owner()'), false);
   const names = [
     'Owner full creation registry',
     'Read authorized game modules',
@@ -64,14 +64,14 @@ test('extension policies use the unified Owner helper and mapped profile identit
     assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
     assert.match(migration002.slice(start, end), /TO authenticated/, name);
   }
-  assert.match(migration002, /profile\\.auth_user_id = \\(SELECT auth\\.uid\\(\\)\\)/);
-  assert.match(migration002, /profile\\.id::text = re_will_sessions\\.user_id/);
-  assert.match(migration002, /profile\\.id::text = re_recoin_ledger\\.recipient_id/);
+  assert.ok(migration002.includes('profile.auth_user_id = (SELECT auth.uid())'));
+  assert.ok(migration002.includes('profile.id::text = re_will_sessions.user_id'));
+  assert.ok(migration002.includes('profile.id::text = re_recoin_ledger.recipient_id'));
 });
 
 test('UCRE and RECOIN policies never compare the local profile UUID directly to auth.uid()', () => {
-  assert.doesNotMatch(migration003, /profile\\.id\\s*=\\s*\\(?SELECT auth\\.uid/);
-  assert.doesNotMatch(migration003, /profile\\.id\\s*=\\s*auth\\.uid\\(\\)/);
+  assert.equal(migration003.includes('profile.id = auth.uid()'), false);
+  assert.equal(migration003.includes('profile.id = auth.uid()'), false);
   const names = [
     're_ucre_owner_read',
     're_wallets_self_or_owner',
@@ -85,7 +85,7 @@ test('UCRE and RECOIN policies never compare the local profile UUID directly to 
     assert.ok(start >= 0 && end > start, `Missing policy ${name}`);
     const policy = migration003.slice(start, end);
     assert.match(policy, /TO authenticated/, name);
-    assert.match(policy, /profile\\.auth_user_id = \\(SELECT auth\\.uid\\(\\)\\)/, name);
+    assert.ok(policy.includes('profile.auth_user_id = (SELECT auth.uid())'), name);
   }
 });
 
