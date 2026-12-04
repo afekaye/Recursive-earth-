@@ -3119,6 +3119,26 @@ export class RecursiveEarthStore {
         error: `${face.toUpperCase()} ecosystem is currently ${faceCfg.status} by Owner governance.`,
       };
     }
+    if (actor.role !== 'owner') {
+      const visibleSector = this.listSectorsForUser(actor).some((sector) => sector.id === params.sector_id);
+      if (!visibleSector) {
+        this.recordAudit({
+          actor_id: actor.id,
+          actor_email: actor.email,
+          event_type: 'DESCENDANT_CREATE_SECTOR_ACCESS_DENIED',
+          severity: 'warning',
+          resource_type: 'sector',
+          resource_id: params.sector_id || null,
+          outcome: 'denied',
+          details: 'Non-Owner descendant creation was blocked because the target sector is missing or not visible to the actor.',
+        });
+        return {
+          ok: false,
+          error: 'You do not have access to create descendants in the selected sector.',
+        };
+      }
+    }
+
     if (!this.state.policies.allow_new_descendants && actor.role !== 'owner') {
       this.recordAudit({
         actor_id: actor.id,
