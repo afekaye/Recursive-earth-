@@ -264,6 +264,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Connections',
       subtitle: 'Unified internal/external integration control',
       category: 'system',
+      ownerOnly: true,
       icon: 'network',
       accentBg: 'bg-cyan-500/15',
       accentText: 'text-cyan-300',
@@ -278,6 +279,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Security',
       subtitle: 'Clearance matrix, RLS isolation & containment',
       category: 'system',
+      ownerOnly: true,
       icon: 'lock',
       accentBg: 'bg-rose-500/15',
       accentText: 'text-rose-300',
@@ -542,6 +544,20 @@ export function buildDesktopAppRegistry(
 
   return [...coreApps, ...clonedApps].filter((app) => {
     if (app.ownerOnly && user.role !== 'owner') return false;
+    if (
+      (user.role === 'restricted' || user.role === 'suspended') &&
+      new Set([
+        'app:neg_sandbox',
+        'app:balance',
+        'app:quantum',
+        'app:reverse_engineering',
+        'app:social_hub',
+        'app:sponsorship',
+        'app:creation_registry',
+      ]).has(app.id)
+    ) {
+      return false;
+    }
     if (app.id === 'app:os_intelligence' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_os_intelligence !== true)) return false;
     if (app.id === 'app:will' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || !user.permissions.can_use_will)) return false;
     if (app.id === 'app:sponsorship' && user.role !== 'owner' && !user.permissions.can_manage_sponsorship) return false;
