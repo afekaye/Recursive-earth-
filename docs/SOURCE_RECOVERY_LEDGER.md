@@ -66,3 +66,9 @@ src/App.tsx(3,36): Cannot find module './components/desktop/DesktopEnvironment'
 ```
 
 Do not suppress this diagnostic, remove the import, create a placeholder component, or claim release readiness. Full verification resumes after the exact canonical desktop source is restored.
+
+## Dual-ecosystem snapshot privacy repair
+
+The authenticated ecosystem overview previously returned all NEGATIVE sandbox runs, BALANCE comparison reports, and ecosystem checkpoints to every signed-in user. These records carry creator attribution and checkpoints may include full descendant snapshots. The snapshot method now takes the authenticated actor and filters those collections to the creator's records; the Owner retains full visibility. Ecosystem face configuration remains shared. Runtime tests verify Steward isolation and Owner-wide visibility.
+
+Latest completed run 47311775193 on commit b328d8a93f994767c0be0c2f733bc80a2f0d764b: 25 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
