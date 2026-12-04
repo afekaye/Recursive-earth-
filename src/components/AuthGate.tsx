@@ -171,6 +171,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ downloadPrompt = false, onAu
                   onClick={() => {
                     setMode('login');
                     setError(null);
+                    setClaimSecret('');
                   }}
                   className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     mode === 'login'
