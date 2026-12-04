@@ -59,31 +59,57 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   }
 
   const missingTables: string[] = [];
+  const verificationErrors: string[] = [];
   let connected = true;
 
   for (const table of REQUIRED_TABLES) {
     const { error } = await sb.from(table).select('id').limit(1);
-    if (error) {
-      // PostgREST error code 42P01 / PGRST205 indicates missing table; network errors indicate connectivity failure
-      const msg = error.message.toLowerCase();
-      if (msg.includes('fetch') || msg.includes('network') || msg.includes('enotfound')) {
-        connected = false;
-        lastError = error.message;
-        break;
-      }
+    if (!error) continue;
+
+    const code = String((error as { code?: string }).code || '');
+    const message = error.message.toLowerCase();
+
+    // Only classify explicit missing-relation/PostgREST schema-cache errors as
+    // missing tables. Permission, column, and other API errors are verification
+    // failures; they must not be hidden as schema omissions.
+    const isMissingTable =
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      (message.includes('could not find the table') && message.includes('schema cache'));
+
+    if (isMissingTable) {
       missingTables.push(table);
-      lastError = error.message;
+    } else {
+      verificationErrors.push(`${table}: ${error.message}`);
     }
+
+    // Connectivity failures are distinct from a reachable database returning
+    // a permission or schema-contract error.
+    const isConnectivityError =
+      message.includes('fetch') ||
+      message.includes('network') ||
+      message.includes('enotfound') ||
+      message.includes('timeout') ||
+      message.includes('connection refused');
+
+    if (isConnectivityError) {
+      connected = false;
+      lastError = error.message;
+      break;
+    }
+
+    lastError = error.message;
   }
 
-  if (connected && missingTables.length === 0) {
-    lastError = null;
-  }
+  const tablesReady =
+    connected && missingTables.length === 0 && verificationErrors.length === 0;
+
+  if (tablesReady) lastError = null;
 
   return {
     configured: true,
     connected,
-    tablesReady: connected && missingTables.length === 0,
+    tablesReady,
     missingTables,
     lastSyncAt,
     lastError,
