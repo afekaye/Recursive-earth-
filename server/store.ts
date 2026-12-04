@@ -6367,7 +6367,16 @@ export class RecursiveEarthStore {
     if (!this.hasGameAccess(user)) return [];
     const all = this.state.game_modules || [];
     if (user.role === 'owner') return all;
-    return all.filter((m) => m.access_policy !== 'owner_only' || m.creator_id === user.id);
+    return all.filter((module) => {
+      if (module.access_policy === 'owner_only' && module.creator_id !== user.id) return false;
+      if (
+        module.access_policy === 'sector_scoped' &&
+        !this.listSectorsForUser(user).some((sector) => sector.id === module.sector_id)
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
 
   public listGameSessions(user: EcosystemUser): GameSessionRecord[] {
@@ -6388,6 +6397,12 @@ export class RecursiveEarthStore {
   ): { ok: boolean; module?: GameSectorModule; error?: string } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied for your account.' };
+    }
+    if (
+      input.parent_module_id &&
+      !this.listGameModules(actor).some((module) => module.id === input.parent_module_id)
+    ) {
+      return { ok: false, error: 'Parent game module not found or not visible to your account.' };
     }
     const now = new Date().toISOString();
     const slug = `${input.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}-${crypto.randomBytes(2).toString('hex')}`;
