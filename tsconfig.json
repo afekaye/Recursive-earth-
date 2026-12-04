@@ -30,7 +30,8 @@
     "server/**/*.ts",
     "src/**/*.ts",
     "src/**/*.tsx",
-    "ws1_ws2_hardening.test.ts"
+    "ws1_ws2_hardening.test.ts",
+    "tests/**/*.ts"
   ],
   "exclude": [
     "dist",
