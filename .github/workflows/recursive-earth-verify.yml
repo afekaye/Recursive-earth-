@@ -28,10 +28,11 @@ jobs:
         with:
           node-version: 22
 
-      - name: Record exact source revision
+      - name: Record exact source revision and required safe template
         run: |
           git rev-parse HEAD
           git status --short
+          test -f .env.example
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
