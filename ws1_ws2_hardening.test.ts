@@ -587,3 +587,74 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.match(restore, /BACKUP_RESTORE_APPROVED/);
   assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
 });
+
+
+test('Stage 1A-2: injected last-good promotion failure restores exact pre-restore bytes', () => {
+  const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-rollback-injection-');
+  const lastGoodFile = `${dataFile}.last-good`;
+  const originalRenameSync = fs.renameSync;
+  try {
+    const passphrase = 'Rollback-Injection-Passphrase-8841!';
+    const exported = store.exportEncryptedBackup(owner, passphrase);
+    assert.equal(exported.ok, true);
+    assert.ok(exported.bundle);
+
+    const sectorId = store.listSectorsForUser(owner)[0]?.id;
+    assert.ok(sectorId, 'seeded sector is required for isolated rollback test');
+    const added = store.createDescendant({
+      name: 'State Added After Backup',
+      purpose: 'Ensures rollback restores the state that existed immediately before the failed restore.',
+      sector_id: sectorId,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-rollback-test',
+      modules: ['RollbackInjection'],
+    }, owner);
+    assert.equal(added.ok, true);
+
+    const originalPrimary = fs.readFileSync(dataFile, 'utf8');
+    const originalLastGood = fs.readFileSync(lastGoodFile, 'utf8');
+    const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+    assert.equal(preview.ok, true);
+    assert.ok(preview.preview?.verification.valid_and_recoverable);
+
+    let injectFailureOnce = true;
+    fs.renameSync = ((oldPath: fs.PathLike, newPath: fs.PathLike) => {
+      if (String(newPath) === lastGoodFile && injectFailureOnce) {
+        injectFailureOnce = false;
+        throw new Error('Injected .last-good promotion failure for rollback regression.');
+      }
+      return originalRenameSync(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const restored = store.confirmEncryptedBackupRestore({
+      stageId: preview.preview!.stage_id,
+      confirmPhrase: 'CONFIRM RESTORE LIVE STATE',
+      expectedBackupId: preview.preview!.backup_id,
+      owner,
+    });
+
+    assert.equal(restored.ok, false, 'restore must report failure when .last-good promotion fails');
+    assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
+    assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
+    assert.ok(
+      store.listDescendantsForUser(owner).some((desc) => desc.name === 'State Added After Backup'),
+      'in-memory state must return to the pre-restore state'
+    );
+    assert.equal(
+      (store as unknown as { persistenceBlockedOnCorruption: boolean }).persistenceBlockedOnCorruption,
+      false,
+      'verified rollback must restore the previous persistence-blocked flag'
+    );
+  } finally {
+    fs.renameSync = originalRenameSync;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
