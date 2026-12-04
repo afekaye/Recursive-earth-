@@ -55,3 +55,51 @@ test('GAME-SECTOR access requires explicit permission and visible sector members
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('GAME-SECTOR direct-ID play requests enforce module visibility policies', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-game-module-policy-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const internal = store as unknown as { state: { sectors: EcosystemSector[] } };
+    const gameSector = internal.state.sectors.find((sector) => sector.code === 'GAME-SECTOR');
+    assert.ok(gameSector, 'GAME-SECTOR must exist in seeded state');
+    gameSector.status = 'active';
+    gameSector.access_policy = 'authorized_loves';
+    gameSector.allowed_user_ids = [];
+
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_game_sector: true },
+    } as EcosystemUser;
+
+    const created = store.createGameModule({
+      name: 'Owner Private Test Module',
+      genre: 'ecosystem_sim',
+      description: 'Verifies direct-ID module policy enforcement.',
+    }, owner);
+    assert.equal(created.ok, true);
+    const moduleId = created.module!.id;
+    const governed = store.updateGameModuleGovernance(moduleId, { access_policy: 'owner_only' }, owner);
+    assert.equal(governed.ok, true);
+
+    assert.equal(
+      store.listGameModules(permittedSteward).some((module) => module.id === moduleId),
+      false,
+      'owner_only module must be absent from the non-owner catalogue'
+    );
+    const denied = store.recordGamePlay(moduleId, 100, 3, 'completed', permittedSteward);
+    assert.equal(denied.ok, false, 'direct-ID play must not bypass owner_only policy');
+
+    const ownerPlay = store.recordGamePlay(moduleId, 100, 3, 'completed', owner);
+    assert.equal(ownerPlay.ok, true, 'Owner retains access to Owner-only module');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
