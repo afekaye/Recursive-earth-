@@ -36,6 +36,10 @@
 5. Keep Owner-only controls and permissions enforced by the server, not only hidden in the desktop UI.
 6. Keep game, RECOIN, contained descendant, ecosystem hub, and system apps discoverable through the existing desktop registry without duplicating app definitions.
 
+## Additional desktop registry hardening
+
+A review of the existing `src/lib/desktopRegistry.ts` found that three non-Owner sector visibility checks denied access only when a permission flag was explicitly `false`. Missing or undefined flags therefore failed open in the desktop catalogue. The audit branch now requires explicit `true` for non-Owner access to `app:game_sector`, `app:recoin_economy`, and `app:atomic_earth`; Owner access remains governed by the existing Owner role branch, and Restricted/Suspended users remain excluded. A dedicated regression suite covers missing flags, explicit grants, restricted users, and Owner access. This is UI visibility hardening only; server-side authorization remains mandatory.
+
 ## Build gate
 
 The current workflow runs regression tests successfully (14 passed, 0 failed, 2 intentional local-only skips). TypeScript and Vite production build are blocked at the first unresolved import:
