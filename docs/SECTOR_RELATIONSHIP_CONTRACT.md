@@ -119,6 +119,10 @@ This section separates verified code paths from registry declarations and archit
 | Global Business Intelligence and Universal Business Ecosystem/Sustainability | Master Blueprint and approved architecture direction | No runtime acceptance tests in this branch | Architecture-only; consolidated P&L, liquidity separation, controls, and sustainability workflows remain to be implemented |
 | VOTE and further global catalogues | Architecture direction | No runtime acceptance tests in this branch | Future scope; no runtime feature is claimed |
 
+### Personal Verification (cross-cutting capability, not a new sector)
+
+The verification model has exactly three user-facing tiers: **Basic**, **Standard**, and **Enhanced**. All three tiers may transact within tier-appropriate limits and risk controls. Verification tier is distinct from Owner/Steward/Love/Restricted role and never grants privileged permissions by itself. Owner authorization and each required participant's explicit consent remain separate checks. Design and implementation must include data minimization, evidence provenance, status/expiry, review and appeal, revocation, auditability, fraud controls, and jurisdiction-aware handling. No verification-provider integration, user reclassification, or transaction-limit change is enabled by this contract.
+
 ### Cross-cutting verification snapshot
 
 The latest completed code workflow for the audit branch (`47326520117`, commit `b109e809c37ae73b49afeb02185e4406e9fab0f9`) reported **53 passed, 0 failed, 2 intentional local-only skips**. Focused server/registry TypeScript validation passed. Full application TypeScript validation and production build remain blocked by the missing `src/components/desktop/DesktopEnvironment` import in `src/App.tsx`.
