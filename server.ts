@@ -426,12 +426,28 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/auth/claim-owner', (req, res) => {
     const { email, password } = req.body ?? {};
+    const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: 'Email and password are required.' });
       return;
     }
-    const result = store.claimOwnerPassword(email, password);
+    const result = store.claimOwnerPassword(email, password, claimSecret);
     if (!result.ok || !result.user) {
+      const failedClaim = store.recordSecurityIncident({
+        category: 'authentication_failure',
+        severity: 'warning',
+        actor_id: null,
+        actor_email: 'unauthenticated',
+        source_ip: getClientIp(req),
+        endpoint: req.originalUrl,
+        details: 'First-run Owner claim rejected; claim secret and account identifier were not logged.',
+        action_taken: 'logged',
+        trackAnomaly: true,
+      });
+      if (failedClaim.anomalyTriggeredRateLimit || failedClaim.temporaryIsolationApplied) {
+        res.status(429).json({ error: 'Too many failed Owner claim attempts. Try again later.' });
+        return;
+      }
       res.status(400).json({ error: result.error || 'Unable to claim Owner Authority.' });
       return;
     }
