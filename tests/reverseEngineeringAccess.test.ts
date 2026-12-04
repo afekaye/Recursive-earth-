@@ -17,3 +17,15 @@ test('reverse-engineering target IDs enforce visibility, self-ownership, and per
   assert.match(route, /!isCreator && !targetDesc\.permissions\.allow_reverse_engineering/);
   assert.match(route, /recordSecurityIncident\([\s\S]*?source_extraction_attempt/);
 });
+
+
+test('descendant integrity endpoint requires visibility before returning integrity metadata', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const routeStart = source.indexOf("app.get('/api/descendants/:id/verify-integrity'");
+  const routeEnd = source.indexOf("app.post('/api/descendants/:id/bridge-call'", routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart, 'descendant integrity route must exist');
+  const route = source.slice(routeStart, routeEnd);
+  assert.match(route, /user\.role !== 'owner'/);
+  assert.match(route, /listDescendantsForUser\(user\)[\s\S]*?descendant\.id === id/);
+  assert.match(route, /status\(404\)[\s\S]*?verifyDescendantIntegrity\(id\)/);
+});
