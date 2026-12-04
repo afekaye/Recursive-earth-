@@ -9,7 +9,7 @@ on:
       - audit/supabase-application-reconciliation
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: recursive-earth-verify-${{ github.ref }}
@@ -34,21 +34,25 @@ jobs:
       - name: Regenerate Bun lockfile
         run: bun install --lockfile-only
 
-      - name: Publish regenerated Bun lockfile for review
-        uses: actions/upload-artifact@v4
-        with:
-          name: recursive-earth-bun-lock
-          path: bun.lock
-          if-no-files-found: error
+      - name: Commit refreshed Bun lockfile on the audit branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/audit/supabase-application-reconciliation'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- bun.lock; then
+            git add bun.lock
+            git commit -m "chore: refresh Bun dependency lockfile"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
-      - name: Install dependencies
-        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
 
       - name: Existing hardening regression tests
-        run: npm test
+        run: bun run test
 
       - name: TypeScript validation
-        run: npm run lint
+        run: bun run lint
 
       - name: Production build
-        run: npm run build
+        run: bun run build
