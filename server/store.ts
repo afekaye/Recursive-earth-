@@ -3806,10 +3806,13 @@ export class RecursiveEarthStore {
           ? next.allow_external_share === true
           : next.allow_external_share === true && this.state.policies.allow_cross_user_sharing,
       };
+      if (desc.permissions.allow_export !== true) {
+        desc.export_locked = true;
+      }
     }
     if (typeof patch.export_locked === 'boolean') {
-      desc.export_locked = patch.export_locked;
-      if (patch.export_locked) {
+      desc.export_locked = patch.export_locked || desc.permissions.allow_export !== true;
+      if (desc.export_locked) {
         desc.permissions.allow_export = false;
       }
     }
