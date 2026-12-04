@@ -53,6 +53,8 @@ The following code/migration-source corrections have been committed on `audit/su
 - Supabase fallback login now checks that the returned Auth user's normalized email matches the requested account and passes only the server-verified Auth UUID into profile synchronization.
 - Both bearer-token and archive-session Supabase fallback paths now persist the verified Auth UUID into `re_profiles.auth_user_id` when that table is available.
 - `re_is_owner()` now uses an empty search path, schema-qualified references, and is executable by authenticated/service roles rather than PUBLIC/anon.
+- Owner-helper policies in migrations 001/002 are scoped to `authenticated`, matching the function's EXECUTE grants and avoiding anonymous policy-evaluation errors.
+- UCRE/RECOIN policy corrections are repeatable: only their migration-owned named policies are dropped and recreated with the corrected Auth-ID predicates.
 - UCRE and wallet read policies now resolve the Auth UUID through `re_profiles.auth_user_id`, not by comparing it to the independent local profile UUID.
 - Extension policies now use the same `re_is_owner()` helper rather than a second live-schema Owner helper.
 - Supabase readiness now distinguishes missing tables from other verification errors and reports both categories.
