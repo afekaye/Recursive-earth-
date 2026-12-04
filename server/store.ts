@@ -7749,12 +7749,36 @@ export class RecursiveEarthStore {
       ],
     };
 
+    const visibleLoveContributions =
+      actor.role === 'owner'
+        ? (this.state.love_contributions || []).slice(0, 60)
+        : (this.state.love_contributions || [])
+            .filter((record) => record.contributor_id === actor.id)
+            .slice(0, 60);
+    const ownContributionIds = new Set(visibleLoveContributions.map((record) => record.id));
+    const visibleValueRegistry =
+      actor.role === 'owner'
+        ? (this.state.value_registry || []).slice(0, 60)
+        : (this.state.value_registry || [])
+            .filter((item) => item.attribution === actor.email)
+            .slice(0, 60);
+    const visibleUlveesExchanges =
+      actor.role === 'owner'
+        ? (this.state.ulvees_exchanges || []).slice(0, 60)
+        : (this.state.ulvees_exchanges || [])
+            .filter(
+              (record) =>
+                ownContributionIds.has(record.source_id) ||
+                record.to_wallet_id === `wallet-user-${actor.id}`
+            )
+            .slice(0, 60);
+
     return {
       recoin_state,
       wallets: visibleWallets,
-      love_contributions: (this.state.love_contributions || []).slice(0, 60),
-      value_registry: (this.state.value_registry || []).slice(0, 60),
-      ulvees_exchanges: (this.state.ulvees_exchanges || []).slice(0, 60),
+      love_contributions: visibleLoveContributions,
+      value_registry: visibleValueRegistry,
+      ulvees_exchanges: visibleUlveesExchanges,
       intelligence,
     };
   }
@@ -7937,6 +7961,17 @@ export class RecursiveEarthStore {
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    if (toWallet.owner_type !== 'user') {
+      return { ok: false, error: 'RECOIN transfers may target only an authorized user wallet, never treasury, reserve, intelligence, or descendant wallets.' };
+    }
+    const recipient = this.getUserById(toWallet.owner_id);
+    if (
+      !recipient ||
+      !this.hasRecoinAccess(recipient) ||
+      toWallet.id !== `wallet-user-${recipient.id}`
+    ) {
+      return { ok: false, error: 'Destination must be the canonical wallet of an active user with explicit RECOIN access.' };
+    }
     if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
 
     // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
