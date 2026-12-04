@@ -243,7 +243,7 @@ test('RECOIN preserves Treasury deposits and pauses unverified peer/system trans
 
     assert.ok(store.awardVerifiedRecoin({
       recipient: permittedSteward,
-      amount: 50,
+      amount: 20,
       reason: 'Verified test reward',
       verified_source_type: 'test',
       verified_source_id: 'treasury-transfer-test',
