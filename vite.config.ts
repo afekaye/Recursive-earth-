@@ -19,7 +19,7 @@ function walkFiles(dir: string, rootDir: string, out: Record<string, string>) {
   }
 }
 
-export default defineConfig(({command}) => {
+export default defineConfig(() => {
   return {
     build: {
       sourcemap: false,
