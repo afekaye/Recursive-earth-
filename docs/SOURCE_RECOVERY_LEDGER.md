@@ -252,3 +252,34 @@ PR check 47319235742 on documentation-only commit c5416a17bd129758e584cbe0a03720
 | P2 | Android-local source recovery | ChatGPT has no direct filesystem access to the user's private Android storage in this session | Use an authorized file picker/share/upload or a connected storage integration; verify hashes and provenance before restoring source |
 
 **Preservation rule:** unresolved work stays visible in this queue. Do not bypass missing modules with placeholders, change existing values to make tests pass, apply SQL to the live project, alter the canonical root or historical duplicates, or claim release readiness while the P0 gates remain open.
+
+
+## Offline integrity and batch-replay corrections — 4 December 2026
+
+### Verified repairs
+
+- `src/lib/offlineSync.ts` now returns an explicit success/failure result for offline snapshot writes. The application warns when cloud data was loaded but a local snapshot could not be persisted.
+- An unreadable IndexedDB queue now returns `null`, not an empty array. The UI preserves its last known queue view, reports the storage problem, and refuses reconciliation while queue state is unknown. An offline session with no readable cached snapshot is no longer labelled `saved_locally`.
+- Descendant version evolution now queues while offline using the existing server allowlist, idempotency key, and base-revision contract.
+- Offline queue entries are ordered by creation timestamp before replay. The server compares every mutation in a batch against the batch-start revision, allowing sequential queued changes authored against the same last-known revision while still sending stale, future, or invalid revisions to conflict review.
+- Regression coverage now checks unavailable IndexedDB, unreadable queues, creation-order sorting, offline evolution replay, and multiple sequential mutations sharing one base revision.
+- Commits: `e1fb36be58d67345f01140f24880f3560107d539` (snapshot persistence reporting), `cdeb67390ac8c28f95f275689e44b12a4a37b2e2` (queue-read fail-closed), `b795d870b8c253a052b715836f4806f2fa230706` / `42a9f2f68a3e240451fe0107d363eb2fd7faf475` (offline evolution and regression correction), `b109e809c37ae73b49afeb02185e4406e9fab0f9` (stable batch revision and replay order).
+- Latest code verification run `47326520117` on `b109e809c37ae73b49afeb02185e4406e9fab0f9`: **53 passed, 0 failed, 2 intentional local-only skips**. Focused server/registry TypeScript validation passed. Full application TypeScript validation and Vite production build remain blocked by the unresolved exact desktop import `src/components/desktop/DesktopEnvironment`.
+
+### Sector-wide offline boundary — accurately scoped
+
+A repository-wide scan of 19 TypeScript/TSX source files found offline mutation enqueueing only in `DescendantForgeView.tsx`. The server reconciliation allowlist currently accepts only descendant creation and descendant version evolution. Other sector screens call the online API directly; they are not verified as offline-write capable.
+
+This is not permission to replay every API call generically. RECOIN transfers, Owner authority changes, hardware/quantum actions, Reverse Engineering, external connections, and other privileged operations require endpoint-specific consent, capability revalidation, idempotency, conflict, and audit contracts before offline replay is enabled.
+
+### Additional future corrections
+
+| Priority | Item | Reason / acceptance gate |
+|---|---|---|
+| P1 | Durable idempotency beyond the current 2,000 transaction-ID window | `processed_tx_ids` is currently capped at 2,000. A durable lookup/archive contract is needed so an old transaction cannot become replayable after its ID ages out. |
+| P1 | Sector-by-sector offline capability matrix and approved replay handlers | Only descendant create/evolve are currently allowlisted. Each other operation must be explicitly classified as online-only, locally draftable, or safely replayable, with server authorization and consent rechecked. |
+| P1 | Full desktop app resolution and functional verification | The registry contains app definitions for Game, Social Hub, OS Intelligence, WILL, RECOIN, and Atomic Earth, but the missing desktop orchestrator prevents verification that every registry entry is wired to its real component and policy path. |
+| P1 | Verify queued dependent-operation ordering and conflict UX under concurrent devices | Current tests cover chronological replay and same-batch revision handling; multi-device races, partial failures, conflict resolution, and queue retention across browser restarts still need broader end-to-end coverage. |
+| P2 | Bound reconciliation batch size and add chunked replay | Prevent oversized queue requests while retaining deterministic order and per-item idempotency. |
+
+**No generic offline replay was enabled for privileged sectors.** Existing Owner checks, RECOIN ledger controls, external-bridge defaults, and hardware gates remain in force.
