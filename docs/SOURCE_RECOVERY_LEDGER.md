@@ -87,3 +87,12 @@ Run 47312006874 on commit a416b3f599b883e9272b74deb285716490e6724b: 26 passed, 0
 
 Run 47312663015 on commit 35134c7c198a6d055172621284687dc638ad9469: 27 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app typecheck and production build remain blocked by the exact missing DesktopEnvironment source.
 Route-level contract regression now verifies that the RECOIN status/economy/transfer and Atomic Earth overview/project endpoints invoke the same server-owned access predicates, and that the ecosystem overview passes the actor to the Atomic Earth snapshot. Latest run 47312982400 on commit 6d81892d3cbc2f41d6afd2ee162a5fba3456a399: 28 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+
+## Additional cross-sector least-privilege hardening — 4 December 2026
+
+- GAME-SECTOR direct-ID play requests now enforce owner_only and sector_scoped module visibility, matching catalogue filtering.
+- System Monitor is Owner-only in the desktop registry; /api/system/telemetry requires Owner authorization server-side.
+- OS Intelligence profile listing and its API route now enforce the existing explicit capability helper. Desktop catalogue visibility also requires explicit can_use_os_intelligence for non-Owners.
+- Restricted and suspended roles are denied WILL, OS Intelligence, Social community/message access, Sponsorship overview/request creation, NEGATIVE challenge submission, and UCRE listing/creation, even if stale or manually supplied capability flags are true.
+- Added runtime tests for direct-ID GAME-SECTOR access and restricted/suspended cross-sector boundaries, plus desktop registry and telemetry route checks.
+- Run 47313773933 on commit 00cc829be3825cd57eb3f1869b4a1b9254cfc43a: 35 passed, 0 failed, 2 intentional local-only skips. Focused server/registry TypeScript validation passed. Full application typecheck and production build remain blocked by the exact missing src/components/desktop/DesktopEnvironment source.
