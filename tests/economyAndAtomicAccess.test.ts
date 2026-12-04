@@ -231,6 +231,7 @@ test('RECOIN preserves Treasury deposits and pauses unverified peer/system trans
     const steward = users.find((user) => user.role === 'steward')!;
     const love = users.find((user) => user.role === 'love')!;
     const owner = users.find((user) => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
     const permittedSteward = {
       ...steward,
       permissions: { ...steward.permissions, can_access_recoin: true },
