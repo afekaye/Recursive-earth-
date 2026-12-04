@@ -592,7 +592,6 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
 test('Stage 1A-2: injected last-good promotion failure restores exact pre-restore bytes', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-rollback-injection-');
   const lastGoodFile = `${dataFile}.last-good`;
-  const originalRenameSync = fs.renameSync;
   try {
     const passphrase = 'Rollback-Injection-Passphrase-8841!';
     const exported = store.exportEncryptedBackup(owner, passphrase);
@@ -625,14 +624,20 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     assert.equal(preview.ok, true);
     assert.ok(preview.preview?.verification.valid_and_recoverable);
 
-    let injectFailureOnce = true;
-    fs.renameSync = ((oldPath: fs.PathLike, newPath: fs.PathLike) => {
-      if (String(newPath) === lastGoodFile && injectFailureOnce) {
-        injectFailureOnce = false;
-        throw new Error('Injected .last-good promotion failure for rollback regression.');
+    type PersistHook = (
+      targetState?: unknown,
+      options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
+    ) => void;
+    const internalStore = store as unknown as { persistToDisk: PersistHook };
+    const originalPersistToDisk = internalStore.persistToDisk;
+    let injectedFailure = false;
+    internalStore.persistToDisk = function (targetState, options) {
+      originalPersistToDisk.call(store, targetState, options);
+      if (options?.skipLastGood && !injectedFailure) {
+        injectedFailure = true;
+        throw new Error('Injected failure after primary write and before .last-good promotion.');
       }
-      return originalRenameSync(oldPath, newPath);
-    }) as typeof fs.renameSync;
+    };
 
     const restored = store.confirmEncryptedBackupRestore({
       stageId: preview.preview!.stage_id,
@@ -641,7 +646,8 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
       owner,
     });
 
-    assert.equal(restored.ok, false, 'restore must report failure when .last-good promotion fails');
+    assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
+    assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
     assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
     assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
     assert.ok(
@@ -654,7 +660,6 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
       'verified rollback must restore the previous persistence-blocked flag'
     );
   } finally {
-    fs.renameSync = originalRenameSync;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
