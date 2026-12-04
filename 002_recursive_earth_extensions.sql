@@ -110,28 +110,28 @@ ALTER TABLE public.re_recoin_ledger ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Owner full creation registry" ON public.re_creation_registry;
 CREATE POLICY "Owner full creation registry" ON public.re_creation_registry
-  FOR ALL USING (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner());
 
 DROP POLICY IF EXISTS "Read authorized game modules" ON public.re_game_modules;
 CREATE POLICY "Read authorized game modules" ON public.re_game_modules
-  FOR SELECT USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND access_policy <> 'owner_only'));
+  FOR SELECT TO authenticated USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND access_policy <> 'owner_only'));
 
 DROP POLICY IF EXISTS "Read own will sessions" ON public.re_will_sessions;
 CREATE POLICY "Read own will sessions" ON public.re_will_sessions
-  FOR SELECT USING (public.re_is_owner() OR user_id = auth.uid()::text);
+  FOR SELECT TO authenticated USING (public.re_is_owner() OR user_id = auth.uid()::text);
 
 DROP POLICY IF EXISTS "Read authorized social communities" ON public.re_social_communities;
 CREATE POLICY "Read authorized social communities" ON public.re_social_communities
-  FOR SELECT USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND visibility <> 'owner_only'));
+  FOR SELECT TO authenticated USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND visibility <> 'owner_only'));
 
 DROP POLICY IF EXISTS "Owner sponsorship access" ON public.re_sponsorship_records;
 CREATE POLICY "Owner sponsorship access" ON public.re_sponsorship_records
-  FOR ALL USING (public.re_is_owner());
+  FOR ALL TO authenticated USING (public.re_is_owner());
 
 DROP POLICY IF EXISTS "Read authorized OS profiles" ON public.re_os_profiles;
 CREATE POLICY "Read authorized OS profiles" ON public.re_os_profiles
-  FOR SELECT USING (public.re_is_owner() OR status = 'authorized');
+  FOR SELECT TO authenticated USING (public.re_is_owner() OR status = 'authorized');
 
 DROP POLICY IF EXISTS "Read own RECOIN ledger" ON public.re_recoin_ledger;
 CREATE POLICY "Read own RECOIN ledger" ON public.re_recoin_ledger
-  FOR SELECT USING (public.re_is_owner() OR recipient_id = auth.uid()::text);
+  FOR SELECT TO authenticated USING (public.re_is_owner() OR recipient_id = auth.uid()::text);
