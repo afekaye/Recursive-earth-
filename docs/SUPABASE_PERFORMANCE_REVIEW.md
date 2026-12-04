@@ -9,7 +9,7 @@ The Supabase database advisor reported:
 - 61 unindexed foreign-key warnings.
 - 2 unused-index warnings.
 
-A separate read-only inspection of public foreign-key constraints using a strict leading-column index-coverage check returned a smaller candidate list. The two counts should be reconciled against the advisor's exact definition before any index DDL is generated; they are not interchangeable.
+A separate read-only inspection of all public foreign-key constraints using a strict leading-column coverage check independently confirmed the same result: **61 of 74 foreign keys lack a valid, ready, non-partial index whose leading key columns cover the FK columns**. This confirms the advisor count at the current schema snapshot.
 
 ## Observed scale at review time
 
@@ -19,7 +19,7 @@ A separate read-only inspection of public foreign-key constraints using a strict
 - `identities`: 1 estimated row.
 - Most other candidate tables were estimated at zero rows; affected table sizes were generally 16–64 kB.
 
-These are very small tables today. Creating dozens of indexes now could add write overhead and storage without a measurable query benefit. However, high-growth relationship columns should be reviewed before large-scale descendant creation or network activity.
+These are very small tables today. Creating dozens of indexes now could add write overhead and storage without a measurable query benefit. However, FK indexes also reduce parent-row delete/update checks and should be staged before high-volume descendant creation or network activity. Prioritize only measured and near-term high-growth paths.
 
 ## Candidate priority for workload-based review
 
