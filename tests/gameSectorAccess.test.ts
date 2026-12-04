@@ -127,11 +127,79 @@ test('restricted and suspended roles cannot enter cross-sector privileged workfl
         role,
         permissions: {
           ...love.permissions,
+          can_create_descendant: true,
+          can_use_reverse_engineering: true,
+          can_run_quantum_sim: true,
+          can_connect_quantum_hardware: true,
+          can_export_protected: true,
+          can_share_external: true,
           can_use_will: true,
-          can_use_os_intelligence: true,
+          can_access_game_sector: true,
           can_manage_sponsorship: true,
+          can_use_os_intelligence: true,
+          can_access_recoin: true,
+          can_access_atomic_earth: true,
         },
       } as EcosystemUser;
+
+      assert.ok(
+        store.listSectorsForUser(restricted).every(
+          (sector) => sector.access_policy === 'public_read' || sector.allowed_user_ids.includes(restricted.id)
+        )
+      );
+      assert.ok(
+        store.listDescendantsForUser(restricted).every(
+          (descendant) =>
+            descendant.owner_id === restricted.id ||
+            store.listSectorsForUser(restricted).some((sector) => sector.id === descendant.sector_id)
+        )
+      );
+      assert.deepEqual(store.listConnectionChannelsForUser(restricted), []);
+      assert.equal(store.hasGameAccess(restricted), false);
+      assert.equal(store.hasRecoinAccess(restricted), false);
+      assert.equal(store.hasAtomicEarthAccess(restricted), false);
+
+      const ownerDescendants = store.listDescendantsForUser(owner);
+      assert.ok(ownerDescendants.length >= 2, 'seeded descendants are required for direct-ID denial checks');
+      assert.equal(
+        store.createDescendant({
+          name: 'Restricted creation attempt',
+          purpose: 'Must be denied despite stale permission flags.',
+          sector_id: store.listSectorsForUser(owner)[0].id,
+          access_policy: 'authorized_loves',
+          permissions: {
+            allow_fork: false,
+            allow_export: false,
+            allow_reverse_engineering: false,
+            allow_commercialization: false,
+            allow_external_share: false,
+          },
+          protected_resources: [],
+          runtime: 'test',
+          modules: [],
+        }, restricted).ok,
+        false
+      );
+      assert.equal(store.attemptDescendantExport(ownerDescendants[0].id, restricted).ok, false);
+      assert.equal(
+        store.executeInterDescendantBridgeCall(
+          ownerDescendants[0].id,
+          ownerDescendants[1].id,
+          'read_public_status',
+          restricted
+        ).ok,
+        false
+      );
+      assert.equal(
+        store.evaluateConnectionRequest({
+          direction: 'internal_to_internal',
+          source_kind: 'core_sector',
+          source_id: store.listSectorsForUser(owner)[0].id,
+          target_kind: 'core_sector',
+          target_id: store.listSectorsForUser(owner)[0].id,
+        }, restricted).allowed,
+        false
+      );
 
       assert.equal(store.hasWillAccess(restricted), false);
       assert.equal(store.hasOsIntelligenceAccess(restricted), false);
