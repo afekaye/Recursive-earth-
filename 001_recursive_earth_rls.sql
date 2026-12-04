@@ -146,14 +146,19 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-AS $$
+SET search_path = ''
+AS $
   SELECT EXISTS (
     SELECT 1
-    FROM public.re_profiles
-    WHERE auth_user_id = auth.uid()
-      AND role = 'owner'
+    FROM public.re_profiles AS profile
+    WHERE profile.auth_user_id = (SELECT auth.uid())
+      AND profile.role = 'owner'
   );
-$$;
+$;
+
+-- The helper is used by authenticated RLS policies. Do not expose it to anon/PUBLIC.
+REVOKE ALL ON FUNCTION public.re_is_owner() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.re_is_owner() TO authenticated, service_role;
 
 -- Enable Row Level Security on all Recursive Earth tables
 ALTER TABLE public.re_profiles ENABLE ROW LEVEL SECURITY;
