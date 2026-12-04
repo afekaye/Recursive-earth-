@@ -259,3 +259,13 @@ Technical basis: PostgreSQL documents that whole-table operations such as `TRUNC
 - https://www.postgresql.org/docs/current/ddl-rowsecurity.html
 - https://www.postgresql.org/docs/current/sql-grant.html
 - https://supabase.com/docs/guides/database/postgres/row-level-security
+
+
+## 15. Supabase default-privilege review
+
+The 40 existing public tables are all owned by `postgres`. The default ACL inspection shows:
+- Default privileges for objects created by `postgres` in `public` include `TRUNCATE`, `REFERENCES`, `TRIGGER`, and `MAINTAIN` for `anon` and `authenticated`.
+- A separate platform role, `supabase_admin`, has a default ACL in `public` that includes ordinary DML privileges as well as the non-DML privileges for `anon` and `authenticated`.
+- The existing 40 public tables are not owned by `supabase_admin`; their current ACLs were inspected separately. The broader `supabase_admin` default therefore describes a future object-creation risk, not a current blanket DML grant on the existing 40 tables.
+
+Do not change platform-managed default privileges blindly. For every future public table or view, the migration must explicitly establish RLS, revoke unnecessary grants, grant only required operations, and add role-by-role allow/deny tests. Confirm the effective owner and default ACL of the migration execution role before applying the migration. This is especially important if an object is created by `supabase_admin` rather than `postgres`.
