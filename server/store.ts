@@ -6294,13 +6294,11 @@ export class RecursiveEarthStore {
   // GAME-SECTOR (Contained Ecosystem Game & Simulation Modules)
   // ---------------------------------------------------------------------------
   public hasGameAccess(user: EcosystemUser): boolean {
-    const gameSector = this.state.sectors.find((s) => s.code === 'GAME-SECTOR');
+    const gameSector = this.state.sectors.find((sector) => sector.code === 'GAME-SECTOR');
     if (user.role === 'owner') return true;
-    if (!gameSector || gameSector.status === 'archived' || gameSector.access_policy === 'owner_only') {
-      return false;
-    }
-    if (user.role === 'restricted' || user.role === 'suspended') return false;
-    return user.permissions.can_access_game_sector !== false;
+    if (!gameSector || user.role === 'restricted' || user.role === 'suspended') return false;
+    if (!this.listSectorsForUser(user).some((sector) => sector.id === gameSector.id)) return false;
+    return user.permissions.can_access_game_sector === true;
   }
 
   public listGameModules(user: EcosystemUser): GameSectorModule[] {
