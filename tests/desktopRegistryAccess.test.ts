@@ -168,3 +168,15 @@ test('RECOIN desktop controls fail closed unless capability is explicitly true',
     'missing capability must never default to UI write access'
   );
 });
+
+
+test('WILL and sponsorship desktop apps require boolean true capabilities', () => {
+  assert.equal(registryFor('love', { can_use_will: 'true' }).includes('app:will'), false);
+  assert.equal(registryFor('love', { can_use_will: true }).includes('app:will'), true);
+  assert.equal(registryFor('love', { can_manage_sponsorship: 'true' }).includes('app:sponsorship'), false);
+  assert.equal(registryFor('love', { can_manage_sponsorship: true }).includes('app:sponsorship'), true);
+  assert.equal(registryFor('restricted', {
+    can_use_will: true,
+    can_manage_sponsorship: true,
+  }).some((id) => id === 'app:will' || id === 'app:sponsorship'), false);
+});
