@@ -1336,11 +1336,11 @@ async function startServer() {
         const isCreator = targetDesc.owner_id === user.id;
         const selfOwnedScopeMismatch = authorizationScope === 'self_owned' && !isCreator;
         const reverseEngineeringNotPermitted =
-          !isCreator && !targetDesc.permissions.allow_reverse_engineering;
+          !isCreator && targetDesc.permissions.allow_reverse_engineering !== true;
         const ownerApprovalPermissionMissing =
           policies.require_owner_approval_for_re &&
           authorizationScope === 'owner_authorized_internal' &&
-          !targetDesc.permissions.allow_reverse_engineering;
+          targetDesc.permissions.allow_reverse_engineering !== true;
 
         if (
           !visibleToActor ||
