@@ -173,6 +173,14 @@ export async function verifySupabaseReadWrite(
       .single();
 
     if (readBackError || !readBackRow || readBackRow.id !== candidateId) {
+      // Never leave a diagnostic row behind when the read-back step fails.
+      const { error: failedReadBackCleanupError } = await supabase
+        .from('re_audit_logs')
+        .delete()
+        .eq('id', candidateId)
+        .eq('event_type', 'SUPABASE_CONNECTIVITY_VERIFIED')
+        .eq('resource_id', 'supabase_check');
+      cleanupOk = !failedReadBackCleanupError;
       return {
         ok: false,
         configured: true,
@@ -180,12 +188,12 @@ export async function verifySupabaseReadWrite(
         readOk: true,
         writeOk: true,
         readBackOk: false,
-        cleanupOk: false,
+        cleanupOk,
         latencyMs: Date.now() - startedAt,
-        probeAuditId,
+        probeAuditId: cleanupOk ? null : probeAuditId,
         details: `Read-back check failed after insert: ${sanitizeError(
           readBackError?.message || 'Probe record not returned'
-        )}`,
+        )}; ${cleanupOk ? 'temporary probe cleaned up' : `cleanup failed: ${sanitizeError(failedReadBackCleanupError?.message)}`}`,
         checkedAt,
       };
     }
@@ -203,7 +211,7 @@ export async function verifySupabaseReadWrite(
     cleanupOk = !deleteError;
 
     return {
-      ok: true,
+      ok: cleanupOk,
       configured: true,
       anonKeyConfigured,
       readOk,
@@ -213,8 +221,8 @@ export async function verifySupabaseReadWrite(
       latencyMs: Date.now() - startedAt,
       probeAuditId,
       details: cleanupOk
-        ? 'Supabase read, non-destructive write, read-back, and safe probe cleanup succeeded.'
-        : `Supabase read, write, and read-back succeeded; probe cleanup warning: ${sanitizeError(deleteError?.message)}`,
+        ? 'Supabase read, temporary write, read-back, and exact probe cleanup succeeded.'
+        : `Supabase read, write, and read-back succeeded; probe cleanup FAILED and the diagnostic row may remain: ${sanitizeError(deleteError?.message)}`,
       checkedAt,
     };
   } catch (err) {
@@ -278,6 +286,7 @@ export interface SupabaseRlsCheckResult {
   anonKeyConfigured: boolean;
   anonReadsBlocked: boolean;
   anonWritesBlocked: boolean;
+  anonWritesTested: boolean;
   details: string;
 }
 
@@ -299,6 +308,7 @@ export async function verifySupabaseRlsProtection(): Promise<SupabaseRlsCheckRes
       anonKeyConfigured: false,
       anonReadsBlocked: false,
       anonWritesBlocked: false,
+      anonWritesTested: false,
       details: 'SUPABASE_URL or SUPABASE_ANON_KEY is not configured.',
     };
   }
@@ -311,85 +321,51 @@ export async function verifySupabaseRlsProtection(): Promise<SupabaseRlsCheckRes
   });
 
   try {
-    const protectedTables = [
-      're_profiles',
-      're_afekaye_sessions',
-      're_audit_logs',
-      're_descendants',
-      're_platform_policies',
-    ];
+    // Read-only check against the known-populated, Owner-protected root registry.
+    // Never issue an anonymous INSERT: a broken policy could create persistent data.
+    const { data, error, count } = await anonClient
+      .from('recursive_earth_root_registry')
+      .select('id', { count: 'exact' })
+      .limit(1);
 
-    let anonReadsBlocked = true;
-    for (const table of protectedTables) {
-      const { data, error } = await anonClient.from(table).select('id').limit(1);
-      if (error) {
-        const msg = error.message.toLowerCase();
-        const isRlsOrAuthDenial =
-          error.code === '42501' ||
-          msg.includes('permission denied') ||
-          msg.includes('row-level security') ||
-          msg.includes('insufficient_privilege');
+    if (error) {
+      const message = error.message.toLowerCase();
+      const denied =
+        error.code === '42501' ||
+        message.includes('permission denied') ||
+        message.includes('row-level security') ||
+        message.includes('insufficient_privilege');
 
-        if (!isRlsOrAuthDenial) {
-          return {
-            ok: false,
-            anonKeyConfigured: true,
-            anonReadsBlocked: false,
-            anonWritesBlocked: false,
-            details: `RLS verification aborted on ${table} due to non-RLS error: ${sanitizeError(error.message)}`,
-          };
-        }
-      } else if (Array.isArray(data) && data.length > 0) {
-        anonReadsBlocked = false;
-      }
-    }
-
-    // Verify anon write rejection specifically by RLS/permission policy on re_audit_logs
-    const { error: writeErr } = await anonClient.from('re_audit_logs').insert({
-      id: crypto.randomUUID(),
-      actor_email: 'anon-probe@recursive.earth',
-      event_type: 'RLS_ANON_WRITE_PROBE',
-      severity: 'info',
-      resource_type: 'database',
-      outcome: 'denied',
-      details: 'Should be rejected by RLS',
-    });
-
-    if (!writeErr) {
       return {
-        ok: false,
+        ok: denied,
         anonKeyConfigured: true,
-        anonReadsBlocked,
+        anonReadsBlocked: denied,
         anonWritesBlocked: false,
-        details: 'RLS warning: unauthenticated anon client write succeeded when it must be rejected.',
+        anonWritesTested: false,
+        details: denied
+          ? 'Anonymous access to the protected root registry is blocked at the database grant/RLS boundary. No write probe was attempted.'
+          : `Read-only RLS check could not be completed: ${sanitizeError(error.message)}`,
       };
     }
 
-    const writeMsg = writeErr.message.toLowerCase();
-    const isWriteRlsDenial =
-      writeErr.code === '42501' ||
-      writeMsg.includes('row-level security') ||
-      writeMsg.includes('permission denied') ||
-      writeMsg.includes('violates row-level security policy');
-
-    if (!isWriteRlsDenial) {
+    if ((count ?? 0) > 0 || (data?.length ?? 0) > 0) {
       return {
         ok: false,
         anonKeyConfigured: true,
         anonReadsBlocked: false,
         anonWritesBlocked: false,
-        details: `RLS write probe failed with non-RLS error: ${sanitizeError(writeErr.message)}`,
+        anonWritesTested: false,
+        details: 'Security failure: anonymous access returned protected root-registry rows. No write probe was attempted.',
       };
     }
 
     return {
-      ok: anonReadsBlocked,
+      ok: false,
       anonKeyConfigured: true,
-      anonReadsBlocked,
-      anonWritesBlocked: true,
-      details: anonReadsBlocked
-        ? 'RLS verified: unauthenticated anon client received 0 protected rows and write attempt was rejected by row-level security.'
-        : 'RLS warning: anon client read returned protected rows.',
+      anonReadsBlocked: false,
+      anonWritesBlocked: false,
+      anonWritesTested: false,
+      details: 'The protected root registry returned no rows; an empty result cannot distinguish RLS filtering from an empty table. No write probe was attempted.',
     };
   } catch (err) {
     return {
@@ -397,8 +373,8 @@ export async function verifySupabaseRlsProtection(): Promise<SupabaseRlsCheckRes
       anonKeyConfigured: true,
       anonReadsBlocked: false,
       anonWritesBlocked: false,
-      details: `RLS verification error: ${sanitizeError(err)}`,
+      anonWritesTested: false,
+      details: `Read-only RLS verification error: ${sanitizeError(err)}`,
     };
   }
 }
-
