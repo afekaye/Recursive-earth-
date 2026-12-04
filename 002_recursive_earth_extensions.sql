@@ -114,15 +114,43 @@ CREATE POLICY "Owner full creation registry" ON public.re_creation_registry
 
 DROP POLICY IF EXISTS "Read authorized game modules" ON public.re_game_modules;
 CREATE POLICY "Read authorized game modules" ON public.re_game_modules
-  FOR SELECT TO authenticated USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND access_policy <> 'owner_only'));
+  FOR SELECT TO authenticated USING (
+    public.re_is_owner()
+    OR (
+      access_policy <> 'owner_only'
+      AND EXISTS (
+        SELECT 1 FROM public.re_profiles AS profile
+        WHERE profile.auth_user_id = (SELECT auth.uid())
+          AND profile.role IN ('owner', 'steward', 'love')
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS "Read own will sessions" ON public.re_will_sessions;
 CREATE POLICY "Read own will sessions" ON public.re_will_sessions
-  FOR SELECT TO authenticated USING (public.re_is_owner() OR user_id = auth.uid()::text);
+  FOR SELECT TO authenticated USING (
+    public.re_is_owner()
+    OR EXISTS (
+      SELECT 1 FROM public.re_profiles AS profile
+      WHERE profile.auth_user_id = (SELECT auth.uid())
+        AND profile.id::text = re_will_sessions.user_id
+        AND profile.role IN ('owner', 'steward', 'love')
+    )
+  );
 
 DROP POLICY IF EXISTS "Read authorized social communities" ON public.re_social_communities;
 CREATE POLICY "Read authorized social communities" ON public.re_social_communities
-  FOR SELECT TO authenticated USING (public.re_is_owner() OR (auth.uid() IS NOT NULL AND visibility <> 'owner_only'));
+  FOR SELECT TO authenticated USING (
+    public.re_is_owner()
+    OR (
+      visibility <> 'owner_only'
+      AND EXISTS (
+        SELECT 1 FROM public.re_profiles AS profile
+        WHERE profile.auth_user_id = (SELECT auth.uid())
+          AND profile.role IN ('owner', 'steward', 'love')
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS "Owner sponsorship access" ON public.re_sponsorship_records;
 CREATE POLICY "Owner sponsorship access" ON public.re_sponsorship_records
@@ -130,8 +158,26 @@ CREATE POLICY "Owner sponsorship access" ON public.re_sponsorship_records
 
 DROP POLICY IF EXISTS "Read authorized OS profiles" ON public.re_os_profiles;
 CREATE POLICY "Read authorized OS profiles" ON public.re_os_profiles
-  FOR SELECT TO authenticated USING (public.re_is_owner() OR status = 'authorized');
+  FOR SELECT TO authenticated USING (
+    public.re_is_owner()
+    OR (
+      status = 'authorized'
+      AND EXISTS (
+        SELECT 1 FROM public.re_profiles AS profile
+        WHERE profile.auth_user_id = (SELECT auth.uid())
+          AND profile.role IN ('owner', 'steward', 'love')
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS "Read own RECOIN ledger" ON public.re_recoin_ledger;
 CREATE POLICY "Read own RECOIN ledger" ON public.re_recoin_ledger
-  FOR SELECT TO authenticated USING (public.re_is_owner() OR recipient_id = auth.uid()::text);
+  FOR SELECT TO authenticated USING (
+    public.re_is_owner()
+    OR EXISTS (
+      SELECT 1 FROM public.re_profiles AS profile
+      WHERE profile.auth_user_id = (SELECT auth.uid())
+        AND profile.id::text = re_recoin_ledger.recipient_id
+        AND profile.role IN ('owner', 'steward', 'love')
+    )
+  );
