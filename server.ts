@@ -601,7 +601,7 @@ async function startServer() {
       social_messages: store.listSocialMessages(undefined, user),
       launch_governance: sponsorship.launch_governance,
       sponsorship_records:
-        user.role === 'owner' || user.permissions.can_manage_sponsorship
+        user.role === 'owner' || user.permissions.can_manage_sponsorship === true
           ? sponsorship.records
           : [],
       recoin_state: store.getRecoinState(user),
@@ -1011,7 +1011,7 @@ async function startServer() {
       ? body.paradigm
       : 'classical';
 
-    if (paradigm !== 'classical' && user.role !== 'owner' && !user.permissions.can_run_quantum_sim) {
+    if (paradigm !== 'classical' && user.role !== 'owner' && user.permissions.can_run_quantum_sim !== true) {
       res.status(403).json({
         error: 'Descendant quantum request denied: your account lacks Quantum Simulation permission.',
       });
@@ -2582,7 +2582,7 @@ async function startServer() {
       res.status(403).json({ error: 'Restricted accounts cannot access sponsorship governance.' });
       return;
     }
-    if (user.role !== 'owner' && !user.permissions.can_manage_sponsorship) {
+    if (user.role !== 'owner' && user.permissions.can_manage_sponsorship !== true) {
       res.status(403).json({ error: 'Sponsorship Intelligence requires explicit Owner clearance.' });
       return;
     }
