@@ -1,0 +1,105 @@
+# Recursive Earth — Application / Supabase Reconciliation
+
+Audit date: 2026-12-04  
+Repository: `afekaye/Recursive-earth-`  
+Baseline branch: `main`  
+Audit branch: `audit/supabase-application-reconciliation`  
+Supabase project: `nekhagvhliunivnqyeje` (Recursive app)
+
+## Scope and safety
+
+This document records a read-only reconciliation of the current GitHub source and the connected Supabase project. No database DDL, row mutations, RLS changes, auth setting changes, deployments, or production data modifications were performed.
+
+Preservation constraints remain in force:
+- Keep the canonical root `a4252bc8-47ab-423b-b391-bd22c7c06c1c` unchanged.
+- Keep historical roots `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c` unchanged.
+- Do not modify `re_descendants` or perform SQL/Supabase changes without a separately explained and approved migration plan.
+- Do not deploy.
+- Do not fabricate missing desktop source modules or bypass their imports.
+
+## Verified repository facts
+
+- Current audited baseline: `main` at `c80c3ffd1fe404c41fef30a72db096eb0d8158fb`.
+- `server.ts` imports the Supabase access-token verifier and exposes Supabase readiness diagnostics.
+- `server/store.ts` syncs profiles, sectors, descendants, reverse-engineering cases, quantum experiments, AFEKAYE sessions, platform policies, and audit logs through `server/supabaseSync.ts`.
+- `server/supabaseSync.ts` declares these eight required tables:
+  - `re_profiles`
+  - `re_sectors`
+  - `re_descendants`
+  - `re_reverse_engineering_cases`
+  - `re_quantum_experiments`
+  - `re_afekaye_sessions`
+  - `re_platform_policies`
+  - `re_audit_logs`
+- Three SQL files exist at the repository root, not under a conventional `supabase/migrations/` directory:
+  - `001_recursive_earth_rls.sql`
+  - `002_recursive_earth_extensions.sql`
+  - `003_recursive_earth_ucre_recoin_atomic.sql`
+- These SQL files define the `re_*` schema family and additional creation/game/WILL/social/OS/RECOIN/UCRE structures.
+- The desktop source recovery remains a separate integration blocker: the five existing desktop components are present, while `DesktopEnvironment.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx`, and `SystemApps.tsx` were not present in the current GitHub tree at audit time. Supplied conversation source should be recovered from history before considering any replacement.
+
+## Verified live Supabase facts
+
+Project status: `ACTIVE_HEALTHY`; PostgreSQL 17; region `eu-west-2`.
+
+Public schema:
+- 40 base tables.
+- RLS is enabled on all 40 tables.
+- 40 RLS policies are present.
+- No public table has RLS disabled.
+- The eight tables required by the current `server/supabaseSync.ts` are all absent.
+- The live schema instead contains the `app_instances` / `identities` / `app_versions` application registry model and related tables.
+- `app_instances`: 3 rows.
+- `identities`: 1 row.
+- `app_versions`: 3 rows.
+- `recursive_earth_root_registry`: 3 rows.
+- No Supabase Edge Functions are currently deployed.
+- The Supabase migration listing returned no migration records. The relation `supabase_migrations.schema_migrations` does not exist in this project, so it must not be assumed that the repository SQL files were applied through Supabase migration tracking.
+
+Root registry verification:
+- Canonical root: `a4252bc8-47ab-423b-b391-bd22c7c06c1c`.
+- Historical duplicates: `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c`.
+- All three registry records point to the same canonical root and retain their recorded roles.
+
+## Security findings returned by Supabase
+
+Warning-level findings:
+1. Leaked-password protection is disabled.
+2. Four `SECURITY DEFINER` functions are executable by the authenticated role:
+   - `create_child_app(uuid,text,text,text,jsonb)`
+   - `is_recursive_earth_owner()`
+   - `is_recursive_network_loan_owner(uuid)`
+   - `is_recursive_network_owner(uuid)`
+3. `evaluate_love_generation(uuid)` has a mutable function search path.
+
+The three ownership helper functions currently have an empty configured search path. Their authenticated execution is flagged by the linter, but revoking execution without first reviewing RLS policy dependencies could break policies. `create_child_app` requires a separate review of its authorization checks and intended caller set. Do not blanket-revoke or rewrite these functions.
+
+Performance and health issue checks returned no findings at the time of this audit. This does not replace schema-level index and query-plan review.
+
+## Primary integration defect
+
+The current application sync layer expects a different schema family from the live database.
+
+`server/supabaseSync.ts` queries and upserts `re_*` tables, while the live database contains the 40-table `app_*` / identity / resource / governance schema and none of those eight `re_*` tables. Consequently, a healthy Supabase project does not imply that Recursive Earth's current synchronization layer is ready.
+
+The correct fix is not to blindly apply the three root-level SQL files. First determine whether the intended architecture is:
+- (A) retain the live `app_*` schema and adapt the server synchronization layer to it;
+- (B) add the `re_*` schema alongside the existing live schema, preserving both and defining an explicit ownership/synchronization boundary; or
+- (C) a carefully staged hybrid with stable IDs and explicit mappings.
+
+No option should be selected by inference. The chosen path must preserve the existing app registry, identity records, canonical root registry, historical duplicates, and all current data.
+
+## Required next implementation sequence
+
+1. Recover exact historical source for the four missing desktop components; do not ask the Owner to resend files already supplied.
+2. Produce a column-level contract matrix for every `server/supabaseSync.ts` operation against the live schema and migration definitions.
+3. Trace every identity and Owner permission from Supabase Auth through server verification and database RLS.
+4. Inspect the complete bodies and grants of the four flagged privileged functions and the dependent RLS policies.
+5. Choose and document the schema reconciliation strategy (A/B/C above) with a non-destructive migration plan and rollback plan.
+6. Only after explicit approval, apply migrations to a development environment first; verify data preservation, RLS, sync read/write, and rollback before production.
+7. Reconnect desktop modules to the single app registry and shared window manager; then run TypeScript, production build, and integration tests.
+8. Commit verified code and migration artifacts together with exact test results. Do not deploy until separately authorized.
+
+## Audit result
+
+The repository and Supabase project are now being treated as one coordinated system. The most important confirmed blocker is schema-contract drift between the current server sync layer and the live Supabase database. The next engineering task is to complete the column-level mapping and privilege review, then prepare the approved non-destructive correction path.
