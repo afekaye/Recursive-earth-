@@ -77,3 +77,12 @@ Latest completed run 47311775193 on commit b328d8a93f994767c0be0c2f733bc80a2f0d7
 The server's hasGameAccess() check previously treated a missing can_access_game_sector flag as permission granted and did not apply the sector's allowed_user_ids. It now requires explicit true for non-Owners and requires the GAME-SECTOR to be present in the actor's visible-sector set. Restricted/Suspended roles remain denied; Owner retains the existing override.
 
 Run 47312006874 on commit a416b3f599b883e9272b74deb285716490e6724b: 26 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed.
+## RECOIN and Atomic Earth permission/privacy repair
+
+- Added server-owned hasRecoinAccess() and hasAtomicEarthAccess() checks. Non-Owners require explicit true permission flags; Restricted/Suspended roles fail closed.
+- RECOIN status, economy overview, Love contribution, value registry, and transfer APIs now use the same gate. Store-level transfer/contribution/value-asset methods also enforce it; denied users receive empty private economy collections.
+- Atomic Earth overview is actor-scoped: non-Owners see only their own projects, linked digital twins, and their own reinvestment records; Owner retains full visibility. Overview snapshot now passes the authenticated actor.
+- Atomic Earth create, lifecycle advance, and reinvestment paths enforce access; non-Owners may advance only their own project and may attach reinvestments only to their own project ID/title. Reinvestment records now carry creator attribution.
+- Runtime coverage verifies missing permission flags, explicit grants, Restricted role denial, Owner override, private overview filtering, project ownership, and reinvestment scope.
+
+Run 47312663015 on commit 35134c7c198a6d055172621284687dc638ad9469: 27 passed, 0 failed, 2 intentional local-only skips; focused server/registry TypeScript validation passed. Full app typecheck and production build remain blocked by the exact missing DesktopEnvironment source.
