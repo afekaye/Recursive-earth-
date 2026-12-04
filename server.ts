@@ -64,10 +64,8 @@ interface AuthenticatedRequest extends Request {
 }
 
 function getClientIp(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
+  // Express resolves req.ip using only the explicitly trusted proxy chain.
+  // Never trust the first raw X-Forwarded-For value supplied by a client.
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
@@ -241,6 +239,10 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
   app.disable('x-powered-by');
+  const trustedProxyHops = Number(process.env.RECURSIVE_EARTH_TRUST_PROXY_HOPS || 0);
+  if (Number.isInteger(trustedProxyHops) && trustedProxyHops >= 1 && trustedProxyHops <= 3) {
+    app.set('trust proxy', trustedProxyHops);
+  }
 
   let lastStartupStage1Check: {
     tablesReady: boolean;
@@ -521,6 +523,21 @@ async function startServer() {
       }
     }
 
+    const failedSignIn = store.recordSecurityIncident({
+      category: 'authentication_failure',
+      severity: 'warning',
+      actor_id: null,
+      actor_email: 'unauthenticated',
+      source_ip: getClientIp(req),
+      endpoint: req.originalUrl,
+      details: 'Sign-in rejected after local and configured Supabase Auth checks; account identifier omitted.',
+      action_taken: 'logged',
+      trackAnomaly: true,
+    });
+    if (failedSignIn.anomalyTriggeredRateLimit || failedSignIn.temporaryIsolationApplied) {
+      res.status(429).json({ error: 'Too many failed sign-in attempts. Try again later.' });
+      return;
+    }
     res.status(401).json({ error: result.error || 'Authentication failed.' });
   });
 
