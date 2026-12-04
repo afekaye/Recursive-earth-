@@ -41,21 +41,21 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       configured: false,
       connected: false,
       tablesReady: false,
-      missingTables: [...REQUIRED_TABLES],
-      verificationErrors: [],
+      missingTables: [],
+      verificationErrors: ['Supabase is not configured; required-table presence cannot be checked.'],
       lastSyncAt,
-      lastError: null,
+      lastError: 'Supabase is not configured; required-table presence cannot be checked.',
     };
   }
 
   const sb = getSupabaseAdmin();
   if (!sb) {
     return {
-      configured: false,
+      configured: true,
       connected: false,
       tablesReady: false,
-      missingTables: [...REQUIRED_TABLES],
-      verificationErrors: [],
+      missingTables: [],
+      verificationErrors: ['Supabase admin client could not be initialized.'],
       lastSyncAt,
       lastError: 'Supabase admin client could not be initialized.',
     };
