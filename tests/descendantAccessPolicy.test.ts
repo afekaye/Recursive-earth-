@@ -341,6 +341,25 @@ test('governed connection probes enforce user, sector, descendant, and action al
     const actionDenied = store.invokeGovernedChannelProbe(channel.id, 'read', steward);
     assert.equal(actionDenied.ok, false);
     assert.ok(actionDenied.evaluation.reasons.some((reason) => reason.includes('action allowlist')));
+
+    const externalChannel = {
+      ...channel,
+      id: 'channel-external-share-test',
+      name: 'External Share Permission Test',
+      target_kind: 'external_service',
+      target_id: 'https://example.org',
+      allowed_actions: ['read_metadata'],
+    } as unknown as ConnectionGovernanceChannel;
+    internal.state.connection_channels.push(externalChannel);
+    assert.equal(
+      store.listConnectionChannelsForUser(steward).some((item) => item.id === externalChannel.id),
+      false,
+      'external channel metadata must be hidden without explicit external-share permission'
+    );
+    const externalDenied = store.invokeGovernedChannelProbe(externalChannel.id, 'read', steward);
+    assert.equal(externalDenied.ok, false);
+    assert.equal(externalDenied.channel, undefined);
+    assert.ok(externalDenied.evaluation.reasons.some((reason) => reason.includes('External sharing')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
