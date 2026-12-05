@@ -1,0 +1,202 @@
+import type { getSupabaseAdmin } from './security.ts';
+
+type AdminClient = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
+
+export type SyncRecordType =
+  | 'profile_projection'
+  | 'sector'
+  | 'reverse_engineering_case'
+  | 'quantum_experiment_projection'
+  | 'afekaye_session_projection'
+  | 'platform_policy_projection';
+
+export interface SyncRecordRow {
+  record_type: SyncRecordType;
+  record_id: string;
+  identity_id: string | null;
+  payload: Record<string, unknown>;
+  schema_version: number;
+  record_version: number;
+  source_updated_at: string | null;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+/**
+ * Resolve a verified Supabase Auth UUID to the separate Recursive Earth
+ * internal identity UUID. Never assume the two UUIDs are interchangeable.
+ */
+export async function resolveInternalIdentityId(
+  sb: AdminClient,
+  verifiedAuthUserId: string
+): Promise<string | null> {
+  if (!isUuid(verifiedAuthUserId)) return null;
+
+  const { data, error } = await sb
+    .from('identities')
+    .select('id,status')
+    .eq('external_auth_id', verifiedAuthUserId)
+    .maybeSingle();
+
+  if (error || !data || data.status !== 'active' || !isUuid(String(data.id))) return null;
+  return String(data.id);
+}
+
+/**
+ * Revision-aware write to the additive JSONB bridge.
+ * Inserts begin at revision 1. Updates compare the previously observed revision;
+ * a concurrent writer causes a clean conflict instead of last-write-wins.
+ */
+export async function writeSyncRecord(
+  sb: AdminClient,
+  input: {
+    recordType: SyncRecordType;
+    recordId: string;
+    payload: Record<string, unknown>;
+    identityId?: string | null;
+    sourceUpdatedAt?: string | null;
+    ignoreDuplicates?: boolean;
+  }
+): Promise<boolean> {
+  if (!input.recordId.trim()) return false;
+
+  const key = {
+    record_type: input.recordType,
+    record_id: input.recordId,
+  };
+
+  const { data: existing, error: readError } = await sb
+    .from('recursive_earth_sync_records')
+    .select('record_version,schema_version')
+    .match(key)
+    .maybeSingle();
+
+  if (readError) return false;
+
+  const now = new Date().toISOString();
+  if (!existing) {
+    const { error } = await sb.from('recursive_earth_sync_records').insert({
+      ...key,
+      identity_id: input.identityId ?? null,
+      payload: input.payload,
+      schema_version: 1,
+      record_version: 1,
+      source_updated_at: input.sourceUpdatedAt ?? now,
+      created_at: now,
+      updated_at: now,
+    });
+    return !error;
+  }
+
+  if (input.ignoreDuplicates) return true;
+  if (Number(existing.schema_version) !== 1) return false;
+
+  const expectedVersion = Number(existing.record_version);
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return false;
+
+  const { data: updated, error: updateError } = await sb
+    .from('recursive_earth_sync_records')
+    .update({
+      identity_id: input.identityId ?? null,
+      payload: input.payload,
+      record_version: expectedVersion + 1,
+      source_updated_at: input.sourceUpdatedAt ?? now,
+      updated_at: now,
+    })
+    .match(key)
+    .eq('record_version', expectedVersion)
+    .select('record_version')
+    .maybeSingle();
+
+  return !updateError && Boolean(updated);
+}
+
+/** Append-only audit insertion. There is intentionally no upsert/update path. */
+export async function appendSyncEvent(
+  sb: AdminClient,
+  input: {
+    id: string;
+    actorEmail: string;
+    eventType: string;
+    severity: 'info' | 'warning' | 'critical';
+    resourceType: string;
+    resourceId: string | null;
+    outcome: 'allowed' | 'denied' | 'recorded';
+    details: Record<string, unknown>;
+    occurredAt: string;
+  }
+): Promise<boolean> {
+  if (!isUuid(input.id)) return false;
+
+  const { error } = await sb.from('recursive_earth_sync_events').insert({
+    id: input.id,
+    actor_identity_id: null,
+    actor_email: input.actorEmail,
+    event_type: input.eventType,
+    severity: input.severity,
+    resource_type: input.resourceType,
+    resource_id: input.resourceId,
+    outcome: input.outcome,
+    details: input.details,
+    occurred_at: input.occurredAt,
+  });
+
+  return !error;
+}
+
+export async function readSyncRecords(
+  sb: AdminClient,
+  recordTypes: SyncRecordType[]
+): Promise<SyncRecordRow[] | null> {
+  const { data, error } = await sb
+    .from('recursive_earth_sync_records')
+    .select('record_type,record_id,identity_id,payload,schema_version,record_version,source_updated_at')
+    .in('record_type', recordTypes);
+
+  if (error || !Array.isArray(data)) return null;
+
+  const rows: SyncRecordRow[] = [];
+  for (const raw of data) {
+    if (
+      raw.schema_version !== 1 ||
+      typeof raw.record_type !== 'string' ||
+      typeof raw.record_id !== 'string' ||
+      !raw.payload ||
+      typeof raw.payload !== 'object' ||
+      Array.isArray(raw.payload)
+    ) {
+      // Unknown schema versions and malformed payloads fail closed.
+      return null;
+    }
+    rows.push(raw as SyncRecordRow);
+  }
+  return rows;
+}
+
+export interface SyncEventRow {
+  id: string;
+  actor_identity_id: string | null;
+  actor_email: string;
+  event_type: string;
+  severity: 'info' | 'warning' | 'critical';
+  resource_type: string;
+  resource_id: string | null;
+  outcome: 'allowed' | 'denied' | 'recorded';
+  details: Record<string, unknown>;
+  occurred_at: string;
+}
+
+export async function readSyncEvents(sb: AdminClient): Promise<SyncEventRow[] | null> {
+  const { data, error } = await sb
+    .from('recursive_earth_sync_events')
+    .select('id,actor_identity_id,actor_email,event_type,severity,resource_type,resource_id,outcome,details,occurred_at')
+    .order('occurred_at', { ascending: false })
+    .limit(200);
+
+  if (error || !Array.isArray(data)) return null;
+  return data as SyncEventRow[];
+}
