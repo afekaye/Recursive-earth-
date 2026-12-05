@@ -13,6 +13,7 @@ import type {
 } from '../../types/recursiveEarth';
 import type { DesktopAppDefinition } from '../../lib/desktopRegistry';
 import type { DesktopWindowState } from './WindowManager';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 
 const panel = 'rounded-xl border border-slate-800 bg-[#0D111A] p-4 sm:p-5';
 const field = 'w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none focus:border-cyan-500/70';
@@ -73,22 +74,27 @@ export const FilesManagerApp: React.FC<{
   onDirtyChange:(dirty:boolean)=>void; onOpenApp:(targetId:string)=>void;
 }> = ({user,descendants,quantumExperiments,reCases,onDirtyChange,onOpenApp}) => {
   const storageKey=`recursive-earth:scratchpad:${user.id}`;
-  const [draft,setDraft]=useState(''); const [saved,setSaved]=useState(''); const [query,setQuery]=useState(''); const [error,setError]=useState<string|null>(null);
-  useEffect(()=>{try{const value=window.localStorage.getItem(storageKey)||'';setDraft(value);setSaved(value);}catch{setError('Local scratchpad storage is unavailable in this browser session.');}},[storageKey]);
-  useEffect(()=>{onDirtyChange(draft!==saved);},[draft,saved,onDirtyChange]);
+  const durable = useDurableDraft(storageKey, '');
+  const draft = durable.value;
+  const setDraft = durable.setValue;
+  const [saved,setSaved]=useState('');
+  const [query,setQuery]=useState('');
+  const [error,setError]=useState<string|null>(null);
+  useEffect(()=>{if(durable.status==='saved')setSaved(draft);},[durable.status,draft]);
+  useEffect(()=>{onDirtyChange(durable.status==='saving'||durable.status==='error');},[durable.status,onDirtyChange]);
   const artifacts=useMemo(()=>[
     ...descendants.map(d=>({id:d.id,title:d.name,kind:'Descendant application',detail:`v${d.version} · Gen ${d.generation_number}`,search:[d.name,d.slug,d.purpose,d.owner_name].join(' '),target:'app:descendants'})),
     ...quantumExperiments.map(q=>({id:q.id,title:q.title,kind:'Quantum experiment',detail:`${q.paradigm} · ${q.qubit_count} qubits`,search:[q.title,q.paradigm,q.created_by].join(' '),target:'app:quantum'})),
     ...reCases.map(r=>({id:r.id,title:r.title,kind:'Reverse engineering case',detail:`${r.analysis_type} · ${r.status}`,search:[r.title,r.analysis_type,r.input_summary].join(' '),target:'app:reverse_engineering'}))
   ],[descendants,quantumExperiments,reCases]);
   const visible=artifacts.filter(a=>[a.title,a.kind,a.detail,a.search].join(' ').toLowerCase().includes(query.toLowerCase()));
-  const save=()=>{try{window.localStorage.setItem(storageKey,draft);setSaved(draft);setError(null);onDirtyChange(false);}catch{setError('Could not persist this draft locally. Keep this window open and copy the text before leaving.');}};
-  const discard=()=>{if(!window.confirm('Discard the current unsaved scratchpad changes?'))return;setDraft(saved);onDirtyChange(false);};
+  const save=()=>{setError(null);void durable.setValue(draft);};
+  const discard=()=>{if(!window.confirm('Restore the last automatically saved scratchpad draft?'))return;setDraft(saved);};
   return <div className="space-y-5 text-xs"><Heading icon={Folder} title="File & Artifact Manager" description="A governed index of Recursive Earth artifacts plus a private local scratchpad. Source files and protected manifests are not exposed by this catalogue; exports remain governed by server policy."/>
     <div className="grid grid-cols-2 gap-2 md:grid-cols-3"><Metric label="Descendant apps" value={descendants.length}/><Metric label="Quantum records" value={quantumExperiments.length}/><Metric label="RE cases" value={reCases.length}/></div>
     {error&&<p className="rounded-lg border border-rose-700/50 bg-rose-950/30 p-3 text-rose-200">{error}</p>}
     <div className={panel+' space-y-3'}><div className="flex items-center justify-between gap-2"><h3 className="font-semibold text-slate-100">Artifact catalogue</h3><span className="text-[10px] text-slate-500">Metadata only · {visible.length} results</span></div><input className={field} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search available artifact metadata…"/>{visible.length?visible.slice(0,100).map(a=><button key={a.kind+a.id} className="flex w-full items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-left hover:bg-slate-900" onClick={()=>onOpenApp(a.target)}><span className="min-w-0"><span className="block truncate font-medium text-slate-200">{a.title}</span><span className="mt-1 block text-[10px] text-slate-500">{a.kind} · {a.detail}</span></span><ChevronRight className="h-4 w-4 shrink-0 text-slate-500"/></button>):<p className="py-5 text-center text-slate-500">No artifact metadata matches.</p>}</div>
-    <section className={panel+' space-y-3'}><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-100">Private scratchpad</h3><span className={draft!==saved?'text-amber-300':'text-emerald-300'}>{draft!==saved?'Unsaved changes':'Saved locally'}</span></div><textarea className={field+' min-h-48 resize-y font-mono text-xs'} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write working notes, plans or non-sensitive drafts. This scratchpad is stored in this browser only; it is not a server backup."/><div className="flex flex-wrap gap-2"><button className={activeButton} onClick={save}><Check className="h-3.5 w-3.5"/>Save locally</button><button className={button} disabled={draft===saved} onClick={discard}>Discard changes</button><button className={button} onClick={()=>onOpenApp('app:reverse_engineering')}>Open analysis workspace</button></div><p className="text-[10px] leading-relaxed text-slate-500">This local scratchpad is not a secure vault or cross-device sync. Do not put credentials, secrets or protected source material here. Window dirty-state protection remains active until local save.</p></section>
+    <section className={panel+' space-y-3'}><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold text-slate-100">Private scratchpad</h3><span className={draft!==saved?'text-amber-300':'text-emerald-300'}>{durable.status==='saving'?'Saving…':durable.status==='error'?'Save failed':durable.status==='restoring'?'Restoring…':'Saved locally'}</span></div><textarea className={field+' min-h-48 resize-y font-mono text-xs'} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write working notes, plans or non-sensitive drafts. This scratchpad is stored in this browser only; it is not a server backup."/><div className="flex flex-wrap gap-2"><button className={activeButton} onClick={save}><Check className="h-3.5 w-3.5"/>Save locally</button><button className={button} disabled={draft===saved} onClick={discard}>Discard changes</button><button className={button} onClick={()=>onOpenApp('app:reverse_engineering')}>Open analysis workspace</button></div><p className="text-[10px] leading-relaxed text-slate-500">Drafts are autosaved to this browser's IndexedDB and restored when this workspace reopens. They are not a secure vault or cross-device sync. Do not put credentials, secrets or protected source material here.</p></section>
   </div>;
 };
 
