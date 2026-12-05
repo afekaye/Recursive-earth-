@@ -6316,6 +6316,9 @@ export class RecursiveEarthStore {
       `${params.recipient.display_name} (${params.recipient.role})`,
       policy.generosity_allocation_per_user ?? 100000
     );
+    if (userWallet.frozen) {
+      return { awardedAmount: 0, entry: null };
+    }
 
     if (status === 'awarded' && finalAmount > 0) {
       userWallet.balance += finalAmount;
@@ -8409,8 +8412,10 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
-    const amount = Math.round(Number(input.amount) || 0);
-    if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
+    const amount = Number(input.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return { ok: false, error: 'Transfer amount must be a positive whole RECOIN amount.' };
+    }
 
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
