@@ -63,7 +63,7 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 - `server/security.ts` now rejects production session signing when `SESSION_SECRET` is missing or shorter than 32 characters. A stable high-entropy value must be provisioned privately before deployment.
 - The separate Edge Function bridge remains deployed but is not used by the current application adapter.
 - The general application-state SQL in `docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql` remains a review draft, not a canonical migration, and has not been executed. No general application-state table or RPC has been installed.
-- No encryption/decryption adapter has been implemented yet; the database draft stores only an encrypted-envelope contract. Do not send plaintext state to it.
+- A standalone AES-256-GCM envelope primitive now exists in `server/appStateEnvelope.ts`, with random 96-bit nonces, authenticated key-ID metadata, canonical SHA-256 integrity checks, strict envelope parsing, and size bounds. It is not yet wired to the store or Supabase adapter, and no production key loader/secret has been provisioned. The serialization allowlist, identity exclusion, and key-rotation policy remain unresolved. Do not send plaintext state to the database draft.
 - Netlify currently has no active deployment for this site.
 - The application does not yet have a verified durable general-state adapter.
 - The identity/session persistence boundary is unresolved; this must be solved before claiming seamless multi-device authentication.
@@ -82,3 +82,12 @@ This plan does not apply SQL, deploy code, change SSO, expose anonymous access, 
 - Production session-signing hardening was committed afterward as `20d642b08ac911ba0a2fa66de174034ad440c008`; its new CI workflows are pending/in progress at the time of this update.
 - General app-state storage remains a separate future migration. It must use an explicit serialization allowlist and authenticated encryption; it must not copy credentials, passkeys, active sessions, or revocation secrets into a generic snapshot.
 - No deployment, merge, general app-state SQL, data seed, RECOIN feature-gate change, or protected-root/descendant mutation was performed.
+
+
+## Additional hardening progress — 2026-12-05
+
+- Repaired the application-state SQL draft's malformed SHA-256 checks and removed duplicated fragments. Added contract tests for private-schema isolation, service-role-only grants, RLS, CAS/idempotency, bounded envelope storage, and duplicate-definition detection. The SQL remains draft-only and was not executed.
+- Added the standalone AES-256-GCM envelope primitive and dedicated tests for round-trip encryption, nonce uniqueness, tamper/digest rejection, wrong-key rejection, malformed metadata, and payload bounds.
+- Verification for the SQL-contract and encryption-helper commits: Recursive Earth verification #263 passed all four jobs (persistence/authorization tests, server/test TypeScript, production build, canonical TypeScript); verification #696 passed typecheck/build; RECOIN economy validation #212 passed.
+- Latest helper commit: `3f107a4a2902715fe11fa1260b46192a4e92e69b`. These are helper-level tests only; they do not establish end-to-end cloud persistence or authorize activation.
+- Remaining gates: define the exhaustive non-credential state serialization allowlist; decide how identity/session state is preserved separately; provision a stable private encryption key and key ID; integrate authenticated server-side repository operations; test shadow mode, recovery, CAS and multi-instance behavior.
