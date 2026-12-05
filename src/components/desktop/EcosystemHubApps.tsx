@@ -6,6 +6,7 @@ import {
   Workflow, XCircle
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   CreationRegistryEntry, EcosystemUser, LaunchGovernanceState, OsInteroperabilityProfile,
   PlatformPolicies, SocialCommunity, SocialMessage, SponsorshipRecord, WillSession
@@ -152,10 +153,19 @@ export const CreationRegistryView: React.FC<{ onRefresh: RefreshHandler }> = ({ 
   </div>;
 };
 
-export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler }> = ({ user, sessions, onRefresh }) => {
-  const [query, setQuery] = useState('');
-  const [scope, setScope] = useState('Personal learning and ecosystem guidance');
-  const [mode, setMode] = useState<'novice' | 'amateur' | 'professional'>('professional');
+export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, sessions, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:will`, {
+    query: '',
+    scope: 'Personal learning and ecosystem guidance',
+    mode: 'professional' as 'novice' | 'amateur' | 'professional',
+  });
+  const { query, scope, mode } = durable.value;
+  const setQuery = (query: string) => durable.setValue((prev) => ({ ...prev, query }));
+  const setScope = (scope: string) => durable.setValue((prev) => ({ ...prev, scope }));
+  const setMode = (mode: 'novice' | 'amateur' | 'professional') => durable.setValue((prev) => ({ ...prev, mode }));
+  useEffect(() => {
+    onDirtyChange?.(durable.status === 'saving' || durable.status === 'error');
+  }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latest, setLatest] = useState<WillSession | null>(null);
@@ -190,13 +200,26 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   </div>;
 };
 
-export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler }> = ({ user, policies, communities, messages, onRefresh }) => {
-  const [selected, setSelected] = useState('');
-  const [draft, setDraft] = useState('');
-  const [communityName, setCommunityName] = useState('');
-  const [communityDescription, setCommunityDescription] = useState('');
-  const [visibility, setVisibility] = useState<SocialCommunity['visibility']>('internal_loves');
-  const [showCreate, setShowCreate] = useState(false);
+export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, policies, communities, messages, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:social-hub`, {
+    selected: '',
+    draft: '',
+    communityName: '',
+    communityDescription: '',
+    visibility: 'internal_loves' as SocialCommunity['visibility'],
+    showCreate: false,
+  });
+  const { selected, draft, communityName, communityDescription, visibility, showCreate } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setSelected = (selected: string) => patchDraft({ selected });
+  const setDraft = (draft: string) => patchDraft({ draft });
+  const setCommunityName = (communityName: string) => patchDraft({ communityName });
+  const setCommunityDescription = (communityDescription: string) => patchDraft({ communityDescription });
+  const setVisibility = (visibility: SocialCommunity['visibility']) => patchDraft({ visibility });
+  const setShowCreate = (value: boolean | ((current: boolean) => boolean)) => patchDraft({ showCreate: typeof value === 'function' ? value(showCreate) : value });
+  useEffect(() => {
+    onDirtyChange?.(durable.status === 'saving' || durable.status === 'error');
+  }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -237,13 +260,21 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
   </div>;
 };
 
-export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler }> = ({ user, profiles, onRefresh }) => {
-  const [name,setName]=useState('');
-  const [kind,setKind]=useState<OsInteroperabilityProfile['architecture_kind']>('desktop');
-  const [family,setFamily]=useState('Linux / Web Runtime');
-  const [mode,setMode]=useState<OsInteroperabilityProfile['sandbox_mode']>('strict_container');
-  const [capabilities,setCapabilities]=useState('Contained window host, read-only telemetry');
-  const [notes,setNotes]=useState('');
+export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, profiles, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:os-intelligence`, {
+    name: '', kind: 'desktop' as OsInteroperabilityProfile['architecture_kind'],
+    family: 'Linux / Web Runtime', mode: 'strict_container' as OsInteroperabilityProfile['sandbox_mode'],
+    capabilities: 'Contained window host, read-only telemetry', notes: '',
+  });
+  const { name, kind, family, mode, capabilities, notes } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setName = (name: string) => patchDraft({ name });
+  const setKind = (kind: OsInteroperabilityProfile['architecture_kind']) => patchDraft({ kind });
+  const setFamily = (family: string) => patchDraft({ family });
+  const setMode = (mode: OsInteroperabilityProfile['sandbox_mode']) => patchDraft({ mode });
+  const setCapabilities = (capabilities: string) => patchDraft({ capabilities });
+  const setNotes = (notes: string) => patchDraft({ notes });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
@@ -261,19 +292,27 @@ export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsIntero
   </div>;
 };
 
-export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler }> = ({ user, launchGovernance, records, onRefresh }) => {
-  const [sponsor,setSponsor]=useState('');
-  const [category,setCategory]=useState<SponsorshipRecord['category']>('research_grant');
-  const [scope,setScope]=useState('Pre-launch research and development');
-  const [support,setSupport]=useState('Research grant / compute credits');
-  const [notes,setNotes]=useState('');
+export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, launchGovernance, records, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:sponsorship`, {
+    sponsor: '', category: 'research_grant' as SponsorshipRecord['category'],
+    scope: 'Pre-launch research and development', support: 'Research grant / compute credits',
+    notes: '', launchNotes: launchGovernance.notes,
+  });
+  const { sponsor, category, scope, support, notes, launchNotes } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setSponsor = (sponsor: string) => patchDraft({ sponsor });
+  const setCategory = (category: SponsorshipRecord['category']) => patchDraft({ category });
+  const setScope = (scope: string) => patchDraft({ scope });
+  const setSupport = (support: string) => patchDraft({ support });
+  const setNotes = (notes: string) => patchDraft({ notes });
+  const setLaunchNotes = (launchNotes: string) => patchDraft({ launchNotes });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
   const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
-  const [launchNotes,setLaunchNotes]=useState(launchGovernance.notes);
   const owner=user.role==='owner';
-  useEffect(()=>{setStatus(launchGovernance.status);setLaunchNotes(launchGovernance.notes);},[launchGovernance.status,launchGovernance.notes]);
+  useEffect(()=>{setStatus(launchGovernance.status);},[launchGovernance.status]);
   const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{await apiRequest('/api/sponsorship/requests',{method:'POST',body:{sponsor_name:sponsor,category,target_scope:scope,requested_support:support,notes}});setSponsor('');setNotes('');setSuccess('Sponsorship request recorded for governed review. No external contact was initiated.');await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Sponsorship request rejected.');}finally{setBusy(false);}};
   const updateRecord=async(record:SponsorshipRecord,next:SponsorshipRecord['status'])=>{setBusy(true);setError(null);try{await apiRequest(`/api/sponsorship/requests/${encodeURIComponent(record.id)}`,{method:'PATCH',body:{status:next}});setSuccess(`${record.sponsor_name}: ${next.replaceAll('_',' ')}`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Owner governance update rejected.');}finally{setBusy(false);}};
   const updateLaunch=async(e:React.FormEvent)=>{e.preventDefault();if(!owner)return;setBusy(true);setError(null);try{await apiRequest('/api/owner/launch-governance',{method:'POST',body:{status,notes:launchNotes}});setSuccess(`Launch governance declared: ${status.replaceAll('_',' ')}.`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Launch governance declaration rejected.');}finally{setBusy(false);}};

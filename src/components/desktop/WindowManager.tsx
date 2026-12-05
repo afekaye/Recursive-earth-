@@ -262,9 +262,10 @@ export const DesktopWindowFrame: React.FC<WindowFrameProps> = ({
           <button
             type="button"
             onClick={() => onMinimize(win.instanceId)}
-            title="Minimise to Dock"
+            disabled={win.isDirty}
+            title={win.isDirty ? 'Wait for this draft to save before minimising' : 'Minimise to Dock'}
             aria-label={`Minimise ${win.title}`}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -306,8 +307,7 @@ export const DesktopWindowFrame: React.FC<WindowFrameProps> = ({
           <div className="flex items-center gap-2 text-amber-100">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
             <span id={`unsaved-title-${win.instanceId}`}>
-              You have unsaved changes inside <strong>{win.title}</strong>. Closing now will discard
-              your draft.
+              The latest draft is still saving or could not be saved for <strong>{win.title}</strong>. Closing now may lose recent edits.
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ export const DesktopWindowFrame: React.FC<WindowFrameProps> = ({
               }}
               className="px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold"
             >
-              Discard &amp; Close
+              Close Anyway
             </button>
           </div>
         </div>

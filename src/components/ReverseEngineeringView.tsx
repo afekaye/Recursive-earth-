@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Microscope, ShieldCheck, Upload, AlertTriangle, FileText } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useDurableDraft } from '../lib/useDurableDraft';
 import type {
   AuthorizationScope,
   DescendantApp,
@@ -30,12 +31,19 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
   const hasClearance = user.role === 'owner' || user.permissions.can_use_reverse_engineering;
   const [selectedId, setSelectedId] = useState<string>(cases[0]?.id || '');
 
-  const [title, setTitle] = useState('');
-  const [analysisType, setAnalysisType] = useState<ReverseEngineeringType>('architecture');
-  const [authScope, setAuthScope] = useState<AuthorizationScope>('self_owned');
-  const [authReference, setAuthReference] = useState('');
-  const [targetDescendantId, setTargetDescendantId] = useState('');
-  const [inputText, setInputText] = useState('');
+  const durable = useDurableDraft(`re:draft:${user.id}:reverse-engineering:${ecosystemFace}`, {
+    title: '', analysisType: 'architecture' as ReverseEngineeringType,
+    authScope: 'self_owned' as AuthorizationScope, authReference: '',
+    targetDescendantId: '', inputText: '',
+  });
+  const { title, analysisType, authScope, authReference, targetDescendantId, inputText } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setTitle = (title: string) => patchDraft({ title });
+  const setAnalysisType = (analysisType: ReverseEngineeringType) => patchDraft({ analysisType });
+  const setAuthScope = (authScope: AuthorizationScope) => patchDraft({ authScope });
+  const setAuthReference = (authReference: string) => patchDraft({ authReference });
+  const setTargetDescendantId = (targetDescendantId: string) => patchDraft({ targetDescendantId });
+  const setInputText = (inputText: string) => patchDraft({ inputText });
   const [screenshotBase64, setScreenshotBase64] = useState<string | null>(null);
   const [screenshotMime, setScreenshotMime] = useState<string | null>(null);
   const [screenshotName, setScreenshotName] = useState<string | null>(null);
@@ -51,9 +59,9 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    const dirty = Boolean(title.trim() || authReference.trim() || inputText.trim() || screenshotBase64);
+    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(title.trim() || authReference.trim() || inputText.trim() || screenshotBase64);
     onDirtyChangeRef.current(dirty);
-  }, [title, authReference, inputText, screenshotBase64]);
+  }, [title, authReference, inputText, screenshotBase64, durable.status]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

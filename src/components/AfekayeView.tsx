@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Send, ShieldCheck, AlertCircle, CheckCircle2, Mic, MicOff, Layers } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useDurableDraft } from '../lib/useDurableDraft';
 import type { AfekayeSession, PlatformPolicies } from '../types/recursiveEarth';
 
 interface AfekayeViewProps {
   policies?: PlatformPolicies;
+  draftScope?: string;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -31,16 +33,21 @@ interface SpeechRecognitionInstanceLike {
   stop: () => void;
 }
 
-export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, onDirtyChange }) => {
+export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, draftScope = 'owner', onDirtyChange }) => {
   const [sessions, setSessions] = useState<AfekayeSession[]>([]);
   const [activeId, setActiveId] = useState<string>('');
-  const [query, setQuery] = useState('');
-  const [sectorFocus, setSectorFocus] = useState('Cross-Sector Ecosystem');
-  const [enableCollective, setEnableCollective] = useState(
-    Boolean(policies?.allow_afekaye_collective_answer)
-  );
-  const [voiceLang, setVoiceLang] = useState('en-US');
-  const [customVoiceLang, setCustomVoiceLang] = useState('');
+  const durable = useDurableDraft(`re:draft:${draftScope}:afekaye`, {
+    query: '', sectorFocus: 'Cross-Sector Ecosystem',
+    enableCollective: Boolean(policies?.allow_afekaye_collective_answer),
+    voiceLang: 'en-US', customVoiceLang: '',
+  });
+  const { query, sectorFocus, enableCollective, voiceLang, customVoiceLang } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setQuery = (query: string | ((current: string) => string)) => durable.setValue((prev) => ({ ...prev, query: typeof query === 'function' ? query(prev.query) : query }));
+  const setSectorFocus = (sectorFocus: string) => patchDraft({ sectorFocus });
+  const setEnableCollective = (enableCollective: boolean) => patchDraft({ enableCollective });
+  const setVoiceLang = (voiceLang: string) => patchDraft({ voiceLang });
+  const setCustomVoiceLang = (customVoiceLang: string) => patchDraft({ customVoiceLang });
   const [isListening, setIsListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -52,8 +59,8 @@ export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, onDirtyChang
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    onDirtyChangeRef.current(Boolean(query.trim()));
-  }, [query]);
+    onDirtyChangeRef.current(durable.status === 'saving' || durable.status === 'error' || Boolean(query.trim()));
+  }, [query, durable.status]);
 
   useEffect(() => {
     return () => {

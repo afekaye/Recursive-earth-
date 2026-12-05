@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   BalanceComparisonReport,
   BalanceEvaluationScope,
@@ -47,6 +48,7 @@ export const NegativeLabOverviewApp: React.FC<{
   challenges?: NegativeChallengeRecord[];
   onRefresh?: () => Promise<void>;
   onOpenApp: (appId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }> = ({
   user,
   negativeConfig,
@@ -58,11 +60,19 @@ export const NegativeLabOverviewApp: React.FC<{
   challenges = [],
   onRefresh,
   onOpenApp,
+  onDirtyChange,
 }) => {
-  const [targetScope, setTargetScope] = useState('POSITIVE Assumption');
-  const [targetTitle, setTargetTitle] = useState('');
-  const [challengeThesis, setChallengeThesis] = useState('');
-  const [severity, setSeverity] = useState<NegativeChallengeRecord['severity']>('high');
+  const durable = useDurableDraft(`re:draft:${user.id}:negative-lab`, {
+    targetScope: 'POSITIVE Assumption', targetTitle: '', challengeThesis: '',
+    severity: 'high' as NegativeChallengeRecord['severity'],
+  });
+  const { targetScope, targetTitle, challengeThesis, severity } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setTargetScope = (targetScope: string) => patchDraft({ targetScope });
+  const setTargetTitle = (targetTitle: string) => patchDraft({ targetTitle });
+  const setChallengeThesis = (challengeThesis: string) => patchDraft({ challengeThesis });
+  const setSeverity = (severity: NegativeChallengeRecord['severity']) => patchDraft({ severity });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [chalBusy, setChalBusy] = useState(false);
   const [chalMsg, setChalMsg] = useState<string | null>(null);
   const [chalErr, setChalErr] = useState<string | null>(null);
@@ -331,11 +341,20 @@ export const NegativeSandboxApp: React.FC<{
   negativeConfig: EcosystemFaceConfig;
   sandboxRuns: SandboxSimulationRun[];
   onRefresh: () => Promise<void>;
-}> = ({ negativeConfig, sandboxRuns, onRefresh }) => {
-  const [scenarioType, setScenarioType] =
-    useState<SandboxSimulationRun['scenario_type']>('failure_cascade');
-  const [title, setTitle] = useState('Cascading Node Desync & Rollback Verification');
-  const [targetModel, setTargetModel] = useState('ViperShield Synthetic Topology');
+  draftScope?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+}> = ({ negativeConfig, sandboxRuns, onRefresh, draftScope = 'user', onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${draftScope}:negative-sandbox`, {
+    scenarioType: 'failure_cascade' as SandboxSimulationRun['scenario_type'],
+    title: 'Cascading Node Desync & Rollback Verification',
+    targetModel: 'ViperShield Synthetic Topology',
+  });
+  const { scenarioType, title, targetModel } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setScenarioType = (scenarioType: SandboxSimulationRun['scenario_type']) => patchDraft({ scenarioType });
+  const setTitle = (title: string) => patchDraft({ title });
+  const setTargetModel = (targetModel: string) => patchDraft({ targetModel });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -519,14 +538,26 @@ export const BalanceEvaluationApp: React.FC<{
     balances: Record<string, number>;
   } | null;
   onRefresh: () => Promise<void>;
-}> = ({ user, ecosystemConfigs, balanceReports, checkpoints, channels, recoinState, onRefresh }) => {
-  const [title, setTitle] = useState('Cross-Ecosystem Architecture & Resilience Comparison');
-  const [topic, setTopic] = useState('Constructive Release Readiness vs. Failure Stress Margins');
-  const [evaluationScope, setEvaluationScope] = useState<BalanceEvaluationScope>('ecosystem');
-  const [targetRef, setTargetRef] = useState('ALL-ECOSYSTEM');
+  onDirtyChange?: (dirty: boolean) => void;
+}> = ({ user, ecosystemConfigs, balanceReports, checkpoints, channels, recoinState, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:balance-evaluation`, {
+    title: 'Cross-Ecosystem Architecture & Resilience Comparison',
+    topic: 'Constructive Release Readiness vs. Failure Stress Margins',
+    evaluationScope: 'ecosystem' as BalanceEvaluationScope,
+    targetRef: 'ALL-ECOSYSTEM',
+    checkpointLabel: 'Pre-Evolution Verified Baseline',
+    checkpointFace: 'positive' as PrimaryEcosystemId,
+  });
+  const { title, topic, evaluationScope, targetRef, checkpointLabel, checkpointFace } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setTitle = (title: string) => patchDraft({ title });
+  const setTopic = (topic: string) => patchDraft({ topic });
+  const setEvaluationScope = (evaluationScope: BalanceEvaluationScope) => patchDraft({ evaluationScope });
+  const setTargetRef = (targetRef: string) => patchDraft({ targetRef });
+  const setCheckpointLabel = (checkpointLabel: string) => patchDraft({ checkpointLabel });
+  const setCheckpointFace = (checkpointFace: PrimaryEcosystemId) => patchDraft({ checkpointFace });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
-  const [checkpointLabel, setCheckpointLabel] = useState('Pre-Evolution Verified Baseline');
-  const [checkpointFace, setCheckpointFace] = useState<PrimaryEcosystemId>('positive');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 

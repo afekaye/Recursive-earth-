@@ -457,11 +457,18 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   }, []);
 
   const handleMinimizeWindow = useCallback((instanceId: string) => {
+    const target = windowsRef.current.find((w) => w.instanceId === instanceId);
+    // The window content unmounts while minimized. Keep it mounted until the
+    // active draft is safely persisted or the user resolves the save error.
+    if (target?.isDirty) {
+      handleFocusWindow(instanceId);
+      return;
+    }
     setWindows((prev) =>
       prev.map((w) => (w.instanceId === instanceId ? { ...w, isMinimized: true } : w))
     );
     setActiveInstanceId((curr) => (curr === instanceId ? null : curr));
-  }, []);
+  }, [handleFocusWindow]);
 
   const handleToggleMaximize = useCallback((instanceId: string) => {
     setWindows((prev) => {
@@ -488,19 +495,33 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     setActiveInstanceId(instanceId);
   }, []);
 
-  const handleCloseWindow = useCallback((instanceId: string) => {
+  const handleCloseWindow = useCallback((instanceId: string, force = false) => {
+    const target = windowsRef.current.find((w) => w.instanceId === instanceId);
+    // Enforce unsaved-work protection centrally, including closes initiated by
+    // App Manager or other system tools. Only the window's explicit discard
+    // confirmation may pass force=true.
+    if (target?.isDirty && !force) {
+      handleFocusWindow(instanceId);
+      return;
+    }
     const remaining = windowsRef.current.filter((w) => w.instanceId !== instanceId);
     const top = remaining
       .filter((w) => !w.isMinimized)
       .sort((a, b) => b.zIndex - a.zIndex)[0];
     setWindows((prev) => prev.filter((w) => w.instanceId !== instanceId));
     setActiveInstanceId(top?.instanceId || null);
-  }, []);
+  }, [handleFocusWindow]);
 
   const handleBackWindow = useCallback(
     (instanceId: string) => {
       const win = windows.find((w) => w.instanceId === instanceId);
       if (!win) return;
+      // Route changes and minimization unmount the current app view. Stay
+      // on the current route until its pending draft save has completed.
+      if (win.isDirty) {
+        handleFocusWindow(instanceId);
+        return;
+      }
       if (win.history.length > 1) {
         const previousAppId = win.history[win.history.length - 2];
         const prevApp = appById.get(previousAppId);
@@ -539,6 +560,18 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       return prev.map((w) => (w.instanceId === instanceId ? { ...w, isDirty: dirty } : w));
     });
   }, []);
+
+  // Warn before browser refresh, tab close or navigation while any workspace
+  // contains unsaved edits. Minimising a window remains safe and does not warn.
+  useEffect(() => {
+    if (!windows.some((win) => win.isDirty)) return;
+    const protectUnsavedWork = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', protectUnsavedWork);
+    return () => window.removeEventListener('beforeunload', protectUnsavedWork);
+  }, [windows]);
 
   // Global keyboard shortcuts: Ctrl/Cmd+K (Spotlight Search), Alt+Tab (App Switcher), Escape
   useEffect(() => {
@@ -720,7 +753,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sandboxRuns={sandboxSimulations}
           challenges={negativeChallenges}
           onRefresh={onRefresh}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -731,6 +765,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           negativeConfig={ecosystemConfigs.negative}
           sandboxRuns={sandboxSimulations}
           onRefresh={onRefresh}
+          draftScope={user.id}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -745,6 +781,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           channels={connectionChannels}
           recoinState={recoinState}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -764,7 +801,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           syncRevision={syncRevision}
           onRefresh={onRefresh}
           onQueueUpdated={onQueueUpdated}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenDescendantApp={(dId) => openOrFocusApp(`descendant:${dId}`)}
         />
       );
@@ -781,7 +818,9 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
           hardwareProfiles={hardwareProfiles}
           ecosystemFace={primaryFace}
+          draftScope={user.id}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -798,7 +837,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -817,6 +856,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sessions={gameSessions}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -833,6 +873,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           intelligence={economicIntelligence}
           walletFocusKey={walletFocusKey}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -846,6 +887,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           reinvestments={reinvestments}
           capabilityNotice={atomicCapabilityNotice}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -856,6 +898,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           sessions={willSessions}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -868,6 +911,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           communities={socialCommunities}
           messages={socialMessages}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -878,6 +922,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           profiles={osProfiles}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -893,6 +938,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           launchGovernance={launchGovernance}
           records={sponsorshipRecords}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -905,7 +951,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       return (
         <AfekayeView
           policies={policies}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          draftScope={user.id}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -917,8 +964,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -968,7 +1015,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -979,7 +1026,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           registry={registry}
           windows={windows}
           preferences={preferences}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
           onFocusWindow={handleFocusWindow}
           onCloseWindow={handleCloseWindow}
           onToggleFavorite={handleToggleFavorite}
@@ -1007,11 +1054,17 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           lastSyncedAt={lastSyncedAt}
           onUpdatePreferences={onUpdatePreferences}
           onResetWindowLayout={() => {
-            setWindows([]);
-            setActiveInstanceId(null);
+            // Reset only clean windows. Dirty windows remain open and visible so
+            // a layout operation cannot silently discard an active draft.
+            const protectedWindows = windowsRef.current
+              .filter((w) => w.isDirty)
+              .map((w) => ({ ...w, isMinimized: false }));
+            setWindows(protectedWindows);
+            const top = [...protectedWindows].sort((a, b) => b.zIndex - a.zIndex)[0];
+            setActiveInstanceId(top?.instanceId || null);
             void saveOfflineSnapshot(`window_state_${user.id}`, {
-              windows: [],
-              activeInstanceId: null,
+              windows: protectedWindows,
+              activeInstanceId: top?.instanceId || null,
             });
           }}
         />
@@ -1024,7 +1077,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendantId={app.descendantId}
           user={user}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenWindow={(targetId) => openOrFocusApp(targetId)}
         />
       );
@@ -1272,7 +1325,14 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onSignOut}
+                  onClick={() => {
+                    const hasUnsavedWork = windowsRef.current.some((win) => win.isDirty);
+                    if (
+                      hasUnsavedWork &&
+                      !window.confirm('One or more windows have drafts still saving or failed to save. Sign out anyway? Recent edits may not be recoverable.')
+                    ) return;
+                    onSignOut();
+                  }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-950/80 text-rose-200 flex items-center gap-2"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -1508,7 +1568,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
               onFocus={handleFocusWindow}
               onMinimize={handleMinimizeWindow}
               onToggleMaximize={handleToggleMaximize}
-              onRequestClose={(id) => handleCloseWindow(id)}
+              onRequestClose={(id, force) => handleCloseWindow(id, force)}
               onBack={handleBackWindow}
               onUpdateBounds={handleUpdateBounds}
               onNewInstance={(appId) => openOrFocusApp(appId, true)}
