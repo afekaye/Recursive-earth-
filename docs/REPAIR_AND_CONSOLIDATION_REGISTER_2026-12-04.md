@@ -533,3 +533,68 @@ This review is static source inspection only. No application code, tests, main b
 - It then attempts to fsync the containing directory, but catches and suppresses any directory-open/fsync error as unsupported. Therefore file-content flush is explicit; directory-entry durability is best-effort and cannot be reported as a verified guarantee on every host/filesystem.
 - Neither inspected `server/store.ts` nor `server/backupManager.ts` contains a restore journal or startup transaction-reconciliation marker.
 - This narrows the storage review: preserve the existing atomic-write primitive, but expose/report directory-fsync capability or platform limitation in the recovery protocol and test on supported deployment filesystems. Do not claim universal power-loss durability from read-back hashes alone.
+
+
+
+## 19. Desktop source recovery and exact integration status — 5 December 2026
+
+This section supersedes the earlier statement that the recovered desktop files were not yet integrated. The exact Library artifacts were re-read, materialized for source inspection, and restored to their expected repository paths on an isolated branch. The original missing-source distinction remains important: two required modules are still unavailable.
+
+### 19.1 Exact source artifacts restored
+
+The following files were recovered from the user's Library and committed without source edits to branch `recovery/desktop-source-integration-2026-12-05`, stacked on PR #5:
+
+| Source | Library size | Lines | SHA-256 of raw Library artifact | Repository path |
+|---|---:|---:|---|---|
+| `DesktopEnvironment.tsx` | 65,885 bytes | 1,771 | `0e637fe12d098f23e6b00be9634470a9c5ad478b974ea9bbd95bb110d8c6917e` | `src/components/desktop/DesktopEnvironment.tsx` |
+| `DualEcosystemApps.tsx` | 38,582 bytes | 941 | `09b90f7de7246508648f3c2e568ff3431d3a5d55a9efe38b224949f3bcc24da6` | `src/components/desktop/DualEcosystemApps.tsx` |
+| `AtomicEarthView.tsx` | 19,809 bytes | 478 | `108f8124073345cb5af99a2cd929e05d1ff841be917d077910a2cf8b4f171f0f` | `src/components/desktop/AtomicEarthView.tsx` |
+| `clientIntegrityGuard.ts` | 1,818 bytes | 57 | `7c72a6a1780aa27d2a443bd5aa4402d2ce9c6b5ca8289ec7cdb998a42d1a9103` | `src/lib/clientIntegrityGuard.ts` |
+
+Each file was fetched back from GitHub after creation and its text content compared exactly with the Library read result; all four read-backs matched. The DesktopEnvironment file's recorded SHA-256 and byte size also match the previously recovered source record.
+
+PR #6: https://github.com/afekaye/Recursive-earth-/pull/6  
+Head: `bbfc4ac154a9b4163e0134e6cd958480192a9f58`  
+Base: PR #5 branch `repair/test-foundation-game-authorization-2026-12-05` at `727076cb2e81bbaaa37e3dae56c3d5eadf6d80cf`  
+State: open, draft, unmerged. No workflow run was returned for the PR #6 head at the time of this update.
+
+### 19.2 Remaining source closure blockers
+
+The restored DesktopEnvironment imports these two still-unavailable modules:
+- `./EcosystemHubApps`: the complete 1,163-line historical user paste is evidenced at approximately 4 Dec 2026 08:09 UTC, but its body is not currently retrievable as a file or complete message text.
+- `./SystemApps`: no complete source artifact or historical source body has been located.
+
+Do not create placeholders, infer exports, substitute older ZIP prototypes, or remove the imports merely to make Vite pass. Recover exact source or prepare a separately reviewed redesign with explicit Owner authorization.
+
+### 19.3 New direct source findings in DesktopEnvironment
+
+Static inspection of the exact recovered 1,771-line source confirms these concrete repair targets:
+
+1. **Restore/registry race:** the window hydration effect depends only on `user.id` but filters saved windows through `appById`. A descendant app not yet present in the initial registry can be dropped. If the filtered list becomes empty, the effect still marks restoration complete; the persistence effect can then write an empty window list over the previously saved snapshot.
+2. **Active-window validation:** the restored `activeInstanceId` is accepted without verifying that it identifies a restored, non-minimized window. Select a valid restored active window or a deterministic visible fallback.
+3. **Dirty-close bypass:** the window frame has a local unsaved-work confirmation, but the parent close handler removes a window without checking `isDirty`. The App Manager and System Monitor receive that direct handler and can bypass the frame's local confirmation. The frame callback currently drops its optional force argument.
+4. **Dirty back-navigation:** `handleBackWindow` can replace the app shown inside a dirty window when history has more than one entry. This can discard the prior app's in-memory draft.
+5. **Layout reset:** Settings invokes `setWindows([])` directly and clears all windows without checking whether any are dirty.
+6. **Dirty-state persistence:** saved window snapshots explicitly rewrite every window with `isDirty: false`. The snapshot stores window metadata, not the child application's form/editor state; it must not be described as preserving unsaved application content across reloads.
+7. **Concurrent snapshots:** window-state saves are launched independently from an effect. Add ordering/revision protection and explicit handling of the existing boolean save result before claiming deterministic persistence.
+
+The desktop UI already preserves work when minimizing a window, and the recovered source has an explicit Game Sector app ID and render branch. The Game Sector's visibility/access still depends on the server-side registry and authorization contracts; a shortcut alone is not proof of access.
+
+### 19.4 Required repair sequence
+
+- Complete the missing source closure first; verify every import/export and registry-to-renderer mapping.
+- Add a single parent-level pending-action guard for close, back-navigation and layout reset. Keep the local frame confirmation only if it cannot conflict with the centralized guard. All direct callers must use the same guarded action.
+- Preserve unrecognized saved window records until the descendant registry is ready; never replace a nonempty snapshot with an empty list merely because an app is not yet registered.
+- Validate active window identity against restored non-minimized windows.
+- Define an explicit draft persistence contract per app. A window metadata snapshot is not a substitute for serializing application drafts.
+- Serialize/revision-order snapshot writes; report storage failures to the user.
+- Add deterministic tests for delayed descendant registration, empty/invalid snapshots, active minimized/missing IDs, direct close from App Manager/System Monitor, dirty back-navigation, dirty reset, reload with dirty drafts, and concurrent writes.
+- Run full typecheck, production build and the existing persistence/GAME-SECTOR suite on the exact integrated commit.
+
+### 19.5 Current verification and release boundary
+
+The latest verified PR #5 workflow remains the only exact CI evidence available for the test foundation: 16 passed, 0 failed, 1 intentional skip; server/test TypeScript passed; full-project TypeScript and production build failed. The build log specifically identifies the missing DesktopEnvironment import on the PR #5 head. PR #6 restores that file but no workflow run has yet been returned for its head; do not claim the build is fixed.
+
+The connected Netlify project `recursive-earth-app` returned no deploy records in the current read-only check. No deployment is verified.
+
+No PR was merged. No SQL/Supabase, permissions, secrets, canonical/historical roots, `re_descendants`, production configuration, Netlify settings or deployment was changed in this source-recovery pass.
