@@ -25,7 +25,7 @@ test('readiness probes exact live columns and both additive bridge relations', (
 
 test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
   assert.match(bridgeSource, /external_auth_id/);
-  assert.match(bridgeSource, /status', 'active'/);
+  assert.match(bridgeSource, /data\.status !== 'active'/);
   assert.match(bridgeSource, /resolveInternalIdentityId/);
   assert.match(bridgeSource, /if \(!isUuid\(verifiedAuthUserId\)\) return null/);
 });
@@ -105,7 +105,7 @@ test('anonymous RLS verifier is read-only and states that writes are untested', 
 });
 
 test('mapping document distinguishes the original 39-table dump from live 40-table schema', () => {
-  assert.match(mappingDoc, /39 public application tables/);
+  assert.match(mappingDoc, /39 `public` application tables/);
   assert.match(mappingDoc, /does not contain recursive_earth_root_registry/);
   assert.match(mappingDoc, /40 public tables/);
   assert.match(mappingDoc, /3560a25703a04729f200d65d04a4554b9c08ee8e96171cb313e3ee6473b31cfe/);
