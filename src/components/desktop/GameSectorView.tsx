@@ -20,6 +20,7 @@ import type {
 } from '../../types/recursiveEarth';
 
 interface GameSectorViewProps {
+  onDirtyChange?: (dirty: boolean) => void;
   user: EcosystemUser;
   modules: GameSectorModule[];
   sessions: GameSessionRecord[];
