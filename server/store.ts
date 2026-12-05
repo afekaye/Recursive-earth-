@@ -6628,30 +6628,29 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(user)) {
       return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
     }
+    if (typeof sessionId !== 'string' || sessionId.trim().length < 8) {
+      return { awarded: false, amount: 0, reason: 'A valid authenticated session identifier is required.' };
+    }
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
       return { awarded: false, amount: 0, reason: 'RECOIN login reward disabled by policy.' };
     }
-    if (!Array.isArray(this.state.awarded_login_session_ids)) {
-      this.state.awarded_login_session_ids = [];
-    }
-    if (this.state.awarded_login_session_ids.includes(sessionId)) {
+    if (!Array.isArray(this.state.awarded_login_session_ids)) this.state.awarded_login_session_ids = [];
+    if (this.state.awarded_login_session_ids.includes(sessionId) ||
+      (this.state.recoin_ledger || []).some((entry) => entry.event_id === `login:${sessionId}`)) {
       return {
         awarded: false,
         amount: 0,
-        reason: 'Login Coin already awarded for this authorized session (idempotent guard).',
+        reason: 'Login Coin already processed for this authorized session (idempotent guard).',
       };
     }
-
-    if (!this.state.login_award_timestamps) {
-      this.state.login_award_timestamps = {};
-    }
+    if (!this.state.login_award_timestamps) this.state.login_award_timestamps = {};
     const lastIso = this.state.login_award_timestamps[user.id];
     const cooldownMs = Math.max(0, policy.login_cooldown_minutes ?? 15) * 60 * 1000;
     if (lastIso && cooldownMs > 0) {
       const elapsed = Date.now() - new Date(lastIso).getTime();
-      if (elapsed < cooldownMs) {
+      if (Number.isFinite(elapsed) && elapsed < cooldownMs) {
         return {
           awarded: false,
           amount: 0,
@@ -6660,61 +6659,41 @@ export class RecursiveEarthStore {
       }
     }
 
-    const userWallet = this.ensureWallet(
-      `wallet-user-${user.id}`,
-      'user',
-      user.id,
-      `${user.display_name} (${user.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
-    if (userWallet.frozen) {
-      return { awarded: false, amount: 0, reason: 'Wallet is frozen by Owner governance.' };
-    }
-
-    const now = new Date().toISOString();
-    userWallet.balance += rewardAmount;
-    userWallet.earned_balance += rewardAmount;
-    userWallet.login_rewards_balance += rewardAmount;
-    userWallet.updated_at = now;
-
-    const entry: RecoinLedgerEntry = {
-      id: crypto.randomUUID(),
-      wallet_id: userWallet.id,
-      event_id: `login:${sessionId}`,
-      issuance_category: 'login_reward',
-      recipient_id: user.id,
-      recipient_email: user.email,
+    const reward = this.awardVerifiedRecoin({
+      recipient: user,
       amount: rewardAmount,
-      reason: `Authorized Login Coin reward (session ${sessionId.slice(0, 8)})`,
+      reason: 'Authorized Login Coin reward',
       verified_source_type: 'authorized_login',
       verified_source_id: sessionId,
-      status: 'awarded',
-      created_at: now,
-    };
-    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
-    this.state.recoin_ledger.unshift(entry);
-    this.state.recoin_ledger = this.state.recoin_ledger.slice(0, 300);
-    this.state.awarded_login_session_ids.unshift(sessionId);
-    this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
-    this.state.login_award_timestamps[user.id] = now;
-    this.recordAudit({
-      actor_id: user.id,
-      actor_email: user.email,
-      event_type: 'LOGIN_COIN_AWARDED',
-      severity: 'info',
-      resource_type: 'recoin',
-      resource_id: entry.id,
-      outcome: 'allowed',
-      details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
+      dedupeKey: `login:${sessionId}`,
+      issuance_category: 'login_reward',
     });
+    if (!reward.entry) {
+      return { awarded: false, amount: 0, reason: 'Login Coin was not recorded; verify wallet and policy readiness.' };
+    }
+    this.state.awarded_login_session_ids.unshift(sessionId);
+    this.state.login_award_timestamps[user.id] = new Date().toISOString();
     this.persistToDisk();
+    if (reward.awardedAmount > 0) {
+      return {
+        awarded: true,
+        amount: reward.awardedAmount,
+        reason: `Awarded +${reward.awardedAmount} RECOIN Login Coin from Treasury.`,
+        entry: reward.entry,
+      };
+    }
     return {
-      awarded: true,
-      amount: rewardAmount,
-      reason: `Awarded +${rewardAmount} RECOIN Login Coin.`,
-      entry,
+      awarded: false,
+      amount: 0,
+      reason: reward.entry.status === 'pending_owner_approval'
+        ? 'Login Coin is pending Owner approval.'
+        : reward.entry.status === 'blocked_insufficient_funds'
+          ? 'Login Coin was held because the Treasury cannot currently fund it.'
+          : 'Login Coin was blocked by RECOIN policy or anti-gaming controls.',
+      entry: reward.entry,
     };
   }
+
 
   // ---------------------------------------------------------------------------
   // WILL Intelligence (Bounded, Distinct Identity, Explicit Permission)
