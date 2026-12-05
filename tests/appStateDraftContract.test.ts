@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+
+const sql = fs.readFileSync(
+  'docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql',
+  'utf8'
+);
+
+test('application-state draft is additive and isolated in the private schema', () => {
+  assert.match(sql, /create table if not exists recursive_earth_private\.app_state_snapshots/i);
+  assert.match(sql, /create table if not exists recursive_earth_private\.app_state_mutations/i);
+  assert.doesNotMatch(sql, /\b(?:drop|truncate)\s+(?:table|schema)\b/i);
+  assert.doesNotMatch(sql, /\b(?:alter|update|delete)\s+(?:table\s+)?(?:public\.)?re_descendants\b/i);
+  assert.doesNotMatch(sql, /recursive_earth_root_registry/i);
+});
+
+test('application-state tables and RPCs deny browser roles and grant service role only', () => {
+  assert.match(sql, /alter table recursive_earth_private\.app_state_snapshots enable row level security/i);
+  assert.match(sql, /alter table recursive_earth_private\.app_state_mutations enable row level security/i);
+  assert.match(sql, /revoke all .* from public, anon, authenticated/is);
+  assert.match(sql, /grant execute .* to service_role/is);
+  assert.doesNotMatch(sql, /grant .* to (?:anon|authenticated)\b/i);
+  assert.doesNotMatch(sql, /security\s+definer/i);
+});
+
+test('snapshot writes use optimistic revision and mutation idempotency', () => {
+  assert.match(sql, /for update/i);
+  assert.match(sql, /v_row\.revision <> p_expected_revision/i);
+  assert.match(sql, /primary key \(installation_id, mutation_id\)/i);
+  assert.match(sql, /mutation_id_reused_with_different_payload/i);
+  assert.match(sql, /revision_conflict/i);
+});
+
+test('stored payload is an encrypted envelope with bounded size and integrity metadata', () => {
+  assert.match(sql, /encrypted_envelope jsonb/i);
+  assert.match(sql, /envelope_sha256 text/i);
+  assert.match(sql, /pg_column_size\(encrypted_envelope\) <= 8388608/i);
+  assert.match(sql, /p_envelope_sha256 !~ '\^\[0-9a-f\]\{64\}\$'/i);
+});
