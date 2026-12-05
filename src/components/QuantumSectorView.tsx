@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useDirtySignal } from '../lib/useDirtySignal';
 import { Atom, Play, Cpu, Sparkles, Copy, Check, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type {
@@ -404,6 +405,7 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
   hardwareProfiles,
   ecosystemFace = 'positive',
   onRefresh,
+  onDirtyChange,
 }) => {
   const [title, setTitle] = useState('Bell State Verification Circuit');
   const [paradigm, setParadigm] = useState<ComputationParadigm>('quantum_simulation');
@@ -454,6 +456,31 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
     error_mitigation_notes: string;
     reproducibility_checklist: string[];
   } | null>(null);
+
+  const draftSignature = JSON.stringify({
+    title,
+    paradigm,
+    qubitCount,
+    shots,
+    seed,
+    errorMitigation,
+    gates,
+    variableCount,
+    annealingSteps,
+    edges,
+    edgeI,
+    edgeJ,
+    edgeW,
+    newGateType,
+    newTarget,
+    newControl,
+    newAngle,
+  });
+  const [savedDraftSignature, setSavedDraftSignature] = useState(draftSignature);
+  useDirtySignal(
+    draftSignature !== savedDraftSignature || problemInput.trim().length > 0,
+    onDirtyChange
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -562,6 +589,7 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
         },
       });
       setSelectedExpId(res.experiment.id);
+      setSavedDraftSignature(draftSignature);
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Execution failed.');
