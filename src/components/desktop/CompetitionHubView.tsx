@@ -57,7 +57,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const dirty = Boolean(kind !== 'currency_artwork' || title.trim() || period.trim() || description.trim() || pool !== 1000 ||
-    Object.values(entryDrafts).some(x => x.title.trim() || x.description.trim() || x.url.trim() || Object.keys(x.metrics).length > 0));
+    Object.values(entryDrafts).some(x => x.title.trim() || x.description.trim() || x.url.trim() || Object.keys(x.metrics).length > 0 || x.allow_public_promotion));
   useDirtySignal(dirty, onDirtyChange);
   const patchEntry = (id:string, patch:Partial<EntryDraft>) => setEntryDrafts(prev=>({
     ...prev,[id]:{title:prev[id]?.title||'',description:prev[id]?.description||'',url:prev[id]?.url||'',metrics:prev[id]?.metrics||{},allow_public_promotion:prev[id]?.allow_public_promotion||false,...patch}
@@ -97,7 +97,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
         title:draft.title,description:draft.description,submission_url:draft.url,
         performance_metrics:draft.metrics,allow_public_promotion:draft.allow_public_promotion,
       }});
-      setEntryDrafts(prev=>({...prev,[p.id]:{title:'',description:'',url:'',metrics:{}}}));
+      setEntryDrafts(prev=>({...prev,[p.id]:{title:'',description:'',url:'',metrics:{},allow_public_promotion:false}}));
     },'Entry submitted for Owner review.');
   };
 
