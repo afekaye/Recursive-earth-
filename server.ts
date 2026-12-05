@@ -2314,6 +2314,8 @@ async function startServer() {
       title: String(body.title || ''), description: String(body.description || ''),
       submission_url: String(body.submission_url || ''),
       evidence_refs: Array.isArray(body.evidence_refs) ? body.evidence_refs : [],
+      performance_metrics: body.performance_metrics && typeof body.performance_metrics === 'object' && !Array.isArray(body.performance_metrics)
+        ? body.performance_metrics as Record<string, number> : {},
     }, req.authUser!);
     res.status(out.ok ? 201 : 400).json(out);
   });
@@ -2323,7 +2325,8 @@ async function startServer() {
     const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
     const body = req.body ?? {};
     const out = store.judgeCompetitionEntry(id, entryId, {
-      score: Number(body.score), rank: Number(body.rank), prize: Number(body.prize), approved: body.approved === true,
+      score: Number(body.score), rank: Number(body.rank), prize: Number(body.prize),
+      approved: body.approved === true, metrics_verified: body.metrics_verified === true,
     }, req.authUser!);
     res.status(out.ok ? 200 : 400).json(out);
   });
