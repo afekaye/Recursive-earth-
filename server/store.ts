@@ -6215,27 +6215,85 @@ export class RecursiveEarthStore {
         this.getRecoinState().policy.generosity_allocation_per_user || 100000
       );
     }
-    let w = this.state.recoin_wallets.find((item) => item.id === walletId);
-    if (!w) {
+    let wallet = this.state.recoin_wallets.find((item) => item.id === walletId);
+    if (!wallet) {
       const now = new Date().toISOString();
-      w = {
+      let fundedGenerosity = 0;
+      let reserve: RecoinWallet | undefined;
+      if (ownerType === 'user' && initialGenerosity > 0) {
+        reserve = this.state.recoin_wallets.find((item) => item.id === 'wallet-reserve');
+        if (reserve && !reserve.frozen) {
+          fundedGenerosity = Math.min(
+            Math.max(0, Math.floor(initialGenerosity)),
+            Math.max(0, Math.floor(reserve.generosity_balance))
+          );
+        }
+      }
+      wallet = {
         id: walletId,
         owner_type: ownerType,
         owner_id: ownerId,
         owner_label: ownerLabel,
-        balance: initialGenerosity,
-        generosity_balance: initialGenerosity,
+        balance: fundedGenerosity,
+        generosity_balance: fundedGenerosity,
         earned_balance: 0,
         login_rewards_balance: 0,
         intelligence_balance: 0,
-        frozen: false,
+        frozen: ownerType === 'user' && this.state.users.some((user) => user.id === ownerId && user.role === 'suspended'),
         created_at: now,
         updated_at: now,
       };
-      this.state.recoin_wallets.push(w);
+      this.state.recoin_wallets.push(wallet);
+      if (reserve && fundedGenerosity > 0) {
+        reserve.balance -= fundedGenerosity;
+        reserve.generosity_balance -= fundedGenerosity;
+        reserve.updated_at = now;
+        const transactionId = crypto.randomUUID();
+        if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+        this.state.recoin_ledger.unshift(
+          {
+            id: crypto.randomUUID(),
+            wallet_id: reserve.id,
+            event_id: `generosity-allocation-debit:${transactionId}`,
+            transaction_id: transactionId,
+            counterparty_wallet_id: wallet.id,
+            issuance_category: 'generosity_allocation',
+            recipient_id: reserve.owner_id,
+            recipient_email: reserve.owner_label,
+            amount: fundedGenerosity,
+            requested_amount: fundedGenerosity,
+            direction: 'debit',
+            reason: `Funded 15-Year Generosity allocation for ${ownerLabel}`,
+            verified_source_type: 'generosity_reserve_allocation',
+            verified_source_id: wallet.id,
+            status: 'awarded',
+            created_at: now,
+          },
+          {
+            id: crypto.randomUUID(),
+            wallet_id: wallet.id,
+            event_id: `generosity-allocation-credit:${transactionId}`,
+            transaction_id: transactionId,
+            counterparty_wallet_id: reserve.id,
+            source_wallet_id: reserve.id,
+            issuance_category: 'generosity_allocation',
+            recipient_id: ownerId,
+            recipient_email: this.state.users.find((user) => user.id === ownerId)?.email || ownerLabel,
+            amount: fundedGenerosity,
+            requested_amount: fundedGenerosity,
+            direction: 'credit',
+            reason: '15-Year Generosity allocation funded from the ecosystem reserve',
+            verified_source_type: 'generosity_reserve_allocation',
+            verified_source_id: wallet.id,
+            status: 'awarded',
+            created_at: now,
+          }
+        );
+      }
     }
-    return w;
+    return wallet;
   }
+
 
   public awardVerifiedRecoin(params: {
     recipient: EcosystemUser;
