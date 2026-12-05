@@ -861,7 +861,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sandboxRuns={sandboxSimulations}
           challenges={negativeChallenges}
           onRefresh={onRefresh}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -905,7 +905,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           syncRevision={syncRevision}
           onRefresh={onRefresh}
           onQueueUpdated={onQueueUpdated}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenDescendantApp={(dId) => openOrFocusApp(`descendant:${dId}`)}
         />
       );
@@ -939,7 +939,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -1046,7 +1046,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       return (
         <AfekayeView
           policies={policies}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -1058,8 +1058,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -1109,7 +1109,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -1120,7 +1120,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           registry={registry}
           windows={windows}
           preferences={preferences}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
           onFocusWindow={handleFocusWindow}
           onCloseWindow={handleCloseWindow}
           onToggleFavorite={handleToggleFavorite}
@@ -1158,7 +1158,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendantId={app.descendantId}
           user={user}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenWindow={(targetId) => openOrFocusApp(targetId)}
         />
       );
