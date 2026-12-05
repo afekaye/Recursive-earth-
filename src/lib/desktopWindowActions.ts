@@ -3,7 +3,8 @@ import type { DesktopWindowState } from '../components/desktop/WindowManager';
 export type PendingWindowAction =
   | { type: 'close'; instanceId: string }
   | { type: 'back'; instanceId: string }
-  | { type: 'reset' };
+  | { type: 'reset' }
+  | { type: 'sign_out' };
 
 /**
  * Return the dirty windows an action would discard or replace.
@@ -13,7 +14,7 @@ export function getUnsavedWindowIdsForAction(
   windows: DesktopWindowState[],
   action: PendingWindowAction
 ): string[] {
-  if (action.type === 'reset') {
+  if (action.type === 'reset' || action.type === 'sign_out') {
     return windows.filter((window) => window.isDirty).map((window) => window.instanceId);
   }
 
