@@ -8294,6 +8294,417 @@ export class RecursiveEarthStore {
     };
   }
 
+  public listRecoinLovedOnes(actor: EcosystemUser): RecoinLovedOnesRelationship[] {
+    const all = this.state.recoin_loved_ones_relationships || [];
+    return actor.role === 'owner'
+      ? all
+      : all.filter((item) => item.participant_a_id === actor.id || item.participant_b_id === actor.id);
+  }
+
+  public listRecoinLoans(actor: EcosystemUser): RecoinLoanRecord[] {
+    const all = this.state.recoin_loans || [];
+    return actor.role === 'owner'
+      ? all
+      : all.filter((item) => item.lender_id === actor.id || item.borrower_id === actor.id);
+  }
+
+  public createRecoinLovedOnesRelationship(
+    otherUserId: string,
+    actor: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    if (!otherUserId || otherUserId === actor.id) return { ok: false, error: 'Choose another active user; self-relationships are not permitted.' };
+    const other = this.getUserById(otherUserId);
+    if (!other || other.role === 'restricted' || other.role === 'suspended') {
+      return { ok: false, error: 'The other participant account is unavailable for verification.' };
+    }
+    const duplicate = (this.state.recoin_loved_ones_relationships || []).some((item) =>
+      [item.participant_a_id, item.participant_b_id].includes(actor.id) &&
+      [item.participant_a_id, item.participant_b_id].includes(otherUserId) &&
+      ['pending_consent', 'pending_owner_verification', 'active'].includes(item.status)
+    );
+    if (duplicate) return { ok: false, error: 'A pending or active relationship already exists for these participants.' };
+    const now = new Date().toISOString();
+    const relationship: RecoinLovedOnesRelationship = {
+      id: crypto.randomUUID(),
+      participant_a_id: actor.id,
+      participant_a_email: actor.email,
+      participant_b_id: other.id,
+      participant_b_email: other.email,
+      status: 'pending_consent',
+      verification_tier: null,
+      verification_reference_hash: null,
+      verification_method: null,
+      consent_a_at: now,
+      consent_b_at: null,
+      owner_authorized: false,
+      owner_authorized_by: null,
+      transfer_limit_per_transaction: 0,
+      transfer_daily_limit: 0,
+      loan_limit: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    if (!Array.isArray(this.state.recoin_loved_ones_relationships)) this.state.recoin_loved_ones_relationships = [];
+    this.state.recoin_loved_ones_relationships.unshift(relationship);
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_REQUESTED',
+      severity: 'info',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'recorded',
+      details: 'A private Verified Loved Ones relationship request was created; it is not active and enables no transfer or loan.',
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public consentRecoinLovedOnesRelationship(
+    relationshipId: string,
+    consent: boolean,
+    actor: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship) return { ok: false, error: 'Relationship request not found.' };
+    if (actor.id !== relationship.participant_a_id && actor.id !== relationship.participant_b_id) {
+      return { ok: false, error: 'Only a named participant may record relationship consent.' };
+    }
+    if (relationship.status !== 'pending_consent') return { ok: false, error: 'This relationship is not awaiting participant consent.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted or suspended accounts cannot consent to economic relationships.' };
+    }
+    const now = new Date().toISOString();
+    if (!consent) {
+      relationship.status = 'rejected';
+    } else if (actor.id === relationship.participant_a_id) {
+      relationship.consent_a_at = now;
+    } else {
+      relationship.consent_b_at = now;
+    }
+    if (consent && relationship.consent_a_at && relationship.consent_b_at) {
+      relationship.status = 'pending_owner_verification';
+    }
+    relationship.updated_at = now;
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: consent ? 'RECOIN_LOVED_ONES_CONSENT_RECORDED' : 'RECOIN_LOVED_ONES_CONSENT_DECLINED',
+      severity: 'info',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'recorded',
+      details: consent
+        ? 'One participant consent recorded; relationship remains inactive until both consent and Owner verification.'
+        : 'Participant declined the relationship request; no transfer or loan capability was enabled.',
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public verifyRecoinLovedOnesRelationship(
+    relationshipId: string,
+    input: { verification_tier: RecoinVerificationTier; verification_reference_hash: string },
+    owner: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to verify economic relationships.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship || relationship.status !== 'pending_owner_verification' ||
+      !relationship.consent_a_at || !relationship.consent_b_at) {
+      return { ok: false, error: 'Both participants must consent before Owner verification.' };
+    }
+    const tierCaps: Record<RecoinVerificationTier, { transfer: number; daily: number; loan: number }> = {
+      Basic: { transfer: 1000, daily: 5000, loan: 1000 },
+      Standard: { transfer: 10000, daily: 50000, loan: 10000 },
+      Enhanced: { transfer: 50000, daily: 250000, loan: 50000 },
+    };
+    if (!Object.prototype.hasOwnProperty.call(tierCaps, input.verification_tier)) {
+      return { ok: false, error: 'Verification tier must be exactly Basic, Standard, or Enhanced.' };
+    }
+    if (typeof input.verification_reference_hash !== 'string' || !/^[a-f0-9]{64}$/i.test(input.verification_reference_hash)) {
+      return { ok: false, error: 'Provide a 64-character SHA-256 verification attestation reference; do not upload or store identity documents here.' };
+    }
+    const caps = tierCaps[input.verification_tier];
+    const now = new Date().toISOString();
+    relationship.verification_tier = input.verification_tier;
+    relationship.verification_reference_hash = input.verification_reference_hash.toLowerCase();
+    relationship.verification_method = 'owner_reviewed_attestation';
+    relationship.transfer_limit_per_transaction = caps.transfer;
+    relationship.transfer_daily_limit = caps.daily;
+    relationship.loan_limit = caps.loan;
+    relationship.owner_authorized = true;
+    relationship.owner_authorized_by = owner.id;
+    relationship.status = 'active';
+    relationship.updated_at = now;
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_VERIFIED',
+      severity: 'warning',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'allowed',
+      details: `Owner reviewed privacy-preserving attestation and activated ${input.verification_tier} relationship limits (transfer ${caps.transfer}/tx, ${caps.daily}/day; loan ${caps.loan}). No raw identity documents were stored.`,
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public revokeRecoinLovedOnesRelationship(
+    relationshipId: string,
+    reason: string,
+    owner: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship || relationship.status !== 'active') return { ok: false, error: 'Active relationship not found.' };
+    relationship.status = 'revoked';
+    relationship.owner_authorized = false;
+    relationship.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_REVOKED',
+      severity: 'warning',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'allowed',
+      details: `Owner revoked future transfers and new loans. Existing loan repayment obligations remain enforceable. Reason: ${reason.slice(0, 400)}`,
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public requestRecoinLoan(
+    input: { relationship_id: string; lender_id: string; amount: number; purpose: string; due_at?: string | null },
+    borrower: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (!this.hasRecoinAccess(borrower)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    if (!Number.isSafeInteger(input.amount) || input.amount <= 0) return { ok: false, error: 'Loan amount must be a positive whole number of RECOIN.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+      item.id === input.relationship_id && item.status === 'active' && item.owner_authorized
+    );
+    if (!relationship) return { ok: false, error: 'An active Owner-authorized Verified Loved Ones relationship is required.' };
+    const borrowerIsA = relationship.participant_a_id === borrower.id;
+    const borrowerIsB = relationship.participant_b_id === borrower.id;
+    if (!borrowerIsA && !borrowerIsB) return { ok: false, error: 'Borrower is not a participant in this relationship.' };
+    const lenderId = borrowerIsA ? relationship.participant_b_id : relationship.participant_a_id;
+    if (input.lender_id !== lenderId) return { ok: false, error: 'Lender must be the other verified relationship participant.' };
+    if (input.amount > relationship.loan_limit) return { ok: false, error: 'Requested amount exceeds this relationship loan limit.' };
+    const committed = (this.state.recoin_loans || [])
+      .filter((loan) => loan.relationship_id === relationship.id &&
+        ['requested', 'pending_owner_approval', 'active'].includes(loan.status))
+      .reduce((sum, loan) => sum + (loan.status === 'active' ? loan.outstanding_balance : loan.principal), 0);
+    if (committed + input.amount > relationship.loan_limit) return { ok: false, error: 'Requested loan would exceed the relationship outstanding-loan limit.' };
+    const purpose = typeof input.purpose === 'string' ? input.purpose.trim() : '';
+    if (purpose.length < 8 || purpose.length > 500) return { ok: false, error: 'Loan purpose must contain 8–500 characters.' };
+    let dueAt: string | null = null;
+    if (input.due_at) {
+      const dueMs = Date.parse(input.due_at);
+      if (!Number.isFinite(dueMs) || dueMs <= Date.now()) return { ok: false, error: 'Loan due date must be a valid future date.' };
+      dueAt = new Date(dueMs).toISOString();
+    }
+    const lender = this.getUserById(lenderId);
+    if (!lender || lender.role === 'restricted' || lender.role === 'suspended') return { ok: false, error: 'Lender account is unavailable.' };
+    const now = new Date().toISOString();
+    const loan: RecoinLoanRecord = {
+      id: crypto.randomUUID(),
+      relationship_id: relationship.id,
+      lender_id: lender.id,
+      lender_email: lender.email,
+      borrower_id: borrower.id,
+      borrower_email: borrower.email,
+      principal: input.amount,
+      outstanding_balance: 0,
+      interest_rate_bps: 0,
+      purpose,
+      due_at: dueAt,
+      status: 'requested',
+      borrower_consent_at: now,
+      lender_consent_at: null,
+      approved_by: null,
+      approved_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    if (!Array.isArray(this.state.recoin_loans)) this.state.recoin_loans = [];
+    this.state.recoin_loans.unshift(loan);
+    this.recordAudit({
+      actor_id: borrower.id,
+      actor_email: borrower.email,
+      event_type: 'RECOIN_LOAN_REQUESTED',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'recorded',
+      details: `Borrower requested ${input.amount} internal RECOIN from a verified Loved One; zero interest; lender and Owner approval required before funding.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public respondToRecoinLoan(
+    loanId: string,
+    accept: boolean,
+    lender: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId);
+    if (!loan || loan.status !== 'requested') return { ok: false, error: 'Open loan request not found.' };
+    if (loan.lender_id !== lender.id) return { ok: false, error: 'Only the named lender may accept or decline this request.' };
+    if (lender.role === 'restricted' || lender.role === 'suspended') return { ok: false, error: 'Restricted or suspended lenders cannot consent.' };
+    loan.lender_consent_at = accept ? new Date().toISOString() : null;
+    loan.status = accept ? 'pending_owner_approval' : 'rejected';
+    loan.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: lender.id,
+      actor_email: lender.email,
+      event_type: accept ? 'RECOIN_LOAN_LENDER_ACCEPTED' : 'RECOIN_LOAN_LENDER_DECLINED',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'recorded',
+      details: accept
+        ? 'Lender consent recorded; loan remains unfunded until Owner approval.'
+        : 'Lender declined the request; no wallet balances changed.',
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public approveRecoinLoan(loanId: string, owner: EcosystemUser): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to approve loan funding.' };
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'pending_owner_approval');
+    if (!loan || !loan.lender_consent_at) return { ok: false, error: 'Loan is not awaiting Owner funding approval.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+      item.id === loan.relationship_id && item.status === 'active' && item.owner_authorized
+    );
+    if (!relationship) return { ok: false, error: 'Relationship authorization was revoked; new loan funding is blocked.' };
+    const lenderWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.lender_id}`);
+    const borrowerWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.borrower_id}`);
+    if (!lenderWallet || !borrowerWallet || lenderWallet.frozen || borrowerWallet.frozen) {
+      return { ok: false, error: 'Lender or borrower wallet is missing or frozen.' };
+    }
+    if (lenderWallet.earned_balance < loan.principal || lenderWallet.balance < loan.principal) {
+      return { ok: false, error: 'Lender has insufficient transferable earned RECOIN.' };
+    }
+    const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
+    lenderWallet.balance -= loan.principal;
+    lenderWallet.earned_balance -= loan.principal;
+    lenderWallet.updated_at = now;
+    borrowerWallet.balance += loan.principal;
+    borrowerWallet.earned_balance += loan.principal;
+    borrowerWallet.updated_at = now;
+    loan.outstanding_balance = loan.principal;
+    loan.status = 'active';
+    loan.approved_by = owner.id;
+    loan.approved_at = now;
+    loan.updated_at = now;
+    const common = {
+      transaction_id: transactionId,
+      relationship_id: relationship.id,
+      issuance_category: 'loan_disbursement' as const,
+      amount: loan.principal,
+      requested_amount: loan.principal,
+      reason: `Zero-interest internal RECOIN loan ${loan.id}`,
+      verified_source_type: 'recoin_loan_disbursement',
+      verified_source_id: loan.id,
+      status: 'awarded' as const,
+      created_at: now,
+    };
+    (this.state.recoin_ledger || []).unshift(
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: lenderWallet.id,
+        event_id: `loan-debit:${transactionId}`, counterparty_wallet_id: borrowerWallet.id,
+        recipient_id: loan.lender_id, recipient_email: loan.lender_email, direction: 'debit',
+      },
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: borrowerWallet.id,
+        event_id: `loan-credit:${transactionId}`, counterparty_wallet_id: lenderWallet.id,
+        recipient_id: loan.borrower_id, recipient_email: loan.borrower_email, direction: 'credit',
+      }
+    );
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOAN_FUNDED',
+      severity: 'warning',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'allowed',
+      details: `Owner funded zero-interest internal loan of ${loan.principal} RC from lender earned balance; no new RECOIN was issued.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public repayRecoinLoan(
+    loanId: string,
+    amount: number,
+    borrower: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Repayment must be a positive whole number of RECOIN.' };
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'active');
+    if (!loan || loan.borrower_id !== borrower.id) return { ok: false, error: 'Active loan for this borrower was not found.' };
+    if (amount > loan.outstanding_balance) return { ok: false, error: 'Repayment exceeds the outstanding loan balance.' };
+    const borrowerWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.borrower_id}`);
+    const lenderWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.lender_id}`);
+    if (!borrowerWallet || !lenderWallet || borrowerWallet.frozen || lenderWallet.frozen) {
+      return { ok: false, error: 'Borrower or lender wallet is missing or frozen.' };
+    }
+    if (borrowerWallet.earned_balance < amount || borrowerWallet.balance < amount) {
+      return { ok: false, error: 'Insufficient transferable earned RECOIN for repayment; generosity balance is ring-fenced.' };
+    }
+    const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
+    borrowerWallet.balance -= amount;
+    borrowerWallet.earned_balance -= amount;
+    borrowerWallet.updated_at = now;
+    lenderWallet.balance += amount;
+    lenderWallet.earned_balance += amount;
+    lenderWallet.updated_at = now;
+    loan.outstanding_balance -= amount;
+    if (loan.outstanding_balance === 0) loan.status = 'repaid';
+    loan.updated_at = now;
+    const common = {
+      transaction_id: transactionId,
+      relationship_id: loan.relationship_id,
+      issuance_category: 'loan_repayment' as const,
+      amount,
+      requested_amount: amount,
+      reason: `Zero-interest internal RECOIN loan repayment ${loan.id}`,
+      verified_source_type: 'recoin_loan_repayment',
+      verified_source_id: loan.id,
+      status: 'awarded' as const,
+      created_at: now,
+    };
+    (this.state.recoin_ledger || []).unshift(
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: borrowerWallet.id,
+        event_id: `repay-debit:${transactionId}`, counterparty_wallet_id: lenderWallet.id,
+        recipient_id: loan.borrower_id, recipient_email: loan.borrower_email, direction: 'debit',
+      },
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: lenderWallet.id,
+        event_id: `repay-credit:${transactionId}`, counterparty_wallet_id: borrowerWallet.id,
+        recipient_id: loan.lender_id, recipient_email: loan.lender_email, direction: 'credit',
+      }
+    );
+    this.recordAudit({
+      actor_id: borrower.id,
+      actor_email: borrower.email,
+      event_type: 'RECOIN_LOAN_REPAID',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'allowed',
+      details: `Borrower repaid ${amount} RC; remaining principal ${loan.outstanding_balance} RC. No interest was charged.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
   public registerValueAsset(
     input: {
       title: string;
