@@ -72,7 +72,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
     void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/status`,{method:'PATCH',body:{status}}); },`Programme status changed to ${status}.`);
 
   const submit = (p:CompetitionProgram,event:React.FormEvent) => {
-    event.preventDefault(); const draft=entryDrafts[p.id] || {title:'',description:'',url:''};
+    event.preventDefault(); const draft=entryDrafts[p.id] || {title:'',description:'',url:'',metrics:{}};
     void run(async()=>{
       await apiRequest(`/api/competitions/${encodeURIComponent(p.id)}/entries`,{method:'POST',body:{
         title:draft.title,description:draft.description,submission_url:draft.url,
