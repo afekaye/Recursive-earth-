@@ -59,6 +59,10 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 ## Current blockers
 
 - The bridge secret is not configured in Supabase Edge Function secrets or Netlify environment variables.
+- Source inspection found that `server/security.ts` generates an ephemeral HMAC signing key when `SESSION_SECRET` is absent. This makes existing signed sessions invalid after a server restart. Production must configure a stable, high-entropy `SESSION_SECRET` in the server secret store; do not copy a session secret into the repository or browser.
+- The current direct Supabase admin client reads only `SUPABASE_SERVICE_ROLE_KEY`; the Edge Function bridge separately accepts `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`. This environment-name mismatch must be resolved deliberately in the server adapter, without logging or exposing either key.
+- The SQL file in `docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql` is a review draft, not a Supabase CLI migration and has not been executed. The repository checkout/CLI is not available in this workflow to generate the canonical migration file or run PostgreSQL integration tests.
+- No encryption/decryption adapter has been implemented yet; the database draft stores only an encrypted-envelope contract. Do not send plaintext state to it.
 - Netlify currently has no active deployment for this site.
 - The application does not yet have a verified durable general-state adapter.
 - The identity/session persistence boundary is unresolved; this must be solved before claiming seamless multi-device authentication.
