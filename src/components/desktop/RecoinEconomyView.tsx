@@ -77,6 +77,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   const [loveCategory, setLoveCategory] = useState<LoveCategory>('idea');
   const [loveTitle, setLoveTitle] = useState('');
   const [loveDesc, setLoveDesc] = useState('');
+  const [loveReviewScore, setLoveReviewScore] = useState(75);
 
   const [assetTitle, setAssetTitle] = useState('');
   const [assetKind, setAssetKind] = useState<UniversalValueRegistryItem['asset_kind']>('creation');
@@ -115,7 +116,8 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       (e) =>
         e.recipient_id === user.id ||
         e.wallet_id === ownWalletId ||
-        e.verified_source_id === ownWalletId
+        e.verified_source_id === ownWalletId ||
+        e.counterparty_wallet_id === ownWalletId
     );
   }, [recoinState?.ledger, user.id]);
 
@@ -181,7 +183,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       setLoveTitle('');
       setLoveDesc('');
       setMsg(
-        `ULVEES settled LOVE (${loveCategory}) input: +${res.contribution?.recoin_awarded || 0} earned RECOIN recorded.`
+        `LOVE (${loveCategory}) submitted for Owner review. No RECOIN is issued until evidence is approved.`
       );
       await onRefresh();
     } catch (error) {
@@ -236,6 +238,34 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleReviewLove = async (id: string, decision: 'approve' | 'reject') => {
+    setBusy(true); setMsg(null); setErr(null);
+    try {
+      const result = await apiRequest<{ contribution: LoveContributionRecord }>(`/api/owner/economy/love-contributions/${id}/review`, {
+        method: 'PATCH', body: { decision, value_score: loveReviewScore },
+      });
+      setMsg(decision === 'approve'
+        ? `Owner verified contribution; Treasury-funded reward: ${result.contribution.recoin_awarded} RC.`
+        : 'LOVE contribution rejected; no RECOIN was issued.');
+      await onRefresh();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'LOVE review failed.');
+    } finally { setBusy(false); }
+  };
+
+  const handleReviewLedger = async (id: string, decision: 'approve' | 'reject') => {
+    setBusy(true); setMsg(null); setErr(null);
+    try {
+      await apiRequest(`/api/owner/recoin/ledger/${id}/review`, {
+        method: 'PATCH', body: { decision },
+      });
+      setMsg(decision === 'approve' ? 'Pending RECOIN award approved and funded from Treasury.' : 'Pending RECOIN award rejected.');
+      await onRefresh();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Pending award review failed.');
+    } finally { setBusy(false); }
   };
 
   const handleOwnerPolicyPatch = async (patch: Partial<RecoinPolicy>) => {
@@ -313,7 +343,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
         <div className="p-4 rounded-xl bg-[#0D111A] border border-slate-800">
           <p className="text-slate-500">15-Year Generosity Ring-Fence</p>
           <p className="text-xl font-bold text-emerald-300 mt-1">
-            {(userWallet?.generosity_balance ?? policy?.generosity_allocation_per_user ?? 100000).toLocaleString()}{' '}
+            {(userWallet?.generosity_balance ?? 0).toLocaleString()}{' '}
             RC
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
@@ -517,8 +547,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
               <span>Submit LOVE Input to ULVEES</span>
             </div>
             <p className="text-slate-400">
-              ULVEES evaluates questions, problems, ideas, inventions, discoveries, knowledge, creations,
-              and cooperation under anti-spam verification.
+              Submissions enter a review queue. Owner evidence review is required before any valuation or Treasury-funded RECOIN reward; text length alone never establishes value.
             </p>
             <div>
               <label className="block text-slate-400 mb-1">LOVE Input Category</label>
@@ -590,6 +619,20 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                     Contributor: {c.contributor_email} · Score {c.verified_value_score}/100 · ULVEES:{' '}
                     {c.ulvees_record_id?.slice(0, 8) || 'none'}
                   </p>
+                  {user.role === 'owner' && c.status === 'pending_review' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <label className="text-slate-400">Evidence score / 100
+                        <input type="number" min={1} max={100} step={1} value={loveReviewScore}
+                          onChange={(event) => setLoveReviewScore(Number(event.target.value))}
+                          className="ml-2 w-20 rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" />
+                      </label>
+                      <button type="button" disabled={busy || loveReviewScore < 1 || loveReviewScore > 100 || !Number.isInteger(loveReviewScore)}
+                        onClick={() => void handleReviewLove(c.id, 'approve')}
+                        className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40">Approve &amp; value</button>
+                      <button type="button" disabled={busy} onClick={() => void handleReviewLove(c.id, 'reject')}
+                        className="rounded-lg border border-rose-700 px-3 py-2 text-xs text-rose-300 disabled:opacity-40">Reject</button>
+                    </div>
+                  )}
                 </div>
               ))}
               {loveContributions.length === 0 && (
@@ -715,15 +758,17 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                 <span>Owner Economic Control Centre</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleOwnerPolicyPatch({ billing_enabled: !policy.billing_enabled })}
-                  className="p-3 rounded-lg bg-slate-900 border border-slate-700 text-left"
-                >
-                  <div className="text-slate-400">Generosity Billing</div>
-                  <div className={policy.billing_enabled ? 'text-rose-400' : 'text-emerald-400'}>
-                    {policy.billing_enabled ? 'BILLING ENABLED' : 'DISABLED (15-YR PROGRAMME)'}
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-700 text-left">
+                  <div className="text-slate-400">External Billing</div>
+                  <div className="text-emerald-300">LOCKED · DISABLED</div>
+                  <div className="text-[10px] text-slate-500 mt-1">Requires separate legal, payment and Owner release gates.</div>
+                </div>
+                <button type="button" disabled={busy}
+                  onClick={() => void handleOwnerPolicyPatch({ enabled: !policy.enabled })}
+                  className="p-3 rounded-lg bg-slate-900 border border-slate-700 text-left">
+                  <div className="text-slate-400">RECOIN Issuance</div>
+                  <div className={policy.enabled ? 'text-emerald-300' : 'text-rose-300'}>
+                    {policy.enabled ? 'ACTIVE · PAUSE' : 'PAUSED · ACTIVATE'}
                   </div>
                 </button>
                 <button
@@ -778,7 +823,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
 
           <div className="bg-[#0D111A] border border-slate-800 rounded-xl p-5 space-y-3">
             <span className="font-semibold text-slate-100">
-              Auditable RECOIN Ledger ({ledger.length})
+              Recent RECOIN Ledger Entries (latest {ledger.length} shown)
             </span>
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
               {ledger.map((e) => (
@@ -796,9 +841,19 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                     </p>
                   </div>
                   <div className="text-right">
-                    <div className={e.status === 'awarded' ? 'text-emerald-400 font-bold' : 'text-rose-400'}>
-                      {e.status === 'awarded' ? `+${e.amount} RC` : e.status}
+                    <div className={e.status === 'awarded' ? (e.direction === 'debit' ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold') : 'text-rose-400'}>
+                      {e.status === 'awarded'
+                        ? e.direction === 'debit' ? `−${e.amount} RC` : e.direction === 'opening' ? `Opening ${e.amount} RC` : `+${e.amount} RC`
+                        : e.status === 'pending_owner_approval' || e.status === 'blocked_insufficient_funds'
+                          ? `${e.status} · ${e.requested_amount ?? e.amount} RC requested`
+                          : e.status}
                     </div>
+                    {user.role === 'owner' && (e.status === 'pending_owner_approval' || e.status === 'blocked_insufficient_funds') && (
+                      <div className="flex gap-1 mt-2 justify-end">
+                        <button type="button" disabled={busy} onClick={() => void handleReviewLedger(e.id, 'approve')} className="rounded border border-emerald-700 px-2 py-1 text-[10px] text-emerald-300 disabled:opacity-40">Approve &amp; fund</button>
+                        <button type="button" disabled={busy} onClick={() => void handleReviewLedger(e.id, 'reject')} className="rounded border border-rose-700 px-2 py-1 text-[10px] text-rose-300 disabled:opacity-40">Reject</button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
