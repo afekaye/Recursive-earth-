@@ -876,6 +876,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           sessions={willSessions}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -888,6 +889,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           communities={socialCommunities}
           messages={socialMessages}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
