@@ -1,6 +1,6 @@
 # Recursive Earth — Live Supabase Schema Mapping
 
-Audit date: 2026-12-04  
+Audit date: 2026-12-05  
 Project: `nekhagvhliunivnqyeje`  
 Status: read-only mapping proposal; no database changes.
 
@@ -87,3 +87,59 @@ Before choosing a schema path:
 6. Only then propose a small additive migration for genuinely missing capabilities.
 
 No production schema change is authorized by this mapping document.
+
+
+## Reconciliation against the original schema export and live schema (2026-12-05)
+
+The recovered Library artifact `recursive-earth-schema.sql` is a PostgreSQL 17 dump created on 2026-12-02 at 05:51 UTC. Its SHA-256 is:
+
+`3560a25703a04729f200d65d04a4554b9c08ee8e96171cb313e3ee6473b31cfe`
+
+The export contains 39 `public` application tables and does **not** contain `recursive_earth_root_registry`. The live project currently contains 40 public tables; the root registry is present in live and must be treated as a later addition. The live migration ledger includes `recursive_earth_owner_auth_and_rpc_hardening_20261205` and `recursive_earth_child_creation_owner_scope_20261205`. Therefore, the December 2 SQL file is a valuable original schema snapshot, not the latest production schema and must not be replayed as a full restore/migration.
+
+### Exact column corrections verified against live PostgreSQL
+
+- `app_owners` has composite key `(app_id, identity_id)` and columns `ownership_level`, `granted_by`, `created_at`; it has **no `id` column**. Readiness probes must select its composite-key columns, not `id`.
+- `app_access` has `id, app_id, identity_id, access_level, permissions, granted_by, status, created_at, expires_at`.
+- `generation_lineage` has `id, parent_app_id, child_app_id, generation, creation_request_id, creation_method, similarity, differences, created_at`.
+- `app_versions` has `id, app_id, version_number, generation, architecture, capabilities, behavior, created_at`.
+- `experiments` has `id, app_id, proposal_id, experiment_type, hypothesis, configuration, observations, result, success, created_at, completed_at`.
+- `reverse_engineering_operations` has `id, source_app_id, analyst_app_id, objective, discovered_structure, discovered_behavior, confidence, status, created_at, completed_at`.
+- `intelligence_sessions` has `id, app_id, input_id, objective, analysis, status, created_at`.
+- `recursive_earth_root_registry` has `id, root_id, canonical_root_id, record_role, reason, approved_by_identity_id, approval_reference, approved_at, created_at, metadata`.
+
+The runtime readiness probe now validates actual required columns rather than assuming every table has a generic `id`. It includes both bridge relations as required schema objects. Until the bridge migration exists, readiness reports those exact missing relations rather than pretending the legacy `re_*` contract is present.
+
+### Implemented typed adapter contract
+
+The current TypeScript source now has `server/supabaseBridge.ts` and maps application projections into:
+- `recursive_earth_sync_records` for versioned domain records (profile, sector, reverse-engineering case, quantum experiment, AFEKAYE session, global policy).
+- `recursive_earth_sync_events` for append-only audit events.
+
+The adapter:
+- Resolves verified Supabase Auth UUID to the distinct internal `identities.id` through `identities.external_auth_id`; it rejects missing, malformed, or inactive identities.
+- Preserves local record IDs as text bridge keys instead of coercing them to app-instance UUIDs.
+- Uses schema version 1 and optimistic `record_version` compare-and-swap updates; concurrent updates fail as conflicts rather than silently overwriting each other.
+- Inserts audit events only; it never upserts, updates, or deletes them.
+- Does not write to or hydrate descendants, app instances, versions, lineage, or the root registry.
+- Rejects unknown schema versions and malformed bridge rows.
+
+### Production enablement remains deliberately gated
+
+The adapter code is implemented, but `CLOUD_SYNC_ENABLED` remains false. The live project does not yet have the two bridge relations, and no development Supabase branch is available for a safe migration test. The proposed SQL remains a review artifact. No production DDL or data writes have been run.
+
+After an isolated development schema exists, run contract tests for authenticated Owner identity resolution, inactive identities, duplicate delivery, stale revision conflicts, event append-only behavior, offline replay, and no descendant/root mutation. Only then apply the additive migration and separately authorize cloud-sync go-live.
+
+
+### Live privilege boundary and RPC-only bridge access
+
+A fresh read-only privilege query on 2026-12-05 confirms that `service_role` has no direct SELECT/INSERT/UPDATE privilege on the canonical application tables, including `identities`, `app_owners`, `app_access`, `app_instances`, `app_versions`, `generation_lineage`, and the domain tables. The authenticated role also has no direct SELECT on those core tables except the separately protected root registry. RLS is enabled on all 40 live public tables.
+
+The adapter therefore does **not** attempt to query canonical tables directly using the service-role client. The proposed bridge migration adds two restricted SECURITY DEFINER RPCs with an empty search path and fully schema-qualified references:
+
+- `resolve_recursive_earth_sync_identity(uuid)`: service_role-only EXECUTE; returns only the active internal identity UUID matching the verified Auth UUID in `identities.external_auth_id`. The live column has a unique index.
+- `recursive_earth_sync_schema_status()`: service_role-only EXECUTE; returns only readiness and missing table/column names for the known contract. It returns no row data.
+
+No direct table grants are proposed for canonical core tables. The only direct service_role grants in the proposed migration are on the two new bridge tables: SELECT/INSERT/UPDATE on sync records, and SELECT/INSERT on append-only sync events. PUBLIC, anon and authenticated are explicitly revoked from those bridge tables and RPCs. Audit events have no UPDATE/DELETE grants or functions.
+
+This design preserves the live RPC-only privilege model instead of broadening access. The TypeScript adapter now uses the two RPCs; production writes remain disabled until the migration is tested in an isolated development database and a separate Owner go-live approval is recorded.

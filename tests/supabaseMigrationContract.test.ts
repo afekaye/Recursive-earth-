@@ -4,123 +4,126 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = process.cwd();
-const read = (relativePath: string) =>
-  fs.readFileSync(path.join(root, relativePath), 'utf8');
-
+const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 const syncSource = read('server/supabaseSync.ts');
+const bridgeSource = read('server/supabaseBridge.ts');
 const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
+const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 
-test('Supabase readiness probes the canonical live schema, not absent legacy re_* tables', () => {
-  assert.match(syncSource, /const REQUIRED_TABLES = \[/);
-  for (const table of [
-    'identities',
-    'app_owners',
-    'app_access',
-    'app_instances',
-    'app_versions',
-    'generation_lineage',
-    'recursive_earth_root_registry',
-    'experiments',
-    'reverse_engineering_operations',
-    'intelligence_sessions',
-  ]) assert.ok(syncSource.includes(`'${table}'`), table);
-  assert.match(syncSource, /code === '42P01'/);
-  assert.match(syncSource, /code === 'PGRST205'/);
-  assert.match(syncSource, /verificationErrors: string\[\]/);
-  assert.match(syncSource, /physicalContractReady =\s*connected && missingTables\.length === 0 && verificationErrors\.length === 0/);
-  assert.match(syncSource, /const LIVE_SCHEMA_COMPATIBILITY_APPROVED = false/);
-  assert.match(syncSource, /tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED/);
-  assert.match(syncSource, /typed compatibility bridge is not installed/);
+test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
+  assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
+  assert.doesNotMatch(syncSource, /\.from\(['"](?:identities|app_owners|app_access|app_instances|app_versions|generation_lineage|recursive_earth_root_registry)['"]\)/);
+  for (const table of ['identities','app_owners','app_access','app_instances','app_versions','generation_lineage','recursive_earth_root_registry','experiments','reverse_engineering_operations','intelligence_sessions','recursive_earth_sync_records','recursive_earth_sync_events']) {
+    assert.ok(proposedSql.includes("('" + table + "'") || proposedSql.includes("public." + table), table);
+  }
+  assert.match(proposedSql, /recursive_earth_sync_schema_status/);
+  assert.match(proposedSql, /resolve_recursive_earth_sync_identity/);
+  assert.match(syncSource, /CLOUD_SYNC_ENABLED = false/);
 });
 
-test('the application sync adapter never creates or alters database schema', () => {
+test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
+  assert.match(bridgeSource, /resolve_recursive_earth_sync_identity/);
+  assert.match(proposedSql, /i\.external_auth_id = p_external_auth_id/);
+  assert.match(proposedSql, /i\.status = 'active'/);
+  assert.match(bridgeSource, /resolveInternalIdentityId/);
+  assert.match(bridgeSource, /if \(!isUuid\(verifiedAuthUserId\)\) return null/);
+});
+
+test('bridge records use schema versions and optimistic revision checks', () => {
+  assert.match(bridgeSource, /schema_version: 1/);
+  assert.match(bridgeSource, /record_version: 1/);
+  assert.match(bridgeSource, /\.eq\('record_version', expectedVersion\)/);
+  assert.match(bridgeSource, /return !updateError && Boolean\(updated\)/);
+  assert.match(bridgeSource, /Unknown schema versions and malformed payloads fail closed/);
+});
+
+test('audit event persistence is append-only and never upserts', () => {
+  const start = bridgeSource.indexOf('export async function appendSyncEvent(');
+  const end = bridgeSource.indexOf('export async function readSyncRecords(', start);
+  const fn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(fn, /\.insert\(/);
+  assert.doesNotMatch(fn, /\.upsert\(|\.update\(|\.delete\(/);
+});
+
+test('domain sync uses bridge records and does not target legacy re_* tables', () => {
+  for (const type of ['profile_projection','platform_policy_projection','sector','reverse_engineering_case','quantum_experiment_projection','afekaye_session_projection']) {
+    assert.ok(syncSource.includes("recordType: '" + type + "'"), type);
+  }
+  assert.match(syncSource, /appendSyncEvent\(sb/);
+  assert.doesNotMatch(syncSource, /\.from\(['"]re_[a-z_]+['"]\)/);
+  assert.doesNotMatch(syncSource, /\.from\(['"]app_instances['"]\)\.(?:insert|upsert|update|delete)/);
+  assert.doesNotMatch(syncSource, /\.from\(['"]generation_lineage['"]\)\.(?:insert|upsert|update|delete)/);
+});
+
+test('canonical descendants are excluded from bridge writes and hydration', () => {
+  const start = syncSource.indexOf('export async function syncDescendantToSupabase(');
+  const end = syncSource.indexOf('export async function syncReCaseToSupabase(', start);
+  const fn = syncSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(fn, /getSupabaseAdmin|writeSyncRecord|\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+  assert.match(fn, /return false/);
+  assert.match(syncSource, /descendants: \[\]/);
+  assert.doesNotMatch(syncSource, /\.from\(['"]recursive_earth_root_registry['"]\)\.(?:insert|upsert|update|delete)/);
+});
+
+test('all cloud writes and hydration remain fail-closed until explicit go-live', () => {
+  assert.match(syncSource, /let schemaReady = false/);
+  assert.match(syncSource, /CLOUD_SYNC_ENABLED = false/);
+  assert.match(syncSource, /schemaReady = tablesReady && CLOUD_SYNC_ENABLED/);
+  assert.match(syncSource, /if \(!sb \|\| !schemaReady\) return false/);
+  assert.match(syncSource, /if \(!sb \|\| !schemaReady \|\| !CLOUD_SYNC_ENABLED\) return null/);
+});
+
+test('adapter does not create or alter database schema at runtime', () => {
   const ddl = /\b(?:CREATE|ALTER|DROP)\s+(?:TABLE|POLICY|INDEX|FUNCTION|TRIGGER|SCHEMA)\b/i;
   assert.doesNotMatch(syncSource, ddl);
+  assert.doesNotMatch(bridgeSource, ddl);
   assert.doesNotMatch(serverSource, ddl);
 });
 
-test('all Supabase writes and snapshot hydration require a fully verified schema', () => {
-  assert.match(syncSource, /let schemaReady = false/);
-  assert.match(syncSource, /schemaReady = tablesReady/);
-  assert.equal((syncSource.match(/if \(!sb \|\| !schemaReady\) return false;/g) || []).length, 7);
-  assert.match(syncSource, /Descendant cloud synchronization is disabled by the Owner preservation boundary/);
-  assert.match(syncSource, /if \(!sb \|\| !schemaReady \|\| !LIVE_SCHEMA_COMPATIBILITY_APPROVED\) return null/);
-});
-
-test('sync writes are limited to the declared application tables and never create tables', () => {
-  const required = [
-    're_profiles',
-    're_sectors',
-    're_reverse_engineering_cases',
-    're_quantum_experiments',
-    're_afekaye_sessions',
-    're_platform_policies',
-    're_audit_logs',
-  ];
-  for (const table of required) assert.ok(syncSource.includes(`'${table}'`), table);
-  assert.doesNotMatch(syncSource, /CREATE\s+TABLE/i);
-  assert.doesNotMatch(syncSource, /\.from\(['\"]re_descendants['\"]\)/);
-});
-
-test('automatic server startup performs readiness inspection only', () => {
-  const start = serverSource.indexOf('// Startup performs readiness inspection');
-  const end = serverSource.indexOf('startServer()', start);
-  assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
-  const startup = serverSource.slice(start, end);
-  assert.doesNotMatch(startup, /verifySupabaseReadWrite\(/);
-  assert.doesNotMatch(startup, /verifySupabaseRlsProtection\(/);
-});
-
-test('the Owner Supabase diagnostic is read-only and probes canonical live tables', () => {
+test('Owner diagnostic uses read-only canonical live tables', () => {
   const start = supabaseChecks.indexOf('export async function verifySupabaseReadWrite(');
   const end = supabaseChecks.indexOf('export interface SupabaseUrlShape', start);
-  assert.ok(start >= 0 && end > start);
   const fn = supabaseChecks.slice(start, end);
-  assert.match(fn, /'identities'/);
-  assert.match(fn, /'app_instances'/);
-  assert.match(fn, /'app_owners'/);
-  assert.match(fn, /'app_access'/);
-  assert.match(fn, /'recursive_earth_root_registry'/);
-  assert.doesNotMatch(fn, /\.insert\(/);
-  assert.doesNotMatch(fn, /\.upsert\(/);
-  assert.doesNotMatch(fn, /\.delete\(/);
+  assert.ok(start >= 0 && end > start);
+  for (const table of ['identities','app_instances','app_owners','app_access','recursive_earth_root_registry']) {
+    assert.ok(fn.includes("table: '" + table + "'") || fn.includes("from('" + table + "')"), table);
+  }
+  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.delete\(/);
   assert.match(fn, /Write\/read-back\/cleanup were not attempted/);
 });
 
-test('the anonymous RLS verifier is read-only and states that writes are untested', () => {
+test('anonymous RLS verifier is read-only and states that writes are untested', () => {
   const start = supabaseChecks.indexOf('export async function verifySupabaseRlsProtection()');
-  assert.ok(start >= 0);
   const fn = supabaseChecks.slice(start);
-  assert.doesNotMatch(fn, /\.insert\(/);
-  assert.doesNotMatch(fn, /\.upsert\(/);
+  assert.ok(start >= 0);
+  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(/);
   assert.match(fn, /anonWritesTested: false/);
   assert.match(fn, /No write probe was attempted/);
 });
 
-test('the live schema mapping explicitly rejects wholesale duplicate migrations', () => {
-  assert.match(mappingDoc, /Do not apply the three `re_\*` migrations wholesale/);
-  assert.match(mappingDoc, /no database changes/);
-  assert.match(mappingDoc, /shared-core, additive-domain model/);
+test('mapping document distinguishes the original 39-table dump from live 40-table schema', () => {
+  assert.match(mappingDoc, /39 `public` application tables/);
+  assert.match(mappingDoc, /does \*\*not\*\* contain `recursive_earth_root_registry`/);
+  assert.match(mappingDoc, /40 public tables/);
+  assert.match(mappingDoc, /3560a25703a04729f200d65d04a4554b9c08ee8e96171cb313e3ee6473b31cfe/);
 });
 
-test('startup does not execute diagnostic write probes against the live project', () => {
+test('bridge migration proposal excludes descendants and has append-only audit grants', () => {
+  assert.match(proposedSql, /recursive_earth_sync_records/);
+  assert.match(proposedSql, /recursive_earth_sync_events/);
+  assert.doesNotMatch(proposedSql, /re_descendants/);
+  assert.match(proposedSql, /Intentionally no UPDATE or DELETE grants\/policies for audit events/);
+  assert.match(proposedSql, /Intentionally no grants to anon/);
+});
+
+test('startup performs readiness inspection only and no diagnostic writes', () => {
   const start = serverSource.indexOf('// Startup performs readiness inspection');
   const end = serverSource.indexOf('startServer()', start);
   const startup = serverSource.slice(start, end);
-  assert.doesNotMatch(startup, /verifySupabaseReadWrite/);
-  assert.doesNotMatch(startup, /\.insert\(/);
-  assert.doesNotMatch(startup, /\.upsert\(/);
-});
-
-
-test('canonical descendants are excluded from cloud writes and snapshot hydration', () => {
-  assert.doesNotMatch(syncSource, /\.from\(['\"]re_descendants['\"]\)/);
-  const start = syncSource.indexOf('export async function syncDescendantToSupabase(');
-  const end = syncSource.indexOf('export async function syncReCaseToSupabase(', start);
-  assert.ok(start >= 0 && end > start);
-  const descendantSync = syncSource.slice(start, end);
-  assert.doesNotMatch(descendantSync, /getSupabaseAdmin|\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
-  assert.match(descendantSync, /return false/);
+  assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
+  assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
