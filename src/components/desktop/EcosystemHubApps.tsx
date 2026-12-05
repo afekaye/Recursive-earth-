@@ -311,7 +311,6 @@ export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGo
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
   const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
-  const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
   const owner=user.role==='owner';
   useEffect(()=>{setStatus(launchGovernance.status);},[launchGovernance.status]);
   const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{await apiRequest('/api/sponsorship/requests',{method:'POST',body:{sponsor_name:sponsor,category,target_scope:scope,requested_support:support,notes}});setSponsor('');setNotes('');setSuccess('Sponsorship request recorded for governed review. No external contact was initiated.');await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Sponsorship request rejected.');}finally{setBusy(false);}};
