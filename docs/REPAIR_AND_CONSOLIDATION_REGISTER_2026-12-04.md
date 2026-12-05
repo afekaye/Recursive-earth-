@@ -379,3 +379,37 @@ A shared Ecosystem Care and Improvement Engine may monitor neglected duties, fra
 ### 13.6 Decision and implementation status
 
 These requirements are consolidated as architecture direction and Owner requirements. They do not assert that a sovereign model gateway, self-hosted AI fleet, quantum hardware connector, PQC migration, or ecosystem improvement engine is already implemented. Each future implementation needs a bounded specification, dependency and threat analysis, resource estimate, test plan, rollback plan, data-preservation review and explicit authorization appropriate to risk.
+
+
+## 14. Continuation verification — 5 December 2026
+
+### 14.1 Atomic Earth lifecycle route boundary
+- PR #2 remains isolated on `repair/atomic-lifecycle-monotonicity`, draft and unmerged.
+- The route previously defaulted missing or invalid `next_stage` values to `simulated`, masking malformed requests and potentially producing an unintended transition.
+- The branch now returns HTTP 400 unless `next_stage` is a string matching the declared lifecycle stages, then delegates to the existing monotonic transition guard.
+- Latest branch commit: `c342e9a4e2703ff5363000cdf2d6b885222960cd`.
+- Branch comparison at inspection: 2 commits ahead of `main`, 0 behind; changed files are `server.ts` and `server/store.ts`.
+- Exact route source was re-fetched and inspected. No push workflow run was returned for the latest commit. Runtime tests, full typecheck and production build remain outstanding. Do not merge or call this verified complete.
+
+### 14.2 GAME-SECTOR play authorization review
+- PR #4 remains isolated, draft and unmerged: `repair/game-module-owner-only-access`.
+- The store-level `recordGamePlay` guard checks module existence and denies a non-Owner when `access_policy === 'owner_only'` unless that actor is the module creator. Owner remains permitted.
+- The API route calls this store method after authentication, so the check is applied at the mutation boundary rather than relying on client-side visibility.
+- Static source review supports the intended access rule. No runtime authorization tests, typecheck or build have been established. Keep the PR draft pending tests for Owner, creator, unrelated authenticated user, inactive/paused module and missing module cases.
+
+### 14.3 Encrypted restore rollback — still blocked
+- Reinspection of `main` confirms the restore sequence writes the candidate primary, checks its hash/structure/counts, and then promotes it to `.last-good`.
+- In the catch path, when primary mutation is flagged, rollback calls `persistToDisk(previousState, { skipLastGood: true })`. That helper records write failures internally rather than throwing. The catch path then treats a clear error flag plus primary-file existence as sufficient to read primary bytes and write them to `.last-good`; it does not compare those bytes against a captured pre-restore primary hash or independently validate the original state.
+- The non-mutated catch branch also calls `persistToDisk(previousState, { skipLastGood: false })`, although the restore did not need to rewrite either trusted file. This is unnecessary mutation of recovery artifacts.
+- No restore patch was applied. Required design remains: capture exact pre-restore primary and last-good bytes/hashes and missing-file state; write a durable restore journal before mutation; restore original bytes on failure; independently verify restored bytes and hashes; preserve trusted last-good if rollback is uncertain; quarantine/mark unresolved transactions and block unsafe startup writes until Owner recovery. Add write/rename/fsync failure injection and fresh-process restart tests.
+
+### 14.4 Desktop source recovery status
+- Repeated Library/conversation searches for `SystemApps.tsx` and `EcosystemHubApps.tsx` did not return either exact source file in the current retrieval results. This is not proof that no copy exists in every possible user device or storage location.
+- GitHub branch inventory returned five branches: `main`, the broad audit branch, the documentation consolidation branch, and the two isolated repair branches. No additional source-recovery branch was identified.
+- Previously recovered `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, `DualEcosystemApps.tsx` and integrity-guard source remain recovered but not integrated. `SystemApps.tsx` remains the known dependency blocker; the full desktop dependency closure is not established.
+- No placeholder, old ZIP prototype or substitute component was introduced.
+
+### 14.5 Change boundary and release status
+- The only new application-code change in this continuation is the isolated PR #2 route validation update. PR #4 remains an isolated authorization guard under review.
+- No change to `main`, Supabase, SQL, RLS, secrets, canonical/historical roots, `re_descendants`, Netlify configuration or deployment was made.
+- The docs register itself remains on its documentation-only branch. No production release is authorized or claimed.
