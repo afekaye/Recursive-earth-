@@ -155,7 +155,7 @@ test('GAME-SECTOR: owner-only module is hidden and direct play is rejected for u
     assert.equal(store.listGameModules(authorized).some((item) => item.id === module.id), false);
     const attempt = store.recordGamePlay(module.id, 20, 2, 'completed', authorized);
     assert.equal(attempt.ok, false);
-    assert.match(attempt.error || '', /restricted to its creator/i);
+    assert.match(attempt.error || '', /restricted to its Owner or creator/i);
     assert.equal(store.recordGamePlay(module.id, 20, 2, 'completed', owner).ok, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -171,9 +171,9 @@ test('GAME-SECTOR: truthy non-boolean capability values do not grant access', ()
       { permissions: { can_access_game_sector: 'true' as unknown as boolean } },
       owner
     );
-    assert.equal(updated.ok, true);
-    assert.equal(store.hasGameAccess(updated.user!), false);
-    assert.deepEqual(store.listGameModules(updated.user!), []);
+    assert.equal(updated.ok, false, 'non-boolean permission values must be rejected by governance validation');
+    assert.equal(store.hasGameAccess(user), false);
+    assert.deepEqual(store.listGameModules(user), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -213,7 +213,7 @@ test('GAME-SECTOR: sector-scoped modules cannot be played outside the actor sect
     assert.equal(store.listGameModules(authorized).some((item) => item.id === module.id), false);
     const attempt = store.recordGamePlay(module.id, 20, 2, 'completed', authorized);
     assert.equal(attempt.ok, false);
-    assert.match(attempt.error || '', /do not have access to this game module sector/i);
+    assert.match(attempt.error || '', /belongs to a sector you cannot access/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
