@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import type {
   EcosystemUser,
   GameSectorModule,
@@ -25,6 +26,7 @@ interface GameSectorViewProps {
   sessions: GameSessionRecord[];
   ecosystemFace?: PrimaryEcosystemId;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const INITIAL_GRID = [1, 0, 1, 0, 1, 1, 0, 0, 1]; // 3x3 Lattice Equilibrium Board (all 1s = stabilized)
@@ -35,6 +37,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   sessions,
   ecosystemFace = 'positive',
   onRefresh,
+  onDirtyChange,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(modules[0]?.id || '');
   const [showCreator, setShowCreator] = useState(false);
@@ -52,6 +55,15 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   const [grid, setGrid] = useState<number[]>(INITIAL_GRID);
   const [turns, setTurns] = useState(0);
   const [score, setScore] = useState(120);
+  useDirtySignal(
+    name.trim().length > 0 ||
+      description.trim().length > 0 ||
+      genre !== 'quantum_puzzle' ||
+      turns > 0 ||
+      score !== 120 ||
+      JSON.stringify(grid) !== JSON.stringify(INITIAL_GRID),
+    onDirtyChange
+  );
 
   const selected =
     modules.find((m) => m.id === selectedId) ||
@@ -112,6 +124,9 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
       setStatusMsg(
         `Recorded ${res.session.outcome} for "${res.module.name}" (Score ${res.session.score} pts, ${res.session.turns_completed} turns).`
       );
+      setGrid(INITIAL_GRID);
+      setTurns(0);
+      setScore(120);
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to record game session.');
@@ -137,6 +152,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
       });
       setName('');
       setDescription('');
+      setGenre('quantum_puzzle');
       setShowCreator(false);
       setSelectedId(res.module.id);
       setPlayingModuleId(res.module.id);

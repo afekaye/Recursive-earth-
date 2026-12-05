@@ -6133,20 +6133,37 @@ export class RecursiveEarthStore {
   // GAME-SECTOR (Contained Ecosystem Game & Simulation Modules)
   // ---------------------------------------------------------------------------
   public hasGameAccess(user: EcosystemUser): boolean {
-    const gameSector = this.state.sectors.find((s) => s.code === 'GAME-SECTOR');
+    const gameSector = this.state.sectors.find((sector) => sector.code === 'GAME-SECTOR');
     if (user.role === 'owner') return true;
-    if (!gameSector || gameSector.status === 'archived' || gameSector.access_policy === 'owner_only') {
+    if (
+      !gameSector ||
+      gameSector.status === 'archived' ||
+      gameSector.access_policy === 'owner_only' ||
+      user.role === 'restricted' ||
+      user.role === 'suspended'
+    ) {
       return false;
     }
-    if (user.role === 'restricted' || user.role === 'suspended') return false;
-    return user.permissions.can_access_game_sector !== false;
+    if (!this.listSectorsForUser(user).some((sector) => sector.id === gameSector.id)) {
+      return false;
+    }
+    return user.permissions.can_access_game_sector === true;
   }
 
   public listGameModules(user: EcosystemUser): GameSectorModule[] {
     if (!this.hasGameAccess(user)) return [];
     const all = this.state.game_modules || [];
     if (user.role === 'owner') return all;
-    return all.filter((m) => m.access_policy !== 'owner_only' || m.creator_id === user.id);
+    return all.filter((module) => {
+      if (module.access_policy === 'owner_only' && module.creator_id !== user.id) return false;
+      if (
+        module.access_policy === 'sector_scoped' &&
+        !this.listSectorsForUser(user).some((sector) => sector.id === module.sector_id)
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
 
   public listGameSessions(user: EcosystemUser): GameSessionRecord[] {
@@ -6224,6 +6241,20 @@ export class RecursiveEarthStore {
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    if (
+      mod.access_policy === 'owner_only' &&
+      actor.role !== 'owner' &&
+      mod.creator_id !== actor.id
+    ) {
+      return { ok: false, error: 'This game module is restricted to its creator and the Original Owner.' };
+    }
+    if (
+      mod.access_policy === 'sector_scoped' &&
+      actor.role !== 'owner' &&
+      !this.listSectorsForUser(actor).some((sector) => sector.id === mod.sector_id)
+    ) {
+      return { ok: false, error: 'You do not have access to this game module sector.' };
+    }
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
@@ -6371,6 +6402,7 @@ export class RecursiveEarthStore {
   // Social Intelligence & Connectivity Hub
   // ---------------------------------------------------------------------------
   public listSocialCommunities(user: EcosystemUser): SocialCommunity[] {
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const all = this.state.social_communities || [];
     if (user.role === 'owner') return all;
     return all.filter((c) => {
@@ -6436,6 +6468,9 @@ export class RecursiveEarthStore {
     scope: SocialMessage['scope'],
     actor: EcosystemUser
   ): { ok: boolean; message?: SocialMessage; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot post social messages.' };
+    }
     const allowed = this.listSocialCommunities(actor).find((c) => c.id === communityId);
     if (!allowed) return { ok: false, error: 'Community not found or unauthorized.' };
     if (allowed.status !== 'active' && actor.role !== 'owner') {
