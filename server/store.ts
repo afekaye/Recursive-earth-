@@ -6880,6 +6880,16 @@ export class RecursiveEarthStore {
   // HOPEDALOT CREATIVE, AMBASSADORSHIP & AWARDS CENTRE
   // ---------------------------------------------------------------------------
   public getHopedalotCompetitionSnapshot(actor: EcosystemUser): HopedalotCompetitionSnapshot {
+    let statusChanged = false;
+    const now = Date.now();
+    for (const competition of this.state.hopedalot_competitions || []) {
+      if (competition.status === 'scheduled' && now >= Date.parse(competition.starts_at) && now <= Date.parse(competition.ends_at)) {
+        competition.status = 'open'; competition.updated_at = new Date(now).toISOString(); statusChanged = true;
+      } else if (competition.status === 'open' && now > Date.parse(competition.ends_at)) {
+        competition.status = 'submission_closed'; competition.updated_at = new Date(now).toISOString(); statusChanged = true;
+      }
+    }
+    if (statusChanged) this.persistToDisk();
     const competitions = (this.state.hopedalot_competitions || []).slice().sort((a, b) => b.created_at.localeCompare(a.created_at));
     const allEntries = this.state.hopedalot_entries || [];
     const allEarnings = this.state.hopedalot_earnings || [];
@@ -7012,6 +7022,7 @@ export class RecursiveEarthStore {
     if (!entry) return { ok: false, error: 'Competition entry not found.' };
     const score = input.score == null ? null : Number(input.score);
     if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) return { ok: false, error: 'Score must be between 0 and 100.' };
+    if (input.status === 'approved' && score === null) return { ok: false, error: 'A scored judging decision is required before an entry can be approved.' };
     entry.status = input.status;
     entry.score = score;
     entry.judge_notes = String(input.judge_notes || '').trim().slice(0, 2000);
@@ -7040,7 +7051,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'A positive amount, idempotency key and evidence reference are required.' };
     }
     const entry = (this.state.hopedalot_entries || []).find((item) => item.id === input.entry_id && item.competition_id === input.competition_id && item.participant_id === input.participant_id);
-    if (!entry || entry.status !== 'approved') return { ok: false, error: 'Earnings require a matching approved competition entry.' };
+    if (!entry || entry.status !== 'approved' || entry.score === null) return { ok: false, error: 'Earnings require a matching approved and scored competition entry.' };
     if (!this.state.hopedalot_earnings) this.state.hopedalot_earnings = [];
     if (this.state.hopedalot_earnings.some((item) => item.idempotency_key === input.idempotency_key)) {
       return { ok: false, error: 'Duplicate earning event rejected by idempotency key.' };
