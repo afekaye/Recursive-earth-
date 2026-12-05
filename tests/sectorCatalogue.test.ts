@@ -32,3 +32,23 @@ test('priority medical and business domains remain discoverable as planned', () 
     assert.equal(byName.get(name)?.lifecycle, 'approved_planned', `Unexpected lifecycle for ${name}`);
   }
 });
+
+test('all eight persisted core sector codes map to their existing desktop routes', () => {
+  const persisted = SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'persisted_sector');
+  assert.equal(persisted.length, 8);
+  assert.ok(persisted.every((entry) => Boolean(entry.persistedCode && entry.desktopAppId)));
+  assert.equal(new Set(persisted.map((entry) => entry.persistedCode)).size, 8);
+  assert.deepEqual(
+    new Set(persisted.map((entry) => entry.persistedCode)),
+    new Set([
+      'CORE-GOVERNANCE',
+      'DESCENDANT-FORGE',
+      'QUANTUM-SOLVER',
+      'REVERSE-ENG-DEPT',
+      'GAME-SECTOR',
+      'RECOIN-SECTOR',
+      'ATOMIC-EARTH',
+      'NEG-CORE',
+    ])
+  );
+});
