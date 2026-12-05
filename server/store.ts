@@ -6928,7 +6928,25 @@ export class RecursiveEarthStore {
     if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: 'Prize pool must be a non-negative finite amount.' };
     const allowedStreams: HopedalotCompetitionStream[] = ['currency_artwork', 'monthly_advertiser', 'monthly_video_ambassador', 'farmers_of_the_year'];
     if (!allowedStreams.includes(input.stream)) return { ok: false, error: 'Unsupported competition stream.' };
+    if (input.prize_unit !== undefined && !['RECOIN', 'NGN', 'USD', 'unfunded'].includes(input.prize_unit)) return { ok: false, error: 'Unsupported prize unit.' };
+    if (input.stream === 'currency_artwork') {
+      const sequence = Number(input.sequence_number);
+      if (!Number.isInteger(sequence) || sequence < 1 || sequence > 10) return { ok: false, error: 'Currency artwork competitions must use sequence numbers 1 through 10.' };
+    }
     if (!this.state.hopedalot_competitions) this.state.hopedalot_competitions = [];
+    const existingCycles = this.state.hopedalot_competitions.filter((item) => item.stream === input.stream && item.cycle_label.toLowerCase() === cycle.toLowerCase());
+    if (input.stream === 'currency_artwork') {
+      if (existingCycles.some((item) => item.sequence_number === Number(input.sequence_number))) return { ok: false, error: 'That artwork sequence already exists in this annual cycle.' };
+      const nextStart = start;
+      const nextEnd = end;
+      for (const existing of existingCycles) {
+        const existingStart = Date.parse(existing.starts_at);
+        const existingEnd = Date.parse(existing.ends_at);
+        if (Math.max(nextStart, existingStart) < Math.min(nextEnd, existingEnd)) return { ok: false, error: 'Currency artwork competitions in the same cycle must not overlap.' };
+      }
+    } else if (existingCycles.length > 0) {
+      return { ok: false, error: 'A competition for this stream and cycle label already exists.' };
+    }
     const now = new Date().toISOString();
     const competition: HopedalotCompetition = {
       id: crypto.randomUUID(),
@@ -6977,6 +6995,7 @@ export class RecursiveEarthStore {
     const title = input.submission_title.trim();
     if (!title || !input.rights_confirmed) return { ok: false, error: 'A submission title and confirmation of submission rights are required.' };
     const refs = Array.isArray(input.media_references) ? input.media_references.filter((v) => typeof v === 'string' && v.trim()).slice(0, 10) : [];
+    if (refs.length === 0) return { ok: false, error: 'At least one photo, video or approved media reference is required.' };
     if (!this.state.hopedalot_entries) this.state.hopedalot_entries = [];
     const duplicate = this.state.hopedalot_entries.find((entry) => entry.competition_id === competitionId && entry.participant_id === actor.id && entry.status !== 'withdrawn');
     if (duplicate) return { ok: false, error: 'Only one active entry per participant is currently allowed in this competition.' };
@@ -7047,7 +7066,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; earning?: HopedalotCompetitionEarning; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required to approve competition earnings.' };
     const amount = Number(input.amount);
-    if (!Number.isFinite(amount) || amount <= 0 || !input.idempotency_key.trim() || !input.evidence_reference.trim()) {
+    if (!['prize', 'verified_performance', 'approved_creator_fee', 'adjustment', 'reversal'].includes(input.source_type)) return { ok: false, error: 'Unsupported earning source type.' };
+    if (!['RECOIN', 'NGN', 'USD'].includes(input.unit)) return { ok: false, error: 'Unsupported earning unit.' };
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000_000 || input.idempotency_key.trim().length > 160 || input.evidence_reference.trim().length > 512 || !input.idempotency_key.trim() || !input.evidence_reference.trim()) {
       return { ok: false, error: 'A positive amount, idempotency key and evidence reference are required.' };
     }
     const entry = (this.state.hopedalot_entries || []).find((item) => item.id === input.entry_id && item.competition_id === input.competition_id && item.participant_id === input.participant_id);
