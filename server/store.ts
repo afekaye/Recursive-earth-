@@ -8378,7 +8378,7 @@ export class RecursiveEarthStore {
     }
     const duplicate = (this.state.recoin_loved_ones_relationships || []).some((item) =>
       [item.participant_a_id, item.participant_b_id].includes(actor.id) &&
-      [item.participant_a_id, item.participant_b_id].includes(otherUserId) &&
+      [item.participant_a_id, item.participant_b_id].includes(other.id) &&
       ['pending_consent', 'pending_owner_verification', 'active'].includes(item.status)
     );
     if (duplicate) return { ok: false, error: 'A pending or active relationship already exists for these participants.' };
