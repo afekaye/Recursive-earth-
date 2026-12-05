@@ -464,7 +464,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Creative & Awards',
       subtitle: 'Currency artwork, monthly advertiser/video awards, Farmers of the Year & earnings',
       category: 'sector',
-      icon: 'trophy',
+      icon: 'coins',
       accentBg: 'bg-amber-500/15',
       accentText: 'text-amber-300',
       accentBorder: 'border-amber-500/35',
