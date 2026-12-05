@@ -107,7 +107,9 @@ begin
     raise exception using errcode = '22023', message = 'Invalid RECOIN snapshot commit arguments';
   end if;
 
-  snapshot_hash := pg_catalog.md5(p_snapshot::text);
+  snapshot_hash := pg_catalog.md5(
+    p_snapshot::text || E'\\n' || p_actor_local_id || E'\\n' || p_actor_email || E'\\n' || p_action
+  );
 
   -- Idempotency is checked before revision conflict so a retry after a lost
   -- response returns the original committed revision, never a second commit.
@@ -128,6 +130,17 @@ begin
   end if;
 
   -- Create the singleton row only for the first explicit Owner bootstrap.
+  if p_expected_revision = 0 and p_action <> 'owner_bootstrap' then
+    return pg_catalog.jsonb_build_object(
+      'ok', false, 'conflict', true, 'reason', 'owner_bootstrap_required'
+    );
+  end if;
+  if p_expected_revision > 0 and p_action = 'owner_bootstrap' then
+    return pg_catalog.jsonb_build_object(
+      'ok', false, 'conflict', true, 'reason', 'snapshot_already_initialized'
+    );
+  end if;
+
   if p_expected_revision = 0 then
     insert into recursive_earth_private.recoin_sync_state
       (scope_id, schema_version, revision, snapshot, last_mutation_id)
