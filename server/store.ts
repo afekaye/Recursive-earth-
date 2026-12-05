@@ -6374,99 +6374,252 @@ export class RecursiveEarthStore {
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
   }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
-    if (!this.hasRecoinAccess(params.recipient)) {
+    if (!this.hasRecoinAccess(params.recipient)) return { awardedAmount: 0, entry: null };
+    if (!Number.isSafeInteger(params.amount) || params.amount <= 0 ||
+      typeof params.dedupeKey !== 'string' || !params.dedupeKey.trim() ||
+      typeof params.verified_source_type !== 'string' || !params.verified_source_type.trim() ||
+      typeof params.verified_source_id !== 'string' || !params.verified_source_id.trim()) {
       return { awardedAmount: 0, entry: null };
     }
     const policy = this.getRecoinState().policy;
-    if (!policy.enabled || params.amount <= 0) {
-      return { awardedAmount: 0, entry: null };
-    }
-    const now = new Date();
-    const dayPrefix = now.toISOString().slice(0, 10);
-    const ledger = this.state.recoin_ledger || [];
+    if (!policy.enabled) return { awardedAmount: 0, entry: null };
+    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+    const ledger = this.state.recoin_ledger;
+    const existing = ledger.find((entry) =>
+      entry.event_id === params.dedupeKey && entry.direction !== 'debit'
+    );
+    if (existing) return { awardedAmount: existing.status === 'awarded' ? existing.amount : 0, entry: existing };
 
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayPrefix = nowIso.slice(0, 10);
+    const category = params.issuance_category || 'earned_coin';
     const isManufactured =
       policy.reject_manufactured_disputes &&
       /(test dispute|spam|fake conflict|manufacture)/i.test(params.reason);
-    const isDuplicateToday =
-      policy.reject_spam_and_duplicates &&
-      ledger.some(
-        (e) =>
-          (e.event_id && e.event_id === params.dedupeKey) ||
-          (e.recipient_id === params.recipient.id &&
-            e.created_at.startsWith(dayPrefix) &&
-            e.reason.toLowerCase() === params.reason.toLowerCase())
-      );
+    const duplicateReason = policy.reject_spam_and_duplicates && ledger.some((entry) =>
+      entry.recipient_id === params.recipient.id &&
+      entry.created_at.startsWith(dayPrefix) &&
+      entry.status === 'awarded' &&
+      entry.direction !== 'debit' &&
+      entry.issuance_category !== 'transfer' &&
+      entry.issuance_category !== 'opening_balance' &&
+      entry.reason.toLowerCase() === params.reason.toLowerCase()
+    );
     const dailyTotal = ledger
-      .filter(
-        (e) =>
-          e.recipient_id === params.recipient.id &&
-          e.created_at.startsWith(dayPrefix) &&
-          e.status === 'awarded'
+      .filter((entry) =>
+        entry.recipient_id === params.recipient.id &&
+        entry.created_at.startsWith(dayPrefix) &&
+        entry.direction !== 'debit' &&
+        entry.direction !== 'opening' &&
+        entry.issuance_category !== 'transfer' &&
+        entry.issuance_category !== 'opening_balance' &&
+        (entry.status === 'awarded' || entry.status === 'pending_owner_approval')
       )
-      .reduce((acc, e) => acc + e.amount, 0);
+      .reduce((total, entry) =>
+        total + (entry.status === 'awarded' ? entry.amount : entry.requested_amount ?? 0), 0);
 
     let status: RecoinLedgerEntry['status'] = 'awarded';
-    let finalAmount = params.amount;
-    if (isManufactured || isDuplicateToday || dailyTotal + params.amount > policy.daily_user_cap) {
+    if (isManufactured || duplicateReason || dailyTotal + params.amount > policy.daily_user_cap) {
       status = 'blocked_anti_gaming';
-      finalAmount = 0;
-    } else if (
-      params.recipient.role !== 'owner' &&
-      params.amount > policy.require_owner_approval_above
-    ) {
+    } else if (params.recipient.role !== 'owner' && params.amount > policy.require_owner_approval_above) {
       status = 'pending_owner_approval';
-      finalAmount = 0;
     }
 
-    const userWallet = this.ensureWallet(
+    const recipientWallet = this.ensureWallet(
       `wallet-user-${params.recipient.id}`,
       'user',
       params.recipient.id,
       `${params.recipient.display_name} (${params.recipient.role})`,
       policy.generosity_allocation_per_user ?? 100000
     );
-
-    if (status === 'awarded' && finalAmount > 0) {
-      userWallet.balance += finalAmount;
-      userWallet.earned_balance += finalAmount;
-      if (params.issuance_category === 'login_reward') {
-        userWallet.login_rewards_balance += finalAmount;
-      }
-      userWallet.updated_at = now.toISOString();
-
-      if (params.intelligence_pool_id) {
-        const pool = this.ensureWallet(
-          params.intelligence_pool_id,
-          'intelligence',
-          params.intelligence_pool_id.replace('wallet-intel-', ''),
-          params.intelligence_pool_id
-        );
-        pool.balance += finalAmount;
-        pool.intelligence_balance += finalAmount;
-        pool.updated_at = now.toISOString();
-      }
+    const treasury = (this.state.recoin_wallets || []).find((wallet) => wallet.id === 'wallet-treasury');
+    if (status === 'awarded' && (
+      recipientWallet.frozen ||
+      !treasury ||
+      treasury.frozen ||
+      treasury.balance < params.amount ||
+      treasury.earned_balance < params.amount
+    )) {
+      status = 'blocked_insufficient_funds';
     }
 
+    const transactionId = status === 'awarded' ? crypto.randomUUID() : undefined;
     const entry: RecoinLedgerEntry = {
       id: crypto.randomUUID(),
-      wallet_id: userWallet.id,
+      wallet_id: recipientWallet.id,
       event_id: params.dedupeKey,
-      issuance_category: params.issuance_category || 'earned_coin',
+      transaction_id: transactionId,
+      counterparty_wallet_id: status === 'awarded' ? treasury!.id : undefined,
+      source_wallet_id: status === 'awarded' ? treasury!.id : undefined,
+      issuance_category: category,
       recipient_id: params.recipient.id,
       recipient_email: params.recipient.email,
       amount: status === 'awarded' ? params.amount : 0,
+      requested_amount: params.amount,
+      direction: 'credit',
       reason: params.reason,
       verified_source_type: params.verified_source_type,
       verified_source_id: params.verified_source_id,
       status,
-      created_at: now.toISOString(),
+      created_at: nowIso,
     };
-    ledger.unshift(entry);
-    this.state.recoin_ledger = ledger.slice(0, 300);
+
+    if (status === 'awarded' && treasury && transactionId) {
+      treasury.balance -= params.amount;
+      treasury.earned_balance -= params.amount;
+      treasury.updated_at = nowIso;
+      recipientWallet.balance += params.amount;
+      recipientWallet.earned_balance += params.amount;
+      if (category === 'login_reward') recipientWallet.login_rewards_balance += params.amount;
+      recipientWallet.updated_at = nowIso;
+      const debitEntry: RecoinLedgerEntry = {
+        id: crypto.randomUUID(),
+        wallet_id: treasury.id,
+        event_id: `fund:${params.dedupeKey}`,
+        transaction_id: transactionId,
+        counterparty_wallet_id: recipientWallet.id,
+        issuance_category: category,
+        recipient_id: treasury.owner_id,
+        recipient_email: treasury.owner_label,
+        amount: params.amount,
+        requested_amount: params.amount,
+        direction: 'debit',
+        reason: `Treasury funding for ${params.reason}`,
+        verified_source_type: params.verified_source_type,
+        verified_source_id: params.verified_source_id,
+        status: 'awarded',
+        created_at: nowIso,
+      };
+      ledger.unshift(debitEntry, entry);
+    } else {
+      ledger.unshift(entry);
+    }
+
+    this.recordAudit({
+      actor_id: params.recipient.id,
+      actor_email: params.recipient.email,
+      event_type: status === 'awarded' ? 'RECOIN_REWARD_FUNDED' : 'RECOIN_REWARD_HELD',
+      severity: status === 'awarded' ? 'info' : 'warning',
+      resource_type: 'recoin',
+      resource_id: entry.id,
+      outcome: status === 'awarded' ? 'allowed' : 'recorded',
+      details: `RECOIN ${category} request=${params.amount}, awarded=${entry.amount}, status=${status}; funded from canonical Treasury when awarded.`,
+    });
     this.persistToDisk();
-    return { awardedAmount: finalAmount, entry };
+    return { awardedAmount: status === 'awarded' ? params.amount : 0, entry };
   }
+
+  public reviewPendingRecoin(
+    entryId: string,
+    decision: 'approve' | 'reject',
+    owner: EcosystemUser
+  ): { ok: boolean; entry?: RecoinLedgerEntry; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to review pending RECOIN.' };
+    const entry = (this.state.recoin_ledger || []).find((item) =>
+      item.id === entryId && item.status === 'pending_owner_approval' && item.direction !== 'debit'
+    );
+    if (!entry) return { ok: false, error: 'Pending RECOIN award was not found.' };
+    const now = new Date().toISOString();
+    if (decision === 'reject') {
+      entry.status = 'rejected_owner';
+      entry.amount = 0;
+      entry.approved_by = owner.id;
+      entry.approved_at = now;
+      this.recordAudit({
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'RECOIN_PENDING_AWARD_REJECTED',
+        severity: 'warning',
+        resource_type: 'recoin',
+        resource_id: entry.id,
+        outcome: 'allowed',
+        details: `Owner rejected pending RECOIN award request ${entry.requested_amount ?? 0} RC.`,
+      });
+      this.persistToDisk();
+      return { ok: true, entry };
+    }
+
+    const amount = entry.requested_amount;
+    if (!Number.isSafeInteger(amount) || !amount || amount <= 0) {
+      return { ok: false, error: 'Pending award has no valid requested amount.' };
+    }
+    const policy = this.getRecoinState().policy;
+    if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is paused by Owner policy.' };
+    const wallet = (this.state.recoin_wallets || []).find((item) => item.id === entry.wallet_id);
+    const treasury = (this.state.recoin_wallets || []).find((item) => item.id === 'wallet-treasury');
+    if (!wallet || wallet.owner_type !== 'user' || wallet.frozen) {
+      return { ok: false, error: 'Recipient wallet is missing, invalid, or frozen.' };
+    }
+    if (!treasury || treasury.frozen || treasury.balance < amount || treasury.earned_balance < amount) {
+      return { ok: false, error: 'Treasury has insufficient available earned RECOIN to fund this award.' };
+    }
+    const dayPrefix = entry.created_at.slice(0, 10);
+    const dailyTotal = (this.state.recoin_ledger || [])
+      .filter((item) =>
+        item.id !== entry.id &&
+        item.recipient_id === entry.recipient_id &&
+        item.created_at.startsWith(dayPrefix) &&
+        item.direction !== 'debit' &&
+        item.direction !== 'opening' &&
+        item.issuance_category !== 'transfer' &&
+        item.issuance_category !== 'opening_balance' &&
+        (item.status === 'awarded' || item.status === 'pending_owner_approval')
+      )
+      .reduce((total, item) =>
+        total + (item.status === 'awarded' ? item.amount : item.requested_amount ?? 0), 0);
+    if (dailyTotal + amount > policy.daily_user_cap) {
+      return { ok: false, error: 'Approving this award would exceed the recipient daily RECOIN cap.' };
+    }
+
+    const transactionId = crypto.randomUUID();
+    treasury.balance -= amount;
+    treasury.earned_balance -= amount;
+    treasury.updated_at = now;
+    wallet.balance += amount;
+    wallet.earned_balance += amount;
+    if (entry.issuance_category === 'login_reward') wallet.login_rewards_balance += amount;
+    wallet.updated_at = now;
+    entry.status = 'awarded';
+    entry.amount = amount;
+    entry.direction = 'credit';
+    entry.transaction_id = transactionId;
+    entry.counterparty_wallet_id = treasury.id;
+    entry.source_wallet_id = treasury.id;
+    entry.approved_by = owner.id;
+    entry.approved_at = now;
+    (this.state.recoin_ledger || []).unshift({
+      id: crypto.randomUUID(),
+      wallet_id: treasury.id,
+      event_id: `fund:${entry.event_id || entry.id}`,
+      transaction_id: transactionId,
+      counterparty_wallet_id: wallet.id,
+      issuance_category: entry.issuance_category,
+      recipient_id: treasury.owner_id,
+      recipient_email: treasury.owner_label,
+      amount,
+      requested_amount: amount,
+      direction: 'debit',
+      reason: `Treasury funding for Owner-approved RECOIN award: ${entry.reason}`,
+      verified_source_type: entry.verified_source_type,
+      verified_source_id: entry.verified_source_id,
+      status: 'awarded',
+      created_at: now,
+    });
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_PENDING_AWARD_APPROVED',
+      severity: 'warning',
+      resource_type: 'recoin',
+      resource_id: entry.id,
+      outcome: 'allowed',
+      details: `Owner approved and Treasury-funded ${amount} RECOIN for ${entry.recipient_email}.`,
+    });
+    this.persistToDisk();
+    return { ok: true, entry };
+  }
+
 
   public awardLoginCoin(
     user: EcosystemUser,
