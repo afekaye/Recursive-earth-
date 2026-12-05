@@ -2275,8 +2275,43 @@ async function startServer() {
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+      res.json({ policy, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      res.status(400).json({ error: getSafeErrorMessage(error) });
+    }
+  });
+
+  app.patch('/api/owner/recoin/ledger/:entryId/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const result = store.reviewPendingRecoin(entryId, decision, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ entry: result.entry, economy: store.getEconomyOverview(req.authUser!) });
+  });
+
+  app.patch('/api/owner/economy/love-contributions/:id/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const score = Number(req.body?.value_score ?? 0);
+    const result = store.reviewLoveContribution(id, decision, score, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ contribution: result.contribution, economy: store.getEconomyOverview(req.authUser!) });
   });
 
   // ---------------------------------------------------------------------------
