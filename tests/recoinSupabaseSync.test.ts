@@ -67,6 +67,7 @@ test('financial mutations use the shared serialized CAS coordinator and reads hy
     'loved_ones_request', 'loved_ones_consent', 'loved_ones_owner_verification',
     'loved_ones_revoke', 'pending_award_review', 'love_contribution_review',
     'login_reward', 'policy_update', 'user_wallet_initial_allocation',
+    'reinvestment_record', 'checkpoint_restore_wallet_reconciliation',
   ]) assert.ok(server.includes(`'${action}'`), action);
 });
 
