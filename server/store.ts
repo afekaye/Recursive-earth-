@@ -8229,148 +8229,179 @@ export class RecursiveEarthStore {
     }
     const title = input.title.trim();
     const description = input.description.trim();
-    if (title.length < 4 || description.length < 12) {
-      return {
-        ok: false,
-        error: 'Provide a meaningful LOVE contribution title (min 4 chars) and description (min 12 chars).',
-      };
+    if (title.length < 4 || description.length < 12 || description.length > 12000) {
+      return { ok: false, error: 'Provide a title (4+ characters) and evidence description (12–12,000 characters).' };
     }
+    const duplicate = (this.state.love_contributions || []).some((record) =>
+      record.contributor_id === actor.id &&
+      record.title.trim().toLowerCase() === title.toLowerCase() &&
+      record.status !== 'rejected_spam'
+    );
+    if (duplicate) return { ok: false, error: 'A contribution with this title is already recorded for your account.' };
 
     const now = new Date().toISOString();
-    const contribId = crypto.randomUUID();
-    const valId = crypto.randomUUID();
+    const contributionId = crypto.randomUUID();
+    const valueId = crypto.randomUUID();
     const ulveesId = crypto.randomUUID();
-    const policy = this.getRecoinState().policy;
-    const baseReward = policy.love_contribution_base_reward ?? 18;
-
-    const valueScore = Math.min(100, 65 + Math.round(description.length / 10));
-    const recoinOut = this.awardVerifiedRecoin({
-      recipient: actor,
-      amount: baseReward,
-      reason: `LOVE ${input.love_category} valued via ULVEES: ${title}`,
-      verified_source_type: 'love_contribution',
-      verified_source_id: contribId,
-      dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
-      issuance_category: 'love_contribution',
-    });
-
+    const userWalletId = `wallet-user-${actor.id}`;
     const valueItem: UniversalValueRegistryItem = {
-      id: valId,
+      id: valueId,
       title: `LOVE (${input.love_category}): ${title}`,
       asset_kind: 'love_input',
       ucre_id: null,
-      valuation_units: recoinOut.awardedAmount * 10 || baseReward * 5,
-      valuation_method: 'ULVEES Verified Contribution Heuristic',
+      valuation_units: 0,
+      valuation_method: 'Pending Owner evidence review; no value or RECOIN award has been assigned.',
       evidence: [description.slice(0, 140)],
       attribution: actor.email,
-      provenance_hash: crypto
-        .createHash('sha256')
-        .update(`${valId}:${title}:${actor.email}`)
+      provenance_hash: crypto.createHash('sha256')
+        .update(`${valueId}:${title}:${actor.email}`)
         .digest('hex')
         .slice(0, 16),
-      owner_approved: actor.role === 'owner' || recoinOut.awardedAmount > 0,
+      owner_approved: false,
       external_market_claim: false,
       legal_review_status: 'internal_unit_only',
       created_at: now,
     };
-
-    const userWallet = this.ensureWallet(
-      `wallet-user-${actor.id}`,
-      'user',
-      actor.id,
-      `${actor.display_name} (${actor.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
-
     const ulveesRecord: UlveesExchangeRecord = {
       id: ulveesId,
       source_type: `love_${input.love_category}`,
-      source_id: contribId,
-      love_input_id: contribId,
-      value_registry_id: valId,
+      source_id: contributionId,
+      love_input_id: contributionId,
+      value_registry_id: valueId,
       from_wallet_id: 'wallet-treasury',
-      to_wallet_id: userWallet.id,
-      recoin_amount: recoinOut.awardedAmount,
-      multiplier_note: `LOVE(${input.love_category}) · score=${valueScore}/100`,
-      status: recoinOut.awardedAmount > 0 ? 'settled' : 'blocked_policy',
+      to_wallet_id: userWalletId,
+      recoin_amount: 0,
+      multiplier_note: 'Pending Owner evidence review; no settlement or RECOIN issuance has occurred.',
+      status: 'pending_review',
       created_at: now,
     };
-
     const contribution: LoveContributionRecord = {
-      id: contribId,
+      id: contributionId,
       contributor_id: actor.id,
       contributor_email: actor.email,
       love_category: input.love_category,
       title,
       description,
-      verified_value_score: valueScore,
-      recoin_awarded: recoinOut.awardedAmount,
+      verified_value_score: 0,
+      recoin_awarded: 0,
       ulvees_record_id: ulveesId,
-      status: recoinOut.entry?.status === 'blocked_anti_gaming' ? 'rejected_spam' : 'verified',
+      status: 'pending_review',
       created_at: now,
     };
-
     if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
     if (!Array.isArray(this.state.ulvees_exchanges)) this.state.ulvees_exchanges = [];
     if (!Array.isArray(this.state.love_contributions)) this.state.love_contributions = [];
-
     this.state.value_registry.unshift(valueItem);
     this.state.ulvees_exchanges.unshift(ulveesRecord);
     this.state.love_contributions.unshift(contribution);
     this.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: 'ULVEES_LOVE_VALUATION',
+      event_type: 'ULVEES_LOVE_SUBMITTED',
       severity: 'info',
       resource_type: 'ulvees',
       resource_id: ulveesId,
-      outcome: recoinOut.awardedAmount > 0 ? 'allowed' : 'recorded',
-      details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
+      outcome: 'recorded',
+      details: `LOVE contribution "${title}" submitted for Owner review; no automatic valuation or RECOIN issuance occurred.`,
     });
     this.persistToDisk();
     return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord };
   }
 
-  public registerValueAsset(
-    input: {
-      title: string;
-      asset_kind: UniversalValueRegistryItem['asset_kind'];
-      valuation_units: number;
-      valuation_method: string;
-      evidence: string[];
-      ucre_id?: string | null;
-    },
-    actor: EcosystemUser
-  ): UniversalValueRegistryItem {
-    if (!this.hasRecoinAccess(actor)) {
-      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+  public reviewLoveContribution(
+    contributionId: string,
+    decision: 'approve' | 'reject',
+    valueScore: number,
+    owner: EcosystemUser
+  ): { ok: boolean; contribution?: LoveContributionRecord; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to review LOVE contributions.' };
+    const contribution = (this.state.love_contributions || []).find((item) => item.id === contributionId);
+    if (!contribution || contribution.status !== 'pending_review') {
+      return { ok: false, error: 'Pending LOVE contribution was not found.' };
     }
+    const valueItem = (this.state.value_registry || []).find((item) =>
+      item.id && item.asset_kind === 'love_input' &&
+      item.attribution === contribution.contributor_email &&
+      item.title === `LOVE (${contribution.love_category}): ${contribution.title}`
+    );
+    const ulveesRecord = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+    if (!valueItem || !ulveesRecord) return { ok: false, error: 'LOVE value registry or ULVEES provenance record is missing.' };
     const now = new Date().toISOString();
-    const id = crypto.randomUUID();
-    const item: UniversalValueRegistryItem = {
-      id,
-      title: input.title.trim(),
-      asset_kind: input.asset_kind || 'creation',
-      ucre_id: input.ucre_id || null,
-      valuation_units: Math.max(0, Number(input.valuation_units) || 0),
-      valuation_method: input.valuation_method.trim() || 'Internal Ecosystem Unit Valuation',
-      evidence: input.evidence.filter(Boolean),
-      attribution: actor.email,
-      provenance_hash: crypto
-        .createHash('sha256')
-        .update(`${id}:${input.title}:${actor.email}`)
-        .digest('hex')
-        .slice(0, 16),
-      owner_approved: actor.role === 'owner',
-      external_market_claim: false,
-      legal_review_status: 'pending_legal_review',
-      created_at: now,
-    };
-    if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
-    this.state.value_registry.unshift(item);
+
+    if (decision === 'reject') {
+      contribution.status = 'rejected_spam';
+      valueItem.owner_approved = false;
+      valueItem.valuation_units = 0;
+      valueItem.valuation_method = 'Rejected by Owner after evidence review; no economic value assigned.';
+      ulveesRecord.status = 'rejected';
+      ulveesRecord.recoin_amount = 0;
+      ulveesRecord.multiplier_note = 'Rejected by Owner; no settlement or RECOIN issuance occurred.';
+      this.recordAudit({
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'ULVEES_LOVE_REJECTED',
+        severity: 'warning',
+        resource_type: 'ulvees',
+        resource_id: ulveesRecord.id,
+        outcome: 'allowed',
+        details: `Owner rejected LOVE contribution "${contribution.title}".`,
+      });
+      this.persistToDisk();
+      return { ok: true, contribution };
+    }
+
+    if (!Number.isSafeInteger(valueScore) || valueScore < 1 || valueScore > 100) {
+      return { ok: false, error: 'Owner review score must be a whole number from 1 to 100.' };
+    }
+    const policy = this.getRecoinState().policy;
+    const requestedReward = Math.round((policy.love_contribution_base_reward ?? 18) * valueScore / 100);
+    let awardedAmount = 0;
+    if (requestedReward > 0) {
+      const award = this.awardVerifiedRecoin({
+        recipient: this.getUserById(contribution.contributor_id) || owner,
+        amount: requestedReward,
+        reason: `Owner-verified LOVE contribution: ${contribution.title}`,
+        verified_source_type: 'love_contribution',
+        verified_source_id: contribution.id,
+        dedupeKey: `love:${contribution.id}`,
+        issuance_category: 'love_contribution',
+      });
+      if (award.entry?.status === 'pending_owner_approval') {
+        const approved = this.reviewPendingRecoin(award.entry.id, 'approve', owner);
+        if (!approved.ok) return { ok: false, error: approved.error };
+        awardedAmount = approved.entry?.amount ?? 0;
+      } else if (award.entry?.status === 'blocked_insufficient_funds') {
+        return { ok: false, error: 'Contribution remains pending because Treasury funding is insufficient; Owner may retry after funding.' };
+      } else if (award.entry?.status === 'blocked_anti_gaming') {
+        return { ok: false, error: 'Contribution reward was blocked by anti-gaming or daily-cap policy.' };
+      } else {
+        awardedAmount = award.awardedAmount;
+      }
+    }
+
+    contribution.status = 'verified';
+    contribution.verified_value_score = valueScore;
+    contribution.recoin_awarded = awardedAmount;
+    valueItem.owner_approved = true;
+    valueItem.valuation_units = valueScore;
+    valueItem.valuation_method = `Owner-reviewed evidence score (${valueScore}/100); internal score units only, not a market price or RECOIN exchange rate.`;
+    ulveesRecord.status = awardedAmount > 0 ? 'settled' : 'blocked_policy';
+    ulveesRecord.recoin_amount = awardedAmount;
+    ulveesRecord.multiplier_note = `Owner-reviewed score=${valueScore}/100; RECOIN reward=${awardedAmount}; no external market claim.`;
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'ULVEES_LOVE_APPROVED',
+      severity: 'info',
+      resource_type: 'ulvees',
+      resource_id: ulveesRecord.id,
+      outcome: 'allowed',
+      details: `Owner verified LOVE contribution "${contribution.title}" with score ${valueScore}/100 and Treasury-funded reward ${awardedAmount} RC.`,
+    });
     this.persistToDisk();
-    return item;
+    return { ok: true, contribution };
   }
+
 
   public transferRecoin(
     input: { to_wallet_id: string; amount: number; note: string },
