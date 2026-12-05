@@ -59,7 +59,7 @@ export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, draftScope =
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    onDirtyChangeRef.current(durable.status === 'saving' || durable.status === 'error' || Boolean(query.trim()));
+    onDirtyChangeRef.current(durable.hasUnsavedChanges || Boolean(query.trim()));
   }, [query, durable.status]);
 
   useEffect(() => {
