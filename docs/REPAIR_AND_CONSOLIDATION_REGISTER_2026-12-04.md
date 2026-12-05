@@ -475,3 +475,40 @@ A targeted history and repository recovery pass was performed for the two unreso
 - No source file, application path, database, protected lineage, permission, secret, or deployment was changed by this recovery check.
 - Next recovery target is the original 4 December upload/message containing the 1,163-line `EcosystemHubApps.tsx` body, followed by any original workspace/archive copy of `SystemApps.tsx`. Once exact bytes are recovered, verify hashes, imports/exports, dependency closure, and TypeScript/build tests before integrating.
 - Until then, the desktop import/build blocker remains open. This register update records evidence; it does not resolve the missing-source blocker or certify a build.
+
+
+## 18. Encrypted restore failure-window review — 5 December 2026
+
+The current `main` implementation and the broader audit-branch implementation were re-read at the exact source level. The audit-branch rollback improvement is materially safer, but it is not yet a complete crash-safe restore transaction and must not be treated as release-ready.
+
+### 18.1 Confirmed main-branch defect
+- `main` snapshots only the in-memory state reference and the corruption-block flag before restore; it does not capture exact original primary and `.last-good` bytes/hashes.
+- After a failed primary write, the catch path calls `persistToDisk(previousState, { skipLastGood: true })`. That helper catches and records write errors internally rather than throwing, so the caller cannot infer successful rollback merely because control returned.
+- The catch path may then read the current primary and copy those bytes into `.last-good` without independently proving they match the pre-restore trusted file.
+- When no primary mutation is flagged, the catch path still serializes and persists the in-memory state, potentially rewriting both primary and `.last-good` when the restore did not need to touch either file.
+- Conclusion: do not use the main-branch failure path as a safe rollback guarantee.
+
+### 18.2 Audit-branch improvement confirmed
+- Audit branch `audit/supabase-application-reconciliation`, `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`, captures exact primary and `.last-good` bytes, original existence flags and SHA-256 values before the restore try block.
+- Its catch path independently restores each original file (or original absence), reads each back, and verifies its exact SHA-256. It no longer uses `persistToDisk` as the rollback mechanism and does not promote the failed candidate to `.last-good`.
+- This corrects the most serious in-process rollback flaw identified on `main`.
+
+### 18.3 Remaining audit-branch failure windows
+1. **No durable transaction journal:** neither the inspected main nor audit-branch restore path writes a durable restore-intent marker before replacing the primary file. A process crash after candidate write and before final verification/promotion can leave a structurally valid candidate at the primary path. Startup accepts a structurally valid primary; it has no restore transaction record telling it to finish or block recovery.
+2. **Rollback failure is not restart-safe:** audit-branch catch sets `persistenceBlockedOnCorruption = true` if either exact-byte rollback fails, but this flag is process memory only. A new process can load a valid-looking candidate primary because no durable marker survives the process.
+3. **Audit durability ambiguity:** `createPreOperationBackup` calls `recordAudit`, which persists state during restore preparation. The catch then restores the byte snapshot taken before those audit writes. This correctly restores original data bytes but can remove restore-approval/failure audit entries from local state; Supabase audit synchronization is a separate best-effort side effect and does not establish a durable local recovery record.
+4. **Promotion boundary:** candidate primary verification and `.last-good` promotion are separate writes. A crash or write failure between them needs deterministic startup reconciliation, not a guess based only on which file currently parses.
+5. **Filesystem durability:** exact read-back/hash checks verify visible bytes, but crash/power-loss guarantees also depend on atomic-write implementation, file and directory fsync behavior, and the storage platform. These must be inspected and failure-injected rather than assumed.
+
+### 18.4 Required minimal repair design — proposal, not implemented
+- Add a versioned, durable restore journal in the same protected state directory. Before any live state mutation, record transaction ID, backup ID, phase, original primary/last-good existence and SHA-256 values, candidate SHA-256, and a reference to the verified pre-restore backup. Write and independently read-back verify the journal.
+- Use explicit monotonic phases such as `prepared`, `candidate_written`, `candidate_verified`, `last_good_promoted`, and `committed`. Never infer commit solely from primary-file parse success.
+- On startup, resolve any journal before accepting the primary or performing migrations/backfills. If journal state is incomplete or inconsistent, preserve every candidate/original/archive, block ordinary persistence, and require Owner-directed recovery; do not auto-seed.
+- On in-process failure, restore exact original file bytes/absence independently and verify them. If any restoration step fails, retain the journal and quarantine/copy the candidate without overwriting trusted last-good. A fresh process must remain fail-closed.
+- Record restore approval/failure/completion in a durable transaction/audit record that is not erased when original primary bytes are restored. Avoid depending solely on optional remote synchronization.
+- Add deterministic failure injection at journal write/read-back, candidate write/read-back, hash/parse/count validation, last-good promotion, commit marker, rollback write/read-back, and process restart boundaries.
+- Test both original-file existence combinations (primary and/or last-good absent), corrupt original files, interrupted phases, rollback failures, and fresh-process startup. Verify original bytes/hashes, candidate preservation, backup archives, in-memory state, audit durability, and protected lineage.
+- Review `atomicWriteFile` fsync/rename semantics and directory durability before claiming power-loss safety.
+
+### 18.5 Change boundary
+This review is static source inspection only. No application code, tests, main branch, audit branch, database, SQL, protected roots, `re_descendants`, permissions, secrets, Netlify configuration, or deployment was changed. The audit-branch rollback improvement is evidence to reuse selectively, not approval to merge the broad audit branch. The journal and startup reconciliation design remains proposed and awaits explicit Owner approval before code changes.
