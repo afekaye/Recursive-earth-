@@ -1,5 +1,6 @@
 export type SectorCatalogueLifecycle =
-  | 'reported_runtime'
+  | 'persisted_sector'
+  | 'runtime_capability'
   | 'approved_planned'
   | 'discovery_domain';
 
@@ -12,19 +13,22 @@ export interface SectorCatalogueEntry {
 }
 
 export const SECTOR_CATALOGUE: readonly SectorCatalogueEntry[] = [
-  { id: 'quantum', name: 'Quantum Sector', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Quantum simulation, hybrid/classical comparisons, reproducible experiments and error mitigation. Physical QPU access remains Owner-gated.' },
-  { id: 'game', name: 'GAME Sector', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Game creation, governed modules, sessions, quests and contained ecosystem simulations.' },
-  { id: 'atomic-earth', name: 'ATOMIC-EARTH', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Atomic creation projects, lifecycle management, reinvestment, digital twins and machine intelligence.' },
-  { id: 'recoin', name: 'RECOIN / Finance Runtime', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Ecosystem value accounting, wallets, ledger, contributions and approved economic workflows.' },
-  { id: 'social-hub', name: 'Social Intelligence & Connectivity Hub', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Internal community intelligence and separately governed external connectivity.' },
-  { id: 'universal-os', name: 'Universal OS Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Authorized, non-destructive interoperability across desktop, mobile, cloud, embedded, virtualized and hardware environments.' },
-  { id: 'medical', name: 'Medical Sector', group: 'Medical & life sciences', lifecycle: 'reported_runtime', description: 'Independent medical intelligence and healthcare architecture; operational clinical capability requires separate verification and qualified human oversight.' },
-  { id: 'creation-registry', name: 'Owner Creation Registry / Descendant Forge', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Creation lifecycle, identity, lineage, generation, access, versioning and protected export governance.' },
-  { id: 'reverse-engineering', name: 'Reverse Engineering Centre', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Authorized system analysis, comparative research, contained prototyping, interoperability and testing.' },
-  { id: 'afekaye', name: 'AFEKAYE Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Owner-exclusive cross-sector intelligence and analysis.' },
-  { id: 'will', name: 'WILL Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Personal and collective intelligence with Novice, Amateur and Professional modes.' },
-  { id: 'sponsorship', name: 'Sponsorship & Launch Governance', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Governed launch and sponsorship records; external contact and commercialization remain Owner-authorized.' },
+  { id: 'core-governance', name: 'Core Platform & Governance', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Foundational identity, server-enforced authorization, offline reconciliation and Owner authority controls.' },
+  { id: 'descendant-forge', name: 'Descendant Applications Forge', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Generates governed descendant applications with verifiable identity, lineage, generation and capability boundaries.' },
+  { id: 'quantum-solver', name: 'Quantum Computation & Problem-Solving', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Classical solvers, statevector quantum simulations, hybrid experiments and Owner-gated physical hardware.' },
+  { id: 'reverse-eng-dept', name: 'Authorized Reverse Engineering', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Authorized clean-room architecture decomposition, code analysis and comparative evaluation.' },
+  { id: 'game-sector', name: 'Interactive Game & Simulation Sector', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Contained simulations, provenance-tracked game modules, sessions and Owner governance.' },
+  { id: 'recoin-sector', name: 'Universal RECOIN, LOVE & ULVEES Economy', group: 'Business & economy', lifecycle: 'persisted_sector', description: 'Ecosystem wallets, ledger, contribution valuation, exchange and Owner economic controls.' },
+  { id: 'atomic-earth', name: 'Atomic Earth, Scale Layer & Digital Twins', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Atomic-to-planetary modeling, machine CAD/BOM workflows and simulated digital twins.' },
+  { id: 'neg-core', name: 'NEGATIVE Adversarial & Failure Lab', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Defensive fault testing, adversarial stress, deconstruction and recovery validation in authorized containment.' },
 
+  { id: 'social-hub', name: 'Social Intelligence & Connectivity Hub', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Internal community intelligence and separately governed external connectivity.' },
+  { id: 'universal-os', name: 'Universal OS Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Authorized, non-destructive interoperability across desktop, mobile, cloud, embedded, virtualized and hardware environments.' },
+  { id: 'afekaye', name: 'AFEKAYE Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Owner-exclusive cross-sector intelligence and analysis.' },
+  { id: 'will', name: 'WILL Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Personal and collective intelligence with Novice, Amateur and Professional modes.' },
+  { id: 'sponsorship', name: 'Sponsorship & Launch Governance', group: 'Business & economy', lifecycle: 'runtime_capability', description: 'Governed launch and sponsorship records; external contact and commercialization remain Owner-authorized.' },
+
+  { id: 'medical', name: 'Medical Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Independent medical intelligence and healthcare architecture; clinical workflows require qualified human oversight and separate verification.' },
   { id: 'medical-healthcare', name: 'Medical & Healthcare Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Independent healthcare research, knowledge, care pathways and sector intelligence.' },
   { id: 'hospital', name: 'Hospital Sector / Flagship Hospital', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'A full hospital architecture spanning emergency, ICU, surgery, maternity, paediatrics, specialties, diagnostics, pharmacy, rehabilitation, patient rights and care coordination.' },
   { id: 'medical-workforce', name: 'Universal Medical Workforce & Specialist Care Network', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Specialist and subspecialist coverage planning for common, rare, complex and unusual conditions without implying unavailable staff or expertise.' },
