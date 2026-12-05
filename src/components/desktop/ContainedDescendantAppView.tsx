@@ -129,7 +129,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
       allowCommercialization !== d.permissions.allow_commercialization ||
       allowExternalShare !== d.permissions.allow_external_share ||
       exportLocked !== d.export_locked;
-    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(newVersion.trim() || changelog.trim() || policyModified);
+    const dirty = durable.hasUnsavedChanges || Boolean(newVersion.trim() || changelog.trim() || policyModified);
     onDirtyChangeRef.current(dirty);
   }, [
     launchData,
