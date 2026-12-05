@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: recursive-earth-test
           POSTGRES_DB: recursive_earth_test
@@ -35,6 +35,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
+      - name: Confirm disposable PostgreSQL version
+        env:
+          PGPASSWORD: recursive-earth-test
+        run: psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -c 'SHOW server_version;'
       - name: Apply RECOIN migration to disposable PostgreSQL
         env:
           PGPASSWORD: recursive-earth-test
