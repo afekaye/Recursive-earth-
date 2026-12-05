@@ -1474,6 +1474,16 @@ async function startServer() {
     res.status(201).json(result);
   });
 
+  app.post('/api/owner/competitions/calendar/:year/generate', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const year = Number(req.params.year);
+    const result = store.generateHopedalotAnnualCalendar(year, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result);
+  });
+
   app.patch('/api/owner/competitions/entries/:entryId/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const body = req.body ?? {};
     const status = ['under_review', 'approved', 'disqualified'].includes(body.status) ? body.status : null;
