@@ -36,14 +36,15 @@ export async function resolveInternalIdentityId(
 ): Promise<string | null> {
   if (!isUuid(verifiedAuthUserId)) return null;
 
-  const { data, error } = await sb
-    .from('identities')
-    .select('id,status')
-    .eq('external_auth_id', verifiedAuthUserId)
-    .maybeSingle();
+  // The live service_role intentionally has no direct SELECT on identities.
+  // Resolve through a SECURITY DEFINER RPC with EXECUTE granted only to
+  // service_role; the RPC returns only the active internal identity UUID.
+  const { data, error } = await sb.rpc('resolve_recursive_earth_sync_identity', {
+    p_external_auth_id: verifiedAuthUserId,
+  });
 
-  if (error || !data || data.status !== 'active' || !isUuid(String(data.id))) return null;
-  return String(data.id);
+  if (error || typeof data !== 'string' || !isUuid(data)) return null;
+  return data;
 }
 
 /**
