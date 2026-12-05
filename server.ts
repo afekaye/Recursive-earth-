@@ -1430,6 +1430,98 @@ async function startServer() {
     res.json(out);
   });
 
+
+  // ---------------------------------------------------------------------------
+  // HOPEDALOT COMPETITIONS — authenticated participant access, Owner governance
+  // ---------------------------------------------------------------------------
+  app.get('/api/competitions', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(store.getHopedalotCompetitionSnapshot(req.authUser!));
+  });
+
+  app.post('/api/competitions/:competitionId/entries', requireAuth, (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const result = store.submitHopedalotEntry(String(req.params.competitionId || ''), {
+      submission_title: String(body.submission_title || ''),
+      description: String(body.description || ''),
+      media_references: Array.isArray(body.media_references) ? body.media_references : [],
+      rights_confirmed: body.rights_confirmed === true,
+      sponsorship_disclosed: body.sponsorship_disclosed === true,
+    }, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result);
+  });
+
+  app.post('/api/owner/competitions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const result = store.createHopedalotCompetition({
+      stream: body.stream,
+      title: String(body.title || ''),
+      cycle_label: String(body.cycle_label || ''),
+      sequence_number: body.sequence_number == null ? null : Number(body.sequence_number),
+      starts_at: String(body.starts_at || ''),
+      ends_at: String(body.ends_at || ''),
+      rules_summary: String(body.rules_summary || ''),
+      prize_pool_amount: body.prize_pool_amount == null ? 0 : Number(body.prize_pool_amount),
+      prize_unit: ['RECOIN', 'NGN', 'USD', 'unfunded'].includes(body.prize_unit) ? body.prize_unit : 'unfunded',
+    }, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result);
+  });
+
+  app.patch('/api/owner/competitions/entries/:entryId/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const status = ['under_review', 'approved', 'disqualified'].includes(body.status) ? body.status : null;
+    if (!status) {
+      res.status(400).json({ error: 'A valid review status is required.' });
+      return;
+    }
+    const result = store.reviewHopedalotEntry(String(req.params.entryId || ''), {
+      status,
+      score: body.score == null ? null : Number(body.score),
+      judge_notes: String(body.judge_notes || ''),
+    }, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/owner/competitions/earnings', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const result = store.recordHopedalotEarning({
+      competition_id: String(body.competition_id || ''),
+      entry_id: String(body.entry_id || ''),
+      participant_id: String(body.participant_id || ''),
+      participant_name: String(body.participant_name || ''),
+      source_type: body.source_type,
+      amount: Number(body.amount),
+      unit: body.unit,
+      idempotency_key: String(body.idempotency_key || ''),
+      evidence_reference: String(body.evidence_reference || ''),
+    }, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result);
+  });
+
+  app.post('/api/owner/competitions/earnings/:earningId/release', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const result = store.releaseHopedalotEarning(String(req.params.earningId || ''), req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
   // ---------------------------------------------------------------------------
   // OWNER AUTHORITY EXCLUSIVE ROUTES
   // ---------------------------------------------------------------------------
