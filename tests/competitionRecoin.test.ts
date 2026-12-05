@@ -15,6 +15,7 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const steward = users.find(u => u.role === 'steward')!;
     const love = users.find(u => u.role === 'love')!;
     store.updateRecoinPolicy({ enabled: true }, owner);
+    store.getEconomyOverview(owner); // initialize the existing wallet set before prize settlement
     const start_at = new Date(Date.now() - 60_000).toISOString();
     const end_at = new Date(Date.now() + 86_400_000).toISOString();
     const created = store.createCompetition({ kind: 'currency_artwork', title: 'Currency artwork', period_key: '2026-12', description: 'Original artwork competition', start_at, end_at, prize_pool: 100 }, owner);
@@ -37,7 +38,7 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false, 'RECOIN permission must be revalidated at payout');
     assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: true } }, owner).ok, true);
     const paid = store.approveCompetitionPayout(id, entry.entry!.id, owner);
-    assert.equal(paid.ok, true);
+    assert.equal(paid.ok, true, paid.error);
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false);
     const state = store.getRecoinState(owner);
     assert.ok(state.ledger.some(x => x.id === paid.ledger_id && x.event_id === `competition:${id}:${entry.entry!.id}` && x.issuance_category === 'competition_prize' && x.amount === 75));
