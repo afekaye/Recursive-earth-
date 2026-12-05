@@ -1,4 +1,5 @@
 import { getSupabaseAdmin, isSupabaseConfigured } from './security.ts';
+import { appendSyncEvent, readSyncEvents, readSyncRecords, resolveInternalIdentityId, writeSyncRecord } from './supabaseBridge.ts';
 import type {
   AfekayeSession,
   AuditLogEntry,
@@ -47,8 +48,7 @@ const CLOUD_SYNC_ENABLED = false;
 
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
-// Keep cloud sync fail-closed until the live-schema identity and domain mapping is
-// reviewed and explicitly implemented. Similar table names do not prove compatibility.
+// Cloud writes remain disabled by the independent rollout gate above.
 
 let schemaReady = false;
 
