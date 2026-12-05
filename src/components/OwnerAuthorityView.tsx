@@ -44,6 +44,16 @@ interface SupabaseStatusView {
   lastError: string | null;
 }
 
+interface RecoinSyncStatusView {
+  enabled: boolean;
+  initialized: boolean;
+  cloud_revision?: number;
+  local_revision: number;
+  local_counts?: { wallets: number; ledger_entries: number; relationships: number; loans: number };
+  updated_at?: string | null;
+  note?: string;
+}
+
 interface OwnerAuthorityViewProps {
   onGlobalRefresh: () => Promise<void>;
 }
@@ -55,6 +65,8 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [sbStatus, setSbStatus] = useState<SupabaseStatusView | null>(null);
   const [recoinPolicy, setRecoinPolicy] = useState<RecoinPolicy | null>(null);
+  const [recoinSyncStatus, setRecoinSyncStatus] = useState<RecoinSyncStatusView | null>(null);
+  const [seedingRecoinSync, setSeedingRecoinSync] = useState(false);
   const [passkeys, setPasskeys] = useState<WebAuthnCredentialMeta[]>([]);
   const [passkeyLabel, setPasskeyLabel] = useState('Owner Device Enclave / Face-ID');
   const [backupStatus, setBackupStatus] = useState<BackupSystemStatus | null>(null);
@@ -105,7 +117,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
   const loadGovernance = async () => {
     setLoading(true);
     try {
-      const [data, sbRes, recoinRes, pkRes, bkRes] = await Promise.all([
+      const [data, sbRes, recoinRes, pkRes, bkRes, recoinSyncRes] = await Promise.all([
         apiRequest<{
           users: EcosystemUser[];
           policies: PlatformPolicies;
@@ -116,6 +128,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
         apiRequest<{ policy: RecoinPolicy }>('/api/recoin/status'),
         apiRequest<{ passkeys: WebAuthnCredentialMeta[] }>('/api/owner/passkeys'),
         apiRequest<BackupSystemStatus>('/api/owner/backups'),
+        apiRequest<RecoinSyncStatusView>('/api/owner/recoin/sync/status').catch(() => null),
       ]);
       setUsers(data.users);
       setPolicies(data.policies);
@@ -123,6 +136,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
       setAuditLogs(data.audit_logs);
       setSbStatus(sbRes.status);
       setRecoinPolicy(recoinRes.policy);
+      if (recoinSyncRes) setRecoinSyncStatus(recoinSyncRes);
       setPasskeys(pkRes.passkeys || []);
       setBackupStatus(bkRes);
     } catch (err) {
@@ -135,6 +149,32 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
   useEffect(() => {
     void loadGovernance();
   }, []);
+
+  const handleInitializeRecoinCloudSync = async () => {
+    if (!recoinSyncStatus?.enabled || recoinSyncStatus.initialized || seedingRecoinSync) return;
+    const confirmed = window.confirm(
+      'Initialize the empty Supabase RECOIN snapshot from this application’s current local wallets, complete ledger, Loved Ones relationships, loans and related records? This is a one-time seed and will not overwrite an existing cloud snapshot.'
+    );
+    if (!confirmed) return;
+    setSeedingRecoinSync(true);
+    setStatusMsg(null);
+    try {
+      const result = await apiRequest<{
+        initialized: boolean;
+        revision: number;
+        counts: { wallets: number; ledger_entries: number; relationships: number; loans: number };
+      }>('/api/owner/recoin/sync/initialize', { method: 'POST', body: { confirm: true } });
+      setStatusMsg(
+        `RECOIN cloud snapshot initialized at revision ${result.revision}: ${result.counts.wallets} wallets, ${result.counts.ledger_entries} ledger entries, ${result.counts.relationships} relationships and ${result.counts.loans} loans.`
+      );
+      await loadGovernance();
+      await onGlobalRefresh();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'RECOIN cloud initialization failed.');
+    } finally {
+      setSeedingRecoinSync(false);
+    }
+  };
 
   const handleSupabaseSync = async () => {
     setSyncingSb(true);
@@ -1255,6 +1295,45 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
               );
             })}
           </div>
+        </section>
+      )}
+
+      {recoinSyncStatus && (
+        <section className="bg-[#0D111A] border border-slate-800 rounded-xl p-5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-slate-100">
+              RECOIN Shared Supabase Synchronization
+            </h2>
+            <span className={`font-mono ${recoinSyncStatus.initialized ? 'text-emerald-300' : recoinSyncStatus.enabled ? 'text-amber-300' : 'text-slate-400'}`}>
+              {recoinSyncStatus.initialized ? 'INITIALIZED' : recoinSyncStatus.enabled ? 'AWAITING OWNER SEED' : 'DISABLED'}
+            </span>
+          </div>
+          <p className="text-slate-400">
+            {recoinSyncStatus.enabled
+              ? recoinSyncStatus.initialized
+                ? 'Shared wallet, ledger, Loved Ones and loan state is stored in Supabase with transactional revision checks.'
+                : 'The cloud feature gate is enabled, but no cloud snapshot exists. Existing local RECOIN data remains unchanged until you explicitly initialize it.'
+              : 'No RECOIN data is being sent to Supabase. The draft migration and separate Owner go-live approval are still required.'}
+          </p>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-slate-300 font-mono">
+            <span>Local revision: {recoinSyncStatus.local_revision}</span>
+            {recoinSyncStatus.initialized && <span>Cloud revision: {recoinSyncStatus.cloud_revision ?? '—'}</span>}
+            {recoinSyncStatus.local_counts && (
+              <span>
+                {recoinSyncStatus.local_counts.wallets} wallets · {recoinSyncStatus.local_counts.ledger_entries} ledger entries · {recoinSyncStatus.local_counts.relationships} relationships · {recoinSyncStatus.local_counts.loans} loans
+              </span>
+            )}
+          </div>
+          {recoinSyncStatus.enabled && !recoinSyncStatus.initialized && (
+            <button
+              type="button"
+              disabled={seedingRecoinSync}
+              onClick={() => void handleInitializeRecoinCloudSync()}
+              className="px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-950/20 text-amber-200 disabled:opacity-50"
+            >
+              {seedingRecoinSync ? 'Initializing…' : 'Initialize Supabase from existing local RECOIN state'}
+            </button>
+          )}
         </section>
       )}
 
