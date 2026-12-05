@@ -6402,6 +6402,7 @@ export class RecursiveEarthStore {
   // Social Intelligence & Connectivity Hub
   // ---------------------------------------------------------------------------
   public listSocialCommunities(user: EcosystemUser): SocialCommunity[] {
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const all = this.state.social_communities || [];
     if (user.role === 'owner') return all;
     return all.filter((c) => {
@@ -6467,6 +6468,9 @@ export class RecursiveEarthStore {
     scope: SocialMessage['scope'],
     actor: EcosystemUser
   ): { ok: boolean; message?: SocialMessage; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot post social messages.' };
+    }
     const allowed = this.listSocialCommunities(actor).find((c) => c.id === communityId);
     if (!allowed) return { ok: false, error: 'Community not found or unauthorized.' };
     if (allowed.status !== 'active' && actor.role !== 'owner') {
