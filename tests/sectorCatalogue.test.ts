@@ -45,6 +45,13 @@ test('approved medical and business plans remain plans, not falsely reported as 
     'medical-translation',
     'global-business-intelligence',
     'business-sustainability',
+    'architecture-coordination',
+    'data-governance-interoperability',
+    'owner-command-centre',
+    'dual-validation-framework',
+    'verified-loved-ones-network',
+    'positive-values-framework',
+    'vote-application',
   ];
   for (const id of required) {
     const entry = SECTOR_CATALOGUE.find((item) => item.id === id);
@@ -52,6 +59,14 @@ test('approved medical and business plans remain plans, not falsely reported as 
     assert.equal(entry.lifecycle, 'approved_planned', `${id} must not be misrepresented as implemented`);
     assert.equal(entry.persistedCode, undefined, `${id} must not claim a database sector code`);
   }
+});
+
+test('Medical Sector and healthcare delivery have distinct responsibilities', () => {
+  const medical = SECTOR_CATALOGUE.find((entry) => entry.id === 'medical');
+  const healthcare = SECTOR_CATALOGUE.find((entry) => entry.id === 'medical-healthcare');
+  assert.ok(medical?.description.includes('umbrella medical'));
+  assert.ok(healthcare?.description.includes('Healthcare delivery'));
+  assert.notEqual(medical?.description, healthcare?.description);
 });
 
 test('runtime capabilities and discovery domains remain distinct lifecycle categories', () => {
