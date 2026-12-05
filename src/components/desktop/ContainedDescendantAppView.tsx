@@ -15,6 +15,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   ComputationParadigm,
   ConnectionEvaluationResult,
@@ -49,16 +50,23 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // Gateway Compute Bridge
-  const [computeParadigm, setComputeParadigm] = useState<ComputationParadigm>('classical');
+  // Gateway and evolution inputs are restored per descendant. Policy values
+  // continue to be initialized from the current server-authoritative record.
+  const durable = useDurableDraft(`re:draft:${user.id}:descendant-runtime:${descendantId}`, {
+    computeParadigm: 'classical' as ComputationParadigm,
+    newVersion: '',
+    changelog: '',
+    lockExportOnEvolve: false,
+  });
+  const { computeParadigm, newVersion, changelog, lockExportOnEvolve } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setComputeParadigm = (computeParadigm: ComputationParadigm) => patchDraft({ computeParadigm });
+  const setNewVersion = (newVersion: string) => patchDraft({ newVersion });
+  const setChangelog = (changelog: string) => patchDraft({ changelog });
+  const setLockExportOnEvolve = (lockExportOnEvolve: boolean) => patchDraft({ lockExportOnEvolve });
   const [computing, setComputing] = useState(false);
   const [lastComputeExp, setLastComputeExp] = useState<QuantumExperimentRecord | null>(null);
   const [lastGatewayEval, setLastGatewayEval] = useState<ConnectionEvaluationResult | null>(null);
-
-  // Evolution Form
-  const [newVersion, setNewVersion] = useState('');
-  const [changelog, setChangelog] = useState('');
-  const [lockExportOnEvolve, setLockExportOnEvolve] = useState(false);
   const [evolving, setEvolving] = useState(false);
 
   // Export & Integrity State
@@ -121,7 +129,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
       allowCommercialization !== d.permissions.allow_commercialization ||
       allowExternalShare !== d.permissions.allow_external_share ||
       exportLocked !== d.export_locked;
-    const dirty = Boolean(newVersion.trim() || changelog.trim() || policyModified);
+    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(newVersion.trim() || changelog.trim() || policyModified);
     onDirtyChangeRef.current(dirty);
   }, [
     launchData,
@@ -134,6 +142,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
     allowCommercialization,
     allowExternalShare,
     exportLocked,
+    durable.status,
   ]);
 
   const handleRunGatewayCompute = async () => {
