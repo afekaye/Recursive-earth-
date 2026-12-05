@@ -8301,13 +8301,8 @@ export class RecursiveEarthStore {
         intelligence,
       };
     }
-    this.ensureWallet(
-      `wallet-user-${actor.id}`,
-      'user',
-      actor.id,
-      `${actor.display_name} (${actor.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
+    // Reads must never create or reseed a wallet. Missing wallets with ledger
+    // history remain an Owner-reconciliation issue, not an implicit allocation.
     const wallets = this.state.recoin_wallets || [];
     // Non-Owners receive only their own canonical user wallet. System treasury,
     // reserve, intelligence, and descendant wallets remain Owner-governed records.
