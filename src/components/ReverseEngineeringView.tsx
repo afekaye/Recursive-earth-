@@ -61,7 +61,7 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
     if (!onDirtyChangeRef.current) return;
     const dirty = durable.hasUnsavedChanges || Boolean(title.trim() || authReference.trim() || inputText.trim() || screenshotBase64);
     onDirtyChangeRef.current(dirty);
-  }, [title, authReference, inputText, screenshotBase64, durable.status]);
+  }, [title, authReference, inputText, screenshotBase64, durable.hasUnsavedChanges]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
