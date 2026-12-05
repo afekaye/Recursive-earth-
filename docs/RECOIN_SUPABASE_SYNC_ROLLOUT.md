@@ -1,0 +1,59 @@
+# RECOIN Supabase Synchronization — Draft Rollout
+
+Status: implemented on the open draft PR; not applied to Supabase and not deployed.
+
+## What is added
+
+- `supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql`
+  - Creates a private `recursive_earth_private` schema.
+  - Adds one global RECOIN state snapshot and an append-only idempotency journal.
+  - Exposes two service-role-only RPCs: `read_recursive_earth_recoin_snapshot` and `commit_recursive_earth_recoin_snapshot`.
+  - Uses PostgreSQL row locking and revision compare-and-swap so two devices cannot silently overwrite each other's financial state.
+  - Rejects duplicate idempotency keys with different payloads, non-Owner bootstrap attempts, malformed snapshots, and payloads larger than 8 MiB.
+  - Gives no direct table access to browser roles and changes no existing core, identity, root, descendant, or legacy tables.
+
+- `server/recoinSupabaseSync.ts`
+  - Validates the complete RECOIN snapshot before reads/writes.
+  - Uses only the restricted Supabase RPCs; no browser Supabase key or direct table access is introduced.
+
+- `server/store.ts`
+  - Exports and hydrates RECOIN state without replacing unrelated application state.
+  - Persists the cloud revision locally and restores the previous RECOIN snapshot if local durable persistence fails.
+
+- `server.ts`
+  - Routes wallet transfers, Loved Ones consent/verification/revocation, loans, repayments, Owner approvals, RECOIN policy changes, LOVE/ULVEES reviews, login rewards, value registry updates, NEGATIVE challenge/sandbox rewards, BALANCE rewards, and positive descendant rewards through one serialized cloud transaction coordinator.
+  - Reads refresh from the authoritative cloud snapshot.
+  - A stale revision returns a conflict and refreshes the local cache instead of applying a second spend.
+  - Initial cloud seeding is a separate Owner-only action and requires explicit confirmation.
+
+- `src/lib/api.ts`
+  - Adds UUID idempotency keys to mutating API requests.
+
+- `src/components/OwnerAuthorityView.tsx`
+  - Adds an Owner status panel and an explicit one-time initialization control. It never seeds automatically.
+
+## Snapshot contents
+
+The version-1 snapshot contains RECOIN policy, wallets, the complete ledger, opening-balance initialization metadata, Loved Ones relationships, loans, LOVE contributions, Universal Value Registry entries, ULVEES exchanges, NEGATIVE challenges, reinvestments, and login-reward deduplication state.
+
+## Enablement sequence
+
+1. Review the draft migration and code.
+2. Test the migration against a disposable Supabase development project/branch.
+3. Apply the migration only after separate approval for the target database.
+4. Set `RECURSIVE_EARTH_RECOIN_CLOUD_SYNC=true` only after the migration exists and the app deployment is approved.
+5. The Original Owner reviews the local wallet/ledger/relationship/loan counts, then explicitly initializes the empty cloud snapshot from the preserved local state.
+6. Verify a two-device transfer/loan race, duplicate request replay, stale-revision conflict, restart hydration, and RLS/service-role isolation before declaring production sync live.
+
+The feature gate is off by default. If it is off, existing local behavior remains unchanged. If enabled before the migration is installed, synchronized financial mutations fail closed. If enabled after the migration but before Owner initialization, reads remain available and financial mutations are blocked until the Owner seed is completed.
+
+## Remaining validation and limits
+
+- CI verifies TypeScript, application build, and static synchronization/security contracts. It does not execute the SQL against a PostgreSQL instance.
+- No Supabase development branch was created. Creating one can incur additional compute charges and needs separate cost approval.
+- The first version stores a bounded JSON snapshot (8 MiB maximum). For long-term high-volume ledger growth, move ledger history to normalized append-only event rows with paginated hydration before approaching that cap.
+- Offline RECOIN financial mutations remain blocked; they are not queued for later replay. This is intentional until an offline reservation/escrow protocol can guarantee no double-spend.
+
+## Explicitly unchanged
+
+No SQL was applied to the live Supabase project. No production deployment, merge, or live balance change occurred. The migration does not modify `identities`, `app_owners`, `app_access`, `app_instances`, `app_versions`, `generation_lineage`, `recursive_earth_root_registry`, `re_descendants`, or any of the three preserved root records.
