@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit -p tsconfig.project.json",
-    "test": "tsx --test ws1_ws2_hardening.test.ts game-sector-authorization.test.ts",
+    "test": "tsx --test ws1_ws2_hardening.test.ts game-sector-authorization.test.ts tests/offlineSyncPersistence.test.ts tests/desktopWindowState.test.ts",
     "typecheck:server": "tsc --noEmit -p tsconfig.server.json",
     "typecheck:legacy": "tsc --noEmit -p tsconfig.json"
   },
