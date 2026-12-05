@@ -3397,28 +3397,36 @@ async function startServer() {
     res.json(out);
   });
 
-  app.post('/api/atomic-earth/reinvestments', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/atomic-earth/reinvestments', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
       return;
     }
     const body = req.body ?? {};
-    const out = store.recordReinvestment(
-      {
-        source_creation: typeof body.source_creation === 'string' ? body.source_creation : '',
-        income_units: Number(body.income_units) || 0,
-        reinvestment_target: typeof body.reinvestment_target === 'string' ? body.reinvestment_target : '',
-        allocation_pct: Number(body.allocation_pct) || 50,
-        notes: typeof body.notes === 'string' ? body.notes : '',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'reinvestment_record',
+      () => store.recordReinvestment(
+        {
+          source_creation: typeof body.source_creation === 'string' ? body.source_creation : '',
+          income_units: Number(body.income_units) || 0,
+          reinvestment_target: typeof body.reinvestment_target === 'string' ? body.reinvestment_target : '',
+          allocation_pct: Number(body.allocation_pct) || 50,
+          notes: typeof body.notes === 'string' ? body.notes : '',
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value?.record) {
+        res.status(201).json({ record: transaction.value.record, recoin_sync_pending: true, warning: transaction.error });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
     }
-    res.status(201).json({ record: out.record });
+    res.status(201).json({ record: out.record, recoin_synced: transaction.synced });
   });
 
   // ---------------------------------------------------------------------------
