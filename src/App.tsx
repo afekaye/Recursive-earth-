@@ -242,7 +242,15 @@ export default function App() {
 
   const refreshOfflineQueue = useCallback(async () => {
     const q = await listOfflineMutations();
+    if (q === null) {
+      setSyncStatus('retry_required');
+      setSyncBanner('The local mutation queue could not be read. No empty queue was assumed and no queued operation was submitted. Retry browser storage access before syncing.');
+      return;
+    }
     setOfflineQueue(q);
+    setSyncBanner((current) =>
+      current?.startsWith('The local mutation queue could not be read') ? null : current
+    );
     if (!navigator.onLine) {
       setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
     } else if (q.some((m) => m.status === 'conflict_review')) {
@@ -323,16 +331,25 @@ export default function App() {
       const now = new Date().toISOString();
       setLastSyncedAt(now);
       const pendingQueue = await listOfflineMutations();
-      if (pendingQueue.some((m) => m.status === 'conflict_review')) {
-        setSyncStatus('conflict_review');
-      } else if (pendingQueue.some((m) => m.status === 'retry_required')) {
+      if (pendingQueue === null) {
         setSyncStatus('retry_required');
-      } else if (pendingQueue.length > 0) {
-        setSyncStatus('pending');
+        setSyncBanner('Server data loaded, but the local mutation queue could not be read. Existing queued operations were not treated as empty or submitted.');
       } else {
-        setSyncStatus('last_successful_sync');
+        setOfflineQueue(pendingQueue);
+        if (pendingQueue.some((m) => m.status === 'conflict_review')) {
+          setSyncStatus('conflict_review');
+        } else if (pendingQueue.some((m) => m.status === 'retry_required')) {
+          setSyncStatus('retry_required');
+        } else if (pendingQueue.length > 0) {
+          setSyncStatus('pending');
+        } else {
+          setSyncStatus('last_successful_sync');
+        }
       }
-      await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      const snapshotSaved = await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      if (!snapshotSaved) {
+        setSyncBanner('Server data loaded, but the browser could not save a local recovery snapshot. The current server data remains available in memory.');
+      }
     } catch (err) {
       const currentUser = userRef.current;
       if (currentUser) {
@@ -395,6 +412,12 @@ export default function App() {
     setSyncStatus('synchronizing');
     try {
       const queued = await listOfflineMutations();
+      if (queued === null) {
+        setSyncStatus('retry_required');
+        setSyncBanner('The local mutation queue is unreadable. Reconciliation was stopped; no operations were assumed absent or submitted.');
+        return;
+      }
+      setOfflineQueue(queued);
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
