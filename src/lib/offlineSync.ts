@@ -172,3 +172,71 @@ export async function deleteOfflineDraft(key: string): Promise<void> {
     tx.onabort = () => reject(tx.error || new Error('Draft deletion aborted.'));
   });
 }
+
+/**
+ * Draft snapshots are separate from the mutation queue: saving a draft never
+ * means an operation is authorized, submitted or synchronized.
+ * A conservative size cap avoids exhausting browser storage with large payloads.
+ */
+const DRAFT_KEY_PREFIX = 'draft:v1:';
+const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+
+export async function saveOfflineDraft(
+  key: string,
+  data: unknown
+): Promise<{ ok: boolean; saved_at: string }> {
+  const saved_at = new Date().toISOString();
+  try {
+    const serialized = JSON.stringify(data);
+    if (serialized.length > MAX_DRAFT_BYTES) return { ok: false, saved_at };
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      tx.objectStore(STORE_SNAPSHOTS).put({
+        key: DRAFT_KEY_PREFIX + key,
+        data,
+        saved_at,
+        schema_version: 1,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Draft persistence aborted.'));
+    });
+    return { ok: true, saved_at };
+  } catch {
+    return { ok: false, saved_at };
+  }
+}
+
+export async function loadOfflineDraft<T>(
+  key: string
+): Promise<{ data: T; saved_at: string } | null> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+      const req = tx.objectStore(STORE_SNAPSHOTS).get(DRAFT_KEY_PREFIX + key);
+      req.onsuccess = () => {
+        if (req.result && req.result.schema_version === 1) {
+          resolve({ data: req.result.data as T, saved_at: req.result.saved_at as string });
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteOfflineDraft(key: string): Promise<void> {
+  const db = await openOfflineDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+    tx.objectStore(STORE_SNAPSHOTS).delete(DRAFT_KEY_PREFIX + key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Draft deletion aborted.'));
+  });
+}
