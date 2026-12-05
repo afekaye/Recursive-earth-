@@ -393,7 +393,6 @@ export default function App() {
             setDesktopPreferences(cached.data.desktop_preferences);
           }
           setLastSyncedAt(cached.saved_at);
-        }
         } else if (cached.status === 'unavailable') {
           setSyncBanner(
             `Offline snapshot could not be read; stored data was left untouched. ${cached.message}`
