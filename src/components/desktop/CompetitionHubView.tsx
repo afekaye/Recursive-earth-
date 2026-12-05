@@ -17,6 +17,25 @@ const METRICS: Record<CompetitionKind, { key: string; label: string }[]> = {
   farmer_of_the_year: [{key:'production_kg',label:'Production (kg)'},{key:'quality_score',label:'Quality score'},{key:'sustainability_score',label:'Sustainability score'},{key:'on_time_deliveries',label:'On-time deliveries'}],
 };
 type EntryDraft = { title:string; description:string; url:string; metrics:Record<string,number> };
+const calculateIndicators = (kind:CompetitionKind, metrics:Record<string,number> = {}) => {
+  const ratio = (numerator:number, denominator:number) => denominator > 0 ? `${((numerator/denominator)*100).toFixed(2)}%` : '—';
+  if (kind === 'monthly_advertiser') return [
+    `Click-through rate: ${ratio(metrics.clicks||0,metrics.impressions||0)}`,
+    `Conversion rate: ${ratio(metrics.conversions||0,metrics.clicks||0)}`,
+  ];
+  if (kind === 'video_ambassador') return [
+    `Engagement rate: ${ratio((metrics.likes||0)+(metrics.comments||0)+(metrics.shares||0),metrics.views||0)}`,
+    `Average watch minutes/view: ${metrics.views>0 ? ((metrics.watch_minutes||0)/metrics.views).toFixed(2) : '—'}`,
+  ];
+  if (kind === 'currency_artwork') return [
+    `Vote rate: ${ratio(metrics.votes||0,metrics.views||0)}`,
+    `Download rate: ${ratio(metrics.downloads||0,metrics.views||0)}`,
+  ];
+  return [
+    `Quality score: ${metrics.quality_score ?? '—'}`,
+    `Sustainability score: ${metrics.sustainability_score ?? '—'}`,
+  ];
+};
 const localDateTime = (date: Date) => {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -148,7 +167,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
       </form>}
       <div className="space-y-2"><h5 className="font-semibold text-slate-200">Entries ({p.entries.length})</h5>
         {p.entries.map(e=><div key={e.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 space-y-2">
-          <div className="flex flex-wrap justify-between gap-2"><div><p className="font-semibold text-slate-100">{e.title}</p><p className="text-slate-400">{e.participant_name} · {e.status}</p><p className="text-slate-500">{e.description}</p><p className="text-[11px] text-slate-400">Metrics: {Object.entries(e.performance_metrics||{}).map(([k,v])=>`${k.replaceAll('_',' ')} ${v}`).join(' · ') || 'None'} · Owner verified: {e.metrics_verified ? 'Yes' : 'No'}</p><a href={e.submission_url} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Open evidence</a></div><div className="text-right font-mono text-amber-300">{e.score===null?'Not judged':`Score ${e.score} · Rank ${e.rank}`}</div></div>
+          <div className="flex flex-wrap justify-between gap-2"><div><p className="font-semibold text-slate-100">{e.title}</p><p className="text-slate-400">{e.participant_name} · {e.status}</p><p className="text-slate-500">{e.description}</p><p className="text-[11px] text-slate-400">Submitted metrics: {Object.entries(e.performance_metrics||{}).map(([k,v])=>`${k.replaceAll('_',' ')} ${v}`).join(' · ') || 'None'} · Owner verified: {e.metrics_verified ? 'Yes' : 'No'}</p><p className="text-[11px] text-cyan-300">Calculated indicators: {calculateIndicators(p.kind,e.performance_metrics||{}).join(' · ')}</p><a href={e.submission_url} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Open evidence</a></div><div className="text-right font-mono text-amber-300">{e.score===null?'Not judged':`Score ${e.score} · Rank ${e.rank}`}</div></div>
           {isOwner && e.status!=='paid' && e.status!=='rejected' && <div className="flex flex-wrap items-end gap-2 border-t border-slate-800 pt-2">
             <label className="text-slate-400">Score<input type="number" min="0" max="100" value={judgments[e.id]?.score??e.score??0} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:Number(x.target.value),rank:v[e.id]?.rank??e.rank??1,prize:v[e.id]?.prize??e.proposed_prize??0,metrics_verified:v[e.id]?.metrics_verified??e.metrics_verified??false}}))} className="block w-20 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
             <label className="text-slate-400">Rank<input type="number" min="1" step="1" value={judgments[e.id]?.rank??e.rank??1} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:v[e.id]?.score??e.score??0,rank:Number(x.target.value),prize:v[e.id]?.prize??e.proposed_prize??0,metrics_verified:v[e.id]?.metrics_verified??e.metrics_verified??false}}))} className="block w-20 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
