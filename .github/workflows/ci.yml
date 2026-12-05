@@ -21,13 +21,22 @@ jobs:
       - run: bun run test
 
   typecheck:
-    name: TypeScript validation
+    name: Full-project TypeScript check (baseline blockers retained)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run lint
+
+  server-typecheck:
+    name: Server and test TypeScript validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck:server
 
   production-build:
     name: Production build
