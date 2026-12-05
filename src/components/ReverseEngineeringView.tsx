@@ -59,7 +59,7 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(title.trim() || authReference.trim() || inputText.trim() || screenshotBase64);
+    const dirty = durable.hasUnsavedChanges || Boolean(title.trim() || authReference.trim() || inputText.trim() || screenshotBase64);
     onDirtyChangeRef.current(dirty);
   }, [title, authReference, inputText, screenshotBase64, durable.status]);
 
