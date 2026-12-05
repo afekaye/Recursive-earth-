@@ -1,8 +1,16 @@
 # HOPEDALOT CREATIVE, AMBASSADORSHIP & AWARDS CENTRE
 
-**Lifecycle:** Approved planned capability; this document does not claim runtime implementation.  
+**Lifecycle:** Approved architecture with an initial runtime slice implemented on the HOPEDALOT feature branch; not merged or deployed.  
 **Integration:** Recursive Earth Creative Industries, RECOIN & ULVEES Economy, Global Business Intelligence & Ecosystem Engine, Agriculture, Universal Business Ecosystem & Sustainability.  
 **Release safety:** No schema migration, production deployment, external commercialization, RECOIN issuance, redemption, or payouts are authorized by this blueprint.
+
+## 0. Current implementation status (feature branch)
+
+The initial runtime slice includes the desktop centre, typed competition/entry/earning records, authenticated submissions, participant-scoped visibility, Owner-only creation and judging, internal earnings ledger, sequential artwork-slot validation, and an Owner annual calendar generator (10 artwork + 12 advertiser + 12 video + 1 farmer cycle). The calendar generator preflights duplicate cycles and writes the generated set together. Scheduled competitions transition to open and close even if first inspected after their end.
+
+The feature branch's GitHub validation workflow has passed the full configured test suite, server TypeScript check, and frontend production build. This is branch-level verification only; it does not mean the feature is active in the live application.
+
+Not yet implemented in the runtime: binary media/object storage, automated artwork asset publishing/rotation, formal licensing workflow, automated fraud detection, independent judging and appeals, public winner publication, financial reconciliation, and external payout settlement. Entry fees remain disabled; generated prize pools remain zero/unfunded; internal earnings release does not pay money or mint RECOIN.
 
 ## 1. Unified centre
 
