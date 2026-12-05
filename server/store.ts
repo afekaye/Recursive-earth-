@@ -61,6 +61,9 @@ import type {
   RecoinLedgerEntry,
   RecoinPolicy,
   RecoinWallet,
+  RecoinLovedOnesRelationship,
+  RecoinLoanRecord,
+  RecoinVerificationTier,
   ReinvestmentRecord,
   ReverseEngineeringCase,
   SandboxSimulationRun,
@@ -153,6 +156,9 @@ interface RecursiveEarthState {
   ecosystem_checkpoints?: EcosystemCheckpoint[];
   recoin_policy?: RecoinPolicy;
   recoin_ledger?: RecoinLedgerEntry[];
+  recoin_ledger_initialized_at?: string;
+  recoin_loved_ones_relationships?: RecoinLovedOnesRelationship[];
+  recoin_loans?: RecoinLoanRecord[];
   will_sessions?: WillSession[];
   game_modules?: GameSectorModule[];
   game_sessions?: GameSessionRecord[];
@@ -443,14 +449,17 @@ function createDefaultWallets(
       updated_at: now,
     },
   ];
+  const fundedGenerosityPerUser = users.length > 0
+    ? Math.min(generosityPerUser, Math.floor(2500000 / users.length))
+    : 0;
   for (const u of users) {
     wallets.push({
       id: `wallet-user-${u.id}`,
       owner_type: 'user',
       owner_id: u.id,
       owner_label: `${u.display_name} (${u.role})`,
-      balance: generosityPerUser,
-      generosity_balance: generosityPerUser,
+      balance: fundedGenerosityPerUser,
+      generosity_balance: fundedGenerosityPerUser,
       earned_balance: 0,
       login_rewards_balance: 0,
       intelligence_balance: 0,
@@ -458,6 +467,12 @@ function createDefaultWallets(
       created_at: now,
       updated_at: now,
     });
+  }
+  const reserveWallet = wallets.find((wallet) => wallet.id === 'wallet-reserve');
+  if (reserveWallet) {
+    const totalAllocated = fundedGenerosityPerUser * users.length;
+    reserveWallet.balance = Math.max(0, reserveWallet.balance - totalAllocated);
+    reserveWallet.generosity_balance = Math.max(0, reserveWallet.generosity_balance - totalAllocated);
   }
   for (const d of descendants) {
     wallets.push({
@@ -1306,6 +1321,8 @@ function createInitialState(): RecursiveEarthState {
     ecosystem_checkpoints: [],
     recoin_policy: createDefaultRecoinPolicy(now),
     recoin_ledger: [],
+    recoin_loved_ones_relationships: [],
+    recoin_loans: [],
     will_sessions: [],
     game_modules: createDefaultGameModules(now, ownerId, 'Original Owner'),
     game_sessions: [],
@@ -2277,9 +2294,25 @@ export class RecursiveEarthStore {
               parsed.recoin_policy.launch_day_valuation_basis = defRp.launch_day_valuation_basis;
               dirty = true;
             }
+            if (parsed.recoin_policy.billing_enabled !== false) {
+              parsed.recoin_policy.billing_enabled = false;
+              dirty = true;
+            }
+            if (typeof parsed.recoin_policy.treasury_reserve_ratio_pct !== 'number') {
+              parsed.recoin_policy.treasury_reserve_ratio_pct = defRp.treasury_reserve_ratio_pct;
+              dirty = true;
+            }
           }
           if (!Array.isArray(parsed.recoin_ledger)) {
             parsed.recoin_ledger = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.recoin_loved_ones_relationships)) {
+            parsed.recoin_loved_ones_relationships = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.recoin_loans)) {
+            parsed.recoin_loans = [];
             dirty = true;
           }
           const seededWallets = createDefaultWallets(
@@ -2292,16 +2325,104 @@ export class RecursiveEarthStore {
             parsed.recoin_policy.generosity_allocation_per_user || 100000
           );
           if (!Array.isArray(parsed.recoin_wallets) || parsed.recoin_wallets.length === 0) {
-            parsed.recoin_wallets = seededWallets;
-            dirty = true;
+            if (parsed.recoin_ledger.length > 0) {
+              // Never manufacture replacement balances when ledger history exists.
+              parsed.recoin_wallets = [];
+              dirty = true;
+            } else {
+              parsed.recoin_wallets = seededWallets;
+              dirty = true;
+            }
           } else {
             const existingIds = new Set(parsed.recoin_wallets.map((w) => w.id));
-            for (const sw of seededWallets) {
-              if (!existingIds.has(sw.id)) {
-                parsed.recoin_wallets.push(sw);
-                dirty = true;
+            const reserve = parsed.recoin_wallets.find((wallet) => wallet.id === 'wallet-reserve');
+            for (const seededWallet of seededWallets) {
+              if (existingIds.has(seededWallet.id)) continue;
+              const wallet = { ...seededWallet };
+              if (wallet.owner_type === 'user') {
+                const requested = Math.max(0, Math.floor(wallet.generosity_balance || 0));
+                const funded = reserve && !reserve.frozen
+                  ? Math.min(requested, Math.max(0, Math.floor(reserve.generosity_balance || 0)), Math.max(0, Math.floor(reserve.balance || 0)))
+                  : 0;
+                wallet.balance = funded;
+                wallet.generosity_balance = funded;
+                if (reserve && funded > 0) {
+                  reserve.balance = Math.max(0, reserve.balance - funded);
+                  reserve.generosity_balance = Math.max(0, reserve.generosity_balance - funded);
+                  reserve.updated_at = now;
+                  const transactionId = crypto.randomUUID();
+                  const user = parsed.users.find((item) => item.id === wallet.owner_id);
+                  parsed.recoin_ledger.unshift(
+                    {
+                      id: crypto.randomUUID(),
+                      wallet_id: reserve.id,
+                      event_id: `migration-generosity-debit:${transactionId}`,
+                      transaction_id: transactionId,
+                      counterparty_wallet_id: wallet.id,
+                      issuance_category: 'generosity_allocation',
+                      recipient_id: reserve.owner_id,
+                      recipient_email: reserve.owner_label,
+                      amount: funded,
+                      requested_amount: funded,
+                      direction: 'debit',
+                      reason: `Funded 15-Year Generosity allocation for ${wallet.owner_label}`,
+                      verified_source_type: 'generosity_reserve_allocation',
+                      verified_source_id: wallet.id,
+                      status: 'awarded',
+                      created_at: now,
+                    },
+                    {
+                      id: crypto.randomUUID(),
+                      wallet_id: wallet.id,
+                      event_id: `migration-generosity-credit:${transactionId}`,
+                      transaction_id: transactionId,
+                      counterparty_wallet_id: reserve.id,
+                      source_wallet_id: reserve.id,
+                      issuance_category: 'generosity_allocation',
+                      recipient_id: wallet.owner_id,
+                      recipient_email: user?.email || wallet.owner_label,
+                      amount: funded,
+                      requested_amount: funded,
+                      direction: 'credit',
+                      reason: '15-Year Generosity allocation funded from the ecosystem reserve',
+                      verified_source_type: 'generosity_reserve_allocation',
+                      verified_source_id: wallet.id,
+                      status: 'awarded',
+                      created_at: now,
+                    }
+                  );
+                }
               }
+              parsed.recoin_wallets.push(wallet);
+              existingIds.add(wallet.id);
+              dirty = true;
             }
+          }
+          if (!parsed.recoin_ledger_initialized_at && parsed.recoin_wallets.length > 0) {
+            const snapshotAt = now;
+            for (const wallet of parsed.recoin_wallets) {
+              if (!Number.isFinite(wallet.balance) || wallet.balance <= 0) continue;
+              const recipient = parsed.users.find((user) => user.id === wallet.owner_id);
+              parsed.recoin_ledger.unshift({
+                id: crypto.randomUUID(),
+                wallet_id: wallet.id,
+                event_id: `opening-balance:${wallet.id}`,
+                transaction_id: `opening-balance:${wallet.id}`,
+                issuance_category: 'opening_balance',
+                recipient_id: wallet.owner_id,
+                recipient_email: recipient?.email || wallet.owner_label,
+                amount: wallet.balance,
+                requested_amount: wallet.balance,
+                direction: 'opening',
+                reason: 'Opening balance snapshot recorded during RECOIN ledger audit migration; existing wallet balance preserved.',
+                verified_source_type: 'legacy_wallet_opening_snapshot',
+                verified_source_id: wallet.id,
+                status: 'awarded',
+                created_at: snapshotAt,
+              });
+            }
+            parsed.recoin_ledger_initialized_at = snapshotAt;
+            dirty = true;
           }
           if (!Array.isArray(parsed.ucre_records) || parsed.ucre_records.length === 0) {
             parsed.ucre_records = buildSeedUcreRecords(now, parsed.descendants);
@@ -5609,7 +5730,7 @@ export class RecursiveEarthStore {
       reason: `Verified BALANCE (${scope}) evaluation: ${input.title.trim() || 'Architecture Review'}`,
       verified_source_type: 'balance_report',
       verified_source_id: reportId,
-      dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
+      dedupeKey: `balance:${reportId}`,
       issuance_category: 'balance_intelligence',
       intelligence_pool_id: 'wallet-intel-balance',
     });
@@ -6048,126 +6169,128 @@ export class RecursiveEarthStore {
     ledger: RecoinLedgerEntry[];
     balances: Record<string, number>;
   } {
-    if (!this.state.recoin_policy) {
-      this.state.recoin_policy = createDefaultRecoinPolicy(new Date().toISOString());
-    }
-    if (!Array.isArray(this.state.recoin_ledger)) {
-      this.state.recoin_ledger = [];
-    }
+    if (!this.state.recoin_policy) this.state.recoin_policy = createDefaultRecoinPolicy(new Date().toISOString());
+    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+    const wallets = this.state.recoin_wallets || [];
     if (actor && !this.hasRecoinAccess(actor)) {
-      return { policy: this.state.recoin_policy, ledger: [], balances: {} };
-    }
-    if (actor && actor.role !== 'owner') {
-      const actorWalletId = `wallet-user-${actor.id}`;
+      const walletId = `wallet-user-${actor.id}`;
+      const ownWallet = wallets.find((wallet) => wallet.id === walletId);
       const ownLedger = this.state.recoin_ledger
-        .filter(
-          (entry) =>
-            entry.recipient_id === actor.id ||
-            entry.wallet_id === actorWalletId ||
-            entry.verified_source_id === actorWalletId
+        .filter((entry) =>
+          entry.recipient_id === actor.id ||
+          entry.wallet_id === walletId ||
+          entry.counterparty_wallet_id === walletId
         )
         .slice(0, 80);
-      const actorWallet = (this.state.recoin_wallets || []).find((w) => w.id === actorWalletId);
-      const ownLedgerTotal = ownLedger
-        .filter((e) => e.status === 'awarded' && e.recipient_id === actor.id)
-        .reduce((acc, e) => acc + e.amount, 0);
       return {
         policy: this.state.recoin_policy,
         ledger: ownLedger,
-        balances: {
-          [actor.email]: actorWallet ? actorWallet.balance : ownLedgerTotal,
-        },
+        balances: { [actor.email]: ownWallet?.balance ?? 0 },
+      };
+    }
+    if (actor && actor.role !== 'owner') {
+      const walletId = `wallet-user-${actor.id}`;
+      const ownWallet = wallets.find((wallet) => wallet.id === walletId);
+      const ownLedger = this.state.recoin_ledger
+        .filter((entry) =>
+          entry.recipient_id === actor.id ||
+          entry.wallet_id === walletId ||
+          entry.counterparty_wallet_id === walletId ||
+          entry.verified_source_id === walletId
+        )
+        .slice(0, 80);
+      return {
+        policy: this.state.recoin_policy,
+        ledger: ownLedger,
+        balances: { [actor.email]: ownWallet?.balance ?? 0 },
       };
     }
     const balances: Record<string, number> = {};
-    for (const entry of this.state.recoin_ledger) {
-      if (entry.status === 'awarded') {
-        balances[entry.recipient_email] = (balances[entry.recipient_email] || 0) + entry.amount;
+    for (const wallet of wallets) {
+      if (wallet.owner_type === 'user') {
+        const user = this.state.users.find((item) => item.id === wallet.owner_id);
+        if (user) balances[user.email] = wallet.balance;
       }
     }
+    const recentLedger = this.state.recoin_ledger.slice(0, 80);
+    const pendingLedger = this.state.recoin_ledger.filter((entry) =>
+      entry.status === 'pending_owner_approval' || entry.status === 'blocked_insufficient_funds'
+    );
+    const recentIds = new Set(recentLedger.map((entry) => entry.id));
     return {
       policy: this.state.recoin_policy,
-      ledger: this.state.recoin_ledger.slice(0, 80),
+      ledger: [
+        ...pendingLedger.filter((entry) => !recentIds.has(entry.id)),
+        ...recentLedger,
+      ],
       balances,
     };
   }
 
+
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    if (owner.role !== 'owner') throw new Error('Owner authority is required to update RECOIN policy.');
     const current = this.getRecoinState().policy;
+    const integerField = (
+      value: unknown,
+      fallback: number,
+      min: number,
+      max: number,
+      label: string
+    ): number => {
+      if (value === undefined) return fallback;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+        throw new Error(`${label} must be a whole number between ${min} and ${max}.`);
+      }
+      return value;
+    };
+    if (patch.billing_enabled === true) {
+      throw new Error('Commercial billing is locked until legal, compliance, payment-provider and Owner release gates are completed.');
+    }
+    const nextStart = patch.generosity_program_start ?? current.generosity_program_start;
+    const nextEnd = patch.generosity_program_end ?? current.generosity_program_end;
+    if (nextStart && Number.isNaN(Date.parse(nextStart))) throw new Error('Generosity programme start date is invalid.');
+    if (nextEnd && Number.isNaN(Date.parse(nextEnd))) throw new Error('Generosity programme end date is invalid.');
+    if (nextStart && nextEnd && Date.parse(nextEnd) <= Date.parse(nextStart)) {
+      throw new Error('Generosity programme end must be later than its start.');
+    }
+    if (patch.launch_day_valuation_basis !== undefined &&
+      (typeof patch.launch_day_valuation_basis !== 'string' || patch.launch_day_valuation_basis.trim().length < 8)) {
+      throw new Error('Launch valuation basis must contain at least 8 characters.');
+    }
+    const reserveRatio = patch.treasury_reserve_ratio_pct === undefined
+      ? current.treasury_reserve_ratio_pct ?? 25
+      : patch.treasury_reserve_ratio_pct;
+    if (typeof reserveRatio !== 'number' || !Number.isFinite(reserveRatio) || reserveRatio < 0 || reserveRatio > 100) {
+      throw new Error('Treasury reserve ratio must be between 0 and 100 percent.');
+    }
     const next: RecoinPolicy = {
       ...current,
       enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
-      reward_per_verified_balance_eval:
-        typeof patch.reward_per_verified_balance_eval === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_balance_eval))
-          : current.reward_per_verified_balance_eval,
-      reward_per_verified_game_module:
-        typeof patch.reward_per_verified_game_module === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_game_module))
-          : current.reward_per_verified_game_module,
-      reward_per_verified_sandbox_fix:
-        typeof patch.reward_per_verified_sandbox_fix === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_sandbox_fix))
-          : current.reward_per_verified_sandbox_fix,
-      login_coin_reward:
-        typeof patch.login_coin_reward === 'number'
-          ? Math.max(0, Math.min(100, patch.login_coin_reward))
-          : current.login_coin_reward ?? 5,
-      login_cooldown_minutes:
-        typeof patch.login_cooldown_minutes === 'number'
-          ? Math.max(0, Math.min(1440, patch.login_cooldown_minutes))
-          : current.login_cooldown_minutes ?? 15,
-      positive_reward_amount:
-        typeof patch.positive_reward_amount === 'number'
-          ? Math.max(0, Math.min(500, patch.positive_reward_amount))
-          : current.positive_reward_amount ?? 12,
-      negative_challenge_reward:
-        typeof patch.negative_challenge_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.negative_challenge_reward))
-          : current.negative_challenge_reward ?? 15,
-      balance_judgment_reward:
-        typeof patch.balance_judgment_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.balance_judgment_reward))
-          : current.balance_judgment_reward ?? 10,
-      love_contribution_base_reward:
-        typeof patch.love_contribution_base_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.love_contribution_base_reward))
-          : current.love_contribution_base_reward ?? 18,
-      generosity_years_total:
-        typeof patch.generosity_years_total === 'number'
-          ? Math.max(1, Math.min(100, patch.generosity_years_total))
-          : current.generosity_years_total ?? 15,
-      generosity_allocation_per_user:
-        typeof patch.generosity_allocation_per_user === 'number'
-          ? Math.max(0, Math.min(10000000, patch.generosity_allocation_per_user))
-          : current.generosity_allocation_per_user ?? 100000,
-      billing_enabled:
-        typeof patch.billing_enabled === 'boolean'
-          ? patch.billing_enabled
-          : current.billing_enabled === true,
-      launch_day_project_valuation_units:
-        typeof patch.launch_day_project_valuation_units === 'number'
-          ? Math.max(0, patch.launch_day_project_valuation_units)
-          : current.launch_day_project_valuation_units ?? 10000000,
-      daily_user_cap:
-        typeof patch.daily_user_cap === 'number'
-          ? Math.max(0, Math.min(5000, patch.daily_user_cap))
-          : current.daily_user_cap,
-      reject_manufactured_disputes:
-        typeof patch.reject_manufactured_disputes === 'boolean'
-          ? patch.reject_manufactured_disputes
-          : current.reject_manufactured_disputes,
-      reject_spam_and_duplicates:
-        typeof patch.reject_spam_and_duplicates === 'boolean'
-          ? patch.reject_spam_and_duplicates
-          : current.reject_spam_and_duplicates,
-      require_owner_approval_above:
-        typeof patch.require_owner_approval_above === 'number'
-          ? Math.max(1, Math.min(1000, patch.require_owner_approval_above))
-          : current.require_owner_approval_above,
+      reward_per_verified_balance_eval: integerField(patch.reward_per_verified_balance_eval, current.reward_per_verified_balance_eval, 0, 500, 'BALANCE reward'),
+      reward_per_verified_game_module: integerField(patch.reward_per_verified_game_module, current.reward_per_verified_game_module, 0, 500, 'Game reward'),
+      reward_per_verified_sandbox_fix: integerField(patch.reward_per_verified_sandbox_fix, current.reward_per_verified_sandbox_fix, 0, 500, 'Sandbox reward'),
+      login_coin_reward: integerField(patch.login_coin_reward, current.login_coin_reward ?? 5, 0, 100, 'Login Coin reward'),
+      login_cooldown_minutes: integerField(patch.login_cooldown_minutes, current.login_cooldown_minutes ?? 15, 0, 1440, 'Login cooldown'),
+      positive_reward_amount: integerField(patch.positive_reward_amount, current.positive_reward_amount ?? 12, 0, 500, 'POSITIVE reward'),
+      negative_challenge_reward: integerField(patch.negative_challenge_reward, current.negative_challenge_reward ?? 15, 0, 500, 'NEGATIVE reward'),
+      balance_judgment_reward: integerField(patch.balance_judgment_reward, current.balance_judgment_reward ?? 10, 0, 500, 'BALANCE judgment reward'),
+      love_contribution_base_reward: integerField(patch.love_contribution_base_reward, current.love_contribution_base_reward ?? 18, 0, 500, 'LOVE contribution reward'),
+      generosity_years_total: integerField(patch.generosity_years_total, current.generosity_years_total ?? 15, 1, 100, 'Generosity programme duration'),
+      generosity_allocation_per_user: integerField(patch.generosity_allocation_per_user, current.generosity_allocation_per_user ?? 100000, 0, 10000000, 'Per-user generosity allocation'),
+      generosity_program_start: nextStart,
+      generosity_program_end: nextEnd,
+      billing_enabled: false,
+      treasury_reserve_ratio_pct: reserveRatio,
+      launch_day_project_valuation_units: integerField(patch.launch_day_project_valuation_units, current.launch_day_project_valuation_units ?? 10000000, 0, 1000000000000, 'Internal launch valuation units'),
+      launch_day_valuation_basis: patch.launch_day_valuation_basis ?? current.launch_day_valuation_basis,
+      daily_user_cap: integerField(patch.daily_user_cap, current.daily_user_cap, 0, 5000, 'Daily user reward cap'),
+      reject_manufactured_disputes: typeof patch.reject_manufactured_disputes === 'boolean' ? patch.reject_manufactured_disputes : current.reject_manufactured_disputes,
+      reject_spam_and_duplicates: typeof patch.reject_spam_and_duplicates === 'boolean' ? patch.reject_spam_and_duplicates : current.reject_spam_and_duplicates,
+      require_owner_approval_above: integerField(patch.require_owner_approval_above, current.require_owner_approval_above, 1, 1000, 'Owner approval threshold'),
       updated_at: new Date().toISOString(),
     };
+    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
     this.state.recoin_policy = next;
     this.recordAudit({
       actor_id: owner.id,
@@ -6177,10 +6300,26 @@ export class RecursiveEarthStore {
       resource_type: 'recoin',
       resource_id: 'recoin_policy',
       outcome: 'allowed',
-      details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
+      details: `Owner updated RECOIN policy (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, generosity=${next.generosity_years_total} years, billing_locked=true).`,
     });
     this.persistToDisk();
     return next;
+  }
+
+
+  private hasTreasuryReserveCoverageAfterDebit(sourceWalletId: string, amount: number): boolean {
+    if (!Number.isSafeInteger(amount) || amount < 0) return false;
+    const wallets = this.state.recoin_wallets || [];
+    const treasuryReserve = wallets
+      .filter((wallet) => wallet.owner_type === 'treasury' || wallet.owner_type === 'reserve')
+      .reduce((sum, wallet) => sum + Math.max(0, wallet.balance || 0), 0);
+    const totalSupply = wallets.reduce((sum, wallet) => sum + Math.max(0, wallet.balance || 0), 0);
+    if (totalSupply <= 0) return false;
+    const projectedReserve = treasuryReserve -
+      (sourceWalletId === 'wallet-treasury' || sourceWalletId === 'wallet-reserve' ? amount : 0);
+    if (projectedReserve < 0) return false;
+    const targetPct = this.state.recoin_policy?.treasury_reserve_ratio_pct ?? 25;
+    return (projectedReserve / totalSupply) * 100 >= targetPct;
   }
 
   private ensureWallet(
@@ -6205,27 +6344,89 @@ export class RecursiveEarthStore {
         this.getRecoinState().policy.generosity_allocation_per_user || 100000
       );
     }
-    let w = this.state.recoin_wallets.find((item) => item.id === walletId);
-    if (!w) {
+    let wallet = this.state.recoin_wallets.find((item) => item.id === walletId);
+    if (!wallet) {
       const now = new Date().toISOString();
-      w = {
+      let fundedGenerosity = 0;
+      let reserve: RecoinWallet | undefined;
+      if (ownerType === 'user' && initialGenerosity > 0) {
+        reserve = this.state.recoin_wallets.find((item) => item.id === 'wallet-reserve');
+        if (reserve && !reserve.frozen) {
+          fundedGenerosity = Math.min(
+            Math.max(0, Math.floor(initialGenerosity)),
+            Math.max(0, Math.floor(reserve.generosity_balance)),
+            Math.max(0, Math.floor(reserve.balance))
+          );
+          if (!this.hasTreasuryReserveCoverageAfterDebit(reserve.id, fundedGenerosity)) {
+            fundedGenerosity = 0;
+          }
+        }
+      }
+      wallet = {
         id: walletId,
         owner_type: ownerType,
         owner_id: ownerId,
         owner_label: ownerLabel,
-        balance: initialGenerosity,
-        generosity_balance: initialGenerosity,
+        balance: fundedGenerosity,
+        generosity_balance: fundedGenerosity,
         earned_balance: 0,
         login_rewards_balance: 0,
         intelligence_balance: 0,
-        frozen: false,
+        frozen: ownerType === 'user' && this.state.users.some((user) => user.id === ownerId && user.role === 'suspended'),
         created_at: now,
         updated_at: now,
       };
-      this.state.recoin_wallets.push(w);
+      this.state.recoin_wallets.push(wallet);
+      if (reserve && fundedGenerosity > 0) {
+        reserve.balance -= fundedGenerosity;
+        reserve.generosity_balance -= fundedGenerosity;
+        reserve.updated_at = now;
+        const transactionId = crypto.randomUUID();
+        if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+        this.state.recoin_ledger.unshift(
+          {
+            id: crypto.randomUUID(),
+            wallet_id: reserve.id,
+            event_id: `generosity-allocation-debit:${transactionId}`,
+            transaction_id: transactionId,
+            counterparty_wallet_id: wallet.id,
+            issuance_category: 'generosity_allocation',
+            recipient_id: reserve.owner_id,
+            recipient_email: reserve.owner_label,
+            amount: fundedGenerosity,
+            requested_amount: fundedGenerosity,
+            direction: 'debit',
+            reason: `Funded 15-Year Generosity allocation for ${ownerLabel}`,
+            verified_source_type: 'generosity_reserve_allocation',
+            verified_source_id: wallet.id,
+            status: 'awarded',
+            created_at: now,
+          },
+          {
+            id: crypto.randomUUID(),
+            wallet_id: wallet.id,
+            event_id: `generosity-allocation-credit:${transactionId}`,
+            transaction_id: transactionId,
+            counterparty_wallet_id: reserve.id,
+            source_wallet_id: reserve.id,
+            issuance_category: 'generosity_allocation',
+            recipient_id: ownerId,
+            recipient_email: this.state.users.find((user) => user.id === ownerId)?.email || ownerLabel,
+            amount: fundedGenerosity,
+            requested_amount: fundedGenerosity,
+            direction: 'credit',
+            reason: '15-Year Generosity allocation funded from the ecosystem reserve',
+            verified_source_type: 'generosity_reserve_allocation',
+            verified_source_id: wallet.id,
+            status: 'awarded',
+            created_at: now,
+          }
+        );
+      }
     }
-    return w;
+    return wallet;
   }
+
 
   public awardVerifiedRecoin(params: {
     recipient: EcosystemUser;
@@ -6242,99 +6443,291 @@ export class RecursiveEarthStore {
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
   }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
-    if (!this.hasRecoinAccess(params.recipient)) {
+    if (!this.hasRecoinAccess(params.recipient)) return { awardedAmount: 0, entry: null };
+    if (!Number.isSafeInteger(params.amount) || params.amount <= 0 ||
+      typeof params.dedupeKey !== 'string' || !params.dedupeKey.trim() ||
+      typeof params.verified_source_type !== 'string' || !params.verified_source_type.trim() ||
+      typeof params.verified_source_id !== 'string' || !params.verified_source_id.trim()) {
       return { awardedAmount: 0, entry: null };
     }
     const policy = this.getRecoinState().policy;
-    if (!policy.enabled || params.amount <= 0) {
-      return { awardedAmount: 0, entry: null };
-    }
-    const now = new Date();
-    const dayPrefix = now.toISOString().slice(0, 10);
-    const ledger = this.state.recoin_ledger || [];
+    if (!policy.enabled) return { awardedAmount: 0, entry: null };
+    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+    const ledger = this.state.recoin_ledger;
+    const existing = ledger.find((entry) =>
+      entry.event_id === params.dedupeKey && entry.direction !== 'debit'
+    );
+    if (existing) return { awardedAmount: existing.status === 'awarded' ? existing.amount : 0, entry: existing };
 
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayPrefix = nowIso.slice(0, 10);
+    const category = params.issuance_category || 'earned_coin';
     const isManufactured =
       policy.reject_manufactured_disputes &&
       /(test dispute|spam|fake conflict|manufacture)/i.test(params.reason);
-    const isDuplicateToday =
-      policy.reject_spam_and_duplicates &&
-      ledger.some(
-        (e) =>
-          (e.event_id && e.event_id === params.dedupeKey) ||
-          (e.recipient_id === params.recipient.id &&
-            e.created_at.startsWith(dayPrefix) &&
-            e.reason.toLowerCase() === params.reason.toLowerCase())
-      );
+    const duplicateReason = policy.reject_spam_and_duplicates && ledger.some((entry) =>
+      entry.recipient_id === params.recipient.id &&
+      entry.created_at.startsWith(dayPrefix) &&
+      entry.status === 'awarded' &&
+      entry.direction !== 'debit' &&
+      entry.issuance_category !== 'transfer' &&
+      entry.issuance_category !== 'opening_balance' &&
+      entry.issuance_category !== 'generosity_allocation' &&
+      entry.reason.toLowerCase() === params.reason.toLowerCase()
+    );
     const dailyTotal = ledger
-      .filter(
-        (e) =>
-          e.recipient_id === params.recipient.id &&
-          e.created_at.startsWith(dayPrefix) &&
-          e.status === 'awarded'
+      .filter((entry) =>
+        entry.recipient_id === params.recipient.id &&
+        entry.created_at.startsWith(dayPrefix) &&
+        entry.direction !== 'debit' &&
+        entry.direction !== 'opening' &&
+        entry.issuance_category !== 'transfer' &&
+        entry.issuance_category !== 'opening_balance' &&
+        entry.issuance_category !== 'generosity_allocation' &&
+        entry.issuance_category !== 'loan_disbursement' &&
+        entry.issuance_category !== 'loan_repayment' &&
+        (entry.status === 'awarded' || entry.status === 'pending_owner_approval')
       )
-      .reduce((acc, e) => acc + e.amount, 0);
+      .reduce((total, entry) =>
+        total + (entry.status === 'awarded' ? entry.amount : entry.requested_amount ?? 0), 0);
 
     let status: RecoinLedgerEntry['status'] = 'awarded';
-    let finalAmount = params.amount;
-    if (isManufactured || isDuplicateToday || dailyTotal + params.amount > policy.daily_user_cap) {
+    if (isManufactured || duplicateReason || dailyTotal + params.amount > policy.daily_user_cap) {
       status = 'blocked_anti_gaming';
-      finalAmount = 0;
-    } else if (
-      params.recipient.role !== 'owner' &&
-      params.amount > policy.require_owner_approval_above
-    ) {
+    } else if (params.recipient.role !== 'owner' && params.amount > policy.require_owner_approval_above) {
       status = 'pending_owner_approval';
-      finalAmount = 0;
     }
 
-    const userWallet = this.ensureWallet(
+    const recipientWallet = this.ensureWallet(
       `wallet-user-${params.recipient.id}`,
       'user',
       params.recipient.id,
       `${params.recipient.display_name} (${params.recipient.role})`,
       policy.generosity_allocation_per_user ?? 100000
     );
-
-    if (status === 'awarded' && finalAmount > 0) {
-      userWallet.balance += finalAmount;
-      userWallet.earned_balance += finalAmount;
-      if (params.issuance_category === 'login_reward') {
-        userWallet.login_rewards_balance += finalAmount;
-      }
-      userWallet.updated_at = now.toISOString();
-
-      if (params.intelligence_pool_id) {
-        const pool = this.ensureWallet(
-          params.intelligence_pool_id,
-          'intelligence',
-          params.intelligence_pool_id.replace('wallet-intel-', ''),
-          params.intelligence_pool_id
-        );
-        pool.balance += finalAmount;
-        pool.intelligence_balance += finalAmount;
-        pool.updated_at = now.toISOString();
-      }
+    const treasury = (this.state.recoin_wallets || []).find((wallet) => wallet.id === 'wallet-treasury');
+    if (status === 'awarded' && (
+      recipientWallet.frozen ||
+      !treasury ||
+      treasury.frozen ||
+      treasury.balance < params.amount ||
+      treasury.earned_balance < params.amount ||
+      !this.hasTreasuryReserveCoverageAfterDebit(treasury.id, params.amount)
+    )) {
+      status = 'blocked_insufficient_funds';
     }
 
+    const transactionId = status === 'awarded' ? crypto.randomUUID() : undefined;
     const entry: RecoinLedgerEntry = {
       id: crypto.randomUUID(),
-      wallet_id: userWallet.id,
+      wallet_id: recipientWallet.id,
       event_id: params.dedupeKey,
-      issuance_category: params.issuance_category || 'earned_coin',
+      transaction_id: transactionId,
+      counterparty_wallet_id: status === 'awarded' ? treasury!.id : undefined,
+      source_wallet_id: status === 'awarded' ? treasury!.id : undefined,
+      issuance_category: category,
       recipient_id: params.recipient.id,
       recipient_email: params.recipient.email,
       amount: status === 'awarded' ? params.amount : 0,
+      requested_amount: params.amount,
+      direction: 'credit',
       reason: params.reason,
       verified_source_type: params.verified_source_type,
       verified_source_id: params.verified_source_id,
       status,
-      created_at: now.toISOString(),
+      created_at: nowIso,
     };
-    ledger.unshift(entry);
-    this.state.recoin_ledger = ledger.slice(0, 300);
+
+    if (status === 'awarded' && treasury && transactionId) {
+      treasury.balance -= params.amount;
+      treasury.earned_balance -= params.amount;
+      treasury.updated_at = nowIso;
+      recipientWallet.balance += params.amount;
+      recipientWallet.earned_balance += params.amount;
+      if (category === 'login_reward') recipientWallet.login_rewards_balance += params.amount;
+      recipientWallet.updated_at = nowIso;
+      const debitEntry: RecoinLedgerEntry = {
+        id: crypto.randomUUID(),
+        wallet_id: treasury.id,
+        event_id: `fund:${params.dedupeKey}`,
+        transaction_id: transactionId,
+        counterparty_wallet_id: recipientWallet.id,
+        issuance_category: category,
+        recipient_id: treasury.owner_id,
+        recipient_email: treasury.owner_label,
+        amount: params.amount,
+        requested_amount: params.amount,
+        direction: 'debit',
+        reason: `Treasury funding for ${params.reason}`,
+        verified_source_type: params.verified_source_type,
+        verified_source_id: params.verified_source_id,
+        status: 'awarded',
+        created_at: nowIso,
+      };
+      ledger.unshift(debitEntry, entry);
+    } else {
+      ledger.unshift(entry);
+    }
+
+    this.recordAudit({
+      actor_id: params.recipient.id,
+      actor_email: params.recipient.email,
+      event_type: status === 'awarded' ? 'RECOIN_REWARD_FUNDED' : 'RECOIN_REWARD_HELD',
+      severity: status === 'awarded' ? 'info' : 'warning',
+      resource_type: 'recoin',
+      resource_id: entry.id,
+      outcome: status === 'awarded' ? 'allowed' : 'recorded',
+      details: `RECOIN ${category} request=${params.amount}, awarded=${entry.amount}, status=${status}; funded from canonical Treasury when awarded.`,
+    });
     this.persistToDisk();
-    return { awardedAmount: finalAmount, entry };
+    return { awardedAmount: status === 'awarded' ? params.amount : 0, entry };
   }
+
+  public reviewPendingRecoin(
+    entryId: string,
+    decision: 'approve' | 'reject',
+    owner: EcosystemUser
+  ): { ok: boolean; entry?: RecoinLedgerEntry; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to review pending RECOIN.' };
+    const entry = (this.state.recoin_ledger || []).find((item) =>
+      item.id === entryId && (item.status === 'pending_owner_approval' || item.status === 'blocked_insufficient_funds') && item.direction !== 'debit'
+    );
+    if (!entry) return { ok: false, error: 'Pending RECOIN award was not found.' };
+    const now = new Date().toISOString();
+    if (decision === 'reject') {
+      entry.status = 'rejected_owner';
+      entry.amount = 0;
+      if (entry.issuance_category === 'love_contribution') {
+        const contribution = (this.state.love_contributions || []).find((item) => item.id === entry.verified_source_id);
+        if (contribution) {
+          contribution.status = 'rejected_spam';
+          contribution.recoin_awarded = 0;
+          const ulvees = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+          if (ulvees) { ulvees.status = 'rejected'; ulvees.recoin_amount = 0; }
+        }
+      }
+      entry.approved_by = owner.id;
+      entry.approved_at = now;
+      this.recordAudit({
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'RECOIN_PENDING_AWARD_REJECTED',
+        severity: 'warning',
+        resource_type: 'recoin',
+        resource_id: entry.id,
+        outcome: 'allowed',
+        details: `Owner rejected pending RECOIN award request ${entry.requested_amount ?? 0} RC.`,
+      });
+      this.persistToDisk();
+      return { ok: true, entry };
+    }
+
+    const amount = entry.requested_amount;
+    if (!Number.isSafeInteger(amount) || !amount || amount <= 0) {
+      return { ok: false, error: 'Pending award has no valid requested amount.' };
+    }
+    const policy = this.getRecoinState().policy;
+    if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is paused by Owner policy.' };
+    const wallet = (this.state.recoin_wallets || []).find((item) => item.id === entry.wallet_id);
+    const treasury = (this.state.recoin_wallets || []).find((item) => item.id === 'wallet-treasury');
+    if (!wallet || wallet.owner_type !== 'user' || wallet.frozen) {
+      return { ok: false, error: 'Recipient wallet is missing, invalid, or frozen.' };
+    }
+    if (!treasury || treasury.frozen || treasury.balance < amount || treasury.earned_balance < amount ||
+      !this.hasTreasuryReserveCoverageAfterDebit(treasury.id, amount)) {
+      return { ok: false, error: 'Treasury has insufficient available earned RECOIN to fund this award.' };
+    }
+    const dayPrefix = entry.created_at.slice(0, 10);
+    const dailyTotal = (this.state.recoin_ledger || [])
+      .filter((item) =>
+        item.id !== entry.id &&
+        item.recipient_id === entry.recipient_id &&
+        item.created_at.startsWith(dayPrefix) &&
+        item.direction !== 'debit' &&
+        item.direction !== 'opening' &&
+        item.issuance_category !== 'transfer' &&
+        item.issuance_category !== 'opening_balance' &&
+        item.issuance_category !== 'generosity_allocation' &&
+        item.issuance_category !== 'loan_disbursement' &&
+        item.issuance_category !== 'loan_repayment' &&
+        (item.status === 'awarded' || item.status === 'pending_owner_approval')
+      )
+      .reduce((total, item) =>
+        total + (item.status === 'awarded' ? item.amount : item.requested_amount ?? 0), 0);
+    if (dailyTotal + amount > policy.daily_user_cap) {
+      return { ok: false, error: 'Approving this award would exceed the recipient daily RECOIN cap.' };
+    }
+
+    const transactionId = crypto.randomUUID();
+    treasury.balance -= amount;
+    treasury.earned_balance -= amount;
+    treasury.updated_at = now;
+    wallet.balance += amount;
+    wallet.earned_balance += amount;
+    if (entry.issuance_category === 'login_reward') wallet.login_rewards_balance += amount;
+    wallet.updated_at = now;
+    entry.status = 'awarded';
+    entry.amount = amount;
+    entry.direction = 'credit';
+    entry.transaction_id = transactionId;
+    entry.counterparty_wallet_id = treasury.id;
+    entry.source_wallet_id = treasury.id;
+    entry.approved_by = owner.id;
+    entry.approved_at = now;
+    if (entry.issuance_category === 'love_contribution') {
+      const contribution = (this.state.love_contributions || []).find((item) => item.id === entry.verified_source_id);
+      if (contribution) {
+        contribution.status = 'verified';
+        contribution.recoin_awarded = amount;
+        const ulvees = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+        if (ulvees) {
+          ulvees.status = 'settled';
+          ulvees.recoin_amount = amount;
+          ulvees.multiplier_note = `Owner-approved and Treasury-funded LOVE reward: ${amount} RC; evidence score=${contribution.verified_value_score}/100.`;
+        }
+        const value = ulvees
+          ? (this.state.value_registry || []).find((item) => item.id === ulvees.value_registry_id)
+          : undefined;
+        if (value) {
+          value.owner_approved = true;
+          value.valuation_units = contribution.verified_value_score;
+          value.valuation_method = `Owner-reviewed evidence score (${contribution.verified_value_score}/100); internal score units only, not a market price or RECOIN exchange rate.`;
+        }
+      }
+    }
+    (this.state.recoin_ledger || []).unshift({
+      id: crypto.randomUUID(),
+      wallet_id: treasury.id,
+      event_id: `fund:${entry.event_id || entry.id}`,
+      transaction_id: transactionId,
+      counterparty_wallet_id: wallet.id,
+      issuance_category: entry.issuance_category,
+      recipient_id: treasury.owner_id,
+      recipient_email: treasury.owner_label,
+      amount,
+      requested_amount: amount,
+      direction: 'debit',
+      reason: `Treasury funding for Owner-approved RECOIN award: ${entry.reason}`,
+      verified_source_type: entry.verified_source_type,
+      verified_source_id: entry.verified_source_id,
+      status: 'awarded',
+      created_at: now,
+    });
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_PENDING_AWARD_APPROVED',
+      severity: 'warning',
+      resource_type: 'recoin',
+      resource_id: entry.id,
+      outcome: 'allowed',
+      details: `Owner approved and Treasury-funded ${amount} RECOIN for ${entry.recipient_email}.`,
+    });
+    this.persistToDisk();
+    return { ok: true, entry };
+  }
+
 
   public awardLoginCoin(
     user: EcosystemUser,
@@ -6343,30 +6736,29 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(user)) {
       return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
     }
+    if (typeof sessionId !== 'string' || sessionId.trim().length < 8) {
+      return { awarded: false, amount: 0, reason: 'A valid authenticated session identifier is required.' };
+    }
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
       return { awarded: false, amount: 0, reason: 'RECOIN login reward disabled by policy.' };
     }
-    if (!Array.isArray(this.state.awarded_login_session_ids)) {
-      this.state.awarded_login_session_ids = [];
-    }
-    if (this.state.awarded_login_session_ids.includes(sessionId)) {
+    if (!Array.isArray(this.state.awarded_login_session_ids)) this.state.awarded_login_session_ids = [];
+    if (this.state.awarded_login_session_ids.includes(sessionId) ||
+      (this.state.recoin_ledger || []).some((entry) => entry.event_id === `login:${sessionId}`)) {
       return {
         awarded: false,
         amount: 0,
-        reason: 'Login Coin already awarded for this authorized session (idempotent guard).',
+        reason: 'Login Coin already processed for this authorized session (idempotent guard).',
       };
     }
-
-    if (!this.state.login_award_timestamps) {
-      this.state.login_award_timestamps = {};
-    }
+    if (!this.state.login_award_timestamps) this.state.login_award_timestamps = {};
     const lastIso = this.state.login_award_timestamps[user.id];
     const cooldownMs = Math.max(0, policy.login_cooldown_minutes ?? 15) * 60 * 1000;
     if (lastIso && cooldownMs > 0) {
       const elapsed = Date.now() - new Date(lastIso).getTime();
-      if (elapsed < cooldownMs) {
+      if (Number.isFinite(elapsed) && elapsed < cooldownMs) {
         return {
           awarded: false,
           amount: 0,
@@ -6375,61 +6767,41 @@ export class RecursiveEarthStore {
       }
     }
 
-    const userWallet = this.ensureWallet(
-      `wallet-user-${user.id}`,
-      'user',
-      user.id,
-      `${user.display_name} (${user.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
-    if (userWallet.frozen) {
-      return { awarded: false, amount: 0, reason: 'Wallet is frozen by Owner governance.' };
-    }
-
-    const now = new Date().toISOString();
-    userWallet.balance += rewardAmount;
-    userWallet.earned_balance += rewardAmount;
-    userWallet.login_rewards_balance += rewardAmount;
-    userWallet.updated_at = now;
-
-    const entry: RecoinLedgerEntry = {
-      id: crypto.randomUUID(),
-      wallet_id: userWallet.id,
-      event_id: `login:${sessionId}`,
-      issuance_category: 'login_reward',
-      recipient_id: user.id,
-      recipient_email: user.email,
+    const reward = this.awardVerifiedRecoin({
+      recipient: user,
       amount: rewardAmount,
-      reason: `Authorized Login Coin reward (session ${sessionId.slice(0, 8)})`,
+      reason: 'Authorized Login Coin reward',
       verified_source_type: 'authorized_login',
       verified_source_id: sessionId,
-      status: 'awarded',
-      created_at: now,
-    };
-    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
-    this.state.recoin_ledger.unshift(entry);
-    this.state.recoin_ledger = this.state.recoin_ledger.slice(0, 300);
-    this.state.awarded_login_session_ids.unshift(sessionId);
-    this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
-    this.state.login_award_timestamps[user.id] = now;
-    this.recordAudit({
-      actor_id: user.id,
-      actor_email: user.email,
-      event_type: 'LOGIN_COIN_AWARDED',
-      severity: 'info',
-      resource_type: 'recoin',
-      resource_id: entry.id,
-      outcome: 'allowed',
-      details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
+      dedupeKey: `login:${sessionId}`,
+      issuance_category: 'login_reward',
     });
+    if (!reward.entry) {
+      return { awarded: false, amount: 0, reason: 'Login Coin was not recorded; verify wallet and policy readiness.' };
+    }
+    this.state.awarded_login_session_ids.unshift(sessionId);
+    this.state.login_award_timestamps[user.id] = new Date().toISOString();
     this.persistToDisk();
+    if (reward.awardedAmount > 0) {
+      return {
+        awarded: true,
+        amount: reward.awardedAmount,
+        reason: `Awarded +${reward.awardedAmount} RECOIN Login Coin from Treasury.`,
+        entry: reward.entry,
+      };
+    }
     return {
-      awarded: true,
-      amount: rewardAmount,
-      reason: `Awarded +${rewardAmount} RECOIN Login Coin.`,
-      entry,
+      awarded: false,
+      amount: 0,
+      reason: reward.entry.status === 'pending_owner_approval'
+        ? 'Login Coin is pending Owner approval.'
+        : reward.entry.status === 'blocked_insufficient_funds'
+          ? 'Login Coin was held because the Treasury cannot currently fund it.'
+          : 'Login Coin was blocked by RECOIN policy or anti-gaming controls.',
+      entry: reward.entry,
     };
   }
+
 
   // ---------------------------------------------------------------------------
   // WILL Intelligence (Bounded, Distinct Identity, Explicit Permission)
@@ -7828,11 +8200,16 @@ export class RecursiveEarthStore {
     love_contributions: LoveContributionRecord[];
     value_registry: UniversalValueRegistryItem[];
     ulvees_exchanges: UlveesExchangeRecord[];
+    loved_ones_relationships: RecoinLovedOnesRelationship[];
+    loans: RecoinLoanRecord[];
     intelligence: EconomicIntelligenceSnapshot;
   } {
     const recoin_state = this.getRecoinState(actor);
     const policy = recoin_state.policy;
     if (!this.hasRecoinAccess(actor)) {
+      const ownWallet = (this.state.recoin_wallets || []).find((wallet) =>
+        wallet.owner_type === 'user' && wallet.owner_id === actor.id
+      );
       const intelligence: EconomicIntelligenceSnapshot = {
         total_circulating: 0,
         generosity_issued: 0,
@@ -7843,19 +8220,19 @@ export class RecursiveEarthStore {
         balance_earnings: 0,
         love_earnings: 0,
         launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
-        billing_status: policy.billing_enabled
-          ? 'Commercial Billing Active'
-          : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
+        billing_status: 'External billing disabled pending legal, payment-provider and Owner release gates',
         sustainability_index: 0,
         fraud_flags_count: 0,
         recommendations: [],
       };
       return {
         recoin_state,
-        wallets: [],
+        wallets: ownWallet ? [ownWallet] : [],
         love_contributions: [],
         value_registry: [],
         ulvees_exchanges: [],
+        loved_ones_relationships: this.listRecoinLovedOnes(actor),
+        loans: this.listRecoinLoans(actor),
         intelligence,
       };
     }
@@ -7880,7 +8257,12 @@ export class RecursiveEarthStore {
     const walletsForIntelligence = wallets;
     const sumCat = (cat: RecoinIssuanceCategory) =>
       ledgerForIntelligence
-        .filter((e) => e.status === 'awarded' && e.issuance_category === cat)
+        .filter((e) =>
+          e.status === 'awarded' &&
+          e.issuance_category === cat &&
+          e.direction !== 'debit' &&
+          e.direction !== 'opening'
+        )
         .reduce((acc, e) => acc + e.amount, 0);
 
     const generosityIssued = walletsForIntelligence
@@ -7893,6 +8275,13 @@ export class RecursiveEarthStore {
       .filter((w) => w.owner_type === 'treasury' || w.owner_type === 'reserve')
       .reduce((acc, w) => acc + w.balance, 0);
     const fraudFlags = ledgerForIntelligence.filter((e) => e.status === 'blocked_anti_gaming').length;
+    const totalRecoinSupply = totalCirculating + treasuryReserve;
+    const reserveCoveragePct = totalRecoinSupply > 0 ? (treasuryReserve / totalRecoinSupply) * 100 : 0;
+    const targetReservePct = policy.treasury_reserve_ratio_pct ?? 25;
+    const reserveCoverageScore = targetReservePct > 0
+      ? Math.min(100, (reserveCoveragePct / targetReservePct) * 100)
+      : 100;
+    const sustainabilityScore = Math.round(Math.max(0, reserveCoverageScore - Math.min(30, fraudFlags * 2)));
 
     const intelligence: EconomicIntelligenceSnapshot = {
       total_circulating: totalCirculating,
@@ -7904,14 +8293,13 @@ export class RecursiveEarthStore {
       balance_earnings: sumCat('balance_intelligence'),
       love_earnings: sumCat('love_contribution'),
       launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
-      billing_status: policy.billing_enabled
-        ? 'Commercial Billing Active'
-        : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
-      sustainability_index: Math.max(70, Math.min(99, 96 - fraudFlags * 2)),
+      billing_status: 'External billing disabled pending legal, payment-provider and Owner release gates',
+      sustainability_index: sustainabilityScore,
       fraud_flags_count: fraudFlags,
       recommendations: [
         'Keep 15-Year Generosity allocations separated from earned activity RECOIN.',
         'Maintain anti-manufacturing & login cooldown guards across all issuance paths.',
+        `Internal reserve coverage ${reserveCoveragePct.toFixed(1)}% against Owner target ${targetReservePct.toFixed(1)}%; this is not solvency or external market valuation.`,
         'Require Owner sign-off and legal review before any external market valuation claim.',
       ],
     };
@@ -7946,8 +8334,484 @@ export class RecursiveEarthStore {
       love_contributions: visibleLoveContributions,
       value_registry: visibleValueRegistry,
       ulvees_exchanges: visibleUlveesExchanges,
+      loved_ones_relationships: this.listRecoinLovedOnes(actor),
+      loans: this.listRecoinLoans(actor),
       intelligence,
     };
+  }
+
+  public listRecoinLovedOnes(actor: EcosystemUser): RecoinLovedOnesRelationship[] {
+    const all = this.state.recoin_loved_ones_relationships || [];
+    return actor.role === 'owner'
+      ? all
+      : all.filter((item) => item.participant_a_id === actor.id || item.participant_b_id === actor.id);
+  }
+
+  public listRecoinLoans(actor: EcosystemUser): RecoinLoanRecord[] {
+    const all = this.state.recoin_loans || [];
+    return actor.role === 'owner'
+      ? all
+      : all.filter((item) => item.lender_id === actor.id || item.borrower_id === actor.id);
+  }
+
+  public createRecoinLovedOnesRelationship(
+    otherUserId: string,
+    actor: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    if (!otherUserId || otherUserId === actor.id) return { ok: false, error: 'Choose another active user; self-relationships are not permitted.' };
+    const other = this.getUserById(otherUserId) || this.getUserByEmail(otherUserId.trim().toLowerCase());
+    if (!other || other.role === 'restricted' || other.role === 'suspended') {
+      return { ok: false, error: 'The other participant account is unavailable for verification.' };
+    }
+    const duplicate = (this.state.recoin_loved_ones_relationships || []).some((item) =>
+      [item.participant_a_id, item.participant_b_id].includes(actor.id) &&
+      [item.participant_a_id, item.participant_b_id].includes(otherUserId) &&
+      ['pending_consent', 'pending_owner_verification', 'active'].includes(item.status)
+    );
+    if (duplicate) return { ok: false, error: 'A pending or active relationship already exists for these participants.' };
+    const now = new Date().toISOString();
+    const relationship: RecoinLovedOnesRelationship = {
+      id: crypto.randomUUID(),
+      participant_a_id: actor.id,
+      participant_a_email: actor.email,
+      participant_b_id: other.id,
+      participant_b_email: other.email,
+      status: 'pending_consent',
+      verification_tier: null,
+      verification_reference_hash: null,
+      verification_method: null,
+      consent_a_at: now,
+      consent_b_at: null,
+      owner_authorized: false,
+      owner_authorized_by: null,
+      transfer_limit_per_transaction: 0,
+      transfer_daily_limit: 0,
+      loan_limit: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    if (!Array.isArray(this.state.recoin_loved_ones_relationships)) this.state.recoin_loved_ones_relationships = [];
+    this.state.recoin_loved_ones_relationships.unshift(relationship);
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_REQUESTED',
+      severity: 'info',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'recorded',
+      details: 'A private Verified Loved Ones relationship request was created; it is not active and enables no transfer or loan.',
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public consentRecoinLovedOnesRelationship(
+    relationshipId: string,
+    consent: boolean,
+    actor: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship) return { ok: false, error: 'Relationship request not found.' };
+    if (actor.id !== relationship.participant_a_id && actor.id !== relationship.participant_b_id) {
+      return { ok: false, error: 'Only a named participant may record relationship consent.' };
+    }
+    if (relationship.status !== 'pending_consent') return { ok: false, error: 'This relationship is not awaiting participant consent.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted or suspended accounts cannot consent to economic relationships.' };
+    }
+    const now = new Date().toISOString();
+    if (!consent) {
+      relationship.status = 'rejected';
+    } else if (actor.id === relationship.participant_a_id) {
+      relationship.consent_a_at = now;
+    } else {
+      relationship.consent_b_at = now;
+    }
+    if (consent && relationship.consent_a_at && relationship.consent_b_at) {
+      relationship.status = 'pending_owner_verification';
+    }
+    relationship.updated_at = now;
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: consent ? 'RECOIN_LOVED_ONES_CONSENT_RECORDED' : 'RECOIN_LOVED_ONES_CONSENT_DECLINED',
+      severity: 'info',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'recorded',
+      details: consent
+        ? 'One participant consent recorded; relationship remains inactive until both consent and Owner verification.'
+        : 'Participant declined the relationship request; no transfer or loan capability was enabled.',
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public verifyRecoinLovedOnesRelationship(
+    relationshipId: string,
+    input: { verification_tier: RecoinVerificationTier; verification_reference_hash: string },
+    owner: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to verify economic relationships.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship || relationship.status !== 'pending_owner_verification' ||
+      !relationship.consent_a_at || !relationship.consent_b_at) {
+      return { ok: false, error: 'Both participants must consent before Owner verification.' };
+    }
+    const tierCaps: Record<RecoinVerificationTier, { transfer: number; daily: number; loan: number }> = {
+      Basic: { transfer: 1000, daily: 5000, loan: 1000 },
+      Standard: { transfer: 10000, daily: 50000, loan: 10000 },
+      Enhanced: { transfer: 50000, daily: 250000, loan: 50000 },
+    };
+    if (!Object.prototype.hasOwnProperty.call(tierCaps, input.verification_tier)) {
+      return { ok: false, error: 'Verification tier must be exactly Basic, Standard, or Enhanced.' };
+    }
+    if (typeof input.verification_reference_hash !== 'string' || !/^[a-f0-9]{64}$/i.test(input.verification_reference_hash)) {
+      return { ok: false, error: 'Provide a 64-character SHA-256 verification attestation reference; do not upload or store identity documents here.' };
+    }
+    const caps = tierCaps[input.verification_tier];
+    const now = new Date().toISOString();
+    relationship.verification_tier = input.verification_tier;
+    relationship.verification_reference_hash = input.verification_reference_hash.toLowerCase();
+    relationship.verification_method = 'owner_reviewed_attestation';
+    relationship.transfer_limit_per_transaction = caps.transfer;
+    relationship.transfer_daily_limit = caps.daily;
+    relationship.loan_limit = caps.loan;
+    relationship.owner_authorized = true;
+    relationship.owner_authorized_by = owner.id;
+    relationship.status = 'active';
+    relationship.updated_at = now;
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_VERIFIED',
+      severity: 'warning',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'allowed',
+      details: `Owner reviewed privacy-preserving attestation and activated ${input.verification_tier} relationship limits (transfer ${caps.transfer}/tx, ${caps.daily}/day; loan ${caps.loan}). No raw identity documents were stored.`,
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public revokeRecoinLovedOnesRelationship(
+    relationshipId: string,
+    reason: string,
+    owner: EcosystemUser
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
+    if (!relationship || relationship.status !== 'active') return { ok: false, error: 'Active relationship not found.' };
+    relationship.status = 'revoked';
+    relationship.owner_authorized = false;
+    relationship.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOVED_ONES_RELATIONSHIP_REVOKED',
+      severity: 'warning',
+      resource_type: 'recoin_relationship',
+      resource_id: relationship.id,
+      outcome: 'allowed',
+      details: `Owner revoked future transfers and new loans. Existing loan repayment obligations remain enforceable. Reason: ${reason.slice(0, 400)}`,
+    });
+    this.persistToDisk();
+    return { ok: true, relationship };
+  }
+
+  public requestRecoinLoan(
+    input: { relationship_id: string; lender_id: string; amount: number; purpose: string; due_at?: string | null },
+    borrower: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (!this.hasRecoinAccess(borrower)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    if (!Number.isSafeInteger(input.amount) || input.amount <= 0) return { ok: false, error: 'Loan amount must be a positive whole number of RECOIN.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+      item.id === input.relationship_id && item.status === 'active' && item.owner_authorized
+    );
+    if (!relationship) return { ok: false, error: 'An active Owner-authorized Verified Loved Ones relationship is required.' };
+    const borrowerIsA = relationship.participant_a_id === borrower.id;
+    const borrowerIsB = relationship.participant_b_id === borrower.id;
+    if (!borrowerIsA && !borrowerIsB) return { ok: false, error: 'Borrower is not a participant in this relationship.' };
+    const lenderId = borrowerIsA ? relationship.participant_b_id : relationship.participant_a_id;
+    if (input.lender_id !== lenderId) return { ok: false, error: 'Lender must be the other verified relationship participant.' };
+    if (input.amount > relationship.loan_limit) return { ok: false, error: 'Requested amount exceeds this relationship loan limit.' };
+    const committed = (this.state.recoin_loans || [])
+      .filter((loan) => loan.relationship_id === relationship.id &&
+        ['requested', 'pending_owner_approval', 'active'].includes(loan.status))
+      .reduce((sum, loan) => sum + (loan.status === 'active' ? loan.outstanding_balance : loan.principal), 0);
+    if (committed + input.amount > relationship.loan_limit) return { ok: false, error: 'Requested loan would exceed the relationship outstanding-loan limit.' };
+    const purpose = typeof input.purpose === 'string' ? input.purpose.trim() : '';
+    if (purpose.length < 8 || purpose.length > 500) return { ok: false, error: 'Loan purpose must contain 8–500 characters.' };
+    let dueAt: string | null = null;
+    if (input.due_at) {
+      const dueMs = Date.parse(input.due_at);
+      if (!Number.isFinite(dueMs) || dueMs <= Date.now()) return { ok: false, error: 'Loan due date must be a valid future date.' };
+      dueAt = new Date(dueMs).toISOString();
+    }
+    const lender = this.getUserById(lenderId);
+    if (!lender || lender.role === 'restricted' || lender.role === 'suspended') return { ok: false, error: 'Lender account is unavailable.' };
+    const now = new Date().toISOString();
+    const loan: RecoinLoanRecord = {
+      id: crypto.randomUUID(),
+      relationship_id: relationship.id,
+      lender_id: lender.id,
+      lender_email: lender.email,
+      borrower_id: borrower.id,
+      borrower_email: borrower.email,
+      principal: input.amount,
+      outstanding_balance: 0,
+      interest_rate_bps: 0,
+      purpose,
+      due_at: dueAt,
+      status: 'requested',
+      borrower_consent_at: now,
+      lender_consent_at: null,
+      approved_by: null,
+      approved_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    if (!Array.isArray(this.state.recoin_loans)) this.state.recoin_loans = [];
+    this.state.recoin_loans.unshift(loan);
+    this.recordAudit({
+      actor_id: borrower.id,
+      actor_email: borrower.email,
+      event_type: 'RECOIN_LOAN_REQUESTED',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'recorded',
+      details: `Borrower requested ${input.amount} internal RECOIN from a verified Loved One; zero interest; lender and Owner approval required before funding.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public respondToRecoinLoan(
+    loanId: string,
+    accept: boolean,
+    lender: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId);
+    if (!loan || loan.status !== 'requested') return { ok: false, error: 'Open loan request not found.' };
+    if (loan.lender_id !== lender.id) return { ok: false, error: 'Only the named lender may accept or decline this request.' };
+    if (lender.role === 'restricted' || lender.role === 'suspended') return { ok: false, error: 'Restricted or suspended lenders cannot consent.' };
+    loan.lender_consent_at = accept ? new Date().toISOString() : null;
+    loan.status = accept ? 'pending_owner_approval' : 'rejected';
+    loan.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: lender.id,
+      actor_email: lender.email,
+      event_type: accept ? 'RECOIN_LOAN_LENDER_ACCEPTED' : 'RECOIN_LOAN_LENDER_DECLINED',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'recorded',
+      details: accept
+        ? 'Lender consent recorded; loan remains unfunded until Owner approval.'
+        : 'Lender declined the request; no wallet balances changed.',
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public approveRecoinLoan(loanId: string, owner: EcosystemUser): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to approve loan funding.' };
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'pending_owner_approval');
+    if (!loan || !loan.lender_consent_at) return { ok: false, error: 'Loan is not awaiting Owner funding approval.' };
+    const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+      item.id === loan.relationship_id && item.status === 'active' && item.owner_authorized
+    );
+    if (!relationship) return { ok: false, error: 'Relationship authorization was revoked; new loan funding is blocked.' };
+    const lenderWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.lender_id}`);
+    const borrowerWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.borrower_id}`);
+    if (!lenderWallet || !borrowerWallet || lenderWallet.frozen || borrowerWallet.frozen) {
+      return { ok: false, error: 'Lender or borrower wallet is missing or frozen.' };
+    }
+    if (lenderWallet.earned_balance < loan.principal || lenderWallet.balance < loan.principal) {
+      return { ok: false, error: 'Lender has insufficient transferable earned RECOIN.' };
+    }
+    const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
+    lenderWallet.balance -= loan.principal;
+    lenderWallet.earned_balance -= loan.principal;
+    lenderWallet.updated_at = now;
+    borrowerWallet.balance += loan.principal;
+    borrowerWallet.earned_balance += loan.principal;
+    borrowerWallet.updated_at = now;
+    loan.outstanding_balance = loan.principal;
+    loan.status = 'active';
+    loan.approved_by = owner.id;
+    loan.approved_at = now;
+    loan.updated_at = now;
+    const common = {
+      transaction_id: transactionId,
+      relationship_id: relationship.id,
+      issuance_category: 'loan_disbursement' as const,
+      amount: loan.principal,
+      requested_amount: loan.principal,
+      reason: `Zero-interest internal RECOIN loan ${loan.id}`,
+      verified_source_type: 'recoin_loan_disbursement',
+      verified_source_id: loan.id,
+      status: 'awarded' as const,
+      created_at: now,
+    };
+    (this.state.recoin_ledger || []).unshift(
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: lenderWallet.id,
+        event_id: `loan-debit:${transactionId}`, counterparty_wallet_id: borrowerWallet.id,
+        recipient_id: loan.lender_id, recipient_email: loan.lender_email, direction: 'debit',
+      },
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: borrowerWallet.id,
+        event_id: `loan-credit:${transactionId}`, counterparty_wallet_id: lenderWallet.id,
+        recipient_id: loan.borrower_id, recipient_email: loan.borrower_email, direction: 'credit',
+      }
+    );
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'RECOIN_LOAN_FUNDED',
+      severity: 'warning',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'allowed',
+      details: `Owner funded zero-interest internal loan of ${loan.principal} RC from lender earned balance; no new RECOIN was issued.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public repayRecoinLoan(
+    loanId: string,
+    amount: number,
+    borrower: EcosystemUser
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Repayment must be a positive whole number of RECOIN.' };
+    const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'active');
+    if (!loan || loan.borrower_id !== borrower.id) return { ok: false, error: 'Active loan for this borrower was not found.' };
+    if (amount > loan.outstanding_balance) return { ok: false, error: 'Repayment exceeds the outstanding loan balance.' };
+    const borrowerWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.borrower_id}`);
+    const lenderWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === `wallet-user-${loan.lender_id}`);
+    if (!borrowerWallet || !lenderWallet || borrowerWallet.frozen || lenderWallet.frozen) {
+      return { ok: false, error: 'Borrower or lender wallet is missing or frozen.' };
+    }
+    if (borrowerWallet.earned_balance < amount || borrowerWallet.balance < amount) {
+      return { ok: false, error: 'Insufficient transferable earned RECOIN for repayment; generosity balance is ring-fenced.' };
+    }
+    const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
+    borrowerWallet.balance -= amount;
+    borrowerWallet.earned_balance -= amount;
+    borrowerWallet.updated_at = now;
+    lenderWallet.balance += amount;
+    lenderWallet.earned_balance += amount;
+    lenderWallet.updated_at = now;
+    loan.outstanding_balance -= amount;
+    if (loan.outstanding_balance === 0) loan.status = 'repaid';
+    loan.updated_at = now;
+    const common = {
+      transaction_id: transactionId,
+      relationship_id: loan.relationship_id,
+      issuance_category: 'loan_repayment' as const,
+      amount,
+      requested_amount: amount,
+      reason: `Zero-interest internal RECOIN loan repayment ${loan.id}`,
+      verified_source_type: 'recoin_loan_repayment',
+      verified_source_id: loan.id,
+      status: 'awarded' as const,
+      created_at: now,
+    };
+    (this.state.recoin_ledger || []).unshift(
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: borrowerWallet.id,
+        event_id: `repay-debit:${transactionId}`, counterparty_wallet_id: lenderWallet.id,
+        recipient_id: loan.borrower_id, recipient_email: loan.borrower_email, direction: 'debit',
+      },
+      {
+        ...common, id: crypto.randomUUID(), wallet_id: lenderWallet.id,
+        event_id: `repay-credit:${transactionId}`, counterparty_wallet_id: borrowerWallet.id,
+        recipient_id: loan.lender_id, recipient_email: loan.lender_email, direction: 'credit',
+      }
+    );
+    this.recordAudit({
+      actor_id: borrower.id,
+      actor_email: borrower.email,
+      event_type: 'RECOIN_LOAN_REPAID',
+      severity: 'info',
+      resource_type: 'recoin_loan',
+      resource_id: loan.id,
+      outcome: 'allowed',
+      details: `Borrower repaid ${amount} RC; remaining principal ${loan.outstanding_balance} RC. No interest was charged.`,
+    });
+    this.persistToDisk();
+    return { ok: true, loan };
+  }
+
+  public registerValueAsset(
+    input: {
+      title: string;
+      asset_kind: UniversalValueRegistryItem['asset_kind'];
+      valuation_units: number;
+      valuation_method: string;
+      evidence: string[];
+      ucre_id?: string | null;
+    },
+    actor: EcosystemUser
+  ): UniversalValueRegistryItem {
+    if (!this.hasRecoinAccess(actor)) {
+      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+    }
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    const valuationMethod = typeof input.valuation_method === 'string' ? input.valuation_method.trim() : '';
+    if (title.length < 4 || title.length > 240) throw new Error('Value asset title must contain 4–240 characters.');
+    if (!Number.isSafeInteger(input.valuation_units) || input.valuation_units < 0) {
+      throw new Error('Internal valuation units must be a non-negative whole number.');
+    }
+    if (!valuationMethod || valuationMethod.length > 500) throw new Error('A valuation method of 1–500 characters is required.');
+    const allowedKinds: UniversalValueRegistryItem['asset_kind'][] = [
+      'creation', 'love_input', 'exchange_rule', 'project_valuation', 'reinvestment_pool',
+    ];
+    if (!allowedKinds.includes(input.asset_kind)) throw new Error('Unsupported Universal Value Registry asset kind.');
+    const evidence = Array.isArray(input.evidence)
+      ? input.evidence.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 20)
+      : [];
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const item: UniversalValueRegistryItem = {
+      id,
+      title,
+      asset_kind: input.asset_kind,
+      ucre_id: typeof input.ucre_id === 'string' && input.ucre_id.trim() ? input.ucre_id.trim() : null,
+      valuation_units: input.valuation_units,
+      valuation_method: valuationMethod,
+      evidence,
+      attribution: actor.email,
+      provenance_hash: crypto.createHash('sha256')
+        .update(`${id}:${title}:${actor.id}:${input.valuation_units}:${valuationMethod}`)
+        .digest('hex'),
+      owner_approved: actor.role === 'owner',
+      external_market_claim: false,
+      legal_review_status: 'internal_unit_only',
+      created_at: now,
+    };
+    if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
+    this.state.value_registry.unshift(item);
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: 'UNIVERSAL_VALUE_ASSET_REGISTERED',
+      severity: 'info',
+      resource_type: 'value_registry',
+      resource_id: item.id,
+      outcome: 'recorded',
+      details: `Registered internal-only value asset "${title}" (${input.valuation_units} units); no external market claim or RECOIN issuance.`,
+    });
+    this.persistToDisk();
+    return item;
   }
 
   public submitLoveContribution(
@@ -7965,148 +8829,181 @@ export class RecursiveEarthStore {
     }
     const title = input.title.trim();
     const description = input.description.trim();
-    if (title.length < 4 || description.length < 12) {
-      return {
-        ok: false,
-        error: 'Provide a meaningful LOVE contribution title (min 4 chars) and description (min 12 chars).',
-      };
+    if (title.length < 4 || description.length < 12 || description.length > 12000) {
+      return { ok: false, error: 'Provide a title (4+ characters) and evidence description (12–12,000 characters).' };
     }
+    const duplicate = (this.state.love_contributions || []).some((record) =>
+      record.contributor_id === actor.id &&
+      record.title.trim().toLowerCase() === title.toLowerCase() &&
+      record.status !== 'rejected_spam'
+    );
+    if (duplicate) return { ok: false, error: 'A contribution with this title is already recorded for your account.' };
 
     const now = new Date().toISOString();
-    const contribId = crypto.randomUUID();
-    const valId = crypto.randomUUID();
+    const contributionId = crypto.randomUUID();
+    const valueId = crypto.randomUUID();
     const ulveesId = crypto.randomUUID();
-    const policy = this.getRecoinState().policy;
-    const baseReward = policy.love_contribution_base_reward ?? 18;
-
-    const valueScore = Math.min(100, 65 + Math.round(description.length / 10));
-    const recoinOut = this.awardVerifiedRecoin({
-      recipient: actor,
-      amount: baseReward,
-      reason: `LOVE ${input.love_category} valued via ULVEES: ${title}`,
-      verified_source_type: 'love_contribution',
-      verified_source_id: contribId,
-      dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
-      issuance_category: 'love_contribution',
-    });
-
+    const userWalletId = `wallet-user-${actor.id}`;
     const valueItem: UniversalValueRegistryItem = {
-      id: valId,
+      id: valueId,
       title: `LOVE (${input.love_category}): ${title}`,
       asset_kind: 'love_input',
       ucre_id: null,
-      valuation_units: recoinOut.awardedAmount * 10 || baseReward * 5,
-      valuation_method: 'ULVEES Verified Contribution Heuristic',
+      valuation_units: 0,
+      valuation_method: 'Pending Owner evidence review; no value or RECOIN award has been assigned.',
       evidence: [description.slice(0, 140)],
       attribution: actor.email,
-      provenance_hash: crypto
-        .createHash('sha256')
-        .update(`${valId}:${title}:${actor.email}`)
+      provenance_hash: crypto.createHash('sha256')
+        .update(`${valueId}:${title}:${actor.email}`)
         .digest('hex')
         .slice(0, 16),
-      owner_approved: actor.role === 'owner' || recoinOut.awardedAmount > 0,
+      owner_approved: false,
       external_market_claim: false,
       legal_review_status: 'internal_unit_only',
       created_at: now,
     };
-
-    const userWallet = this.ensureWallet(
-      `wallet-user-${actor.id}`,
-      'user',
-      actor.id,
-      `${actor.display_name} (${actor.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
-
     const ulveesRecord: UlveesExchangeRecord = {
       id: ulveesId,
       source_type: `love_${input.love_category}`,
-      source_id: contribId,
-      love_input_id: contribId,
-      value_registry_id: valId,
+      source_id: contributionId,
+      love_input_id: contributionId,
+      value_registry_id: valueId,
       from_wallet_id: 'wallet-treasury',
-      to_wallet_id: userWallet.id,
-      recoin_amount: recoinOut.awardedAmount,
-      multiplier_note: `LOVE(${input.love_category}) · score=${valueScore}/100`,
-      status: recoinOut.awardedAmount > 0 ? 'settled' : 'blocked_policy',
+      to_wallet_id: userWalletId,
+      recoin_amount: 0,
+      multiplier_note: 'Pending Owner evidence review; no settlement or RECOIN issuance has occurred.',
+      status: 'pending_review',
       created_at: now,
     };
-
     const contribution: LoveContributionRecord = {
-      id: contribId,
+      id: contributionId,
       contributor_id: actor.id,
       contributor_email: actor.email,
       love_category: input.love_category,
       title,
       description,
-      verified_value_score: valueScore,
-      recoin_awarded: recoinOut.awardedAmount,
+      verified_value_score: 0,
+      recoin_awarded: 0,
       ulvees_record_id: ulveesId,
-      status: recoinOut.entry?.status === 'blocked_anti_gaming' ? 'rejected_spam' : 'verified',
+      status: 'pending_review',
       created_at: now,
     };
-
     if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
     if (!Array.isArray(this.state.ulvees_exchanges)) this.state.ulvees_exchanges = [];
     if (!Array.isArray(this.state.love_contributions)) this.state.love_contributions = [];
-
     this.state.value_registry.unshift(valueItem);
     this.state.ulvees_exchanges.unshift(ulveesRecord);
     this.state.love_contributions.unshift(contribution);
     this.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: 'ULVEES_LOVE_VALUATION',
+      event_type: 'ULVEES_LOVE_SUBMITTED',
       severity: 'info',
       resource_type: 'ulvees',
       resource_id: ulveesId,
-      outcome: recoinOut.awardedAmount > 0 ? 'allowed' : 'recorded',
-      details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
+      outcome: 'recorded',
+      details: `LOVE contribution "${title}" submitted for Owner review; no automatic valuation or RECOIN issuance occurred.`,
     });
     this.persistToDisk();
     return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord };
   }
 
-  public registerValueAsset(
-    input: {
-      title: string;
-      asset_kind: UniversalValueRegistryItem['asset_kind'];
-      valuation_units: number;
-      valuation_method: string;
-      evidence: string[];
-      ucre_id?: string | null;
-    },
-    actor: EcosystemUser
-  ): UniversalValueRegistryItem {
-    if (!this.hasRecoinAccess(actor)) {
-      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+  public reviewLoveContribution(
+    contributionId: string,
+    decision: 'approve' | 'reject',
+    valueScore: number,
+    owner: EcosystemUser
+  ): { ok: boolean; contribution?: LoveContributionRecord; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to review LOVE contributions.' };
+    const contribution = (this.state.love_contributions || []).find((item) => item.id === contributionId);
+    if (!contribution || contribution.status !== 'pending_review') {
+      return { ok: false, error: 'Pending LOVE contribution was not found.' };
     }
+    const ulveesRecord = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+    const valueItem = ulveesRecord
+      ? (this.state.value_registry || []).find((item) => item.id === ulveesRecord.value_registry_id)
+      : undefined;
+    if (!valueItem || !ulveesRecord) return { ok: false, error: 'LOVE value registry or ULVEES provenance record is missing.' };
     const now = new Date().toISOString();
-    const id = crypto.randomUUID();
-    const item: UniversalValueRegistryItem = {
-      id,
-      title: input.title.trim(),
-      asset_kind: input.asset_kind || 'creation',
-      ucre_id: input.ucre_id || null,
-      valuation_units: Math.max(0, Number(input.valuation_units) || 0),
-      valuation_method: input.valuation_method.trim() || 'Internal Ecosystem Unit Valuation',
-      evidence: input.evidence.filter(Boolean),
-      attribution: actor.email,
-      provenance_hash: crypto
-        .createHash('sha256')
-        .update(`${id}:${input.title}:${actor.email}`)
-        .digest('hex')
-        .slice(0, 16),
-      owner_approved: actor.role === 'owner',
-      external_market_claim: false,
-      legal_review_status: 'pending_legal_review',
-      created_at: now,
-    };
-    if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
-    this.state.value_registry.unshift(item);
+
+    if (decision === 'reject') {
+      contribution.status = 'rejected_spam';
+      valueItem.owner_approved = false;
+      valueItem.valuation_units = 0;
+      valueItem.valuation_method = 'Rejected by Owner after evidence review; no economic value assigned.';
+      ulveesRecord.status = 'rejected';
+      ulveesRecord.recoin_amount = 0;
+      ulveesRecord.multiplier_note = 'Rejected by Owner; no settlement or RECOIN issuance occurred.';
+      this.recordAudit({
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'ULVEES_LOVE_REJECTED',
+        severity: 'warning',
+        resource_type: 'ulvees',
+        resource_id: ulveesRecord.id,
+        outcome: 'allowed',
+        details: `Owner rejected LOVE contribution "${contribution.title}".`,
+      });
+      this.persistToDisk();
+      return { ok: true, contribution };
+    }
+
+    if (!Number.isSafeInteger(valueScore) || valueScore < 1 || valueScore > 100) {
+      return { ok: false, error: 'Owner review score must be a whole number from 1 to 100.' };
+    }
+    contribution.verified_value_score = valueScore;
+    valueItem.valuation_method = `Owner review score recorded (${valueScore}/100); settlement remains pending until funded.`;
+    const policy = this.getRecoinState().policy;
+    const requestedReward = Math.round((policy.love_contribution_base_reward ?? 18) * valueScore / 100);
+    let awardedAmount = 0;
+    if (requestedReward > 0) {
+      const contributor = this.getUserById(contribution.contributor_id);
+      if (!contributor) return { ok: false, error: 'The original contributor account is unavailable; no reward was issued.' };
+      const award = this.awardVerifiedRecoin({
+        recipient: contributor,
+        amount: requestedReward,
+        reason: `Owner-verified LOVE contribution: ${contribution.title}`,
+        verified_source_type: 'love_contribution',
+        verified_source_id: contribution.id,
+        dedupeKey: `love:${contribution.id}`,
+        issuance_category: 'love_contribution',
+      });
+      if (award.entry?.status === 'pending_owner_approval') {
+        const approved = this.reviewPendingRecoin(award.entry.id, 'approve', owner);
+        if (!approved.ok) return { ok: false, error: approved.error };
+        awardedAmount = approved.entry?.amount ?? 0;
+      } else if (award.entry?.status === 'blocked_insufficient_funds') {
+        return { ok: false, error: 'Contribution remains pending because Treasury funding is insufficient; Owner may retry after funding.' };
+      } else if (award.entry?.status === 'blocked_anti_gaming') {
+        return { ok: false, error: 'Contribution reward was blocked by anti-gaming or daily-cap policy.' };
+      } else {
+        awardedAmount = award.awardedAmount;
+      }
+    }
+
+    contribution.status = 'verified';
+    contribution.verified_value_score = valueScore;
+    contribution.recoin_awarded = awardedAmount;
+    valueItem.owner_approved = true;
+    valueItem.valuation_units = valueScore;
+    valueItem.valuation_method = `Owner-reviewed evidence score (${valueScore}/100); internal score units only, not a market price or RECOIN exchange rate.`;
+    ulveesRecord.status = awardedAmount > 0 ? 'settled' : 'blocked_policy';
+    ulveesRecord.recoin_amount = awardedAmount;
+    ulveesRecord.multiplier_note = `Owner-reviewed score=${valueScore}/100; RECOIN reward=${awardedAmount}; no external market claim.`;
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'ULVEES_LOVE_APPROVED',
+      severity: 'info',
+      resource_type: 'ulvees',
+      resource_id: ulveesRecord.id,
+      outcome: 'allowed',
+      details: `Owner verified LOVE contribution "${contribution.title}" with score ${valueScore}/100 and Treasury-funded reward ${awardedAmount} RC.`,
+    });
     this.persistToDisk();
-    return item;
+    return { ok: true, contribution };
   }
+
 
   public transferRecoin(
     input: { to_wallet_id: string; amount: number; note: string },
@@ -8115,8 +9012,16 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
-    const amount = Math.round(Number(input.amount) || 0);
-    if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
+    const amount = Number(input.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return { ok: false, error: 'Transfer amount must be a positive whole number of RECOIN.' };
+    }
+    if (typeof input.to_wallet_id !== 'string' || !input.to_wallet_id.trim()) {
+      return { ok: false, error: 'A destination wallet is required.' };
+    }
+    if (typeof input.note !== 'string' || input.note.trim().length > 500) {
+      return { ok: false, error: 'Transfer note must be 500 characters or fewer.' };
+    }
 
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
@@ -8125,36 +9030,69 @@ export class RecursiveEarthStore {
       `${actor.display_name} (${actor.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
+    let toWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === input.to_wallet_id);
+    if (!toWallet && input.to_wallet_id.startsWith('wallet-user-')) {
+      const targetUserId = input.to_wallet_id.slice('wallet-user-'.length);
+      const targetUser = this.getUserById(targetUserId);
+      if (targetUser) {
+        toWallet = this.ensureWallet(
+          input.to_wallet_id,
+          'user',
+          targetUser.id,
+          `${targetUser.display_name} (${targetUser.role})`,
+          this.hasRecoinAccess(targetUser) ? this.getRecoinState().policy.generosity_allocation_per_user ?? 100000 : 0
+        );
+      }
+    }
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    let relationship: RecoinLovedOnesRelationship | undefined;
     if (toWallet.owner_type === 'user') {
-      return {
-        ok: false,
-        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
-      };
-    }
-    if (toWallet.owner_type === 'treasury') {
+      relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+        item.status === 'active' &&
+        item.owner_authorized &&
+        item.consent_a_at &&
+        item.consent_b_at &&
+        ((item.participant_a_id === actor.id && item.participant_b_id === toWallet.owner_id) ||
+          (item.participant_b_id === actor.id && item.participant_a_id === toWallet.owner_id))
+      );
+      if (!relationship) {
+        return { ok: false, error: 'Peer transfer requires an active Owner-authorized Verified Loved Ones relationship with both participants consented.' };
+      }
+      if (amount > relationship.transfer_limit_per_transaction) {
+        return { ok: false, error: 'Transfer exceeds the verified relationship per-transaction limit.' };
+      }
+      const dayPrefix = new Date().toISOString().slice(0, 10);
+      const dailyTransferred = (this.state.recoin_ledger || [])
+        .filter((entry) =>
+          entry.relationship_id === relationship!.id &&
+          entry.recipient_id === actor.id &&
+          entry.direction === 'debit' &&
+          entry.issuance_category === 'transfer' &&
+          entry.created_at.startsWith(dayPrefix) &&
+          entry.status === 'awarded'
+        )
+        .reduce((total, entry) => total + entry.amount, 0);
+      if (dailyTransferred + amount > relationship.transfer_daily_limit) {
+        return { ok: false, error: 'Transfer would exceed the verified relationship daily limit.' };
+      }
+    } else if (toWallet.owner_type === 'treasury') {
       if (toWallet.id !== 'wallet-treasury') {
         return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
       }
     } else if (actor.role !== 'owner') {
-      return {
-        ok: false,
-        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
-      };
+      return { ok: false, error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.' };
     }
     if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
-
-    // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
-    if (fromWallet.earned_balance < amount) {
+    if (fromWallet.earned_balance < amount || fromWallet.balance < amount) {
       return {
         ok: false,
-        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`,
+        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, total=${fromWallet.balance}; generosity is ring-fenced).`,
       };
     }
 
     const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
     fromWallet.earned_balance -= amount;
     fromWallet.balance -= amount;
     fromWallet.updated_at = now;
@@ -8163,33 +9101,55 @@ export class RecursiveEarthStore {
     toWallet.updated_at = now;
 
     if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
-    this.state.recoin_ledger.unshift({
-      id: crypto.randomUUID(),
-      wallet_id: toWallet.id,
-      event_id: `xfer:${crypto.randomUUID()}`,
-      issuance_category: 'transfer',
-      recipient_id: toWallet.owner_id,
-      recipient_email: toWallet.owner_label,
+    const note = input.note.trim() || 'Ecosystem collaboration';
+    const common = {
+      transaction_id: transactionId,
+      issuance_category: 'transfer' as const,
+      relationship_id: relationship?.id,
       amount,
-      reason: `Earned RECOIN transfer from ${actor.email}: ${input.note.trim() || 'Ecosystem collaboration'}`,
+      requested_amount: amount,
+      reason: `Earned RECOIN transfer: ${note}`,
       verified_source_type: 'wallet_transfer',
-      verified_source_id: fromWallet.id,
-      status: 'awarded',
+      verified_source_id: transactionId,
+      status: 'awarded' as const,
       created_at: now,
-    });
+    };
+    this.state.recoin_ledger.unshift(
+      {
+        ...common,
+        id: crypto.randomUUID(),
+        wallet_id: fromWallet.id,
+        event_id: `xfer-debit:${transactionId}`,
+        counterparty_wallet_id: toWallet.id,
+        recipient_id: actor.id,
+        recipient_email: actor.email,
+        direction: 'debit',
+      },
+      {
+        ...common,
+        id: crypto.randomUUID(),
+        wallet_id: toWallet.id,
+        event_id: `xfer-credit:${transactionId}`,
+        counterparty_wallet_id: fromWallet.id,
+        recipient_id: toWallet.owner_id,
+        recipient_email: toWallet.owner_label,
+        direction: 'credit',
+      }
+    );
     this.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'RECOIN_WALLET_TRANSFER',
       severity: 'info',
       resource_type: 'recoin',
-      resource_id: toWallet.id,
+      resource_id: transactionId,
       outcome: 'allowed',
-      details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}.`,
+      details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}; both wallet legs recorded.`,
     });
     this.persistToDisk();
     return { ok: true };
   }
+
 
   // ---------------------------------------------------------------------------
   // Atomic Earth, Universal Scale Layer, Machine Generation & Digital Twins

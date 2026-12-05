@@ -2275,8 +2275,43 @@ async function startServer() {
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+      res.json({ policy, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      res.status(400).json({ error: getSafeErrorMessage(error) });
+    }
+  });
+
+  app.patch('/api/owner/recoin/ledger/:entryId/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const result = store.reviewPendingRecoin(entryId, decision, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ entry: result.entry, economy: store.getEconomyOverview(req.authUser!) });
+  });
+
+  app.patch('/api/owner/economy/love-contributions/:id/review', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const score = Number(req.body?.value_score ?? 0);
+    const result = store.reviewLoveContribution(id, decision, score, req.authUser!);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ contribution: result.contribution, economy: store.getEconomyOverview(req.authUser!) });
   });
 
   // ---------------------------------------------------------------------------
@@ -2864,6 +2899,82 @@ async function startServer() {
       return;
     }
     res.json({ ok: true, economy: store.getEconomyOverview(user) });
+  });
+
+  app.get('/api/economy/loved-ones', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    res.json({
+      relationships: store.listRecoinLovedOnes(user),
+      loans: store.listRecoinLoans(user),
+    });
+  });
+
+  app.post('/api/economy/loved-ones/relationships', requireAuth, (req: AuthenticatedRequest, res) => {
+    const otherUserId = typeof req.body?.other_user_id === 'string' ? req.body.other_user_id : '';
+    const result = store.createRecoinLovedOnesRelationship(otherUserId, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.status(201).json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/economy/loved-ones/relationships/:id/consent', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (typeof req.body?.consent !== 'boolean') { res.status(400).json({ error: 'consent must be true or false.' }); return; }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.consentRecoinLovedOnesRelationship(id, req.body.consent, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/relationships/:id/verify', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.verifyRecoinLovedOnesRelationship(id, {
+      verification_tier: req.body?.verification_tier,
+      verification_reference_hash: req.body?.verification_reference_hash,
+    }, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/relationships/:id/revoke', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.revokeRecoinLovedOnesRelationship(id,
+      typeof req.body?.reason === 'string' ? req.body.reason : 'Owner governance review',
+      req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.post('/api/economy/loved-ones/loans', requireAuth, (req: AuthenticatedRequest, res) => {
+    const result = store.requestRecoinLoan({
+      relationship_id: typeof req.body?.relationship_id === 'string' ? req.body.relationship_id : '',
+      lender_id: typeof req.body?.lender_id === 'string' ? req.body.lender_id : '',
+      amount: Number(req.body?.amount),
+      purpose: typeof req.body?.purpose === 'string' ? req.body.purpose : '',
+      due_at: typeof req.body?.due_at === 'string' ? req.body.due_at : null,
+    }, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.status(201).json({ loan: result.loan });
+  });
+
+  app.patch('/api/economy/loved-ones/loans/:id/consent', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (typeof req.body?.accept !== 'boolean') { res.status(400).json({ error: 'accept must be true or false.' }); return; }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.respondToRecoinLoan(id, req.body.accept, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/loans/:id/approve', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.approveRecoinLoan(id, req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
+  });
+
+  app.post('/api/economy/loved-ones/loans/:id/repay', requireAuth, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const result = store.repayRecoinLoan(id, Number(req.body?.amount), req.authUser!);
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
   });
 
   // ---------------------------------------------------------------------------

@@ -1,0 +1,34 @@
+name: RECOIN economy validation
+
+on:
+  push:
+    branches:
+      - repair/recoin-ledger-and-economy-2026-12-05
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-package-lock
+      - name: Run complete test suite
+        run: npm test
+      - name: Check server types
+        run: npm run lint:server
+      - name: Check full TypeScript project
+        run: npm run lint
+      - name: Build frontend
+        run: npm run build
