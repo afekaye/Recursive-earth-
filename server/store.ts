@@ -6185,81 +6185,68 @@ export class RecursiveEarthStore {
   }
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    if (owner.role !== 'owner') throw new Error('Owner authority is required to update RECOIN policy.');
     const current = this.getRecoinState().policy;
+    const integerField = (
+      value: unknown,
+      fallback: number,
+      min: number,
+      max: number,
+      label: string
+    ): number => {
+      if (value === undefined) return fallback;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+        throw new Error(`${label} must be a whole number between ${min} and ${max}.`);
+      }
+      return value;
+    };
+    if (patch.billing_enabled === true) {
+      throw new Error('Commercial billing is locked until legal, compliance, payment-provider and Owner release gates are completed.');
+    }
+    const nextStart = patch.generosity_program_start ?? current.generosity_program_start;
+    const nextEnd = patch.generosity_program_end ?? current.generosity_program_end;
+    if (nextStart && Number.isNaN(Date.parse(nextStart))) throw new Error('Generosity programme start date is invalid.');
+    if (nextEnd && Number.isNaN(Date.parse(nextEnd))) throw new Error('Generosity programme end date is invalid.');
+    if (nextStart && nextEnd && Date.parse(nextEnd) <= Date.parse(nextStart)) {
+      throw new Error('Generosity programme end must be later than its start.');
+    }
+    if (patch.launch_day_valuation_basis !== undefined &&
+      (typeof patch.launch_day_valuation_basis !== 'string' || patch.launch_day_valuation_basis.trim().length < 8)) {
+      throw new Error('Launch valuation basis must contain at least 8 characters.');
+    }
+    const reserveRatio = patch.treasury_reserve_ratio_pct === undefined
+      ? current.treasury_reserve_ratio_pct ?? 25
+      : patch.treasury_reserve_ratio_pct;
+    if (typeof reserveRatio !== 'number' || !Number.isFinite(reserveRatio) || reserveRatio < 0 || reserveRatio > 100) {
+      throw new Error('Treasury reserve ratio must be between 0 and 100 percent.');
+    }
     const next: RecoinPolicy = {
       ...current,
       enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
-      reward_per_verified_balance_eval:
-        typeof patch.reward_per_verified_balance_eval === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_balance_eval))
-          : current.reward_per_verified_balance_eval,
-      reward_per_verified_game_module:
-        typeof patch.reward_per_verified_game_module === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_game_module))
-          : current.reward_per_verified_game_module,
-      reward_per_verified_sandbox_fix:
-        typeof patch.reward_per_verified_sandbox_fix === 'number'
-          ? Math.max(0, Math.min(500, patch.reward_per_verified_sandbox_fix))
-          : current.reward_per_verified_sandbox_fix,
-      login_coin_reward:
-        typeof patch.login_coin_reward === 'number'
-          ? Math.max(0, Math.min(100, patch.login_coin_reward))
-          : current.login_coin_reward ?? 5,
-      login_cooldown_minutes:
-        typeof patch.login_cooldown_minutes === 'number'
-          ? Math.max(0, Math.min(1440, patch.login_cooldown_minutes))
-          : current.login_cooldown_minutes ?? 15,
-      positive_reward_amount:
-        typeof patch.positive_reward_amount === 'number'
-          ? Math.max(0, Math.min(500, patch.positive_reward_amount))
-          : current.positive_reward_amount ?? 12,
-      negative_challenge_reward:
-        typeof patch.negative_challenge_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.negative_challenge_reward))
-          : current.negative_challenge_reward ?? 15,
-      balance_judgment_reward:
-        typeof patch.balance_judgment_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.balance_judgment_reward))
-          : current.balance_judgment_reward ?? 10,
-      love_contribution_base_reward:
-        typeof patch.love_contribution_base_reward === 'number'
-          ? Math.max(0, Math.min(500, patch.love_contribution_base_reward))
-          : current.love_contribution_base_reward ?? 18,
-      generosity_years_total:
-        typeof patch.generosity_years_total === 'number'
-          ? Math.max(1, Math.min(100, patch.generosity_years_total))
-          : current.generosity_years_total ?? 15,
-      generosity_allocation_per_user:
-        typeof patch.generosity_allocation_per_user === 'number'
-          ? Math.max(0, Math.min(10000000, patch.generosity_allocation_per_user))
-          : current.generosity_allocation_per_user ?? 100000,
-      billing_enabled:
-        typeof patch.billing_enabled === 'boolean'
-          ? patch.billing_enabled
-          : current.billing_enabled === true,
-      launch_day_project_valuation_units:
-        typeof patch.launch_day_project_valuation_units === 'number'
-          ? Math.max(0, patch.launch_day_project_valuation_units)
-          : current.launch_day_project_valuation_units ?? 10000000,
-      daily_user_cap:
-        typeof patch.daily_user_cap === 'number'
-          ? Math.max(0, Math.min(5000, patch.daily_user_cap))
-          : current.daily_user_cap,
-      reject_manufactured_disputes:
-        typeof patch.reject_manufactured_disputes === 'boolean'
-          ? patch.reject_manufactured_disputes
-          : current.reject_manufactured_disputes,
-      reject_spam_and_duplicates:
-        typeof patch.reject_spam_and_duplicates === 'boolean'
-          ? patch.reject_spam_and_duplicates
-          : current.reject_spam_and_duplicates,
-      require_owner_approval_above:
-        typeof patch.require_owner_approval_above === 'number'
-          ? Math.max(1, Math.min(1000, patch.require_owner_approval_above))
-          : current.require_owner_approval_above,
+      reward_per_verified_balance_eval: integerField(patch.reward_per_verified_balance_eval, current.reward_per_verified_balance_eval, 0, 500, 'BALANCE reward'),
+      reward_per_verified_game_module: integerField(patch.reward_per_verified_game_module, current.reward_per_verified_game_module, 0, 500, 'Game reward'),
+      reward_per_verified_sandbox_fix: integerField(patch.reward_per_verified_sandbox_fix, current.reward_per_verified_sandbox_fix, 0, 500, 'Sandbox reward'),
+      login_coin_reward: integerField(patch.login_coin_reward, current.login_coin_reward ?? 5, 0, 100, 'Login Coin reward'),
+      login_cooldown_minutes: integerField(patch.login_cooldown_minutes, current.login_cooldown_minutes ?? 15, 0, 1440, 'Login cooldown'),
+      positive_reward_amount: integerField(patch.positive_reward_amount, current.positive_reward_amount ?? 12, 0, 500, 'POSITIVE reward'),
+      negative_challenge_reward: integerField(patch.negative_challenge_reward, current.negative_challenge_reward ?? 15, 0, 500, 'NEGATIVE reward'),
+      balance_judgment_reward: integerField(patch.balance_judgment_reward, current.balance_judgment_reward ?? 10, 0, 500, 'BALANCE judgment reward'),
+      love_contribution_base_reward: integerField(patch.love_contribution_base_reward, current.love_contribution_base_reward ?? 18, 0, 500, 'LOVE contribution reward'),
+      generosity_years_total: integerField(patch.generosity_years_total, current.generosity_years_total ?? 15, 1, 100, 'Generosity programme duration'),
+      generosity_allocation_per_user: integerField(patch.generosity_allocation_per_user, current.generosity_allocation_per_user ?? 100000, 0, 10000000, 'Per-user generosity allocation'),
+      generosity_program_start: nextStart,
+      generosity_program_end: nextEnd,
+      billing_enabled: false,
+      treasury_reserve_ratio_pct: reserveRatio,
+      launch_day_project_valuation_units: integerField(patch.launch_day_project_valuation_units, current.launch_day_project_valuation_units ?? 10000000, 0, 1000000000000, 'Internal launch valuation units'),
+      launch_day_valuation_basis: patch.launch_day_valuation_basis ?? current.launch_day_valuation_basis,
+      daily_user_cap: integerField(patch.daily_user_cap, current.daily_user_cap, 0, 5000, 'Daily user reward cap'),
+      reject_manufactured_disputes: typeof patch.reject_manufactured_disputes === 'boolean' ? patch.reject_manufactured_disputes : current.reject_manufactured_disputes,
+      reject_spam_and_duplicates: typeof patch.reject_spam_and_duplicates === 'boolean' ? patch.reject_spam_and_duplicates : current.reject_spam_and_duplicates,
+      require_owner_approval_above: integerField(patch.require_owner_approval_above, current.require_owner_approval_above, 1, 1000, 'Owner approval threshold'),
       updated_at: new Date().toISOString(),
     };
+    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
     this.state.recoin_policy = next;
     this.recordAudit({
       actor_id: owner.id,
@@ -6269,11 +6256,12 @@ export class RecursiveEarthStore {
       resource_type: 'recoin',
       resource_id: 'recoin_policy',
       outcome: 'allowed',
-      details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
+      details: `Owner updated RECOIN policy (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, generosity=${next.generosity_years_total} years, billing_locked=true).`,
     });
     this.persistToDisk();
     return next;
   }
+
 
   private ensureWallet(
     walletId: string,
