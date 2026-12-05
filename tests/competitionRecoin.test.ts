@@ -20,13 +20,13 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const id = created.competition!.id;
     assert.equal(store.setCompetitionStatus(id, 'active', owner).ok, true);
     assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: false } }, owner).ok, true);
-    const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork' }, steward);
+    const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100, votes: 10 } }, steward);
     assert.equal(entry.ok, true);
-    assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate' }, steward).ok, false);
-    assert.equal(store.submitCompetitionEntry(id, { title: 'Another artwork', description: 'The same evidence URL cannot be submitted twice.', submission_url: 'https://example.test/artwork' }, steward).ok, false);
+    assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate', performance_metrics: { views: 100, votes: 10 } }, steward).ok, false);
+    assert.equal(store.submitCompetitionEntry(id, { title: 'Another artwork', description: 'The same evidence URL cannot be submitted twice.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100 } }, steward).ok, false);
     assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, steward).ok, false);
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, steward).ok, false);
-    assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, owner).ok, true);
+    assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true, metrics_verified: true }, owner).ok, true);
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false, 'RECOIN permission must be revalidated at payout');
     assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: true } }, owner).ok, true);
     const paid = store.approveCompetitionPayout(id, entry.entry!.id, owner);
@@ -49,7 +49,7 @@ test('competition prize commitments cannot exceed the Owner-defined pool', () =>
     const end_at = new Date(Date.now() + 86_400_000).toISOString();
     const p = store.createCompetition({ kind: 'farmer_of_the_year', title: 'Farmer of the Year', period_key: '2026', description: '', start_at, end_at, prize_pool: 10 }, owner).competition!;
     store.setCompetitionStatus(p.id, 'active', owner);
-    const e = store.submitCompetitionEntry(p.id, { title: 'Farm records', description: 'Verified production records and supporting farm evidence.', submission_url: 'https://example.test/farm' }, steward).entry!;
+    const e = store.submitCompetitionEntry(p.id, { title: 'Farm records', description: 'Verified production records and supporting farm evidence.', submission_url: 'https://example.test/farm', performance_metrics: { production_kg: 1200, quality_score: 90 } }, steward).entry!;
     assert.equal(store.judgeCompetitionEntry(p.id, e.id, { score: 90, rank: 1, prize: 11, approved: true }, owner).ok, false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
