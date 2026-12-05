@@ -40,6 +40,8 @@ test('snapshot writes use optimistic revision and mutation idempotency', () => {
 test('stored payload is an encrypted envelope with bounded size and integrity metadata', () => {
   assert.match(executableSql, /encrypted_envelope jsonb/i);
   assert.match(executableSql, /envelope_sha256 text/i);
+  assert.match(executableSql, /p_envelope_sha256 is null/i);
+  assert.match(executableSql, /envelope_sha256 is not null/i);
   assert.match(executableSql, /pg_column_size\(encrypted_envelope\) <= 8388608/i);
   assert.match(executableSql, /p_envelope_sha256 !~ '\^\[0-9a-f\]\{64\}\$'/i);
 });
