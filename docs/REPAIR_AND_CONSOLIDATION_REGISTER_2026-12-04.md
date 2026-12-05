@@ -429,3 +429,18 @@ A deeper comparison of `main` and the audit branch exposed an additional authori
 - Module listing now filters `owner_only` modules to the Owner/creator and `sector_scoped` modules to users who can access the referenced sector.
 - Latest PR #4 commit: `91c0ed94f801bc0581fbc8e356c4f6f818b33e5c`; static source re-fetched and inspected. No workflow run was returned for this commit. Runtime tests and full build remain outstanding; this is a code-level correction awaiting verification, not a release.
 - This correction is isolated to PR #4's `server/store.ts`. No changes to `main`, Supabase, SQL, protected lineage, secrets or deployment.
+
+
+## 16. Direct GAME-SECTOR mutation-boundary review — 5 December 2026
+
+A further static review of PR #4 found that filtering `sector_scoped` modules in `listGameModules` was not sufficient: callers can submit a module ID directly to `recordGamePlay`, bypassing the listing filter. The play mutation now independently checks that a non-Owner actor can access the module's referenced sector before recording a session.
+
+- Isolated branch: `repair/game-module-owner-only-access-2026-12-05`.
+- Latest commit at this register update: `73647a4ce0178259df291693ae9d14d5d9a2255c`.
+- The method was re-fetched from that exact branch after the commit; the new guard appears before status checks, score mutation, session creation and persistence.
+- The PR remains open/draft/unmerged. No workflow run or combined status was returned for this commit. Runtime authorization tests, full TypeScript validation and production build remain outstanding.
+- Required tests include: Owner bypass; authorized user with explicit GAME-SECTOR grant and permitted sector; direct play attempt against an inaccessible `sector_scoped` module; owner-only module by creator and unrelated user; missing/false/string permission values; restricted/suspended actors; inactive modules; missing module IDs.
+- This is source-level verification only, not a test pass or production clearance.
+
+### 16.1 Verification and merge boundary
+No workflow run or status check was returned for the latest PR #4 commit. Do not infer that absence of checks means success. Keep PR #4 draft and unmerged until the authorization matrix is executed in a reproducible test environment. No changes to `main`, Supabase, SQL, protected roots, `re_descendants`, Netlify configuration or deployment were made.
