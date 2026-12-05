@@ -1,6 +1,6 @@
 # RECOIN Supabase Synchronization — Draft Rollout
 
-Status: implemented on the open draft PR; not applied to Supabase and not deployed.
+Status: migration installed in the existing live Supabase project; application sync is not activated, no cloud snapshot is seeded, and no application deployment has occurred.
 
 ## What is added
 
