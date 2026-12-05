@@ -119,3 +119,93 @@ Before integration can be accepted:
 
 ## 10. Change boundary and status
 This commit adds only this documentation record. It does not modify application code, SQL, Supabase, permissions, secrets, canonical roots, `re_descendants`, Netlify configuration or deployments. All implementation items above remain open until separately repaired and verified.
+
+
+---
+
+## 11. Verified continuation update — 2026-12-05
+
+This section supersedes earlier status statements where newer repository/CI evidence exists. It does not imply that any branch has been merged or deployed.
+
+### 11.1 Repository and branch reconciliation
+
+- Default branch observed: `main`, base commit `c80c3ffd1fe404c41fef30a72db096eb0d8158fb`.
+- The branch `audit/supabase-application-reconciliation` compares as **297 commits ahead, 0 behind** main. It is not a small repair branch and must not be merged wholesale.
+- The audit branch contains a broad set of application/server changes, new documentation, and tests across authentication, authorization, backup/restore, Supabase reconciliation, offline sync and sector access.
+- Its changed-file set includes `server.ts`, `server/store.ts`, `server/backupManager.ts`, `server/supabaseSync.ts`, `src/App.tsx`, auth/sector components, desktop registry, offline sync, build configuration and multiple tests.
+- Because this branch changes production-adjacent server and Supabase integration code, every functional change must be reviewed and isolated into small, independently testable PRs. No Supabase/SQL operation or deployment was performed as part of this review.
+
+### 11.2 Exact CI evidence for the audit branch
+
+Workflow: **Recursive Earth verification**  
+Run: `47327061921`  
+Commit: `d0cbf4d905906d018a1f432fe9d67c4afe2416bb`
+
+| Gate | Result | Evidence |
+|---|---|---|
+| Dependency installation | Pass | Frozen Bun lockfile install completed |
+| Regression tests | Pass | 55 total; 53 passed, 0 failed, 2 intentionally skipped |
+| Focused server/registry TypeScript validation | Pass | `tsc --noEmit -p tsconfig.validation.json` |
+| Full TypeScript validation | Fail | `src/App.tsx` cannot resolve `./components/desktop/DesktopEnvironment` |
+| Production build | Fail | Vite cannot resolve the same missing desktop module |
+
+The two skipped tests concern protected local-only artifacts intentionally absent from CI. The passing test suite does not override the failed full TypeScript and production-build gates.
+
+### 11.3 Offline persistence delta
+
+The audit branch changes `src/lib/offlineSync.ts` so storage failures can be distinguished from an empty queue:
+- snapshot save returns an explicit failure result instead of silently claiming success;
+- unavailable snapshot reads remain distinguishable from a valid cached object at the API boundary;
+- an unreadable mutation queue returns a failure sentinel rather than an empty list;
+- caller handling in `src/App.tsx` recognizes the unreadable-queue condition and sets a retry-required warning while preserving existing queued changes.
+
+A new test, `tests/offlineSyncPersistence.test.ts`, verifies unavailable IndexedDB does not report successful save or fabricate an empty queue. CI passed this test. This is useful progress, not complete offline-system verification: quota exhaustion, transaction aborts, multi-tab races, concurrent snapshot ordering, durable browser restart and full caller-path tests remain required.
+
+### 11.4 Encrypted restore and startup recovery — additional risks
+
+The audit branch adds restore tests and exact-byte rollback coverage. The CI suite reports passing tests for:
+- restoring exact original file bytes and verifying hashes;
+- restoring exact pre-restore bytes after an injected last-good promotion failure;
+- encrypted backup round-trip and malformed KDF/nonce rejection.
+
+However, source review still identifies startup and transaction cases that must be closed before production acceptance:
+1. A durable restore transaction journal/marker must be written and resolved before startup trusts the primary file.
+2. Startup currently accepts a structurally valid primary before reconciling whether it belongs to an interrupted restore transaction.
+3. If the primary file is missing and no valid recovery source is found, startup must not silently seed and persist fresh state over an unresolved recovery situation.
+4. The failure path must never replace a trusted prior `.last-good` with an unverified candidate or with a state whose provenance has not been independently verified.
+5. Failure injection must cover every write/rename/fsync/parse/hash/promotion boundary and be followed by fresh-process restart tests.
+
+The passing rollback tests cover important cases but do not establish all of these startup guarantees. Treat restore as **improved but not production-cleared** until the full matrix passes.
+
+### 11.5 Desktop source recovery remains the release blocker
+
+The audit branch's CI independently confirms the principal blocker: `src/App.tsx` imports `src/components/desktop/DesktopEnvironment.tsx`, but that file is absent from the branch under test. The recovered source copies in the Library are not yet integrated and verified as a complete dependency set.
+
+Still required:
+- recover and hash-verify the exact original `DesktopEnvironment.tsx`;
+- recover the exact `EcosystemHubApps.tsx` and `SystemApps.tsx` dependencies or obtain Owner approval for a documented redesign;
+- reconcile the `clientIntegrityGuard` import path and API contract without substituting an incompatible root-level file;
+- recover/reconcile all imports and app registry entries, including Game Sector;
+- add desktop restoration, unsaved-work, focus, multi-instance, mobile layout and offline-resume tests;
+- pass full TypeScript and production build on the exact proposed integration commit.
+
+Do not add empty placeholders, hide missing sectors, or weaken TypeScript/build gates to manufacture a green result.
+
+### 11.6 Consolidated decision and release gates
+
+**Permitted now:** source recovery, read-only audits, isolated documentation, isolated small repair PRs, deterministic tests and CI verification.
+
+**Not cleared:** merge of the 297-commit audit branch; deployment; Supabase schema/data/policy changes; production restore; broad authentication or permission changes; changes to protected roots or `re_descendants`.
+
+Release acceptance requires all of the following:
+1. Complete desktop source/dependency recovery and no unresolved imports.
+2. Full TypeScript validation and production build pass.
+3. Restore journal, rollback and startup recovery failure matrix pass in isolated fresh-process tests.
+4. Offline persistence failure modes and all callers pass deterministic tests.
+5. Server-side Owner/non-Owner authorization and session lifecycle tests pass.
+6. Backup/restore drill succeeds on an isolated copy with independently checked hashes and record counts.
+7. Protected roots, historical records and `re_descendants` are demonstrably unchanged.
+8. Every accepted code change is in a small reviewed PR; no broad branch merge by assumption.
+9. The deployed artifact, if later Owner-authorized, is proven to correspond to the reviewed commit.
+
+**Current overall state:** documentation and selected hardening tests have advanced; the application is not release-ready. No deployment, SQL/Supabase mutation, merge, or protected-data change is claimed by this update.
