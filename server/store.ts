@@ -7868,7 +7868,7 @@ export class RecursiveEarthStore {
     this.persistToDisk(); return { ok: true };
   }
 
-  public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[] }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
+  public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[]; performance_metrics?: Record<string, number> }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') return { ok: false, error: 'This account is not eligible to submit competition entries.' };
     const p = (this.state.competitions || []).find(x => x.id === id);
     if (!p || p.status !== 'active' || Date.now() < Date.parse(p.start_at) || Date.now() > Date.parse(p.end_at))
@@ -7880,10 +7880,24 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Duplicate entry title.' };
     if (p.entries.some(e => e.submission_url.toLowerCase() === url.toLowerCase()))
       return { ok: false, error: 'This evidence URL has already been submitted to the programme.' };
+    const allowedMetrics: Record<CompetitionKind, string[]> = {
+      currency_artwork: ['views', 'votes', 'downloads'],
+      monthly_advertiser: ['impressions', 'clicks', 'conversions'],
+      video_ambassador: ['views', 'likes', 'comments', 'shares', 'watch_minutes'],
+      farmer_of_the_year: ['production_kg', 'quality_score', 'sustainability_score', 'on_time_deliveries'],
+    };
+    const rawMetrics = input.performance_metrics || {};
+    const metricEntries = Object.entries(rawMetrics);
+    if (metricEntries.length === 0 || metricEntries.some(([key, value]) =>
+      !allowedMetrics[p.kind].includes(key) || typeof value !== 'number' ||
+      !Number.isFinite(value) || value < 0 || value > 1_000_000_000_000
+    )) return { ok: false, error: 'Provide valid non-negative metrics for this competition category.' };
+    const performanceMetrics = Object.fromEntries(metricEntries);
     const now = new Date().toISOString();
     const entry = { id: crypto.randomUUID(), participant_id: actor.id, participant_email: actor.email,
       participant_name: actor.display_name, title, description, submission_url: url,
       evidence_refs: (input.evidence_refs || []).filter(x => typeof x === 'string').slice(0,10),
+      performance_metrics: performanceMetrics, metrics_verified: false,
       score: null, rank: null, proposed_prize: 0, status: 'submitted' as const,
       payout_ledger_id: null, created_at: now, judged_at: null };
     p.entries.unshift(entry); p.updated_at = now;
@@ -7893,7 +7907,7 @@ export class RecursiveEarthStore {
     this.persistToDisk(); return { ok: true, entry };
   }
 
-  public judgeCompetitionEntry(id: string, entryId: string, input: { score: number; rank: number; prize: number; approved: boolean }, owner: EcosystemUser): { ok: boolean; error?: string } {
+  public judgeCompetitionEntry(id: string, entryId: string, input: { score: number; rank: number; prize: number; approved: boolean; metrics_verified?: boolean }, owner: EcosystemUser): { ok: boolean; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const p = (this.state.competitions || []).find(x => x.id === id), e = p?.entries.find(x => x.id === entryId);
     if (!p || !e) return { ok: false, error: 'Competition entry not found.' };
@@ -7904,6 +7918,7 @@ export class RecursiveEarthStore {
         !Number.isSafeInteger(prize) || prize < 0 || committed + (input.approved ? prize : 0) > p.prize_pool)
       return { ok: false, error: 'Invalid score/rank/prize or competition budget exceeded.' };
     e.score = score; e.rank = rank; e.proposed_prize = input.approved ? prize : 0;
+    e.metrics_verified = input.metrics_verified === true;
     e.status = input.approved && prize > 0 ? 'approved_for_payout' : input.approved ? 'under_review' : 'rejected';
     e.judged_at = new Date().toISOString(); p.updated_at = e.judged_at;
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_ENTRY_JUDGED',
@@ -7921,6 +7936,8 @@ export class RecursiveEarthStore {
     if (!recipientRecord) return { ok: false, error: 'Competition recipient no longer exists; payout blocked.' };
     const recipient = this.sanitizeUser(recipientRecord);
     if (!this.hasRecoinAccess(recipient)) return { ok: false, error: 'Recipient RECOIN access is no longer authorized; payout blocked.' };
+    if (Object.keys(e.performance_metrics || {}).length === 0 || e.metrics_verified !== true)
+      return { ok: false, error: 'Owner must verify category-specific performance evidence before payout.' };
     const policy = this.getRecoinState().policy, amount = e.proposed_prize;
     if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is disabled.' };
     if (!Number.isSafeInteger(amount) || amount <= 0 || p.paid_total + amount > p.prize_pool)
