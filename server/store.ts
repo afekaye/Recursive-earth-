@@ -6148,10 +6148,23 @@ export class RecursiveEarthStore {
   } {
     if (!this.state.recoin_policy) this.state.recoin_policy = createDefaultRecoinPolicy(new Date().toISOString());
     if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
-    if (actor && !this.hasRecoinAccess(actor)) {
-      return { policy: this.state.recoin_policy, ledger: [], balances: {} };
-    }
     const wallets = this.state.recoin_wallets || [];
+    if (actor && !this.hasRecoinAccess(actor)) {
+      const walletId = `wallet-user-${actor.id}`;
+      const ownWallet = wallets.find((wallet) => wallet.id === walletId);
+      const ownLedger = this.state.recoin_ledger
+        .filter((entry) =>
+          entry.recipient_id === actor.id ||
+          entry.wallet_id === walletId ||
+          entry.counterparty_wallet_id === walletId
+        )
+        .slice(0, 80);
+      return {
+        policy: this.state.recoin_policy,
+        ledger: ownLedger,
+        balances: { [actor.email]: ownWallet?.balance ?? 0 },
+      };
+    }
     if (actor && actor.role !== 'owner') {
       const walletId = `wallet-user-${actor.id}`;
       const ownWallet = wallets.find((wallet) => wallet.id === walletId);
@@ -8143,6 +8156,9 @@ export class RecursiveEarthStore {
     const recoin_state = this.getRecoinState(actor);
     const policy = recoin_state.policy;
     if (!this.hasRecoinAccess(actor)) {
+      const ownWallet = (this.state.recoin_wallets || []).find((wallet) =>
+        wallet.owner_type === 'user' && wallet.owner_id === actor.id
+      );
       const intelligence: EconomicIntelligenceSnapshot = {
         total_circulating: 0,
         generosity_issued: 0,
@@ -8153,16 +8169,14 @@ export class RecursiveEarthStore {
         balance_earnings: 0,
         love_earnings: 0,
         launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
-        billing_status: policy.billing_enabled
-          ? 'Commercial Billing Active'
-          : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
+        billing_status: 'External billing disabled pending legal, payment-provider and Owner release gates',
         sustainability_index: 0,
         fraud_flags_count: 0,
         recommendations: [],
       };
       return {
         recoin_state,
-        wallets: [],
+        wallets: ownWallet ? [ownWallet] : [],
         love_contributions: [],
         value_registry: [],
         ulvees_exchanges: [],
