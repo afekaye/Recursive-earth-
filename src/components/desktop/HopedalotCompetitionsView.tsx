@@ -59,7 +59,7 @@ export const HopedalotCompetitionsView: React.FC<{
   useEffect(() => { void refresh(); }, [refresh]);
   const approvedEntries = useMemo(() => snapshot.entries.filter((entry) => entry.status === 'approved'), [snapshot.entries]);
   const dirty = Boolean(title || cycle || startsAt || endsAt || rules || entryTitle || entryDescription || mediaRefs);
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty]);
 
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true);
