@@ -91,6 +91,7 @@ import {
   UniversalOsView,
   WillIntelligenceView,
 } from './EcosystemHubApps';
+import { HopedalotCompetitionsView } from './HopedalotCompetitionsView';
 import { GameSectorView } from './GameSectorView';
 import { RecoinEconomyView } from './RecoinEconomyView';
 import {
@@ -749,6 +750,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       addIfVisible(appById.get('app:balance'));
     }
     addIfVisible(appById.get('app:sector_catalogue'));
+    addIfVisible(appById.get('app:hopedalot_awards'));
     addIfVisible(appById.get('app:game_sector'));
     addIfVisible(appById.get('app:recoin_economy'));
     addIfVisible(appById.get('app:atomic_earth'));
@@ -964,6 +966,15 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sessions={gameSessions}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+        />
+      );
+    }
+
+    if (app.id === 'app:hopedalot_awards') {
+      return (
+        <HopedalotCompetitionsView
+          user={user}
           onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
