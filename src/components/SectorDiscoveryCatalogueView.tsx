@@ -151,6 +151,12 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
                     </span>
                   </div>
                   <p className="mt-2 text-xs leading-5 text-slate-400">{entry.description}</p>
+                  {(entry.persistedCode || entry.desktopAppId) && (
+                    <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-slate-500">
+                      {entry.persistedCode && <span>Sector: {entry.persistedCode}</span>}
+                      {entry.desktopAppId && <span>App: {entry.desktopAppId}</span>}
+                    </p>
+                  )}
                 </article>
               ))}
             </div>
