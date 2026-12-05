@@ -3,6 +3,8 @@
 -- Existing canonical identities, app instances, root registry, descendants, and balances are untouched.
 
 create schema if not exists recursive_earth_private;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 revoke all on schema recursive_earth_private from public, anon, authenticated;
 grant usage on schema recursive_earth_private to service_role;
 
@@ -20,7 +22,7 @@ create table recursive_earth_private.recoin_sync_mutations (
   actor_local_id text not null check (pg_catalog.length(pg_catalog.btrim(actor_local_id)) > 0),
   actor_email text not null check (pg_catalog.length(pg_catalog.btrim(actor_email)) > 0),
   action text not null check (pg_catalog.length(pg_catalog.btrim(action)) > 0),
-  snapshot_hash text not null check (snapshot_hash ~ '^[0-9a-f]{32}$'),
+  snapshot_hash text not null check (snapshot_hash ~ '^[0-9a-f]{64}$'),
   committed_revision bigint not null check (committed_revision >= 1),
   created_at timestamptz not null default pg_catalog.now()
 );
@@ -107,8 +109,15 @@ begin
     raise exception using errcode = '22023', message = 'Invalid RECOIN snapshot commit arguments';
   end if;
 
-  snapshot_hash := pg_catalog.md5(
-    p_snapshot::text || E'\\n' || p_actor_local_id || E'\\n' || p_actor_email || E'\\n' || p_action
+  snapshot_hash := pg_catalog.encode(
+    extensions.digest(
+      pg_catalog.convert_to(
+        p_snapshot::text || E'\\n' || p_actor_local_id || E'\\n' || p_actor_email || E'\\n' || p_action,
+        'UTF8'
+      ),
+      'sha256'
+    ),
+    'hex'
   );
 
   -- Idempotency is checked before revision conflict so a retry after a lost
