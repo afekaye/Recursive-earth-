@@ -16,6 +16,7 @@ export function useDurableDraft<T>(
   status: DurableDraftStatus;
   lastSavedAt: string | null;
   clear: () => Promise<void>;
+  saveNow: () => Promise<boolean>;
 } {
   const [value, setValueState] = useState<T>(initialValue);
   const [status, setStatus] = useState<DurableDraftStatus>('restoring');
@@ -71,6 +72,21 @@ export function useDurableDraft<T>(
     return () => window.clearTimeout(timer);
   }, [storageKey, value]);
 
+  const saveNow = useCallback(async () => {
+    const revision = dirtyRevision.current;
+    setStatus('saving');
+    const result = await saveOfflineDraft(storageKey, value);
+    if (revision === dirtyRevision.current) {
+      if (result.ok) {
+        setLastSavedAt(result.saved_at);
+        setStatus('saved');
+      } else {
+        setStatus('error');
+      }
+    }
+    return result.ok;
+  }, [storageKey, value]);
+
   const clear = useCallback(async () => {
     dirtyRevision.current += 1;
     await deleteOfflineDraft(storageKey);
@@ -79,5 +95,5 @@ export function useDurableDraft<T>(
     setStatus('saved');
   }, [storageKey, initialValue]);
 
-  return { value, setValue, status, lastSavedAt, clear };
+  return { value, setValue, status, lastSavedAt, clear, saveNow };
 }
