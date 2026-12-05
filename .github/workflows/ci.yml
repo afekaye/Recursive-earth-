@@ -21,7 +21,7 @@ jobs:
       - run: bun run test
 
   typecheck:
-    name: Full-project TypeScript check (baseline blockers retained)
+    name: Canonical application and server TypeScript validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
