@@ -38,34 +38,47 @@ test('WS-1: protected specifications are never placed in public static serving',
 
 const protectedSpecsDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
 test(
-  'WS-1: protected specifications remain intact in the local protected backup',
-  { skip: !fs.existsSync(protectedSpecsDir) ? 'Local protected specification backups are intentionally not stored in GitHub CI.' : false },
+  'WS-1: protected specifications are checksum-verified locally or excluded from CI export',
   () => {
     const spec1 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
     const spec2 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
-    assert.equal(fs.existsSync(spec1), true);
-    assert.equal(fs.existsSync(spec2), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec1)),
-      '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
-    );
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec2)),
-      '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
-    );
+    if (fs.existsSync(protectedSpecsDir)) {
+      assert.equal(fs.existsSync(spec1), true, 'first protected original must be present with its exact filename');
+      assert.equal(fs.existsSync(spec2), true, 'second protected original must be present with its exact filename');
+      assert.equal(
+        sha256Hex(fs.readFileSync(spec1)),
+        '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
+      );
+      assert.equal(
+        sha256Hex(fs.readFileSync(spec2)),
+        '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
+      );
+    } else {
+      // CI intentionally has no private originals; verify they are not exposed or fabricated into the export.
+      assert.equal(fs.existsSync(path.join(PROJECT_ROOT, 'public', 'assets', 'aistudio')), false);
+      const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
+      assert.equal(archive.entries.some((entry) => entry.toLowerCase().includes('assets/aistudio')), false);
+      assert.equal(archive.entries.some((entry) => entry.toLowerCase().startsWith('backups/protected-specs/')), false);
+    }
   }
 );
 
 const protectedKeystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
 test(
-  'WS-1: local debug.keystore remains protected in place',
-  { skip: !fs.existsSync(protectedKeystorePath) ? 'Local signing keystore is intentionally not stored in GitHub CI.' : false },
+  'WS-1: local debug.keystore is checksum-verified or excluded from CI export',
   () => {
-    assert.equal(fs.existsSync(protectedKeystorePath), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(protectedKeystorePath)),
-      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
-    );
+    if (fs.existsSync(protectedKeystorePath)) {
+      assert.equal(
+        sha256Hex(fs.readFileSync(protectedKeystorePath)),
+        'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e',
+        'local signing keystore must remain byte-identical'
+      );
+    } else {
+      // CI intentionally has no private signing key; verify no signing key is exported.
+      const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
+      assert.equal(archive.entries.some((entry) => /(^|\\/)debug\\.keystore$/i.test(entry)), false);
+      assert.equal(archive.entries.some((entry) => /\\.keystore$/i.test(entry)), false);
+    }
   }
 );
 
