@@ -2306,12 +2306,94 @@ export class RecursiveEarthStore {
             dirty = true;
           } else {
             const existingIds = new Set(parsed.recoin_wallets.map((w) => w.id));
-            for (const sw of seededWallets) {
-              if (!existingIds.has(sw.id)) {
-                parsed.recoin_wallets.push(sw);
-                dirty = true;
+            const reserve = parsed.recoin_wallets.find((wallet) => wallet.id === 'wallet-reserve');
+            for (const seededWallet of seededWallets) {
+              if (existingIds.has(seededWallet.id)) continue;
+              const wallet = { ...seededWallet };
+              if (wallet.owner_type === 'user') {
+                const requested = Math.max(0, Math.floor(wallet.generosity_balance || 0));
+                const funded = reserve && !reserve.frozen
+                  ? Math.min(requested, Math.max(0, Math.floor(reserve.generosity_balance || 0)))
+                  : 0;
+                wallet.balance = funded;
+                wallet.generosity_balance = funded;
+                if (reserve && funded > 0) {
+                  reserve.balance = Math.max(0, reserve.balance - funded);
+                  reserve.generosity_balance = Math.max(0, reserve.generosity_balance - funded);
+                  reserve.updated_at = now;
+                  const transactionId = crypto.randomUUID();
+                  const user = parsed.users.find((item) => item.id === wallet.owner_id);
+                  parsed.recoin_ledger.unshift(
+                    {
+                      id: crypto.randomUUID(),
+                      wallet_id: reserve.id,
+                      event_id: `migration-generosity-debit:${transactionId}`,
+                      transaction_id: transactionId,
+                      counterparty_wallet_id: wallet.id,
+                      issuance_category: 'generosity_allocation',
+                      recipient_id: reserve.owner_id,
+                      recipient_email: reserve.owner_label,
+                      amount: funded,
+                      requested_amount: funded,
+                      direction: 'debit',
+                      reason: `Funded 15-Year Generosity allocation for ${wallet.owner_label}`,
+                      verified_source_type: 'generosity_reserve_allocation',
+                      verified_source_id: wallet.id,
+                      status: 'awarded',
+                      created_at: now,
+                    },
+                    {
+                      id: crypto.randomUUID(),
+                      wallet_id: wallet.id,
+                      event_id: `migration-generosity-credit:${transactionId}`,
+                      transaction_id: transactionId,
+                      counterparty_wallet_id: reserve.id,
+                      source_wallet_id: reserve.id,
+                      issuance_category: 'generosity_allocation',
+                      recipient_id: wallet.owner_id,
+                      recipient_email: user?.email || wallet.owner_label,
+                      amount: funded,
+                      requested_amount: funded,
+                      direction: 'credit',
+                      reason: '15-Year Generosity allocation funded from the ecosystem reserve',
+                      verified_source_type: 'generosity_reserve_allocation',
+                      verified_source_id: wallet.id,
+                      status: 'awarded',
+                      created_at: now,
+                    }
+                  );
+                }
               }
+              parsed.recoin_wallets.push(wallet);
+              existingIds.add(wallet.id);
+              dirty = true;
             }
+          }
+          if (!parsed.recoin_ledger_initialized_at) {
+            const snapshotAt = now;
+            for (const wallet of parsed.recoin_wallets) {
+              if (!Number.isFinite(wallet.balance) || wallet.balance <= 0) continue;
+              const recipient = parsed.users.find((user) => user.id === wallet.owner_id);
+              parsed.recoin_ledger.unshift({
+                id: crypto.randomUUID(),
+                wallet_id: wallet.id,
+                event_id: `opening-balance:${wallet.id}`,
+                transaction_id: `opening-balance:${wallet.id}`,
+                issuance_category: 'opening_balance',
+                recipient_id: wallet.owner_id,
+                recipient_email: recipient?.email || wallet.owner_label,
+                amount: wallet.balance,
+                requested_amount: wallet.balance,
+                direction: 'opening',
+                reason: 'Opening balance snapshot recorded during RECOIN ledger audit migration; existing wallet balance preserved.',
+                verified_source_type: 'legacy_wallet_opening_snapshot',
+                verified_source_id: wallet.id,
+                status: 'awarded',
+                created_at: snapshotAt,
+              });
+            }
+            parsed.recoin_ledger_initialized_at = snapshotAt;
+            dirty = true;
           }
           if (!Array.isArray(parsed.ucre_records) || parsed.ucre_records.length === 0) {
             parsed.ucre_records = buildSeedUcreRecords(now, parsed.descendants);
