@@ -17,7 +17,9 @@ test('Supabase readiness keeps required-table omissions distinct from verificati
   assert.match(syncSource, /code === '42P01'/);
   assert.match(syncSource, /code === 'PGRST205'/);
   assert.match(syncSource, /verificationErrors: string\[\]/);
-  assert.match(syncSource, /tablesReady =\s*connected && missingTables\.length === 0 && verificationErrors\.length === 0/);
+  assert.match(syncSource, /physicalContractReady =\s*connected && missingTables\.length === 0 && verificationErrors\.length === 0/);
+  assert.match(syncSource, /const LIVE_SCHEMA_COMPATIBILITY_APPROVED = false/);
+  assert.match(syncSource, /tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED/);
 });
 
 test('the application sync adapter never creates or alters database schema', () => {
@@ -29,15 +31,15 @@ test('the application sync adapter never creates or alters database schema', () 
 test('all Supabase writes and snapshot hydration require a fully verified schema', () => {
   assert.match(syncSource, /let schemaReady = false/);
   assert.match(syncSource, /schemaReady = tablesReady/);
-  assert.equal((syncSource.match(/if \(!sb \|\| !schemaReady\) return false;/g) || []).length, 8);
-  assert.match(syncSource, /if \(!sb \|\| !schemaReady\) return null/);
+  assert.equal((syncSource.match(/if \(!sb \|\| !schemaReady\) return false;/g) || []).length, 7);
+  assert.match(syncSource, /Descendant cloud synchronization is disabled by the Owner preservation boundary/);
+  assert.match(syncSource, /if \(!sb \|\| !schemaReady \|\| !LIVE_SCHEMA_COMPATIBILITY_APPROVED\) return null/);
 });
 
 test('sync writes are limited to the declared application tables and never create tables', () => {
   const required = [
     're_profiles',
     're_sectors',
-    're_descendants',
     're_reverse_engineering_cases',
     're_quantum_experiments',
     're_afekaye_sessions',
@@ -46,6 +48,7 @@ test('sync writes are limited to the declared application tables and never creat
   ];
   for (const table of required) assert.ok(syncSource.includes(`'${table}'`), table);
   assert.doesNotMatch(syncSource, /CREATE\s+TABLE/i);
+  assert.doesNotMatch(syncSource, /\.from\(['\"]re_descendants['\"]\)/);
 });
 
 test('automatic server startup performs readiness inspection only', () => {
@@ -80,4 +83,15 @@ test('startup does not execute diagnostic write probes against the live project'
   assert.doesNotMatch(startup, /verifySupabaseReadWrite/);
   assert.doesNotMatch(startup, /\.insert\(/);
   assert.doesNotMatch(startup, /\.upsert\(/);
+});
+
+
+test('canonical descendants are excluded from cloud writes and snapshot hydration', () => {
+  assert.doesNotMatch(syncSource, /\.from\(['\"]re_descendants['\"]\)/);
+  const start = syncSource.indexOf('export async function syncDescendantToSupabase(');
+  const end = syncSource.indexOf('export async function syncReCaseToSupabase(', start);
+  assert.ok(start >= 0 && end > start);
+  const descendantSync = syncSource.slice(start, end);
+  assert.doesNotMatch(descendantSync, /getSupabaseAdmin|\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+  assert.match(descendantSync, /return false/);
 });

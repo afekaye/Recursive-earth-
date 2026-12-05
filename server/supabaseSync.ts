@@ -23,7 +23,6 @@ export interface SupabaseStatusReport {
 const REQUIRED_TABLES = [
   're_profiles',
   're_sectors',
-  're_descendants',
   're_reverse_engineering_cases',
   're_quantum_experiments',
   're_afekaye_sessions',
@@ -33,6 +32,9 @@ const REQUIRED_TABLES = [
 
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
+// Keep cloud sync fail-closed until the live-schema identity and domain mapping is
+// reviewed and explicitly implemented. Similar table names do not prove compatibility.
+const LIVE_SCHEMA_COMPATIBILITY_APPROVED = false;
 let schemaReady = false;
 
 export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
@@ -106,8 +108,14 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     lastError = error.message;
   }
 
-  const tablesReady =
+  const physicalContractReady =
     connected && missingTables.length === 0 && verificationErrors.length === 0;
+  if (physicalContractReady && !LIVE_SCHEMA_COMPATIBILITY_APPROVED) {
+    verificationErrors.push(
+      'Live-schema compatibility mapping is not approved; cloud synchronization and snapshot hydration remain disabled.'
+    );
+  }
+  const tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED;
   schemaReady = tablesReady;
 
   if (tablesReady) lastError = null;
@@ -232,40 +240,13 @@ export async function syncSectorToSupabase(
 }
 
 export async function syncDescendantToSupabase(
-  desc: DescendantApp,
-  ignoreDuplicates = false
+  _desc: DescendantApp,
+  _ignoreDuplicates = false
 ): Promise<boolean> {
-  const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady) return false;
-  const row = {
-    id: desc.id,
-    slug: desc.slug,
-    name: desc.name,
-    purpose: desc.purpose,
-    owner_id: desc.owner_id,
-    sector_id: desc.sector_id,
-    parent_descendant_id: desc.parent_descendant_id,
-    lineage_path: desc.lineage_path,
-    generation_number: desc.generation_number,
-    version: desc.version,
-    version_history: desc.version_history,
-    access_policy: desc.access_policy,
-    permissions: desc.permissions,
-    protected_resources: desc.protected_resources,
-    export_locked: desc.export_locked,
-    blueprint_spec: desc.blueprint_spec,
-    created_at: desc.created_at,
-    updated_at: desc.updated_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_descendants').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_descendants').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
-    return false;
-  }
-  lastSyncAt = new Date().toISOString();
-  return true;
+  // The live descendant registry is protected. This adapter must not write to,
+  // upsert, delete, or reconcile re_descendants.
+  lastError = 'Descendant cloud synchronization is disabled by the Owner preservation boundary.';
+  return false;
 }
 
 export async function syncReCaseToSupabase(
@@ -397,14 +378,13 @@ export interface HydratedSupabaseSnapshot {
 
 export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot | null> {
   const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady) return null;
+  if (!sb || !schemaReady || !LIVE_SCHEMA_COMPATIBILITY_APPROVED) return null;
 
   try {
     const [
       profilesRes,
       policiesRes,
       sectorsRes,
-      descendantsRes,
       reCasesRes,
       quantumRes,
       afekayeRes,
@@ -413,7 +393,6 @@ export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot 
       sb.from('re_profiles').select('*'),
       sb.from('re_platform_policies').select('*').eq('id', 'global').maybeSingle(),
       sb.from('re_sectors').select('*'),
-      sb.from('re_descendants').select('*'),
       sb.from('re_reverse_engineering_cases').select('*').order('created_at', { ascending: false }),
       sb.from('re_quantum_experiments').select('*').order('created_at', { ascending: false }),
       sb.from('re_afekaye_sessions').select('*').order('created_at', { ascending: false }),
@@ -428,37 +407,9 @@ export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot 
     const profiles = (profilesRes.data || []) as EcosystemUser[];
     const nameById = new Map(profiles.map((p) => [p.id, p.display_name]));
 
-    const descendants: DescendantApp[] = ((descendantsRes.data || []) as Record<string, unknown>[]).map(
-      (row) => ({
-        id: String(row.id),
-        slug: String(row.slug),
-        name: String(row.name),
-        purpose: String(row.purpose),
-        owner_id: String(row.owner_id),
-        owner_name: nameById.get(String(row.owner_id)) || 'Ecosystem User',
-        sector_id: String(row.sector_id || ''),
-        parent_descendant_id: row.parent_descendant_id ? String(row.parent_descendant_id) : null,
-        lineage_path: Array.isArray(row.lineage_path) ? (row.lineage_path as string[]) : [],
-        generation_number: Number(row.generation_number) || 1,
-        version: String(row.version || '1.0.0'),
-        version_history: Array.isArray(row.version_history)
-          ? (row.version_history as DescendantApp['version_history'])
-          : [],
-        access_policy: row.access_policy as DescendantApp['access_policy'],
-        permissions: row.permissions as DescendantApp['permissions'],
-        protected_resources: Array.isArray(row.protected_resources)
-          ? (row.protected_resources as string[])
-          : [],
-        export_locked: Boolean(row.export_locked),
-        blueprint_spec: (row.blueprint_spec as DescendantApp['blueprint_spec']) || {
-          runtime: 'Cross-Platform',
-          modules: [],
-          security_invariants: [],
-        },
-        created_at: String(row.created_at),
-        updated_at: String(row.updated_at),
-      })
-    );
+    // Descendants remain in the protected canonical/local registry; this adapter
+    // deliberately does not hydrate them from a parallel re_* table.
+    const descendants: DescendantApp[] = [];
 
     const reCases: ReverseEngineeringCase[] = (
       (reCasesRes.data || []) as Record<string, unknown>[]
