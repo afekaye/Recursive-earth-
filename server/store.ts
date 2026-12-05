@@ -7866,6 +7866,76 @@ export class RecursiveEarthStore {
     return { ok: true, competition };
   }
 
+  public generateAnnualCompetitionCalendar(year: number, owner: EcosystemUser): { ok: boolean; created?: number; competitions?: CompetitionProgram[]; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) return { ok: false, error: 'Calendar year must be a whole year between 2000 and 2200.' };
+    if (!Array.isArray(this.state.competitions)) this.state.competitions = [];
+    const yearLabel = String(year);
+    const planned: Array<{ kind: CompetitionKind; title: string; period_key: string; artwork_sequence: number | null; start_at: string; end_at: string; description: string }> = [];
+    const yearStart = Date.UTC(year, 0, 1);
+    const nextYearStart = Date.UTC(year + 1, 0, 1);
+    for (let sequence = 1; sequence <= 10; sequence += 1) {
+      const start = yearStart + Math.floor((nextYearStart - yearStart) * (sequence - 1) / 10);
+      const end = yearStart + Math.floor((nextYearStart - yearStart) * sequence / 10);
+      const slot = String(sequence).padStart(2, '0');
+      planned.push({
+        kind: 'currency_artwork',
+        title: `RECOIN Currency Artwork Competition ${slot} · ${yearLabel}`,
+        period_key: `${yearLabel}-ART-${slot}`,
+        artwork_sequence: sequence,
+        start_at: new Date(start).toISOString(),
+        end_at: new Date(end).toISOString(),
+        description: 'Sequential artwork edition. Currency denomination, unit identity and historical transaction meaning remain unchanged.',
+      });
+    }
+    for (let month = 0; month < 12; month += 1) {
+      const period = `${yearLabel}-${String(month + 1).padStart(2, '0')}`;
+      const start = Date.UTC(year, month, 1);
+      const end = Date.UTC(year, month + 1, 1);
+      planned.push({
+        kind: 'monthly_advertiser', title: `Advertiser & Brand Ambassador Competition · ${period}`,
+        period_key: period, artwork_sequence: null, start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(),
+        description: 'Monthly advertiser performance competition. Sponsorship and paid promotion must be disclosed.',
+      });
+      planned.push({
+        kind: 'video_ambassador', title: `Video Ambassador Competition · ${period}`,
+        period_key: period, artwork_sequence: null, start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(),
+        description: 'Monthly video ambassador competition. Participants must hold or obtain rights to all submitted media.',
+      });
+    }
+    planned.push({
+      kind: 'farmer_of_the_year', title: `Farmers of the Year Awards · ${yearLabel}`,
+      period_key: yearLabel, artwork_sequence: null, start_at: new Date(yearStart).toISOString(), end_at: new Date(nextYearStart).toISOString(),
+      description: 'Annual agricultural recognition based on documented farm achievements and submitted photo/video evidence.',
+    });
+    const existing = this.state.competitions;
+    for (const item of planned) {
+      if (existing.some(current => current.kind === item.kind && current.period_key.toLowerCase() === item.period_key.toLowerCase())) {
+        return { ok: false, error: `Calendar generation stopped: ${item.kind} period ${item.period_key} already exists. No new programmes were created.` };
+      }
+    }
+    const now = new Date().toISOString();
+    const created = planned.map((item): CompetitionProgram => ({
+      id: crypto.randomUUID(), kind: item.kind, title: item.title, period_key: item.period_key,
+      artwork_sequence: item.artwork_sequence, description: item.description, start_at: item.start_at, end_at: item.end_at,
+      prize_pool: 0, paid_total: 0, status: 'draft', results_published: false, entries: [],
+      created_by: owner.id, created_at: now, updated_at: now,
+    }));
+    const stateBefore = JSON.stringify(this.state);
+    this.state.competitions.unshift(...created);
+    this.recordAudit({
+      actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_ANNUAL_CALENDAR_GENERATED',
+      severity: 'info', resource_type: 'competition_calendar', resource_id: yearLabel, outcome: 'recorded',
+      details: `Owner generated ${created.length} draft competition programmes for ${yearLabel}; prize pools are zero and no RECOIN was issued.`,
+    });
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Annual calendar generation was rolled back because durable persistence failed.' };
+    }
+    return { ok: true, created: created.length, competitions: created };
+  }
+
   public setCompetitionStatus(id: string, status: CompetitionProgram['status'], owner: EcosystemUser): { ok: boolean; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const p = (this.state.competitions || []).find(x => x.id === id);
