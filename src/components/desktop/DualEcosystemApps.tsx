@@ -15,6 +15,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import type {
   BalanceComparisonReport,
   BalanceEvaluationScope,
@@ -47,6 +48,7 @@ export const NegativeLabOverviewApp: React.FC<{
   challenges?: NegativeChallengeRecord[];
   onRefresh?: () => Promise<void>;
   onOpenApp: (appId: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }> = ({
   user,
   negativeConfig,
@@ -58,6 +60,7 @@ export const NegativeLabOverviewApp: React.FC<{
   challenges = [],
   onRefresh,
   onOpenApp,
+  onDirtyChange,
 }) => {
   const [targetScope, setTargetScope] = useState('POSITIVE Assumption');
   const [targetTitle, setTargetTitle] = useState('');
@@ -66,6 +69,10 @@ export const NegativeLabOverviewApp: React.FC<{
   const [chalBusy, setChalBusy] = useState(false);
   const [chalMsg, setChalMsg] = useState<string | null>(null);
   const [chalErr, setChalErr] = useState<string | null>(null);
+  useDirtySignal(
+    targetScope !== 'POSITIVE Assumption' || targetTitle.trim().length > 0 || challengeThesis.trim().length > 0 || severity !== 'high',
+    onDirtyChange
+  );
 
   const handleSubmitChallenge = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,6 +94,8 @@ export const NegativeLabOverviewApp: React.FC<{
       );
       setTargetTitle('');
       setChallengeThesis('');
+      setTargetScope('POSITIVE Assumption');
+      setSeverity('high');
       setChalMsg(
         `NEGATIVE Rebellious Challenge recorded (${res.challenge.manufactured_risk_check}): +${res.challenge.recoin_awarded} RECOIN awarded.`
       );
@@ -331,7 +340,8 @@ export const NegativeSandboxApp: React.FC<{
   negativeConfig: EcosystemFaceConfig;
   sandboxRuns: SandboxSimulationRun[];
   onRefresh: () => Promise<void>;
-}> = ({ negativeConfig, sandboxRuns, onRefresh }) => {
+  onDirtyChange?: (dirty: boolean) => void;
+}> = ({ negativeConfig, sandboxRuns, onRefresh, onDirtyChange }) => {
   const [scenarioType, setScenarioType] =
     useState<SandboxSimulationRun['scenario_type']>('failure_cascade');
   const [title, setTitle] = useState('Cascading Node Desync & Rollback Verification');
@@ -339,6 +349,12 @@ export const NegativeSandboxApp: React.FC<{
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  useDirtySignal(
+    scenarioType !== 'failure_cascade' ||
+      title !== 'Cascading Node Desync & Rollback Verification' ||
+      targetModel !== 'ViperShield Synthetic Topology',
+    onDirtyChange
+  );
 
   const handleRunSandbox = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -356,6 +372,9 @@ export const NegativeSandboxApp: React.FC<{
       setMsg(
         `Isolated sandbox completed: resilience ${res.simulation.resilience_score}% (production untouched, rollback verified).`
       );
+      setScenarioType('failure_cascade');
+      setTitle('Cascading Node Desync & Rollback Verification');
+      setTargetModel('ViperShield Synthetic Topology');
       await onRefresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Sandbox simulation blocked.');
@@ -519,7 +538,8 @@ export const BalanceEvaluationApp: React.FC<{
     balances: Record<string, number>;
   } | null;
   onRefresh: () => Promise<void>;
-}> = ({ user, ecosystemConfigs, balanceReports, checkpoints, channels, recoinState, onRefresh }) => {
+  onDirtyChange?: (dirty: boolean) => void;
+}> = ({ user, ecosystemConfigs, balanceReports, checkpoints, channels, recoinState, onRefresh, onDirtyChange }) => {
   const [title, setTitle] = useState('Cross-Ecosystem Architecture & Resilience Comparison');
   const [topic, setTopic] = useState('Constructive Release Readiness vs. Failure Stress Margins');
   const [evaluationScope, setEvaluationScope] = useState<BalanceEvaluationScope>('ecosystem');
@@ -529,6 +549,15 @@ export const BalanceEvaluationApp: React.FC<{
   const [checkpointFace, setCheckpointFace] = useState<PrimaryEcosystemId>('positive');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  useDirtySignal(
+    title !== 'Cross-Ecosystem Architecture & Resilience Comparison' ||
+      topic !== 'Constructive Release Readiness vs. Failure Stress Margins' ||
+      evaluationScope !== 'ecosystem' ||
+      targetRef !== 'ALL-ECOSYSTEM' ||
+      checkpointLabel !== 'Pre-Evolution Verified Baseline' ||
+      checkpointFace !== 'positive',
+    onDirtyChange
+  );
 
   const pos = ecosystemConfigs.positive;
   const neg = ecosystemConfigs.negative;
@@ -557,6 +586,10 @@ export const BalanceEvaluationApp: React.FC<{
           res.report.recoin_awarded || 0
         }`
       );
+      setTitle('Cross-Ecosystem Architecture & Resilience Comparison');
+      setTopic('Constructive Release Readiness vs. Failure Stress Margins');
+      setEvaluationScope('ecosystem');
+      setTargetRef('ALL-ECOSYSTEM');
       await onRefresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Unable to generate Balance evaluation.');
@@ -597,6 +630,8 @@ export const BalanceEvaluationApp: React.FC<{
       setMsg(
         `Created checkpoint "${res.checkpoint.label}" (${res.checkpoint.snapshot_summary.descendants_count} descendants).`
       );
+      setCheckpointLabel('Pre-Evolution Verified Baseline');
+      setCheckpointFace('positive');
       await onRefresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Unable to create checkpoint.');
