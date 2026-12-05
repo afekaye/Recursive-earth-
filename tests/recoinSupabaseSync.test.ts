@@ -102,12 +102,19 @@ test('RECOIN overview reads never auto-create or reseed missing wallets', () => 
       internal.state.recoin_wallets.some((wallet) => wallet.owner_type === 'user' && wallet.owner_id === owner.id),
       false
     );
-    store.getEconomyOverview(owner);
-    assert.equal(
-      internal.state.recoin_wallets.some((wallet) => wallet.owner_type === 'user' && wallet.owner_id === owner.id),
-      false,
-      'a read-only overview must not silently create or reissue a missing wallet'
-    );
+    const previousSyncFlag = process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC;
+    process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC = 'true';
+    try {
+      store.getEconomyOverview(owner);
+      assert.equal(
+        internal.state.recoin_wallets.some((wallet) => wallet.owner_type === 'user' && wallet.owner_id === owner.id),
+        false,
+        'a cloud-mode read must not silently create or reissue a missing wallet'
+      );
+    } finally {
+      if (previousSyncFlag === undefined) delete process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC;
+      else process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC = previousSyncFlag;
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
