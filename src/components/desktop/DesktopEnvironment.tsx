@@ -671,6 +671,13 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   // Global keyboard shortcuts: Ctrl/Cmd+K (Spotlight Search), Alt+Tab (App Switcher), Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pendingWindowAction) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPendingWindowAction(null);
+        }
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setLauncherOpen(false);
@@ -688,7 +695,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [windows.length, launcherOpen, switcherOpen, accountMenuOpen, openOrFocusApp]);
+  }, [windows.length, launcherOpen, switcherOpen, accountMenuOpen, openOrFocusApp, pendingWindowAction]);
 
   const handleTogglePin = async (appId: string) => {
     const next = preferences.pinned_app_ids.includes(appId)
