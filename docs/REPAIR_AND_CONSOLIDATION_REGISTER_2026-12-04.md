@@ -651,3 +651,53 @@ The earlier all-files sweep on PR #6 reported 238 errors. The explicit active pr
 5. Do not merge PR #6 or #7 until the full dependency graph, active typecheck, build, and desktop regression tests pass.
 
 No runtime behavior, SQL/Supabase, secrets, permissions, protected roots, `re_descendants`, Netlify settings, or deployment was changed by PR #7.
+
+
+
+## 21. Offline persistence failure semantics and desktop hydration repair — 5 December 2026
+
+### 21.1 Implementation branch
+
+PR #8: https://github.com/afekaye/Recursive-earth-/pull/8  
+Branch: `repair/offline-storage-failure-semantics-2026-12-05`  
+Head: `1195514862c5025ef20ab038b673c60806322e5a`  
+Base: PR #7 canonical TypeScript scope branch  
+State: open, draft, unmerged.
+
+### 21.2 Implemented changes
+
+- IndexedDB snapshot save returns a boolean instead of swallowing failure and reporting apparent success.
+- Snapshot reads now distinguish `found`, `missing`, and `unavailable`; malformed/unreadable data is not silently treated as absent.
+- Queue reads return `null` on storage failure rather than an empty list; queue entries are sorted by creation timestamp and stable ID before replay.
+- IndexedDB connections close after operations; transaction errors, aborts, and blocked opens are surfaced.
+- The app leaves existing in-memory queue state untouched when storage is unreadable, does not reconcile an unreadable queue, and displays local storage warnings.
+- Desktop restore no longer filters saved windows through an incompletely hydrated app registry. Valid unknown descendant app IDs remain in the snapshot.
+- Restored active-window IDs are checked against non-minimized restored windows; fallback is the highest-z visible window.
+- Invalid or unavailable window snapshots do not mark hydration complete and do not trigger an empty-state overwrite.
+- Window snapshot writes are queued by revision so an older in-flight write cannot become the final snapshot after a newer state change.
+- New helper `src/lib/desktopWindowState.ts` validates window snapshots without deleting invalid source data; tests cover unknown app IDs, invalid active IDs, minimized active IDs, and invalid snapshot entries.
+
+### 21.3 Exact CI evidence — run 47470710224
+
+| Gate | Result |
+|---|---|
+| Persistence, authorization, offline and desktop tests | PASS — 21 passed, 0 failed, 1 intentional skip |
+| Server/test TypeScript | PASS |
+| Canonical application/server TypeScript | FAIL — exactly 2 errors, both missing desktop imports |
+| Production build | FAIL — exactly the same 2 unresolved desktop imports |
+
+The four callback implicit-any errors from the previous canonical typecheck run are gone. The only remaining canonical TypeScript errors are:
+- `src/components/desktop/DesktopEnvironment.tsx`: cannot find `./EcosystemHubApps`.
+- `src/components/desktop/DesktopEnvironment.tsx`: cannot find `./SystemApps`.
+
+This verifies the new offline and desktop hydration logic against the current test suite, but does not clear the two source-closure blockers.
+
+### 21.4 Remaining limitations
+
+- The window snapshot stores window metadata, not the child app's in-memory form/editor data. This is not full unsaved-draft persistence.
+- Direct close callbacks from App Manager/System Monitor, dirty back-navigation, and Settings layout reset still need one centralized dirty-work guard.
+- Before-unload warning and app-specific draft serialization still need review.
+- Multi-tab races, quota exhaustion, browser restart and transaction-abort behavior need browser-level tests.
+- No source reconstruction for `EcosystemHubApps` or `SystemApps` is permitted.
+
+No SQL/Supabase, secrets, permissions, canonical/historical roots, `re_descendants`, Netlify settings or deployment changed in PR #8.
