@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getSupabaseAdmin } from './security.ts';
 import type {
   LoveContributionRecord,
+  CompetitionProgram,
   NegativeChallengeRecord,
   RecoinLedgerEntry,
   RecoinLoanRecord,
@@ -28,6 +29,7 @@ export interface RecoinCloudSnapshot {
   reinvestments: ReinvestmentRecord[];
   login_award_timestamps: Record<string, string>;
   awarded_login_session_ids: string[];
+  competitions?: CompetitionProgram[];
 }
 
 export interface RecoinCloudRead {
@@ -60,6 +62,23 @@ export function validateRecoinCloudSnapshot(value: unknown): RecoinCloudSnapshot
     'value_registry', 'ulvees_exchanges', 'negative_challenges', 'reinvestments',
   ] as const;
   if (!arrays.every((key) => isObjectArray(value[key]))) return null;
+  if (value.competitions !== undefined && !isObjectArray(value.competitions)) return null;
+  if (Array.isArray(value.competitions)) {
+    const validKinds = ['currency_artwork', 'monthly_advertiser', 'video_ambassador', 'farmer_of_the_year'];
+    const validStatuses = ['draft', 'active', 'closed', 'archived'];
+    for (const program of value.competitions as Record<string, unknown>[]) {
+      if (typeof program.id !== 'string' || typeof program.title !== 'string' ||
+          typeof program.period_key !== 'string' || !validKinds.includes(String(program.kind)) ||
+          !validStatuses.includes(String(program.status)) ||
+          !isFiniteNumber(program.prize_pool) || !isFiniteNumber(program.paid_total) ||
+          !Array.isArray(program.entries) || !program.entries.every(isObject)) return null;
+      for (const entry of program.entries as Record<string, unknown>[]) {
+        if (typeof entry.id !== 'string' || typeof entry.participant_id !== 'string' ||
+            !['submitted', 'under_review', 'approved_for_payout', 'paid', 'rejected'].includes(String(entry.status)) ||
+            !isFiniteNumber(entry.proposed_prize)) return null;
+      }
+    }
+  }
   if (!isObject(value.login_award_timestamps) ||
       !Object.values(value.login_award_timestamps).every((item) => typeof item === 'string') ||
       !Array.isArray(value.awarded_login_session_ids) ||
