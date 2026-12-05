@@ -711,6 +711,7 @@ test('Loved Ones and RECOIN loan mutations roll back fully when durable persiste
     assert.equal(store.verifyRecoinLovedOnesRelationship(relationship.id, {
       verification_tier: 'Basic', verification_reference_hash: 'c'.repeat(64),
     }, owner).ok, true);
+    store.updateRecoinPolicy({ daily_user_cap: 1000, require_owner_approval_above: 1000 }, owner);
     assert.equal(store.awardVerifiedRecoin({
       recipient: steward, amount: 500, reason: 'Loan rollback test funding',
       verified_source_type: 'test', verified_source_id: 'loan-rollback-funding',
