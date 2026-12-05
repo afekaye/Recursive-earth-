@@ -1,6 +1,6 @@
 # Recursive Earth durable application-state persistence — implementation plan
 
-Status: design-only; no production database changes, deployments, data seeding, or feature-gate changes have been made.
+Status: general application-state adapter remains design-only. The separate RECOIN private-schema migration and RPCs have been applied to the live Supabase project; this document does not describe or authorize changes to that RECOIN schema.
 
 Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 
@@ -10,7 +10,7 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 - The local persistence path defaults to `.recursive-earth-state.json`, with a sibling `.last-good` file and local backup/quarantine directories.
 - Startup migration logic mutates the loaded state and writes a pre-migration backup before writing the migrated state.
 - The state object contains authentication-sensitive fields, including user `password_hash` values, Owner claim state, passkey metadata, revoked-session identifiers, and authorization policies. A raw JSON snapshot must therefore never be exposed to browser clients or copied into a generally readable table.
-- `server/recoinSupabaseSync.ts` already implements a distinct RECOIN snapshot contract, schema validation, bridge authentication, and revision-aware commits. It is not a general application-state persistence adapter.
+- `server/recoinSupabaseSync.ts` implements a distinct RECOIN snapshot contract, schema validation, and revision-aware commits through the server-side Supabase admin client. It is not a general application-state persistence adapter. The application adapter no longer uses the separate Edge Function bridge.
 - The current RECOIN cloud feature gate is `RECURSIVE_EARTH_RECOIN_CLOUD_SYNC`; RECOIN snapshot storage must remain separate from general application-state storage.
 
 ## Required architecture
@@ -59,16 +59,26 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 
 ## Current blockers
 
-- The bridge secret is not configured in Supabase Edge Function secrets or Netlify environment variables.
-- Source inspection found that `server/security.ts` generates an ephemeral HMAC signing key when `SESSION_SECRET` is absent. This makes existing signed sessions invalid after a server restart. Production must configure a stable, high-entropy `SESSION_SECRET` in the server secret store; do not copy a session secret into the repository or browser.
-- The current direct Supabase admin client reads only `SUPABASE_SERVICE_ROLE_KEY`; the Edge Function bridge separately accepts `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`. This environment-name mismatch must be resolved deliberately in the server adapter, without logging or exposing either key.
-- The SQL file in `docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql` is a review draft, not a Supabase CLI migration and has not been executed. The repository checkout/CLI is not available in this workflow to generate the canonical migration file or run PostgreSQL integration tests.
+- The RECOIN adapter requires private runtime `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` values; Netlify currently has no application deployment and no runtime environment variables.
+- `server/security.ts` now rejects production session signing when `SESSION_SECRET` is missing or shorter than 32 characters. A stable high-entropy value must be provisioned privately before deployment.
+- The separate Edge Function bridge remains deployed but is not used by the current application adapter.
+- The general application-state SQL in `docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql` remains a review draft, not a canonical migration, and has not been executed. No general application-state table or RPC has been installed.
 - No encryption/decryption adapter has been implemented yet; the database draft stores only an encrypted-envelope contract. Do not send plaintext state to it.
 - Netlify currently has no active deployment for this site.
 - The application does not yet have a verified durable general-state adapter.
 - The identity/session persistence boundary is unresolved; this must be solved before claiming seamless multi-device authentication.
-- No production snapshot has been seeded, and cloud synchronization remains disabled.
+- RECOIN's live private state and mutation journal remain empty; the RECOIN feature gate remains disabled and no snapshot has been seeded.
+- No general application-state snapshot has been created or seeded.
 
 ## Explicit non-actions
 
 This plan does not apply SQL, deploy code, change SSO, expose anonymous access, create paid branches/services, modify existing Supabase tables, modify `re_descendants`, alter protected roots, seed RECOIN, or enable cloud synchronization.
+
+
+## Verification update — 2026-12-05
+
+- Live Supabase verification confirms the separate RECOIN private schema, its two RLS-enabled tables, and restricted service-role-only RPC grants are installed. Both RECOIN tables currently contain zero rows.
+- RECOIN adapter CI on commit `0efaa0aaeac0a1d48db6c37b042e8e92294dc709` passed all three workflows: Recursive Earth verification #689 and #256, and RECOIN economy validation #205.
+- Production session-signing hardening was committed afterward as `20d642b08ac911ba0a2fa66de174034ad440c008`; its new CI workflows are pending/in progress at the time of this update.
+- General app-state storage remains a separate future migration. It must use an explicit serialization allowlist and authenticated encryption; it must not copy credentials, passkeys, active sessions, or revocation secrets into a generic snapshot.
+- No deployment, merge, general app-state SQL, data seed, RECOIN feature-gate change, or protected-root/descendant mutation was performed.
