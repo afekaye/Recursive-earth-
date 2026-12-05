@@ -6,6 +6,7 @@ import type { AfekayeSession, PlatformPolicies } from '../types/recursiveEarth';
 
 interface AfekayeViewProps {
   policies?: PlatformPolicies;
+  draftScope?: string;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -32,10 +33,10 @@ interface SpeechRecognitionInstanceLike {
   stop: () => void;
 }
 
-export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, onDirtyChange }) => {
+export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, draftScope = 'owner', onDirtyChange }) => {
   const [sessions, setSessions] = useState<AfekayeSession[]>([]);
   const [activeId, setActiveId] = useState<string>('');
-  const durable = useDurableDraft(`re:draft:owner:${'afekaye'}:afekaye`, {
+  const durable = useDurableDraft(`re:draft:${draftScope}:afekaye`, {
     query: '', sectorFocus: 'Cross-Sector Ecosystem',
     enableCollective: Boolean(policies?.allow_afekaye_collective_answer),
     voiceLang: 'en-US', customVoiceLang: '',
