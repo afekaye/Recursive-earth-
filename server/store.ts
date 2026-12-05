@@ -8166,6 +8166,8 @@ export class RecursiveEarthStore {
     love_contributions: LoveContributionRecord[];
     value_registry: UniversalValueRegistryItem[];
     ulvees_exchanges: UlveesExchangeRecord[];
+    loved_ones_relationships: RecoinLovedOnesRelationship[];
+    loans: RecoinLoanRecord[];
     intelligence: EconomicIntelligenceSnapshot;
   } {
     const recoin_state = this.getRecoinState(actor);
@@ -8195,6 +8197,8 @@ export class RecursiveEarthStore {
         love_contributions: [],
         value_registry: [],
         ulvees_exchanges: [],
+        loved_ones_relationships: this.listRecoinLovedOnes(actor),
+        loans: this.listRecoinLoans(actor),
         intelligence,
       };
     }
@@ -8290,6 +8294,8 @@ export class RecursiveEarthStore {
       love_contributions: visibleLoveContributions,
       value_registry: visibleValueRegistry,
       ulvees_exchanges: visibleUlveesExchanges,
+      loved_ones_relationships: this.listRecoinLovedOnes(actor),
+      loans: this.listRecoinLoans(actor),
       intelligence,
     };
   }
@@ -8987,13 +8993,37 @@ export class RecursiveEarthStore {
     const toWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    let relationship: RecoinLovedOnesRelationship | undefined;
     if (toWallet.owner_type === 'user') {
-      return {
-        ok: false,
-        error: 'Peer-to-peer RECOIN transfers remain paused until Verified Loved Ones verification, recipient consent, and Owner authorization are recorded.',
-      };
-    }
-    if (toWallet.owner_type === 'treasury') {
+      relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
+        item.status === 'active' &&
+        item.owner_authorized &&
+        item.consent_a_at &&
+        item.consent_b_at &&
+        ((item.participant_a_id === actor.id && item.participant_b_id === toWallet.owner_id) ||
+          (item.participant_b_id === actor.id && item.participant_a_id === toWallet.owner_id))
+      );
+      if (!relationship) {
+        return { ok: false, error: 'Peer transfer requires an active Owner-authorized Verified Loved Ones relationship with both participants consented.' };
+      }
+      if (amount > relationship.transfer_limit_per_transaction) {
+        return { ok: false, error: 'Transfer exceeds the verified relationship per-transaction limit.' };
+      }
+      const dayPrefix = new Date().toISOString().slice(0, 10);
+      const dailyTransferred = (this.state.recoin_ledger || [])
+        .filter((entry) =>
+          entry.relationship_id === relationship!.id &&
+          entry.recipient_id === actor.id &&
+          entry.direction === 'debit' &&
+          entry.issuance_category === 'transfer' &&
+          entry.created_at.startsWith(dayPrefix) &&
+          entry.status === 'awarded'
+        )
+        .reduce((total, entry) => total + entry.amount, 0);
+      if (dailyTransferred + amount > relationship.transfer_daily_limit) {
+        return { ok: false, error: 'Transfer would exceed the verified relationship daily limit.' };
+      }
+    } else if (toWallet.owner_type === 'treasury') {
       if (toWallet.id !== 'wallet-treasury') {
         return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
       }
@@ -9022,6 +9052,7 @@ export class RecursiveEarthStore {
     const common = {
       transaction_id: transactionId,
       issuance_category: 'transfer' as const,
+      relationship_id: relationship?.id,
       amount,
       requested_amount: amount,
       reason: `Earned RECOIN transfer: ${note}`,
