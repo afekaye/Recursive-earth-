@@ -406,7 +406,9 @@ These requirements are consolidated as architecture direction and Owner requirem
 ### 14.4 Desktop source recovery status
 - Repeated Library/conversation searches for `SystemApps.tsx` and `EcosystemHubApps.tsx` did not return either exact source file in the current retrieval results. This is not proof that no copy exists in every possible user device or storage location.
 - GitHub branch inventory returned five branches: `main`, the broad audit branch, the documentation consolidation branch, and the two isolated repair branches. No additional source-recovery branch was identified.
-- Previously recovered `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, `DualEcosystemApps.tsx` and integrity-guard source remain recovered but not integrated. `SystemApps.tsx` remains the known dependency blocker; the full desktop dependency closure is not established.
+- A recursive Git tree read of `main` returned 81 paths (not truncated). None contains `SystemApps.tsx`, `EcosystemHubApps.tsx`, `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, or `DualEcosystemApps.tsx`; the only matching integrity-guard filename is root-level `clientIntegrityGuard.ts`, not the required `src/lib/clientIntegrityGuard.ts` import path.
+- The actual `src/components/desktop/` directory currently contains `ContainedDescendantAppView.tsx`, `DesktopAppIcon.tsx`, `GameSectorView.tsx`, `RecoinEconomyView.tsx`, and `WindowManager.tsx`. This directory listing confirms the desktop orchestrator and several imported modules are absent from `main`.
+- Previously recovered `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, `DualEcosystemApps.tsx` and integrity-guard source remain recovered outside `main` but not integrated. `SystemApps.tsx` remains the known dependency blocker; the full desktop dependency closure is not established.
 - No placeholder, old ZIP prototype or substitute component was introduced.
 
 ### 14.5 Change boundary and release status
