@@ -14,6 +14,11 @@ import {
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import {
+  commitRecoinCloudSnapshot,
+  isRecoinCloudSyncEnabled,
+  readRecoinCloudSnapshot,
+} from './server/recoinSupabaseSync.ts';
+import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
   verifySupabaseRlsProtection,
@@ -200,6 +205,120 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     trackAnomaly: true,
   });
   res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
+}
+
+let recoinCloudMutationTail: Promise<void> = Promise.resolve();
+
+type RecoinCloudMutationResult<T> =
+  | { ok: true; value: T; synced: boolean; revision: number | null }
+  | { ok: false; status: number; error: string; committed?: boolean; value?: T };
+
+async function refreshRecoinCloudState(): Promise<{ ok: boolean; enabled: boolean; initialized: boolean; revision: number; error?: string }> {
+  if (!isRecoinCloudSyncEnabled()) return { ok: true, enabled: false, initialized: false, revision: store.getRecoinCloudRevision() };
+  const remote = await readRecoinCloudSnapshot();
+  if (!remote) return { ok: true, enabled: true, initialized: false, revision: store.getRecoinCloudRevision(), error: 'Supabase RECOIN snapshot RPC is unavailable; reads remain local and financial writes stay blocked.' };
+  if (!remote.exists || !remote.snapshot) {
+    return { ok: true, enabled: true, initialized: false, revision: 0 };
+  }
+  const localRevision = store.getRecoinCloudRevision();
+  if (remote.revision > localRevision) {
+    if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+      return { ok: false, enabled: true, initialized: true, revision: remote.revision, error: 'The latest Supabase RECOIN snapshot could not be durably hydrated locally.' };
+    }
+  } else if (remote.revision < localRevision) {
+    return { ok: false, enabled: true, initialized: true, revision: remote.revision, error: 'Local RECOIN revision is ahead of Supabase. Automatic overwrite is blocked.' };
+  }
+  return { ok: true, enabled: true, initialized: true, revision: remote.revision };
+}
+
+async function runRecoinCloudMutation<T>(
+  req: AuthenticatedRequest,
+  actor: EcosystemUser,
+  action: string,
+  mutate: () => T,
+  shouldCommit: (value: T) => boolean = (value) =>
+    !(value && typeof value === 'object' && 'ok' in (value as object) &&
+      (value as { ok?: unknown }).ok === false)
+): Promise<RecoinCloudMutationResult<T>> {
+  if (!isRecoinCloudSyncEnabled()) {
+    return { ok: true, value: mutate(), synced: false, revision: null };
+  }
+
+  const rawKey = req.headers['idempotency-key'];
+  const suppliedKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+  const mutationId = (typeof suppliedKey === 'string' ? suppliedKey : req.body?.mutation_id);
+  if (typeof mutationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(mutationId)) {
+    return { ok: false, status: 400, error: 'A valid UUID Idempotency-Key is required for synchronized RECOIN mutations.' };
+  }
+
+  const previous = recoinCloudMutationTail;
+  let release!: () => void;
+  recoinCloudMutationTail = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    const remote = await readRecoinCloudSnapshot();
+    if (!remote) {
+      return { ok: false, status: 503, error: 'Supabase RECOIN sync is enabled but its transactional snapshot RPC is unavailable.' };
+    }
+    if (!remote.exists || !remote.snapshot) {
+      return { ok: false, status: 428, error: 'RECOIN cloud state is not initialized. The Original Owner must initialize it before synchronized financial actions.' };
+    }
+
+    const localRevision = store.getRecoinCloudRevision();
+    if (remote.revision > localRevision) {
+      if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+        return { ok: false, status: 503, error: 'Could not durably hydrate the latest RECOIN state before mutation.' };
+      }
+    } else if (remote.revision < localRevision) {
+      return { ok: false, status: 409, error: 'Local RECOIN revision is ahead of Supabase; mutation blocked for Owner reconciliation.' };
+    }
+
+    const before = store.getRecoinCloudSnapshot();
+    const result = mutate();
+    if (!shouldCommit(result)) {
+      return { ok: true, value: result, synced: false, revision: remote.revision };
+    }
+    const candidate = store.getRecoinCloudSnapshot();
+
+    // Restore the durable pre-mutation snapshot before attempting the cloud
+    // transaction. The cloud compare-and-swap is the commit point.
+    if (!store.applyRecoinCloudSnapshot(before, remote.revision)) {
+      return { ok: false, status: 503, error: 'Could not restore the pre-commit RECOIN snapshot; cloud mutation was not attempted.', value: result };
+    }
+
+    const committed = await commitRecoinCloudSnapshot({
+      expectedRevision: remote.revision,
+      mutationId,
+      snapshot: candidate,
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action,
+    });
+    if (!committed.ok) {
+      if (committed.conflict) {
+        const latest = await readRecoinCloudSnapshot();
+        if (latest?.exists && latest.snapshot) {
+          store.applyRecoinCloudSnapshot(latest.snapshot, latest.revision);
+        }
+        return { ok: false, status: 409, error: 'Another device committed RECOIN changes first. Latest state was refreshed; review and retry this action.', value: result };
+      }
+      return { ok: false, status: 503, error: 'Supabase rejected the RECOIN transaction: ' + committed.reason, value: result };
+    }
+
+    if (!store.applyRecoinCloudSnapshot(candidate, committed.revision)) {
+      return {
+        ok: false,
+        status: 503,
+        committed: true,
+        error: 'Supabase committed this RECOIN mutation, but the local cache could not be updated. Refresh RECOIN state before retrying with the same Idempotency-Key.',
+        value: result,
+      };
+    }
+    return { ok: true, value: result, synced: true, revision: committed.revision };
+  } finally {
+    release();
+  }
 }
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -422,7 +541,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Authentication Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/auth/claim-owner', (req, res) => {
+  app.post('/api/auth/claim-owner', async (req, res) => {
     const { email, password } = req.body ?? {};
     const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
@@ -456,7 +575,13 @@ async function startServer() {
       role: result.user.role,
       sid,
     });
-    const login_coin = store.awardLoginCoin(result.user, sid);
+    const awardRequest = req as AuthenticatedRequest;
+    awardRequest.headers['idempotency-key'] = sid;
+    const awardTransaction = await runRecoinCloudMutation(awardRequest, result.user, 'login_reward',
+      () => store.awardLoginCoin(result.user!, sid));
+    const login_coin = awardTransaction.ok
+      ? awardTransaction.value
+      : { awarded: false, amount: 0, reason: awardTransaction.error };
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
   });
@@ -476,7 +601,13 @@ async function startServer() {
         role: result.user.role,
         sid,
       });
-      const login_coin = store.awardLoginCoin(result.user, sid);
+      const awardRequest = req as AuthenticatedRequest;
+      awardRequest.headers['idempotency-key'] = sid;
+      const awardTransaction = await runRecoinCloudMutation(awardRequest, result.user, 'login_reward',
+        () => store.awardLoginCoin(result.user!, sid));
+      const login_coin = awardTransaction.ok
+        ? awardTransaction.value
+        : { awarded: false, amount: 0, reason: awardTransaction.error };
       if (result.user.role === 'owner') {
         setArchiveSessionCookie(req, res, token);
       } else {
@@ -515,7 +646,13 @@ async function startServer() {
             role: profile.role,
             sid,
           });
-          const login_coin = store.awardLoginCoin(profile, sid);
+          const awardRequest = req as AuthenticatedRequest;
+          awardRequest.headers['idempotency-key'] = sid;
+          const awardTransaction = await runRecoinCloudMutation(awardRequest, profile, 'login_reward',
+            () => store.awardLoginCoin(profile, sid));
+          const login_coin = awardTransaction.ok
+            ? awardTransaction.value
+            : { awarded: false, amount: 0, reason: awardTransaction.error };
           store.recordAudit({
             actor_id: profile.id,
             actor_email: profile.email,
@@ -573,8 +710,10 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Ecosystem Overview & Sectors
   // ---------------------------------------------------------------------------
-  app.get('/api/ecosystem/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/ecosystem/overview', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    const refreshed = await refreshRecoinCloudState();
+    if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
     const dual = store.getDualEcosystemSnapshot(user);
     const sponsorship = store.getSponsorshipSnapshot();
     res.json({
@@ -605,6 +744,7 @@ async function startServer() {
           ? sponsorship.records
           : [],
       recoin_state: store.getRecoinState(user),
+      recoin_cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision, error: refreshed.error || null },
       ucre_records: store.listUcreRecords(user),
       negative_challenges: store.listNegativeChallenges(),
       economy_overview: store.getEconomyOverview(user),
@@ -641,7 +781,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Descendant Applications Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/descendants', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/descendants', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const body = req.body ?? {};
     if (typeof body.name !== 'string' || !body.name.trim()) {
@@ -650,7 +790,8 @@ async function startServer() {
     }
     const ecosystemFace: PrimaryEcosystemId =
       body.ecosystem_face === 'negative' ? 'negative' : 'positive';
-    const result = store.createDescendant(
+    const transaction = await runRecoinCloudMutation(req, user, 'positive_descendant_creation_reward',
+      () => store.createDescendant(
       {
         name: body.name,
         purpose: typeof body.purpose === 'string' ? body.purpose : 'Autonomous Recursive Earth descendant.',
@@ -681,13 +822,26 @@ async function startServer() {
           : ['CoreIdentity', 'PolicyGuard', 'SyncEngine'],
       },
       user
-    );
-
+    ));
+    if (!transaction.ok) {
+      if (transaction.value && typeof transaction.value === 'object' &&
+          (transaction.value as { ok?: boolean }).ok === true) {
+        res.status(201).json({
+          descendant: (transaction.value as { descendant?: unknown }).descendant,
+          recoin_sync_pending: true,
+          warning: transaction.error,
+        });
+      } else {
+        res.status(transaction.status).json({ error: transaction.error });
+      }
+      return;
+    }
+    const result = transaction.value;
     if (!result.ok) {
       res.status(403).json({ error: result.error });
       return;
     }
-    res.status(201).json({ descendant: result.descendant });
+    res.status(201).json({ descendant: result.descendant, recoin_synced: transaction.synced });
   });
 
   app.post('/api/descendants/:id/evolve', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -1443,49 +1597,59 @@ async function startServer() {
     });
   });
 
-  app.post('/api/owner/users', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/users', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const body = req.body ?? {};
-    const out = store.createLoveUser({
-      email: String(body.email || ''),
-      display_name: String(body.display_name || ''),
-      role: ['steward', 'love', 'restricted'].includes(body.role) ? body.role : 'love',
-      clearance_tier: Number(body.clearance_tier) || 2,
-      password: String(body.password || ''),
-      permissions: {
-        can_create_descendant: body.permissions?.can_create_descendant === true,
-        can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
-        can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
-        can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
-        can_export_protected: body.permissions?.can_export_protected === true,
-        can_share_external: body.permissions?.can_share_external === true,
-        can_modify_sectors: body.permissions?.can_modify_sectors === true,
-        can_use_will: body.permissions?.can_use_will === true,
-        can_access_game_sector:
-          typeof body.permissions?.can_access_game_sector === 'boolean'
-            ? body.permissions.can_access_game_sector
-            : true,
-        can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
-        can_use_os_intelligence:
-          typeof body.permissions?.can_use_os_intelligence === 'boolean'
-            ? body.permissions.can_use_os_intelligence
-            : body.role === 'owner' || body.role === 'steward',
-        can_access_recoin:
-          typeof body.permissions?.can_access_recoin === 'boolean'
-            ? body.permissions.can_access_recoin
-            : body.role !== 'restricted',
-        can_access_atomic_earth:
-          typeof body.permissions?.can_access_atomic_earth === 'boolean'
-            ? body.permissions.can_access_atomic_earth
-            : body.role !== 'restricted',
-      },
-      actor,
-    });
+    const transaction = await runRecoinCloudMutation(req, actor, 'user_wallet_initial_allocation',
+      () => store.createLoveUser({
+        email: String(body.email || ''),
+        display_name: String(body.display_name || ''),
+        role: ['steward', 'love', 'restricted'].includes(body.role) ? body.role : 'love',
+        clearance_tier: Number(body.clearance_tier) || 2,
+        password: String(body.password || ''),
+        permissions: {
+          can_create_descendant: body.permissions?.can_create_descendant === true,
+          can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
+          can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
+          can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
+          can_export_protected: body.permissions?.can_export_protected === true,
+          can_share_external: body.permissions?.can_share_external === true,
+          can_modify_sectors: body.permissions?.can_modify_sectors === true,
+          can_use_will: body.permissions?.can_use_will === true,
+          can_access_game_sector:
+            typeof body.permissions?.can_access_game_sector === 'boolean'
+              ? body.permissions.can_access_game_sector
+              : true,
+          can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
+          can_use_os_intelligence:
+            typeof body.permissions?.can_use_os_intelligence === 'boolean'
+              ? body.permissions.can_use_os_intelligence
+              : body.role === 'owner' || body.role === 'steward',
+          can_access_recoin:
+            typeof body.permissions?.can_access_recoin === 'boolean'
+              ? body.permissions.can_access_recoin
+              : body.role !== 'restricted',
+          can_access_atomic_earth:
+            typeof body.permissions?.can_access_atomic_earth === 'boolean'
+              ? body.permissions.can_access_atomic_earth
+              : body.role !== 'restricted',
+        },
+        actor,
+      }));
+    if (!transaction.ok) {
+      if (transaction.value?.ok) {
+        res.status(201).json({ user: transaction.value.user, recoin_wallet_sync_pending: true, warning: transaction.error });
+      } else {
+        res.status(transaction.status).json({ error: transaction.error });
+      }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
     }
-    res.status(201).json({ user: out.user });
+    res.status(201).json({ user: out.user, recoin_synced: transaction.synced });
   });
 
   app.patch('/api/owner/users/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2120,7 +2284,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Dual-Ecosystem (NEGATIVE Sandbox, BALANCE Observer & Owner Checkpoints)
   // ---------------------------------------------------------------------------
-  app.post('/api/negative/sandbox-simulate', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/negative/sandbox-simulate', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const body = req.body ?? {};
     const validScenarios = [
@@ -2133,14 +2297,27 @@ async function startServer() {
     const scenarioType = validScenarios.includes(body.scenario_type)
       ? body.scenario_type
       : 'failure_cascade';
-    const out = store.runNegativeSandboxSimulation(
-      {
-        scenario_type: scenarioType,
-        title: typeof body.title === 'string' ? body.title : '',
-        target_model: typeof body.target_model === 'string' ? body.target_model : 'Cloned Topology',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'negative_sandbox_reward',
+      () => store.runNegativeSandboxSimulation(
+        {
+          scenario_type: scenarioType,
+          title: typeof body.title === 'string' ? body.title : '',
+          target_model: typeof body.target_model === 'string' ? body.target_model : 'Cloned Topology',
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value && typeof transaction.value === 'object' &&
+          (transaction.value as { ok?: boolean }).ok === true) {
+        res.status(201).json({
+          simulation: (transaction.value as { simulation?: unknown }).simulation,
+          recoin_sync_pending: true,
+          warning: transaction.error,
+        });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(403).json({ error: out.error });
       return;
@@ -2148,7 +2325,7 @@ async function startServer() {
     res.status(201).json({ simulation: out.simulation });
   });
 
-  app.post('/api/balance/evaluate', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/balance/evaluate', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (user.role === 'restricted' || user.role === 'suspended') {
       res.status(403).json({ error: 'Restricted accounts cannot execute BALANCE evaluations.' });
@@ -2159,16 +2336,23 @@ async function startServer() {
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
       ? body.evaluation_scope
       : 'ecosystem';
-    const report = store.createBalanceComparison(
-      {
-        title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
-        topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
-        evaluation_scope: scope,
-        target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
-      },
-      user
-    );
-    res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    const transaction = await runRecoinCloudMutation(req, user, 'balance_evaluation_reward',
+      () => store.createBalanceComparison(
+        {
+          title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
+          topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
+          evaluation_scope: scope,
+          target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value) {
+        res.status(201).json({ report: transaction.value, recoin_sync_pending: true, warning: transaction.error });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    res.status(201).json({ report: transaction.value, recoin_state: store.getRecoinState(), recoin_synced: transaction.synced });
   });
 
   app.patch('/api/owner/ecosystems/:face', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2211,16 +2395,33 @@ async function startServer() {
     '/api/owner/ecosystems/checkpoints/:id/restore',
     requireAuth,
     requireOwner,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const owner = req.authUser!;
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const force = req.body?.force === true;
       const confirmPhrase =
         typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : undefined;
-      const out = store.restoreEcosystemCheckpoint(id, owner, {
-        force,
-        confirm_phrase: confirmPhrase,
-      });
+      const transaction = await runRecoinCloudMutation(req, owner, 'checkpoint_restore_wallet_reconciliation',
+        () => store.restoreEcosystemCheckpoint(id, owner, {
+          force,
+          confirm_phrase: confirmPhrase,
+        }));
+      if (!transaction.ok) {
+        if (transaction.value?.ok) {
+          res.json({
+            checkpoint: transaction.value.checkpoint,
+            conflict_report: transaction.value.conflict_report || null,
+            displaced_archive: transaction.value.displaced_archive || null,
+            current_revision: store.getCurrentDescendantSyncRevision(),
+            recoin_sync_pending: true,
+            warning: transaction.error,
+          });
+        } else {
+          res.status(transaction.status).json({ error: transaction.error });
+        }
+        return;
+      }
+      const out = transaction.value;
       if (!out.ok) {
         res.status(out.status_code || 409).json({
           error: out.error,
@@ -2233,6 +2434,7 @@ async function startServer() {
         conflict_report: out.conflict_report || null,
         displaced_archive: out.displaced_archive || null,
         current_revision: store.getCurrentDescendantSyncRevision(),
+        recoin_synced: transaction.synced,
       });
     }
   );
@@ -2264,19 +2466,155 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // RECOIN Internal Economic Intelligence
   // ---------------------------------------------------------------------------
-  app.get('/api/recoin/status', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/owner/recoin/sync/status', requireAuth, requireOwner, async (_req: AuthenticatedRequest, res) => {
+    let local = store.getRecoinCloudSnapshot();
+    if (!isRecoinCloudSyncEnabled()) {
+      res.json({
+        enabled: false, available: false, initialized: false,
+        local_revision: store.getRecoinCloudRevision(),
+        local_counts: { wallets: local.wallets.length, ledger_entries: local.ledger.length, relationships: local.relationships.length, loans: local.loans.length },
+        note: 'Cloud sync remains disabled until the migration is installed and Owner go-live is authorized.',
+      });
+      return;
+    }
+    const remote = await readRecoinCloudSnapshot();
+    if (!remote) {
+      res.json({ enabled: true, available: false, initialized: false, local_revision: store.getRecoinCloudRevision(),
+        local_counts: { wallets: local.wallets.length, ledger_entries: local.ledger.length, relationships: local.relationships.length, loans: local.loans.length },
+        error: 'Supabase RECOIN snapshot RPC is unavailable; no financial writes are enabled.' });
+      return;
+    }
+    if (remote.exists && remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
+      if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+        res.status(503).json({ error: 'Latest cloud state could not be saved to the local cache.' });
+        return;
+      }
+    }
+    local = store.getRecoinCloudSnapshot();
+    res.json({
+      enabled: true,
+      available: true,
+      initialized: remote.exists,
+      cloud_revision: remote.revision,
+      local_revision: store.getRecoinCloudRevision(),
+      local_counts: {
+        wallets: local.wallets.length, ledger_entries: local.ledger.length,
+        relationships: local.relationships.length, loans: local.loans.length,
+      },
+      updated_at: remote.updated_at,
+    });
+  });
+
+  app.post('/api/owner/recoin/sync/initialize', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    if (!isRecoinCloudSyncEnabled()) {
+      res.status(503).json({ error: 'RECOIN cloud sync is disabled until its migration is installed and Owner go-live is authorized.' });
+      return;
+    }
+    if (req.body?.confirm !== true) {
+      res.status(400).json({ error: 'Explicit confirm: true is required to seed the empty cloud snapshot from the existing local RECOIN state.' });
+      return;
+    }
+    const remote = await readRecoinCloudSnapshot();
+    if (!remote) { res.status(503).json({ error: 'Supabase RECOIN snapshot RPC is unavailable or invalid.' }); return; }
+    if (remote.exists) {
+      if (remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
+        store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision);
+      }
+      res.status(200).json({
+        initialized: true, already_initialized: true, overwritten: false, revision: remote.revision,
+        counts: {
+          wallets: remote.snapshot?.wallets.length ?? 0,
+          ledger_entries: remote.snapshot?.ledger.length ?? 0,
+          relationships: remote.snapshot?.relationships.length ?? 0,
+          loans: remote.snapshot?.loans.length ?? 0,
+        },
+      });
+      return;
+    }
+    const snapshot = store.getRecoinCloudSnapshot();
+    const committed = await commitRecoinCloudSnapshot({
+      expectedRevision: 0,
+      mutationId: crypto.randomUUID(),
+      snapshot,
+      actorId: req.authUser!.id,
+      actorEmail: req.authUser!.email,
+      action: 'owner_bootstrap',
+    });
+    if (!committed.ok) {
+      res.status(committed.conflict ? 409 : 503).json({ error: committed.reason });
+      return;
+    }
+    if (!store.applyRecoinCloudSnapshot(snapshot, committed.revision)) {
+      res.status(503).json({ error: 'Cloud snapshot was seeded, but local revision metadata could not be saved. Refresh sync status before retrying.' });
+      return;
+    }
+    res.status(201).json({ initialized: true, revision: committed.revision, counts: {
+      wallets: snapshot.wallets.length, ledger_entries: snapshot.ledger.length,
+      relationships: snapshot.relationships.length, loans: snapshot.loans.length,
+    }});
+  });
+
+  app.get('/api/recoin/status', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN access requires explicit Owner-granted permission.' });
       return;
     }
-    res.json(store.getRecoinState(user));
+    const refreshed = await refreshRecoinCloudState();
+    if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
+    res.json({
+      ...store.getRecoinState(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+    });
   });
 
-  app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const transaction = await runRecoinCloudMutation(req, owner, 'policy_update',
+        () => store.updateRecoinPolicy(req.body ?? {}, owner));
+      if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+      res.json({ policy: transaction.value, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      res.status(400).json({ error: getSafeErrorMessage(error) });
+    }
+  });
+
+  app.patch('/api/owner/recoin/ledger/:entryId/review', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'pending_award_review',
+      () => store.reviewPendingRecoin(entryId, decision, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ entry: result.entry, economy: store.getEconomyOverview(req.authUser!) });
+  });
+
+  app.patch('/api/owner/economy/love-contributions/:id/review', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const score = Number(req.body?.value_score ?? 0);
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'love_contribution_review',
+      () => store.reviewLoveContribution(id, decision, score, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ contribution: result.contribution, economy: store.getEconomyOverview(req.authUser!) });
   });
 
   // ---------------------------------------------------------------------------
@@ -2731,21 +3069,24 @@ async function startServer() {
     res.json({ challenges: store.listNegativeChallenges() });
   });
 
-  app.post('/api/negative/challenges', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/negative/challenges', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const body = req.body ?? {};
     const severity = ['medium', 'high', 'critical'].includes(body.severity)
       ? body.severity
       : 'high';
-    const out = store.executeNegativeChallenge(
-      {
-        target_scope: typeof body.target_scope === 'string' ? body.target_scope : 'POSITIVE Assumption',
-        target_title: typeof body.target_title === 'string' ? body.target_title : 'Ecosystem Assumption',
-        challenge_thesis: typeof body.challenge_thesis === 'string' ? body.challenge_thesis : '',
-        severity,
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'negative_challenge',
+      () => store.executeNegativeChallenge(
+        {
+          target_scope: typeof body.target_scope === 'string' ? body.target_scope : 'POSITIVE Assumption',
+          target_title: typeof body.target_title === 'string' ? body.target_title : 'Ecosystem Assumption',
+          challenge_thesis: typeof body.challenge_thesis === 'string' ? body.challenge_thesis : '',
+          severity,
+        },
+        user
+      ));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
@@ -2756,16 +3097,21 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Universal RECOIN Economy, LOVE Contributions, ULVEES & Value Registry Routes
   // ---------------------------------------------------------------------------
-  app.get('/api/economy/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/economy/overview', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
-    res.json(store.getEconomyOverview(user));
+    const refreshed = await refreshRecoinCloudState();
+    if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
+    res.json({
+      ...store.getEconomyOverview(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+    });
   });
 
-  app.post('/api/economy/love-contributions', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/economy/love-contributions', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
@@ -2787,14 +3133,17 @@ async function startServer() {
     const loveCategory: LoveCategory = validCategories.includes(body.love_category)
       ? body.love_category
       : 'idea';
-    const out = store.submitLoveContribution(
-      {
-        love_category: loveCategory,
-        title: typeof body.title === 'string' ? body.title : '',
-        description: typeof body.description === 'string' ? body.description : '',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'love_contribution_submit',
+      () => store.submitLoveContribution(
+        {
+          love_category: loveCategory,
+          title: typeof body.title === 'string' ? body.title : '',
+          description: typeof body.description === 'string' ? body.description : '',
+        },
+        user
+      ));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
@@ -2802,7 +3151,7 @@ async function startServer() {
     res.status(201).json({ ...out, economy: store.getEconomyOverview(user) });
   });
 
-  app.post('/api/economy/value-registry', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/economy/value-registry', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
@@ -2823,24 +3172,26 @@ async function startServer() {
     const assetKind: UniversalValueRegistryItem['asset_kind'] = validKinds.includes(body.asset_kind)
       ? body.asset_kind
       : 'creation';
-    const item = store.registerValueAsset(
-      {
-        title: body.title,
-        asset_kind: assetKind,
-        valuation_units: Number(body.valuation_units) || 0,
-        valuation_method:
-          typeof body.valuation_method === 'string' ? body.valuation_method : 'Internal Ecosystem Unit Valuation',
-        evidence: Array.isArray(body.evidence)
-          ? body.evidence.filter((x: unknown): x is string => typeof x === 'string')
-          : [],
-        ucre_id: typeof body.ucre_id === 'string' ? body.ucre_id : null,
-      },
-      user
-    );
-    res.status(201).json({ item, economy: store.getEconomyOverview(user) });
+    const transaction = await runRecoinCloudMutation(req, user, 'value_registry_register',
+      () => store.registerValueAsset(
+        {
+          title: body.title,
+          asset_kind: assetKind,
+          valuation_units: Number(body.valuation_units) || 0,
+          valuation_method:
+            typeof body.valuation_method === 'string' ? body.valuation_method : 'Internal Ecosystem Unit Valuation',
+          evidence: Array.isArray(body.evidence)
+            ? body.evidence.filter((x: unknown): x is string => typeof x === 'string')
+            : [],
+          ucre_id: typeof body.ucre_id === 'string' ? body.ucre_id : null,
+        },
+        user
+      ));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    res.status(201).json({ item: transaction.value, economy: store.getEconomyOverview(user) });
   });
 
-  app.post('/api/economy/transfer', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/economy/transfer', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
@@ -2851,19 +3202,125 @@ async function startServer() {
       res.status(400).json({ error: 'to_wallet_id is required.' });
       return;
     }
-    const out = store.transferRecoin(
-      {
-        to_wallet_id: body.to_wallet_id,
-        amount: Number(body.amount) || 0,
-        note: typeof body.note === 'string' ? body.note : '',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'wallet_transfer',
+      () => store.transferRecoin(
+        {
+          to_wallet_id: body.to_wallet_id,
+          amount: Number(body.amount) || 0,
+          note: typeof body.note === 'string' ? body.note : '',
+        },
+        user
+      ));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
     }
     res.json({ ok: true, economy: store.getEconomyOverview(user) });
+  });
+
+  app.get('/api/economy/loved-ones', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    const refreshed = await refreshRecoinCloudState();
+    if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
+    res.json({
+      relationships: store.listRecoinLovedOnes(user),
+      loans: store.listRecoinLoans(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+    });
+  });
+
+  app.post('/api/economy/loved-ones/relationships', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const otherUserId = typeof req.body?.other_user_id === 'string' ? req.body.other_user_id : '';
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loved_ones_request',
+      () => store.createRecoinLovedOnesRelationship(otherUserId, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.status(201).json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/economy/loved-ones/relationships/:id/consent', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (typeof req.body?.consent !== 'boolean') { res.status(400).json({ error: 'consent must be true or false.' }); return; }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loved_ones_consent',
+      () => store.consentRecoinLovedOnesRelationship(id, req.body.consent, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/relationships/:id/verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loved_ones_owner_verification',
+      () => store.verifyRecoinLovedOnesRelationship(id, {
+        verification_tier: req.body?.verification_tier,
+        verification_reference_hash: req.body?.verification_reference_hash,
+      }, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/relationships/:id/revoke', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loved_ones_revoke',
+      () => store.revokeRecoinLovedOnesRelationship(id,
+        typeof req.body?.reason === 'string' ? req.body.reason : 'Owner governance review',
+        req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ relationship: result.relationship });
+  });
+
+  app.post('/api/economy/loved-ones/loans', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loan_request',
+      () => store.requestRecoinLoan({
+        relationship_id: typeof req.body?.relationship_id === 'string' ? req.body.relationship_id : '',
+        lender_id: typeof req.body?.lender_id === 'string' ? req.body.lender_id : '',
+        amount: Number(req.body?.amount),
+        purpose: typeof req.body?.purpose === 'string' ? req.body.purpose : '',
+        due_at: typeof req.body?.due_at === 'string' ? req.body.due_at : null,
+      }, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.status(201).json({ loan: result.loan });
+  });
+
+  app.patch('/api/economy/loved-ones/loans/:id/consent', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (typeof req.body?.accept !== 'boolean') { res.status(400).json({ error: 'accept must be true or false.' }); return; }
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loan_lender_response',
+      () => store.respondToRecoinLoan(id, req.body.accept, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
+  });
+
+  app.patch('/api/owner/economy/loved-ones/loans/:id/approve', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loan_owner_approval',
+      () => store.approveRecoinLoan(id, req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
+  });
+
+  app.post('/api/economy/loved-ones/loans/:id/repay', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, 'loan_repayment',
+      () => store.repayRecoinLoan(id, Number(req.body?.amount), req.authUser!));
+    if (!transaction.ok) { res.status(transaction.status).json({ error: transaction.error, committed: transaction.committed === true }); return; }
+    const result = transaction.value;
+    if (!result.ok) { res.status(400).json({ error: result.error }); return; }
+    res.json({ loan: result.loan });
   });
 
   // ---------------------------------------------------------------------------
@@ -2966,28 +3423,36 @@ async function startServer() {
     res.json(out);
   });
 
-  app.post('/api/atomic-earth/reinvestments', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/atomic-earth/reinvestments', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
       return;
     }
     const body = req.body ?? {};
-    const out = store.recordReinvestment(
-      {
-        source_creation: typeof body.source_creation === 'string' ? body.source_creation : '',
-        income_units: Number(body.income_units) || 0,
-        reinvestment_target: typeof body.reinvestment_target === 'string' ? body.reinvestment_target : '',
-        allocation_pct: Number(body.allocation_pct) || 50,
-        notes: typeof body.notes === 'string' ? body.notes : '',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'reinvestment_record',
+      () => store.recordReinvestment(
+        {
+          source_creation: typeof body.source_creation === 'string' ? body.source_creation : '',
+          income_units: Number(body.income_units) || 0,
+          reinvestment_target: typeof body.reinvestment_target === 'string' ? body.reinvestment_target : '',
+          allocation_pct: Number(body.allocation_pct) || 50,
+          notes: typeof body.notes === 'string' ? body.notes : '',
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value?.record) {
+        res.status(201).json({ record: transaction.value.record, recoin_sync_pending: true, warning: transaction.error });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
     }
-    res.status(201).json({ record: out.record });
+    res.status(201).json({ record: out.record, recoin_synced: transaction.synced });
   });
 
   // ---------------------------------------------------------------------------
