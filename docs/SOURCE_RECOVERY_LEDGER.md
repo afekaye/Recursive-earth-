@@ -1,5 +1,7 @@
 # Recursive Earth — Source Recovery Ledger
 
+> **Superseding update — 5 December 2026:** The desktop source-recovery blocker described in the historical 4 December entries below is resolved in `main` by merge commit `905e769244e0eeac77c8e8f43c219cc0d6f556bd` (PR #20). The following modules are now present in `main`: `DesktopEnvironment.tsx`, `WindowManager.tsx`, `DesktopAppIcon.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx`, `SystemApps.tsx`, `ContainedDescendantAppView.tsx`, `GameSectorView.tsx`, and `RecoinEconomyView.tsx`. The application integration, persistence/authorization tests, full TypeScript validation, server/test TypeScript validation, and production build all passed GitHub Actions on the exact PR head before merge. Historical findings below are retained as an audit trail and must not be read as the current repository state. Remaining separate blocker: live Supabase sync is deliberately fail-closed until the existing live schema is mapped to the application contract; no SQL or live database change was made.
+
 **Updated:** 4 December 2026  
 **Working branch:** `audit/supabase-application-reconciliation`  
 **Repository:** `afekaye/Recursive-earth-`  
