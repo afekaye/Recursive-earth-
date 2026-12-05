@@ -23,24 +23,33 @@ export interface SupabaseStatusReport {
 // These are the verified canonical relations in the live Supabase project.
 // The legacy re_* relations are not part of this database and must not be probed
 // as if they were the live contract.
+// Exact read-only column probes for the current live PostgreSQL schema.
+// app_owners intentionally has no generic id column; use its composite key.
 const REQUIRED_TABLES = [
-  'identities',
-  'app_owners',
-  'app_access',
-  'app_instances',
-  'app_versions',
-  'generation_lineage',
-  'recursive_earth_root_registry',
-  'experiments',
-  'reverse_engineering_operations',
-  'intelligence_sessions',
+  { table: 'identities', columns: 'id,external_auth_id,status' },
+  { table: 'app_owners', columns: 'app_id,identity_id,ownership_level' },
+  { table: 'app_access', columns: 'id,app_id,identity_id,access_level,permissions,status' },
+  { table: 'app_instances', columns: 'id,parent_id,root_id,name,generation,status' },
+  { table: 'app_versions', columns: 'id,app_id,version_number,generation,architecture,capabilities,behavior' },
+  { table: 'generation_lineage', columns: 'id,parent_app_id,child_app_id,generation,creation_request_id,creation_method' },
+  { table: 'recursive_earth_root_registry', columns: 'id,root_id,canonical_root_id,record_role,approved_by_identity_id' },
+  { table: 'experiments', columns: 'id,app_id,experiment_type,configuration,observations,result,success' },
+  { table: 'reverse_engineering_operations', columns: 'id,source_app_id,analyst_app_id,objective,discovered_structure,discovered_behavior,status' },
+  { table: 'intelligence_sessions', columns: 'id,app_id,input_id,objective,analysis,status' },
+  { table: 'recursive_earth_sync_records', columns: 'record_type,record_id,identity_id,payload,schema_version,record_version,source_updated_at' },
+  { table: 'recursive_earth_sync_events', columns: 'id,actor_identity_id,actor_email,event_type,severity,resource_type,resource_id,outcome,details,occurred_at' },
 ] as const;
+
+// Adapter code is implemented. Production cloud writes remain behind a separate
+// rollout gate until the additive bridge migration is applied and validated.
+const TYPED_LIVE_SCHEMA_ADAPTER_INSTALLED = true;
+const CLOUD_SYNC_ENABLED = false;
 
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
 // Keep cloud sync fail-closed until the live-schema identity and domain mapping is
 // reviewed and explicitly implemented. Similar table names do not prove compatibility.
-const LIVE_SCHEMA_COMPATIBILITY_APPROVED = false;
+
 let schemaReady = false;
 
 export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
@@ -75,8 +84,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   const verificationErrors: string[] = [];
   let connected = true;
 
-  for (const table of REQUIRED_TABLES) {
-    const { error } = await sb.from(table).select('id').limit(1);
+  for (const check of REQUIRED_TABLES) {
+    const { error } = await sb.from(check.table).select(check.columns).limit(1);
     if (!error) continue;
 
     const code = String((error as { code?: string }).code || '');
@@ -91,9 +100,9 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       (message.includes('could not find the table') && message.includes('schema cache'));
 
     if (isMissingTable) {
-      missingTables.push(table);
+      missingTables.push(check.table);
     } else {
-      verificationErrors.push(`${table}: ${error.message}`);
+      verificationErrors.push(`${check.table}: ${error.message}`);
     }
 
     // Connectivity failures are distinct from a reachable database returning
@@ -116,15 +125,14 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
 
   const physicalContractReady =
     connected && missingTables.length === 0 && verificationErrors.length === 0;
-  if (physicalContractReady && !LIVE_SCHEMA_COMPATIBILITY_APPROVED) {
-    verificationErrors.push(
-      'Canonical live-schema relations are present, but the typed compatibility bridge is not installed; domain cloud synchronization and snapshot hydration remain disabled.'
-    );
-  }
-  const tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED;
-  schemaReady = tablesReady;
+  const tablesReady = physicalContractReady && TYPED_LIVE_SCHEMA_ADAPTER_INSTALLED;
+  schemaReady = tablesReady && CLOUD_SYNC_ENABLED;
 
-  if (tablesReady) lastError = null;
+  if (tablesReady && !CLOUD_SYNC_ENABLED) {
+    lastError = 'Schema mapping and typed adapter are ready, but cloud writes/hydration remain disabled until the bridge migration is applied and the Owner authorizes go-live.';
+  } else if (tablesReady) {
+    lastError = null;
+  }
 
   return {
     configured: true,
@@ -136,7 +144,7 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     lastError: verificationErrors.length > 0
       ? verificationErrors.join('; ')
       : missingTables.length > 0
-        ? `Missing required tables: ${missingTables.join(', ')}`
+        ? `Missing required tables or columns: ${missingTables.join(', ')}`
         : lastError,
   };
 }
@@ -164,23 +172,24 @@ export async function syncProfileToSupabase(
   verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady) return false;
-  const row = {
-    id: user.id,
-    email: user.email,
-    display_name: user.display_name,
-    role: user.role,
-    clearance_tier: user.clearance_tier,
-    permissions: user.permissions,
-    ...(verifiedAuthUserId ? { auth_user_id: verifiedAuthUserId } : {}),
-    created_at: user.created_at,
-    updated_at: user.updated_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_profiles').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_profiles').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  if (!sb || !schemaReady || !verifiedAuthUserId) return false;
+
+  const identityId = await resolveInternalIdentityId(sb, verifiedAuthUserId);
+  if (!identityId) {
+    lastError = 'Profile sync rejected: verified Auth UUID has no active canonical identities.external_auth_id mapping.';
+    return false;
+  }
+
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'profile_projection',
+    recordId: user.id,
+    identityId,
+    payload: { ...user },
+    sourceUpdatedAt: user.updated_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'Profile projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -193,23 +202,15 @@ export async function syncPoliciesToSupabase(
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
-    id: 'global',
-    allow_new_descendants: policies.allow_new_descendants,
-    allow_external_integrations: policies.allow_external_integrations,
-    allow_commercialization: policies.allow_commercialization,
-    allow_protected_exports: policies.allow_protected_exports,
-    allow_cross_user_sharing: policies.allow_cross_user_sharing,
-    allow_quantum_hardware_connectors: policies.allow_quantum_hardware_connectors,
-    require_owner_approval_for_re: policies.require_owner_approval_for_re,
-    architecture_release_channel: policies.architecture_release_channel,
-    updated_at: policies.updated_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_platform_policies').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_platform_policies').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'platform_policy_projection',
+    recordId: 'global',
+    payload: { ...policies },
+    sourceUpdatedAt: policies.updated_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'Platform policy projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -222,23 +223,15 @@ export async function syncSectorToSupabase(
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
-    id: sector.id,
-    code: sector.code,
-    name: sector.name,
-    description: sector.description,
-    status: sector.status,
-    access_policy: sector.access_policy,
-    architecture_version: sector.architecture_version,
-    allowed_user_ids: sector.allowed_user_ids,
-    governance_notes: sector.governance_notes,
-    updated_at: sector.updated_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_sectors').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_sectors').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'sector',
+    recordId: sector.id,
+    payload: { ...sector },
+    sourceUpdatedAt: sector.updated_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'Sector projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -249,9 +242,9 @@ export async function syncDescendantToSupabase(
   _desc: DescendantApp,
   _ignoreDuplicates = false
 ): Promise<boolean> {
-  // The live descendant registry is protected. This adapter must not write to,
-  // upsert, delete, or reconcile re_descendants.
-  lastError = 'Descendant cloud synchronization is disabled by the Owner preservation boundary.';
+  // Canonical descendant/root registry remains protected and is never bridged
+  // into a parallel table or hydrated into a competing local representation.
+  lastError = 'Descendant cloud synchronization is excluded by the Owner preservation boundary.';
   return false;
 }
 
@@ -261,27 +254,15 @@ export async function syncReCaseToSupabase(
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
-    id: reCase.id,
-    title: reCase.title,
-    analysis_type: reCase.analysis_type,
-    authorization_scope: reCase.authorization_scope,
-    authorization_reference: reCase.authorization_reference,
-    owner_verified: reCase.owner_verified,
-    created_by: reCase.created_by,
-    target_descendant_id: reCase.target_descendant_id,
-    input_summary: reCase.input_summary,
-    decomposition_report: reCase.decomposition_report,
-    status: reCase.status,
-    created_at: reCase.created_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb
-        .from('re_reverse_engineering_cases')
-        .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_reverse_engineering_cases').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'reverse_engineering_case',
+    recordId: reCase.id,
+    payload: { ...reCase },
+    sourceUpdatedAt: reCase.created_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'Reverse-engineering projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -294,27 +275,15 @@ export async function syncQuantumExperimentToSupabase(
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
-    id: exp.id,
-    title: exp.title,
-    paradigm: exp.paradigm,
-    hardware_verified: exp.hardware_verified,
-    qubit_count: exp.qubit_count,
-    shots: exp.shots,
-    seed: exp.seed,
-    error_mitigation: exp.error_mitigation,
-    circuit_spec: exp.gates,
-    qiskit_code: exp.result_summary.qiskit_code,
-    result_summary: exp.result_summary,
-    reproducibility_hash: exp.reproducibility_hash,
-    created_by: exp.created_by,
-    created_at: exp.created_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_quantum_experiments').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_quantum_experiments').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'quantum_experiment_projection',
+    recordId: exp.id,
+    payload: { ...exp },
+    sourceUpdatedAt: exp.created_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'Quantum experiment projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -328,19 +297,15 @@ export async function syncAfekayeSessionToSupabase(
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
-    id: session.id,
-    owner_id: ownerId,
-    query: session.query,
-    sector_focus: session.sector_focus,
-    structured_analysis: session.structured_analysis,
-    created_at: session.created_at,
-  };
-  const { error } = ignoreDuplicates
-    ? await sb.from('re_afekaye_sessions').upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-    : await sb.from('re_afekaye_sessions').upsert(row, { onConflict: 'id' });
-  if (error) {
-    lastError = error.message;
+  const ok = await writeSyncRecord(sb, {
+    recordType: 'afekaye_session_projection',
+    recordId: session.id,
+    payload: { ...session, owner_local_id: ownerId },
+    sourceUpdatedAt: session.created_at,
+    ignoreDuplicates,
+  });
+  if (!ok) {
+    lastError = 'AFEKAYE session projection write failed or encountered a revision conflict.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -350,21 +315,19 @@ export async function syncAfekayeSessionToSupabase(
 export async function syncAuditLogToSupabase(entry: AuditLogEntry): Promise<boolean> {
   const sb = getSupabaseAdmin();
   if (!sb || !schemaReady) return false;
-  const row = {
+  const ok = await appendSyncEvent(sb, {
     id: entry.id,
-    actor_id: entry.actor_id,
-    actor_email: entry.actor_email,
-    event_type: entry.event_type,
+    actorEmail: entry.actor_email,
+    eventType: entry.event_type,
     severity: entry.severity,
-    resource_type: entry.resource_type,
-    resource_id: entry.resource_id,
+    resourceType: entry.resource_type,
+    resourceId: entry.resource_id,
     outcome: entry.outcome,
-    details: entry.details,
-    created_at: entry.created_at,
-  };
-  const { error } = await sb.from('re_audit_logs').upsert(row, { onConflict: 'id', ignoreDuplicates: true });
-  if (error) {
-    lastError = error.message;
+    details: { actor_local_id: entry.actor_id, details: entry.details },
+    occurredAt: entry.created_at,
+  });
+  if (!ok) {
+    lastError = 'Audit event append failed; events are append-only and are never upserted.';
     return false;
   }
   lastSyncAt = new Date().toISOString();
@@ -384,85 +347,52 @@ export interface HydratedSupabaseSnapshot {
 
 export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot | null> {
   const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady || !LIVE_SCHEMA_COMPATIBILITY_APPROVED) return null;
+  if (!sb || !schemaReady || !CLOUD_SYNC_ENABLED) return null;
 
   try {
-    const [
-      profilesRes,
-      policiesRes,
-      sectorsRes,
-      reCasesRes,
-      quantumRes,
-      afekayeRes,
-      auditRes,
-    ] = await Promise.all([
-      sb.from('re_profiles').select('*'),
-      sb.from('re_platform_policies').select('*').eq('id', 'global').maybeSingle(),
-      sb.from('re_sectors').select('*'),
-      sb.from('re_reverse_engineering_cases').select('*').order('created_at', { ascending: false }),
-      sb.from('re_quantum_experiments').select('*').order('created_at', { ascending: false }),
-      sb.from('re_afekaye_sessions').select('*').order('created_at', { ascending: false }),
-      sb.from('re_audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
+    const records = await readSyncRecords(sb, [
+      'profile_projection',
+      'platform_policy_projection',
+      'sector',
+      'reverse_engineering_case',
+      'quantum_experiment_projection',
+      'afekaye_session_projection',
     ]);
-
-    if (profilesRes.error) {
-      lastError = profilesRes.error.message;
+    const events = await readSyncEvents(sb);
+    if (!records || !events) {
+      lastError = 'Bridge hydration failed validation or read access; local state was not changed.';
       return null;
     }
 
-    const profiles = (profilesRes.data || []) as EcosystemUser[];
-    const nameById = new Map(profiles.map((p) => [p.id, p.display_name]));
+    const byType = (type: string) => records.filter((row) => row.record_type === type);
+    const profiles = byType('profile_projection').map((row) => row.payload as unknown as EcosystemUser);
+    const policyRow = byType('platform_policy_projection').find((row) => row.record_id === 'global');
+    const sectors = byType('sector').map((row) => row.payload as unknown as EcosystemSector);
+    const reCases = byType('reverse_engineering_case').map(
+      (row) => row.payload as unknown as ReverseEngineeringCase
+    );
+    const quantumExperiments = byType('quantum_experiment_projection').map(
+      (row) => row.payload as unknown as QuantumExperimentRecord
+    );
+    const afekayeSessions = byType('afekaye_session_projection').map(
+      (row) => row.payload as unknown as AfekayeSession
+    );
 
-    // Descendants remain in the protected canonical/local registry; this adapter
-    // deliberately does not hydrate them from a parallel re_* table.
-    const descendants: DescendantApp[] = [];
-
-    const reCases: ReverseEngineeringCase[] = (
-      (reCasesRes.data || []) as Record<string, unknown>[]
-    ).map((row) => ({
-      id: String(row.id),
-      title: String(row.title),
-      analysis_type: row.analysis_type as ReverseEngineeringCase['analysis_type'],
-      authorization_scope: row.authorization_scope as ReverseEngineeringCase['authorization_scope'],
-      authorization_reference: String(row.authorization_reference),
-      owner_verified: Boolean(row.owner_verified),
-      created_by: String(row.created_by),
-      created_by_name: nameById.get(String(row.created_by)) || 'Authorized Analyst',
-      target_descendant_id: row.target_descendant_id ? String(row.target_descendant_id) : null,
-      input_summary: String(row.input_summary),
-      decomposition_report: row.decomposition_report as ReverseEngineeringCase['decomposition_report'],
-      status: row.status as ReverseEngineeringCase['status'],
-      created_at: String(row.created_at),
-    }));
-
-    const quantumExperiments: QuantumExperimentRecord[] = (
-      (quantumRes.data || []) as Record<string, unknown>[]
-    ).map((row) => ({
-      id: String(row.id),
-      title: String(row.title),
-      paradigm: row.paradigm as QuantumExperimentRecord['paradigm'],
-      hardware_verified: Boolean(row.hardware_verified),
-      qubit_count: Number(row.qubit_count) || 2,
-      shots: Number(row.shots) || 1024,
-      seed: Number(row.seed) || 42,
-      error_mitigation: row.error_mitigation as QuantumExperimentRecord['error_mitigation'],
-      gates: Array.isArray(row.circuit_spec)
-        ? (row.circuit_spec as QuantumExperimentRecord['gates'])
-        : [],
-      result_summary: row.result_summary as QuantumExperimentRecord['result_summary'],
-      reproducibility_hash: String(row.reproducibility_hash || ''),
-      created_by: String(row.created_by),
-      created_at: String(row.created_at),
-    }));
-
-    const afekayeSessions: AfekayeSession[] = (
-      (afekayeRes.data || []) as Record<string, unknown>[]
-    ).map((row) => ({
-      id: String(row.id),
-      query: String(row.query),
-      sector_focus: String(row.sector_focus),
-      structured_analysis: row.structured_analysis as AfekayeSession['structured_analysis'],
-      created_at: String(row.created_at),
+    const auditLogs: AuditLogEntry[] = events.map((event) => ({
+      id: event.id,
+      actor_id: typeof event.details.actor_local_id === 'string'
+        ? event.details.actor_local_id
+        : null,
+      actor_email: event.actor_email,
+      event_type: event.event_type,
+      severity: event.severity,
+      resource_type: event.resource_type,
+      resource_id: event.resource_id,
+      outcome: event.outcome,
+      details: typeof event.details.details === 'string'
+        ? event.details.details
+        : JSON.stringify(event.details.details ?? event.details),
+      created_at: event.occurred_at,
     }));
 
     lastSyncAt = new Date().toISOString();
@@ -470,16 +400,17 @@ export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot 
 
     return {
       profiles,
-      policies: (policiesRes.data as PlatformPolicies | null) || null,
-      sectors: (sectorsRes.data || []) as EcosystemSector[],
-      descendants,
+      policies: (policyRow?.payload as unknown as PlatformPolicies | undefined) ?? null,
+      sectors,
+      // Canonical descendant registry is intentionally not hydrated by this adapter.
+      descendants: [],
       reCases,
       quantumExperiments,
       afekayeSessions,
-      auditLogs: (auditRes.data || []) as AuditLogEntry[],
+      auditLogs,
     };
   } catch (err) {
-    lastError = err instanceof Error ? err.message : 'Supabase hydration error';
+    lastError = err instanceof Error ? err.message : 'Supabase bridge hydration error';
     return null;
   }
 }
