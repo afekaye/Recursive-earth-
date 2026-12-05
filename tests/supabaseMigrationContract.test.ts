@@ -60,6 +60,22 @@ test('automatic server startup performs readiness inspection only', () => {
   assert.doesNotMatch(startup, /verifySupabaseRlsProtection\(/);
 });
 
+test('the Owner Supabase diagnostic is read-only and probes canonical live tables', () => {
+  const start = supabaseChecks.indexOf('export async function verifySupabaseReadWrite(');
+  const end = supabaseChecks.indexOf('export interface SupabaseUrlShape', start);
+  assert.ok(start >= 0 && end > start);
+  const fn = supabaseChecks.slice(start, end);
+  assert.match(fn, /'identities'/);
+  assert.match(fn, /'app_instances'/);
+  assert.match(fn, /'app_owners'/);
+  assert.match(fn, /'app_access'/);
+  assert.match(fn, /'recursive_earth_root_registry'/);
+  assert.doesNotMatch(fn, /\.insert\(/);
+  assert.doesNotMatch(fn, /\.upsert\(/);
+  assert.doesNotMatch(fn, /\.delete\(/);
+  assert.match(fn, /Write\/read-back\/cleanup were not attempted/);
+});
+
 test('the anonymous RLS verifier is read-only and states that writes are untested', () => {
   const start = supabaseChecks.indexOf('export async function verifySupabaseRlsProtection()');
   assert.ok(start >= 0);
