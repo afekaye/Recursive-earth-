@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { tmpdir } from 'node:os';
+import { RecursiveEarthStore } from '../server/store.ts';
 
 const root = process.cwd();
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -79,4 +81,33 @@ test('every mutating API request receives a UUID idempotency key', () => {
   assert.match(api, /method !== 'GET'/);
   assert.match(api, /headers\['Idempotency-Key'\]/);
   assert.match(api, /idempotencyKey\?: string/);
+});
+
+test('RECOIN overview reads never auto-create or reseed missing wallets', () => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'recursive-earth-recoin-readonly-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(root, 'state.json'),
+      backupRoot: path.join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: { recoin_wallets: Array<{ owner_id: string; owner_type: string }> };
+    };
+    internal.state.recoin_wallets = internal.state.recoin_wallets.filter(
+      (wallet) => !(wallet.owner_type === 'user' && wallet.owner_id === owner.id)
+    );
+    assert.equal(
+      internal.state.recoin_wallets.some((wallet) => wallet.owner_type === 'user' && wallet.owner_id === owner.id),
+      false
+    );
+    store.getEconomyOverview(owner);
+    assert.equal(
+      internal.state.recoin_wallets.some((wallet) => wallet.owner_type === 'user' && wallet.owner_id === owner.id),
+      false,
+      'a read-only overview must not silently create or reissue a missing wallet'
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
