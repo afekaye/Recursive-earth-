@@ -548,6 +548,18 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     });
   }, []);
 
+  // Warn before browser refresh, tab close or navigation while any workspace
+  // contains unsaved edits. Minimising a window remains safe and does not warn.
+  useEffect(() => {
+    if (!windows.some((win) => win.isDirty)) return;
+    const protectUnsavedWork = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', protectUnsavedWork);
+    return () => window.removeEventListener('beforeunload', protectUnsavedWork);
+  }, [windows]);
+
   // Global keyboard shortcuts: Ctrl/Cmd+K (Spotlight Search), Alt+Tab (App Switcher), Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1286,7 +1298,14 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onSignOut}
+                  onClick={() => {
+                    const hasUnsavedWork = windowsRef.current.some((win) => win.isDirty);
+                    if (
+                      hasUnsavedWork &&
+                      !window.confirm('One or more windows contain unsaved work. Sign out and discard those drafts?')
+                    ) return;
+                    onSignOut();
+                  }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-950/80 text-rose-200 flex items-center gap-2"
                 >
                   <LogOut className="w-3.5 h-3.5" />
