@@ -6184,6 +6184,7 @@ export class RecursiveEarthStore {
       reinvestments: this.state.reinvestments || [],
       login_award_timestamps: this.state.login_award_timestamps || {},
       awarded_login_session_ids: this.state.awarded_login_session_ids || [],
+      competitions: this.state.competitions || [],
     })) as RecoinCloudSnapshot;
   }
 
@@ -6204,6 +6205,7 @@ export class RecursiveEarthStore {
     this.state.reinvestments = structuredClone(snapshot.reinvestments);
     this.state.login_award_timestamps = structuredClone(snapshot.login_award_timestamps);
     this.state.awarded_login_session_ids = [...snapshot.awarded_login_session_ids];
+    if (snapshot.competitions !== undefined) this.state.competitions = structuredClone(snapshot.competitions);
     this.state.recoin_cloud_revision = revision;
     this.persistToDisk();
     if (this.lastPersistError) {
@@ -6220,6 +6222,7 @@ export class RecursiveEarthStore {
       this.state.reinvestments = previous.reinvestments;
       this.state.login_award_timestamps = previous.login_award_timestamps;
       this.state.awarded_login_session_ids = previous.awarded_login_session_ids;
+      this.state.competitions = previous.competitions;
       this.state.recoin_cloud_revision = previousRevision;
       return false;
     }
