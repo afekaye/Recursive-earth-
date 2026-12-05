@@ -49,11 +49,23 @@ The feature gate is off by default. If it is off, existing local behavior remain
 
 ## Remaining validation and limits
 
-- CI applies the migration to an ephemeral PostgreSQL 16 service, exercises Owner-only bootstrap, revision compare-and-swap, idempotent replay, stale-write rejection and role/RLS grants, then runs the TypeScript and application test/build suites. This is not a live Supabase project test.
+- CI applies the migration to an ephemeral PostgreSQL 17 service, exercises Owner-only bootstrap, revision compare-and-swap, idempotent replay, stale-write rejection and role/RLS grants, then runs the TypeScript and application test/build suites. This is not a live Supabase project test.
 - No Supabase development branch was created. Creating one can incur additional compute charges and needs separate cost approval.
 - The first version stores a bounded JSON snapshot (8 MiB maximum). For long-term high-volume ledger growth, move ledger history to normalized append-only event rows with paginated hydration before approaching that cap.
 - Offline RECOIN financial mutations remain blocked; they are not queued for later replay. This is intentional until an offline reservation/escrow protocol can guarantee no double-spend.
 
 ## Explicitly unchanged
 
-No SQL was applied to the live Supabase project. No production deployment, merge, or live balance change occurred. The migration does not modify `identities`, `app_owners`, `app_access`, `app_instances`, `app_versions`, `generation_lineage`, `recursive_earth_root_registry`, `re_descendants`, or any of the three preserved root records.
+The migration is now installed in the existing live Supabase project. The private sync-state and mutation-journal tables currently contain zero rows, so no cloud snapshot has been seeded and no live balance or ledger record has changed. No application deployment or PR merge has occurred. The migration does not modify `identities`, `app_owners`, `app_access`, `app_instances`, `app_versions`, `generation_lineage`, `recursive_earth_root_registry`, `re_descendants`, or any of the three preserved root records.
+
+## Live infrastructure verification — 2026-12-05
+
+- Existing Supabase project `nekhagvhliunivnqyeje` is `ACTIVE_HEALTHY` (PostgreSQL 17.12, `eu-west-2`).
+- The RECOIN migration is present in the live migration history. Both private tables exist with RLS enabled. The live state table has 0 rows and the mutation journal has 0 rows; cloud revision is therefore uninitialized.
+- Both public RPCs exist as `SECURITY INVOKER`. Execution is granted to `service_role` and `postgres`, and denied to `anon` and `authenticated`. The private schema and tables are inaccessible to browser roles; `service_role` has the required schema/table privileges.
+- Edge Function `recoin-private-bridge` is active at version 2 with JWT verification enabled. It verifies a Supabase user JWT and checks `public.is_recursive_earth_owner()`, which resolves ownership against the preserved canonical app root. The function then uses the service role for the restricted RPC calls.
+- **Adapter/bridge mismatch:** `server/recoinSupabaseSync.ts` currently sends `RECOIN_BRIDGE_SECRET` as a Bearer token, while deployed bridge version 2 expects a Supabase user JWT. Configuring the bridge secret alone will not make this path work. The adapter currently falls back to direct server-side service-role RPC calls only when the bridge secret is absent. Do not expose either credential to browser code.
+- Netlify site `recursive-earth-app` currently has no deployments and no site environment variables. Visitor SSO/password restrictions have been removed, but this only changes visitor access controls; it does not create or publish an application deployment.
+- The repository's durable-state plan remains design-only. General app state is file-backed, `SESSION_SECRET` has an ephemeral development fallback, and production requires a stable server-side session secret. A durable shared-state adapter, encryption/decryption, and identity/session persistence boundary are not implemented.
+- Cloud sync remains feature-gated OFF; no cloud snapshot has been initialized. Initial seeding must remain an explicit Owner-confirmed operation after verifying the exact local source counts and backup digest.
+- No production deployment, merge, cloud seed, wallet/ledger mutation, paid Supabase branch, or modification to `re_descendants` or the three protected root records occurred during this verification.
