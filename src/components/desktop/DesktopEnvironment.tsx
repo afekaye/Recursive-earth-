@@ -488,14 +488,22 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     setActiveInstanceId(instanceId);
   }, []);
 
-  const handleCloseWindow = useCallback((instanceId: string) => {
+  const handleCloseWindow = useCallback((instanceId: string, force = false) => {
+    const target = windowsRef.current.find((w) => w.instanceId === instanceId);
+    // Enforce unsaved-work protection centrally, including closes initiated by
+    // App Manager or other system tools. Only the window's explicit discard
+    // confirmation may pass force=true.
+    if (target?.isDirty && !force) {
+      handleFocusWindow(instanceId);
+      return;
+    }
     const remaining = windowsRef.current.filter((w) => w.instanceId !== instanceId);
     const top = remaining
       .filter((w) => !w.isMinimized)
       .sort((a, b) => b.zIndex - a.zIndex)[0];
     setWindows((prev) => prev.filter((w) => w.instanceId !== instanceId));
     setActiveInstanceId(top?.instanceId || null);
-  }, []);
+  }, [handleFocusWindow]);
 
   const handleBackWindow = useCallback(
     (instanceId: string) => {
@@ -1007,11 +1015,17 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           lastSyncedAt={lastSyncedAt}
           onUpdatePreferences={onUpdatePreferences}
           onResetWindowLayout={() => {
-            setWindows([]);
-            setActiveInstanceId(null);
+            // Reset only clean windows. Dirty windows remain open and visible so
+            // a layout operation cannot silently discard an active draft.
+            const protectedWindows = windowsRef.current
+              .filter((w) => w.isDirty)
+              .map((w) => ({ ...w, isMinimized: false }));
+            setWindows(protectedWindows);
+            const top = [...protectedWindows].sort((a, b) => b.zIndex - a.zIndex)[0];
+            setActiveInstanceId(top?.instanceId || null);
             void saveOfflineSnapshot(`window_state_${user.id}`, {
-              windows: [],
-              activeInstanceId: null,
+              windows: protectedWindows,
+              activeInstanceId: top?.instanceId || null,
             });
           }}
         />
@@ -1508,7 +1522,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
               onFocus={handleFocusWindow}
               onMinimize={handleMinimizeWindow}
               onToggleMaximize={handleToggleMaximize}
-              onRequestClose={(id) => handleCloseWindow(id)}
+              onRequestClose={(id, force) => handleCloseWindow(id, force)}
               onBack={handleBackWindow}
               onUpdateBounds={handleUpdateBounds}
               onNewInstance={(appId) => openOrFocusApp(appId, true)}
