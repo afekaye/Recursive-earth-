@@ -162,6 +162,7 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   const [error, setError] = useState<string | null>(null);
   const [latest, setLatest] = useState<WillSession | null>(null);
   const [showHistory, setShowHistory] = useState(true);
+  const canUseWill = user.role === 'owner' || user.permissions.can_use_will;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,8 +178,9 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   return <div className="space-y-5 text-xs">
     <SectionHeading icon={BrainCircuit} eyebrow="BOUNDED INTELLIGENCE · EXPLICIT CLEARANCE" title="WILL Intelligence" description="A distinct guidance assistant with Novice, Amateur and Professional modes. WILL can explain and recommend, but cannot grant permissions, execute Owner decisions or override platform policy." trailing={<span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-mono text-[10px] text-emerald-300">Authorized session · {user.role}</span>} />
     <Notice error={error} />
+    {!canUseWill && <p className={panel+' text-amber-200'}>WILL access requires explicit Owner clearance. This session is read-only until authorized.</p>}
     <div className="grid grid-cols-1 gap-3 md:grid-cols-3"><Metric label="Saved sessions" value={sessions.length} /><Metric label="Guidance mode" value={mode.toUpperCase()} tone="violet" /><Metric label="Authority boundary" value="Advisory only" tone="amber" /></div>
-    <form className={panel + ' space-y-3'} onSubmit={submit}>
+    <form hidden={!canUseWill} className={panel + ' space-y-3'} onSubmit={submit}>
       <div className="flex items-center justify-between gap-2"><h3 className="font-semibold text-slate-100">Ask WILL</h3><span className="font-mono text-[10px] text-slate-500">Authenticated · Owner-granted capability</span></div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {(['novice','amateur','professional'] as const).map(value => <button key={value} type="button" onClick={() => setMode(value)} className={mode === value ? 'rounded-lg border border-cyan-400/50 bg-cyan-500/10 px-3 py-2 text-left text-cyan-200' : 'rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-left text-slate-400'}><span className="block font-semibold capitalize">{value}</span><span className="mt-1 block text-[10px]">{value === 'novice' ? 'Plain language, guided steps' : value === 'amateur' ? 'Practical detail and examples' : 'Deep technical reasoning and trade-offs'}</span></button>)}
