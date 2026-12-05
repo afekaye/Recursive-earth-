@@ -1146,20 +1146,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           offlineQueue={offlineQueue}
           lastSyncedAt={lastSyncedAt}
           onUpdatePreferences={onUpdatePreferences}
-          onResetWindowLayout={() => {
-            // Reset only clean windows. Dirty windows remain open and visible so
-            // a layout operation cannot silently discard an active draft.
-            const protectedWindows = windowsRef.current
-              .filter((w) => w.isDirty)
-              .map((w) => ({ ...w, isMinimized: false }));
-            setWindows(protectedWindows);
-            const top = [...protectedWindows].sort((a, b) => b.zIndex - a.zIndex)[0];
-            setActiveInstanceId(top?.instanceId || null);
-            void saveOfflineSnapshot(`window_state_${user.id}`, {
-              windows: protectedWindows,
-              activeInstanceId: top?.instanceId || null,
-            });
-          }}
+          onResetWindowLayout={handleResetWindowLayout}
         />
       );
     }
@@ -1418,14 +1405,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const hasUnsavedWork = windowsRef.current.some((win) => win.isDirty);
-                    if (
-                      hasUnsavedWork &&
-                      !window.confirm('One or more windows contain unsaved work. Sign out and discard those drafts?')
-                    ) return;
-                    onSignOut();
-                  }}
+                  onClick={handleSignOutRequest}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-950/80 text-rose-200 flex items-center gap-2"
                 >
                   <LogOut className="w-3.5 h-3.5" />
