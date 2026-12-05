@@ -6140,41 +6140,34 @@ export class RecursiveEarthStore {
     ledger: RecoinLedgerEntry[];
     balances: Record<string, number>;
   } {
-    if (!this.state.recoin_policy) {
-      this.state.recoin_policy = createDefaultRecoinPolicy(new Date().toISOString());
-    }
-    if (!Array.isArray(this.state.recoin_ledger)) {
-      this.state.recoin_ledger = [];
-    }
+    if (!this.state.recoin_policy) this.state.recoin_policy = createDefaultRecoinPolicy(new Date().toISOString());
+    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
     if (actor && !this.hasRecoinAccess(actor)) {
       return { policy: this.state.recoin_policy, ledger: [], balances: {} };
     }
+    const wallets = this.state.recoin_wallets || [];
     if (actor && actor.role !== 'owner') {
-      const actorWalletId = `wallet-user-${actor.id}`;
+      const walletId = `wallet-user-${actor.id}`;
+      const ownWallet = wallets.find((wallet) => wallet.id === walletId);
       const ownLedger = this.state.recoin_ledger
-        .filter(
-          (entry) =>
-            entry.recipient_id === actor.id ||
-            entry.wallet_id === actorWalletId ||
-            entry.verified_source_id === actorWalletId
+        .filter((entry) =>
+          entry.recipient_id === actor.id ||
+          entry.wallet_id === walletId ||
+          entry.counterparty_wallet_id === walletId ||
+          entry.verified_source_id === walletId
         )
         .slice(0, 80);
-      const actorWallet = (this.state.recoin_wallets || []).find((w) => w.id === actorWalletId);
-      const ownLedgerTotal = ownLedger
-        .filter((e) => e.status === 'awarded' && e.recipient_id === actor.id)
-        .reduce((acc, e) => acc + e.amount, 0);
       return {
         policy: this.state.recoin_policy,
         ledger: ownLedger,
-        balances: {
-          [actor.email]: actorWallet ? actorWallet.balance : ownLedgerTotal,
-        },
+        balances: { [actor.email]: ownWallet?.balance ?? 0 },
       };
     }
     const balances: Record<string, number> = {};
-    for (const entry of this.state.recoin_ledger) {
-      if (entry.status === 'awarded') {
-        balances[entry.recipient_email] = (balances[entry.recipient_email] || 0) + entry.amount;
+    for (const wallet of wallets) {
+      if (wallet.owner_type === 'user') {
+        const user = this.state.users.find((item) => item.id === wallet.owner_id);
+        if (user) balances[user.email] = wallet.balance;
       }
     }
     return {
@@ -6183,6 +6176,7 @@ export class RecursiveEarthStore {
       balances,
     };
   }
+
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
     if (owner.role !== 'owner') throw new Error('Owner authority is required to update RECOIN policy.');
