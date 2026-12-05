@@ -42,7 +42,7 @@ export const AfekayeView: React.FC<AfekayeViewProps> = ({ policies, onDirtyChang
   });
   const { query, sectorFocus, enableCollective, voiceLang, customVoiceLang } = durable.value;
   const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
-  const setQuery = (query: string) => patchDraft({ query });
+  const setQuery = (query: string | ((current: string) => string)) => durable.setValue((prev) => ({ ...prev, query: typeof query === 'function' ? query(prev.query) : query }));
   const setSectorFocus = (sectorFocus: string) => patchDraft({ sectorFocus });
   const setEnableCollective = (enableCollective: boolean) => patchDraft({ enableCollective });
   const setVoiceLang = (voiceLang: string) => patchDraft({ voiceLang });
