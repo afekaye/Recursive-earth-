@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import {
   CheckCircle2,
   Gamepad2,
@@ -25,6 +26,7 @@ interface GameSectorViewProps {
   sessions: GameSessionRecord[];
   ecosystemFace?: PrimaryEcosystemId;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const INITIAL_GRID = [1, 0, 1, 0, 1, 1, 0, 0, 1]; // 3x3 Lattice Equilibrium Board (all 1s = stabilized)
@@ -35,6 +37,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   sessions,
   ecosystemFace = 'positive',
   onRefresh,
+  onDirtyChange,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(modules[0]?.id || '');
   const [showCreator, setShowCreator] = useState(false);
@@ -52,6 +55,10 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   const [grid, setGrid] = useState<number[]>(INITIAL_GRID);
   const [turns, setTurns] = useState(0);
   const [score, setScore] = useState(120);
+
+  const draftSignature = JSON.stringify({ showCreator, name, genre, description, grid, turns, score });
+  const [savedDraftSignature, setSavedDraftSignature] = useState(draftSignature);
+  useDirtySignal(draftSignature !== savedDraftSignature, onDirtyChange);
 
   const selected =
     modules.find((m) => m.id === selectedId) ||
@@ -112,6 +119,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
       setStatusMsg(
         `Recorded ${res.session.outcome} for "${res.module.name}" (Score ${res.session.score} pts, ${res.session.turns_completed} turns).`
       );
+      setSavedDraftSignature(draftSignature);
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to record game session.');
@@ -137,6 +145,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
       });
       setName('');
       setDescription('');
+      setGenre('quantum_puzzle');
       setShowCreator(false);
       setSelectedId(res.module.id);
       setPlayingModuleId(res.module.id);
