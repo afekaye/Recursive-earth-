@@ -582,6 +582,7 @@ export function buildDesktopAppRegistry(
         'app:sponsorship',
         'app:creation_registry',
         'app:connections',
+        'app:competitions',
       ]).has(app.id)
     ) {
       return false;
