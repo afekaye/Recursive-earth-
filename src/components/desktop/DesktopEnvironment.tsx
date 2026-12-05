@@ -72,6 +72,7 @@ import type {
 import { AfekayeView } from '../AfekayeView';
 import { DescendantForgeView } from '../DescendantForgeView';
 import { OverviewSectorsView } from '../OverviewSectorsView';
+import { SectorDiscoveryCatalogueView } from '../SectorDiscoveryCatalogueView';
 import { OwnerAuthorityView } from '../OwnerAuthorityView';
 import { QuantumSectorView } from '../QuantumSectorView';
 import { ReverseEngineeringView } from '../ReverseEngineeringView';
@@ -747,6 +748,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     if (activeFace !== 'balance') {
       addIfVisible(appById.get('app:balance'));
     }
+    addIfVisible(appById.get('app:sector_catalogue'));
     addIfVisible(appById.get('app:game_sector'));
     addIfVisible(appById.get('app:recoin_economy'));
     addIfVisible(appById.get('app:atomic_earth'));
@@ -1110,6 +1112,10 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
         />
       );
+    }
+
+    if (app.id === 'app:sector_catalogue') {
+      return <SectorDiscoveryCatalogueView />;
     }
 
     if (app.id === 'app:search') {
