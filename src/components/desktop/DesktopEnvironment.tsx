@@ -927,6 +927,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       return (
         <AfekayeView
           policies={policies}
+          draftScope={user.id}
           onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
