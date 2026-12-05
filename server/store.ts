@@ -7849,11 +7849,16 @@ export class RecursiveEarthStore {
       description: input.description.trim(), start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(),
       prize_pool: pool, paid_total: 0, status: 'draft', entries: [], created_by: owner.id, created_at: now, updated_at: now
     };
+    const stateBefore = JSON.stringify(this.state);
     this.state.competitions.unshift(competition);
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_CREATED',
       severity: 'info', resource_type: 'competition', resource_id: competition.id, outcome: 'recorded',
       details: `Created ${competition.kind} competition ${competition.period_key}; prize pool ${pool} RECOIN reserved in programme only.` });
     this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Competition creation was rolled back because durable persistence failed.' };
+    }
     return { ok: true, competition };
   }
 
@@ -7862,10 +7867,16 @@ export class RecursiveEarthStore {
     const p = (this.state.competitions || []).find(x => x.id === id);
     if (!p) return { ok: false, error: 'Competition not found.' };
     if (status === 'active' && p.end_at <= p.start_at) return { ok: false, error: 'Invalid competition window.' };
+    const stateBefore = JSON.stringify(this.state);
     p.status = status; p.updated_at = new Date().toISOString();
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_STATUS_CHANGED',
       severity: 'info', resource_type: 'competition', resource_id: id, outcome: 'allowed', details: `Status changed to ${status}.` });
-    this.persistToDisk(); return { ok: true };
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Competition status change was rolled back because durable persistence failed.' };
+    }
+    return { ok: true };
   }
 
   public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[]; performance_metrics?: Record<string, number> }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
@@ -7900,11 +7911,17 @@ export class RecursiveEarthStore {
       performance_metrics: performanceMetrics, metrics_verified: false,
       score: null, rank: null, proposed_prize: 0, status: 'submitted' as const,
       payout_ledger_id: null, created_at: now, judged_at: null };
+    const stateBefore = JSON.stringify(this.state);
     p.entries.unshift(entry); p.updated_at = now;
     this.recordAudit({ actor_id: actor.id, actor_email: actor.email, event_type: 'COMPETITION_ENTRY_SUBMITTED',
       severity: 'info', resource_type: 'competition_entry', resource_id: entry.id, outcome: 'recorded',
       details: `Entry submitted to ${p.kind} / ${p.period_key}.` });
-    this.persistToDisk(); return { ok: true, entry };
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Competition entry was rolled back because durable persistence failed.' };
+    }
+    return { ok: true, entry };
   }
 
   public judgeCompetitionEntry(id: string, entryId: string, input: { score: number; rank: number; prize: number; approved: boolean; metrics_verified?: boolean }, owner: EcosystemUser): { ok: boolean; error?: string } {
@@ -7917,6 +7934,7 @@ export class RecursiveEarthStore {
     if (!Number.isFinite(score) || score < 0 || score > 100 || !Number.isSafeInteger(rank) || rank < 1 ||
         !Number.isSafeInteger(prize) || prize < 0 || committed + (input.approved ? prize : 0) > p.prize_pool)
       return { ok: false, error: 'Invalid score/rank/prize or competition budget exceeded.' };
+    const stateBefore = JSON.stringify(this.state);
     e.score = score; e.rank = rank; e.proposed_prize = input.approved ? prize : 0;
     e.metrics_verified = input.metrics_verified === true;
     e.status = input.approved && prize > 0 ? 'approved_for_payout' : input.approved ? 'under_review' : 'rejected';
@@ -7924,7 +7942,12 @@ export class RecursiveEarthStore {
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_ENTRY_JUDGED',
       severity: 'info', resource_type: 'competition_entry', resource_id: e.id, outcome: input.approved ? 'allowed':'denied',
       details: `Judged entry: score ${score}, rank ${rank}, proposed prize ${e.proposed_prize}.` });
-    this.persistToDisk(); return { ok: true };
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Competition judgment was rolled back because durable persistence failed.' };
+    }
+    return { ok: true };
   }
 
   public approveCompetitionPayout(id: string, entryId: string, owner: EcosystemUser): { ok: boolean; ledger_id?: string; error?: string } {
@@ -7948,6 +7971,7 @@ export class RecursiveEarthStore {
     const today = new Date().toISOString().slice(0,10);
     const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && x.created_at.startsWith(today)).reduce((n,x)=>n+x.amount,0);
     if (daily + amount > policy.daily_user_cap) return { ok: false, error: 'Recipient daily RECOIN limit would be exceeded.' };
+    const stateBefore = JSON.stringify(this.state);
     const wallet = this.ensureWallet(`wallet-user-${e.participant_id}`, 'user', e.participant_id, e.participant_name);
     if (wallet.frozen) return { ok: false, error: 'Recipient wallet is frozen.' };
     const now = new Date().toISOString();
@@ -7963,7 +7987,12 @@ export class RecursiveEarthStore {
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RECOIN_PAID',
       severity: 'critical', resource_type: 'recoin_ledger', resource_id: ledger.id, outcome: 'allowed',
       details: `Owner issued ${amount} RECOIN for ${eventId}.` });
-    this.persistToDisk(); return { ok: true, ledger_id: ledger.id };
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'RECOIN award was rolled back because durable persistence failed.' };
+    }
+    return { ok: true, ledger_id: ledger.id };
   }
 
   public getEconomyOverview(actor: EcosystemUser): {
