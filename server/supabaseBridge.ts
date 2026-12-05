@@ -198,5 +198,21 @@ export async function readSyncEvents(sb: AdminClient): Promise<SyncEventRow[] | 
     .limit(200);
 
   if (error || !Array.isArray(data)) return null;
-  return data as SyncEventRow[];
+
+  const rows: SyncEventRow[] = [];
+  for (const raw of data) {
+    if (
+      typeof raw.id !== 'string' || !isUuid(raw.id) ||
+      typeof raw.actor_email !== 'string' ||
+      typeof raw.event_type !== 'string' ||
+      !['info', 'warning', 'critical'].includes(String(raw.severity)) ||
+      typeof raw.resource_type !== 'string' ||
+      !(raw.resource_id === null || typeof raw.resource_id === 'string') ||
+      !['allowed', 'denied', 'recorded'].includes(String(raw.outcome)) ||
+      !raw.details || typeof raw.details !== 'object' || Array.isArray(raw.details) ||
+      typeof raw.occurred_at !== 'string'
+    ) return null;
+    rows.push(raw as SyncEventRow);
+  }
+  return rows;
 }
