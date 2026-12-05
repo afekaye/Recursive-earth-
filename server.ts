@@ -540,7 +540,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Authentication Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/auth/claim-owner', (req, res) => {
+  app.post('/api/auth/claim-owner', async (req, res) => {
     const { email, password } = req.body ?? {};
     const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
@@ -574,7 +574,13 @@ async function startServer() {
       role: result.user.role,
       sid,
     });
-    const login_coin = store.awardLoginCoin(result.user, sid);
+    const awardRequest = req as AuthenticatedRequest;
+    awardRequest.headers['idempotency-key'] = sid;
+    const awardTransaction = await runRecoinCloudMutation(awardRequest, result.user, 'login_reward',
+      () => store.awardLoginCoin(result.user!, sid));
+    const login_coin = awardTransaction.ok
+      ? awardTransaction.value
+      : { awarded: false, amount: 0, reason: awardTransaction.error };
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
   });
@@ -594,7 +600,13 @@ async function startServer() {
         role: result.user.role,
         sid,
       });
-      const login_coin = store.awardLoginCoin(result.user, sid);
+      const awardRequest = req as AuthenticatedRequest;
+      awardRequest.headers['idempotency-key'] = sid;
+      const awardTransaction = await runRecoinCloudMutation(awardRequest, result.user, 'login_reward',
+        () => store.awardLoginCoin(result.user!, sid));
+      const login_coin = awardTransaction.ok
+        ? awardTransaction.value
+        : { awarded: false, amount: 0, reason: awardTransaction.error };
       if (result.user.role === 'owner') {
         setArchiveSessionCookie(req, res, token);
       } else {
@@ -633,7 +645,13 @@ async function startServer() {
             role: profile.role,
             sid,
           });
-          const login_coin = store.awardLoginCoin(profile, sid);
+          const awardRequest = req as AuthenticatedRequest;
+          awardRequest.headers['idempotency-key'] = sid;
+          const awardTransaction = await runRecoinCloudMutation(awardRequest, profile, 'login_reward',
+            () => store.awardLoginCoin(profile, sid));
+          const login_coin = awardTransaction.ok
+            ? awardTransaction.value
+            : { awarded: false, amount: 0, reason: awardTransaction.error };
           store.recordAudit({
             actor_id: profile.id,
             actor_email: profile.email,
