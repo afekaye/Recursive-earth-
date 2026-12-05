@@ -51,6 +51,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
   const [startAt, setStartAt] = useState(() => localDateTime(new Date()));
   const [endAt, setEndAt] = useState(() => localDateTime(new Date(Date.now()+30*86400000)));
   const [pool, setPool] = useState(1000);
+  const [calendarYear, setCalendarYear] = useState(String(new Date().getFullYear()));
   const [entryDrafts, setEntryDrafts] = useState<Record<string,EntryDraft>>({});
   const [judgments, setJudgments] = useState<Record<string,{score:number;rank:number;prize:number;metrics_verified:boolean}>>({});
   const [busy, setBusy] = useState(false);
@@ -85,6 +86,18 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
       }});
       setTitle(''); setPeriod(''); setDescription('');
     }, 'Competition programme created as a draft. Activate it when ready to receive entries.');
+  };
+
+  const generateCalendar = () => {
+    const year = Number(calendarYear);
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+      setError('Enter a whole calendar year between 2000 and 2200.');
+      return;
+    }
+    void run(async () => {
+      const result = await apiRequest<{ created: number }>(`/api/owner/competitions/calendar/${year}/generate`, { method: 'POST' });
+      setMessage(`Generated ${result.created} draft programmes. All prize pools remain zero; no RECOIN was issued.`);
+    }, 'Annual competition calendar generated.');
   };
 
   const setStatus = (p:CompetitionProgram,status:CompetitionProgram['status']) =>
@@ -149,6 +162,16 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
       <label className="md:col-span-2 space-y-1 text-slate-400">Rules and description<textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
       <button disabled={busy} className="md:col-span-2 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">Create Draft Programme</button>
     </form>}
+    {isOwner && <section className="rounded-xl border border-amber-500/30 bg-[#0D111A] p-4 flex flex-wrap items-end gap-3">
+      <div className="flex-1 min-w-48">
+        <h4 className="font-semibold text-amber-300">Owner · Annual competition calendar</h4>
+        <p className="mt-1 text-slate-400">Prepare 10 sequential artwork editions, 12 advertiser cycles, 12 video ambassador cycles and one annual farmer award. All programmes start as drafts with zero prize funding.</p>
+      </div>
+      <label className="text-slate-400">Calendar year
+        <input type="number" min="2000" max="2200" value={calendarYear} onChange={e=>setCalendarYear(e.target.value)} className="mt-1 block w-28 rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/>
+      </label>
+      <button type="button" disabled={busy} onClick={generateCalendar} className="rounded-lg border border-amber-500 px-4 py-2 text-amber-200 disabled:opacity-50">Generate 35 draft programmes</button>
+    </section>}
     {programs.map(p=><article key={p.id} className="rounded-xl border border-slate-800 bg-[#0D111A] p-5 space-y-3">
       <div className="flex flex-wrap justify-between gap-3">
         <div><h4 className="text-sm font-semibold text-slate-100">{p.title}</h4><p className="text-slate-400">{KINDS.find(k=>k.value===p.kind)?.label} · {p.period_key} · {p.status.toUpperCase()}</p></div>
