@@ -126,6 +126,7 @@ import {
   sha256Hex,
   verifyBackupRestorability,
 } from './backupManager.ts';
+import type { RecoinCloudSnapshot } from './recoinSupabaseSync.ts';
 
 interface StoredUser extends EcosystemUser {
   password_hash: string | null;
@@ -155,6 +156,7 @@ interface RecursiveEarthState {
   balance_reports?: BalanceComparisonReport[];
   ecosystem_checkpoints?: EcosystemCheckpoint[];
   recoin_policy?: RecoinPolicy;
+  recoin_cloud_revision?: number;
   recoin_ledger?: RecoinLedgerEntry[];
   recoin_ledger_initialized_at?: string;
   recoin_loved_ones_relationships?: RecoinLovedOnesRelationship[];
@@ -6158,6 +6160,69 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // RECOIN Internal Economic Intelligence (Configurable & Anti-Gaming)
   // ---------------------------------------------------------------------------
+  public getRecoinCloudRevision(): number {
+    const revision = this.state.recoin_cloud_revision ?? 0;
+    return Number.isSafeInteger(revision) && revision >= 0 ? revision : 0;
+  }
+
+  public getRecoinCloudSnapshot(): RecoinCloudSnapshot {
+    return JSON.parse(JSON.stringify({
+      schema_version: 1,
+      policy: this.state.recoin_policy || createDefaultRecoinPolicy(new Date().toISOString()),
+      wallets: this.state.recoin_wallets || [],
+      ledger: this.state.recoin_ledger || [],
+      ledger_initialized_at: this.state.recoin_ledger_initialized_at || null,
+      relationships: this.state.recoin_loved_ones_relationships || [],
+      loans: this.state.recoin_loans || [],
+      love_contributions: this.state.love_contributions || [],
+      value_registry: this.state.value_registry || [],
+      ulvees_exchanges: this.state.ulvees_exchanges || [],
+      negative_challenges: this.state.negative_challenges || [],
+      reinvestments: this.state.reinvestments || [],
+      login_award_timestamps: this.state.login_award_timestamps || {},
+      awarded_login_session_ids: this.state.awarded_login_session_ids || [],
+    })) as RecoinCloudSnapshot;
+  }
+
+  public applyRecoinCloudSnapshot(snapshot: RecoinCloudSnapshot, revision: number): boolean {
+    if (!Number.isSafeInteger(revision) || revision < 1 || snapshot.schema_version !== 1) return false;
+    const previous = this.getRecoinCloudSnapshot();
+    const previousRevision = this.getRecoinCloudRevision();
+    this.state.recoin_policy = structuredClone(snapshot.policy);
+    this.state.recoin_wallets = structuredClone(snapshot.wallets);
+    this.state.recoin_ledger = structuredClone(snapshot.ledger);
+    this.state.recoin_ledger_initialized_at = snapshot.ledger_initialized_at || undefined;
+    this.state.recoin_loved_ones_relationships = structuredClone(snapshot.relationships);
+    this.state.recoin_loans = structuredClone(snapshot.loans);
+    this.state.love_contributions = structuredClone(snapshot.love_contributions);
+    this.state.value_registry = structuredClone(snapshot.value_registry);
+    this.state.ulvees_exchanges = structuredClone(snapshot.ulvees_exchanges);
+    this.state.negative_challenges = structuredClone(snapshot.negative_challenges);
+    this.state.reinvestments = structuredClone(snapshot.reinvestments);
+    this.state.login_award_timestamps = structuredClone(snapshot.login_award_timestamps);
+    this.state.awarded_login_session_ids = [...snapshot.awarded_login_session_ids];
+    this.state.recoin_cloud_revision = revision;
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state.recoin_policy = previous.policy;
+      this.state.recoin_wallets = previous.wallets;
+      this.state.recoin_ledger = previous.ledger;
+      this.state.recoin_ledger_initialized_at = previous.ledger_initialized_at || undefined;
+      this.state.recoin_loved_ones_relationships = previous.relationships;
+      this.state.recoin_loans = previous.loans;
+      this.state.love_contributions = previous.love_contributions;
+      this.state.value_registry = previous.value_registry;
+      this.state.ulvees_exchanges = previous.ulvees_exchanges;
+      this.state.negative_challenges = previous.negative_challenges;
+      this.state.reinvestments = previous.reinvestments;
+      this.state.login_award_timestamps = previous.login_award_timestamps;
+      this.state.awarded_login_session_ids = previous.awarded_login_session_ids;
+      this.state.recoin_cloud_revision = previousRevision;
+      return false;
+    }
+    return true;
+  }
+
   public hasRecoinAccess(user: EcosystemUser): boolean {
     if (user.role === 'owner') return true;
     if (user.role === 'restricted' || user.role === 'suspended') return false;
