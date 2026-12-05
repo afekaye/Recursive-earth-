@@ -646,3 +646,36 @@ test('Verified Loved Ones lending requires lender consent and Owner funding appr
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN generosity is reserve-funded and Owner reserve coverage target blocks excess issuance', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-reserve-coverage-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    const initial = store.getEconomyOverview(owner);
+    const reserve = initial.wallets.find((wallet) => wallet.id === 'wallet-reserve')!;
+    const userGenerosity = initial.wallets.filter((wallet) => wallet.owner_type === 'user')
+      .reduce((sum, wallet) => sum + wallet.generosity_balance, 0);
+    assert.equal(reserve.balance + userGenerosity, 2500000, 'initial generosity must be funded out of the reserve allocation');
+
+    const treasuryBefore = initial.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance;
+    store.updateRecoinPolicy({ treasury_reserve_ratio_pct: 100 }, owner);
+    const held = store.awardVerifiedRecoin({
+      recipient: permitted,
+      amount: 1,
+      reason: 'Award blocked by reserve coverage target',
+      verified_source_type: 'reserve_coverage_test',
+      verified_source_id: 'reserve-coverage',
+      dedupeKey: 'reserve-coverage-test',
+    });
+    assert.equal(held.awardedAmount, 0);
+    assert.equal(held.entry?.status, 'blocked_insufficient_funds');
+    assert.equal(store.getEconomyOverview(owner).wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
