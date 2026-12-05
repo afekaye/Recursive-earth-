@@ -153,6 +153,7 @@ interface RecursiveEarthState {
   ecosystem_checkpoints?: EcosystemCheckpoint[];
   recoin_policy?: RecoinPolicy;
   recoin_ledger?: RecoinLedgerEntry[];
+  recoin_ledger_initialized_at?: string;
   will_sessions?: WillSession[];
   game_modules?: GameSectorModule[];
   game_sessions?: GameSessionRecord[];
@@ -443,14 +444,17 @@ function createDefaultWallets(
       updated_at: now,
     },
   ];
+  const fundedGenerosityPerUser = users.length > 0
+    ? Math.min(generosityPerUser, Math.floor(2500000 / users.length))
+    : 0;
   for (const u of users) {
     wallets.push({
       id: `wallet-user-${u.id}`,
       owner_type: 'user',
       owner_id: u.id,
       owner_label: `${u.display_name} (${u.role})`,
-      balance: generosityPerUser,
-      generosity_balance: generosityPerUser,
+      balance: fundedGenerosityPerUser,
+      generosity_balance: fundedGenerosityPerUser,
       earned_balance: 0,
       login_rewards_balance: 0,
       intelligence_balance: 0,
@@ -458,6 +462,12 @@ function createDefaultWallets(
       created_at: now,
       updated_at: now,
     });
+  }
+  const reserveWallet = wallets.find((wallet) => wallet.id === 'wallet-reserve');
+  if (reserveWallet) {
+    const totalAllocated = fundedGenerosityPerUser * users.length;
+    reserveWallet.balance = Math.max(0, reserveWallet.balance - totalAllocated);
+    reserveWallet.generosity_balance = Math.max(0, reserveWallet.generosity_balance - totalAllocated);
   }
   for (const d of descendants) {
     wallets.push({
