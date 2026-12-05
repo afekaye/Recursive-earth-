@@ -2316,6 +2316,7 @@ async function startServer() {
       evidence_refs: Array.isArray(body.evidence_refs) ? body.evidence_refs : [],
       performance_metrics: body.performance_metrics && typeof body.performance_metrics === 'object' && !Array.isArray(body.performance_metrics)
         ? body.performance_metrics as Record<string, number> : {},
+      allow_public_promotion: body.allow_public_promotion === true,
     }, req.authUser!);
     res.status(out.ok ? 201 : 400).json(out);
   });
@@ -2328,6 +2329,13 @@ async function startServer() {
       score: Number(body.score), rank: Number(body.rank), prize: Number(body.prize),
       approved: body.approved === true, metrics_verified: body.metrics_verified === true,
     }, req.authUser!);
+    res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  app.patch('/api/owner/competitions/:id/results', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (typeof req.body?.published !== 'boolean') return res.status(400).json({ ok: false, error: 'published must be a boolean.' });
+    const out = store.publishCompetitionResults(id, req.body.published, req.authUser!);
     res.status(out.ok ? 200 : 400).json(out);
   });
 
