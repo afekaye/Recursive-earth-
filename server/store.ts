@@ -6418,6 +6418,7 @@ export class RecursiveEarthStore {
       entry.direction !== 'debit' &&
       entry.issuance_category !== 'transfer' &&
       entry.issuance_category !== 'opening_balance' &&
+      entry.issuance_category !== 'generosity_allocation' &&
       entry.reason.toLowerCase() === params.reason.toLowerCase()
     );
     const dailyTotal = ledger
@@ -6428,6 +6429,7 @@ export class RecursiveEarthStore {
         entry.direction !== 'opening' &&
         entry.issuance_category !== 'transfer' &&
         entry.issuance_category !== 'opening_balance' &&
+        entry.issuance_category !== 'generosity_allocation' &&
         (entry.status === 'awarded' || entry.status === 'pending_owner_approval')
       )
       .reduce((total, entry) =>
@@ -8261,6 +8263,69 @@ export class RecursiveEarthStore {
       ulvees_exchanges: visibleUlveesExchanges,
       intelligence,
     };
+  }
+
+  public registerValueAsset(
+    input: {
+      title: string;
+      asset_kind: UniversalValueRegistryItem['asset_kind'];
+      valuation_units: number;
+      valuation_method: string;
+      evidence: string[];
+      ucre_id?: string | null;
+    },
+    actor: EcosystemUser
+  ): UniversalValueRegistryItem {
+    if (!this.hasRecoinAccess(actor)) {
+      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+    }
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    const valuationMethod = typeof input.valuation_method === 'string' ? input.valuation_method.trim() : '';
+    if (title.length < 4 || title.length > 240) throw new Error('Value asset title must contain 4–240 characters.');
+    if (!Number.isSafeInteger(input.valuation_units) || input.valuation_units < 0) {
+      throw new Error('Internal valuation units must be a non-negative whole number.');
+    }
+    if (!valuationMethod || valuationMethod.length > 500) throw new Error('A valuation method of 1–500 characters is required.');
+    const allowedKinds: UniversalValueRegistryItem['asset_kind'][] = [
+      'creation', 'love_input', 'exchange_rule', 'project_valuation', 'reinvestment_pool',
+    ];
+    if (!allowedKinds.includes(input.asset_kind)) throw new Error('Unsupported Universal Value Registry asset kind.');
+    const evidence = Array.isArray(input.evidence)
+      ? input.evidence.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 20)
+      : [];
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const item: UniversalValueRegistryItem = {
+      id,
+      title,
+      asset_kind: input.asset_kind,
+      ucre_id: typeof input.ucre_id === 'string' && input.ucre_id.trim() ? input.ucre_id.trim() : null,
+      valuation_units: input.valuation_units,
+      valuation_method: valuationMethod,
+      evidence,
+      attribution: actor.email,
+      provenance_hash: crypto.createHash('sha256')
+        .update(`${id}:${title}:${actor.id}:${input.valuation_units}:${valuationMethod}`)
+        .digest('hex'),
+      owner_approved: actor.role === 'owner',
+      external_market_claim: false,
+      legal_review_status: 'internal_unit_only',
+      created_at: now,
+    };
+    if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
+    this.state.value_registry.unshift(item);
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: 'UNIVERSAL_VALUE_ASSET_REGISTERED',
+      severity: 'info',
+      resource_type: 'value_registry',
+      resource_id: item.id,
+      outcome: 'recorded',
+      details: `Registered internal-only value asset "${title}" (${input.valuation_units} units); no external market claim or RECOIN issuance.`,
+    });
+    this.persistToDisk();
+    return item;
   }
 
   public submitLoveContribution(
