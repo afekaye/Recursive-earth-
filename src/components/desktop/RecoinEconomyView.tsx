@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useDirtySignal } from '../../lib/useDirtySignal';
+import { CompetitionHubView } from './CompetitionHubView';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -67,7 +68,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   onRefresh,
   onDirtyChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger'>('wallets');
+  const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger' | 'competitions'>('wallets');
 
   useEffect(() => {
     if (walletFocusKey > 0) {
@@ -349,6 +350,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
             ['wallets', 'Wallets, Generosity & Transfers'],
             ['love_ulvees', 'LOVE Economy & ULVEES'],
             ['value_registry', 'Universal Value Registry'],
+            ['competitions', 'Competitions & Creator Earnings'],
             ['ledger', 'Ledger & Owner Economic Control'],
           ] as const
         ).map(([id, label]) => (
@@ -366,6 +368,10 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
           </button>
         ))}
       </div>
+
+      {activeTab === 'competitions' && (
+        <CompetitionHubView user={user} onRefresh={onRefresh} onDirtyChange={onDirtyChange} />
+      )}
 
       {activeTab === 'wallets' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

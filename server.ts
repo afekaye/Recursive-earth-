@@ -41,6 +41,7 @@ import type {
   AuthorizationScope,
   BalanceEvaluationScope,
   ComputationParadigm,
+  CompetitionKind,
   CreationDomainKind,
   CreationLifecycleStage,
   EarthScaleLevel,
@@ -2277,6 +2278,78 @@ async function startServer() {
     const owner = req.authUser!;
     const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
     res.json({ policy, recoin_state: store.getRecoinState() });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Competition programmes: submissions are permission-gated; RECOIN payouts are Owner-only.
+  // ---------------------------------------------------------------------------
+  app.get('/api/competitions', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ competitions: store.listCompetitions(req.authUser!) });
+  });
+
+  app.post('/api/owner/competitions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    const out = store.createCompetition({
+      kind: String(body.kind || '') as CompetitionKind,
+      title: String(body.title || ''), period_key: String(body.period_key || ''),
+      description: String(body.description || ''), start_at: String(body.start_at || ''),
+      end_at: String(body.end_at || ''), prize_pool: Number(body.prize_pool),
+    }, req.authUser!);
+    res.status(out.ok ? 201 : 400).json(out);
+  });
+
+  app.post('/api/owner/competitions/calendar/:year/generate', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const year = Number(req.params.year);
+    const out = store.generateAnnualCompetitionCalendar(year, req.authUser!);
+    res.status(out.ok ? 201 : 400).json(out);
+  });
+
+  app.patch('/api/owner/competitions/:id/status', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const allowed = ['draft', 'active', 'closed', 'archived'];
+    const status = String(req.body?.status || '');
+    if (!allowed.includes(status)) return res.status(400).json({ ok: false, error: 'Invalid competition status.' });
+    const out = store.setCompetitionStatus(id, status as 'draft' | 'active' | 'closed' | 'archived', req.authUser!);
+    res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  app.post('/api/competitions/:id/entries', requireAuth, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const body = req.body ?? {};
+    const out = store.submitCompetitionEntry(id, {
+      title: String(body.title || ''), description: String(body.description || ''),
+      submission_url: String(body.submission_url || ''),
+      evidence_refs: Array.isArray(body.evidence_refs) ? body.evidence_refs : [],
+      performance_metrics: body.performance_metrics && typeof body.performance_metrics === 'object' && !Array.isArray(body.performance_metrics)
+        ? body.performance_metrics as Record<string, number> : {},
+      allow_public_promotion: body.allow_public_promotion === true,
+    }, req.authUser!);
+    res.status(out.ok ? 201 : 400).json(out);
+  });
+
+  app.patch('/api/owner/competitions/:id/entries/:entryId/judge', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const body = req.body ?? {};
+    const out = store.judgeCompetitionEntry(id, entryId, {
+      score: Number(body.score), rank: Number(body.rank), prize: Number(body.prize),
+      approved: body.approved === true, metrics_verified: body.metrics_verified === true,
+    }, req.authUser!);
+    res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  app.patch('/api/owner/competitions/:id/results', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (typeof req.body?.published !== 'boolean') return res.status(400).json({ ok: false, error: 'published must be a boolean.' });
+    const out = store.publishCompetitionResults(id, req.body.published, req.authUser!);
+    res.status(out.ok ? 200 : 400).json(out);
+  });
+
+  app.post('/api/owner/competitions/:id/entries/:entryId/payout', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const out = store.approveCompetitionPayout(id, entryId, req.authUser!);
+    res.status(out.ok ? 200 : 400).json(out);
   });
 
   // ---------------------------------------------------------------------------

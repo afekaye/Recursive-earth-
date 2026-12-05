@@ -431,6 +431,20 @@ export function buildDesktopAppRegistry(
       containedOnly: true,
     },
     {
+      id: 'app:competitions',
+      title: 'Creator & Farmer Competitions',
+      shortTitle: 'Competitions',
+      subtitle: 'Artwork, advertiser, video ambassador & Farmer of the Year programmes',
+      category: 'sector',
+      icon: 'sparkles',
+      accentBg: 'bg-fuchsia-500/15',
+      accentText: 'text-fuchsia-300',
+      accentBorder: 'border-fuchsia-500/35',
+      keywords: ['competition', 'currency artwork', 'artist', 'advertiser', 'video ambassador', 'farmer of the year', 'creator earnings', 'prizes'],
+      defaultSize: { width: 1040, height: 720 },
+      containedOnly: true,
+    },
+    {
       id: 'app:recoin_economy',
       title: 'RECOIN & ULVEES Economy',
       shortTitle: 'RECOIN Sector',
@@ -568,6 +582,7 @@ export function buildDesktopAppRegistry(
         'app:sponsorship',
         'app:creation_registry',
         'app:connections',
+        'app:competitions',
       ]).has(app.id)
     ) {
       return false;

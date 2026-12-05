@@ -317,3 +317,106 @@ test('RECOIN does not reseed empty wallets when ledger history exists', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN frozen wallets reject every verified reward path without ledger or balance changes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-frozen-award-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    store.getEconomyOverview(permitted);
+    const internal = store as unknown as { state: { recoin_wallets: Array<{ id: string; frozen: boolean; balance: number }> ; recoin_ledger: unknown[] } };
+    const wallet = internal.state.recoin_wallets.find((item) => item.id === `wallet-user-${steward.id}`)!;
+    wallet.frozen = true;
+    const beforeBalance = wallet.balance;
+    const beforeLedger = internal.state.recoin_ledger.length;
+    const award = store.awardVerifiedRecoin({
+      recipient: permitted, amount: 10, reason: 'Verified frozen-wallet reward',
+      verified_source_type: 'test', verified_source_id: 'frozen-wallet',
+      dedupeKey: 'frozen-wallet-award',
+    });
+    assert.equal(award.awardedAmount, 0);
+    assert.equal(award.entry, null);
+    assert.equal(wallet.balance, beforeBalance);
+    assert.equal(internal.state.recoin_ledger.length, beforeLedger);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfers reject fractional, unsafe, zero and negative amounts instead of rounding', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-transfer-amount-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    for (const amount of [0.4, 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(
+        store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount, note: 'invalid amount test' }, permitted).ok,
+        false,
+        `must reject invalid transfer amount ${amount}`
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN verified rewards, login rewards and transfers roll back completely when durable persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-atomic-persist-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    store.getEconomyOverview(permitted);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+    };
+    const originalPersist = internal.persistToDisk;
+    const assertRollback = (run: () => unknown) => {
+      const before = JSON.stringify(internal.state);
+      internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+      run();
+      internal.persistToDisk = originalPersist;
+      internal.lastPersistError = null;
+      assert.equal(JSON.stringify(internal.state), before, 'failed RECOIN persistence must restore the exact prior in-memory state');
+    };
+
+    assertRollback(() => store.awardVerifiedRecoin({
+      recipient: permitted, amount: 10, reason: 'Atomic persistence test reward',
+      verified_source_type: 'test', verified_source_id: 'atomic-reward',
+      dedupeKey: 'atomic-reward',
+    }));
+    assertRollback(() => store.awardLoginCoin(permitted, 'atomic-login-session'));
+    const seed = store.awardVerifiedRecoin({
+      recipient: permitted, amount: 20, reason: 'Seed earned balance for transfer rollback',
+      verified_source_type: 'test', verified_source_id: 'atomic-transfer-seed',
+      dedupeKey: 'atomic-transfer-seed',
+    });
+    assert.equal(seed.awardedAmount, 20);
+    assertRollback(() => store.transferRecoin({
+      to_wallet_id: 'wallet-treasury', amount: 5, note: 'Atomic transfer persistence test',
+    }, permitted));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
