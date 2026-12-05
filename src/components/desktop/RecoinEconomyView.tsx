@@ -116,7 +116,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       generosity_allocation_per_user: policy.generosity_allocation_per_user ?? 100000,
       generosity_years_total: policy.generosity_years_total ?? 15,
     });
-  }, [recoinState?.policy]);
+  }, [recoinState?.policy.updated_at]);
   const [loveCategory, setLoveCategory] = useState<LoveCategory>('idea');
   const [loveTitle, setLoveTitle] = useState('');
   const [loveDesc, setLoveDesc] = useState('');
@@ -156,7 +156,25 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
     transferTo !== 'wallet-treasury' ||
     transferAmount !== 5 ||
     transferNote !== 'Ecosystem collaboration settlement';
-  useDirtySignal(hasLoveDraft || hasAssetDraft || hasTransferDraft || Boolean(relationshipOtherUser.trim()) || Boolean(loanPurpose.trim()), onDirtyChange);
+  const currentPolicyDraftValues: Partial<RecoinPolicy> = {
+    positive_reward_amount: recoinState?.policy.positive_reward_amount ?? 12,
+    negative_challenge_reward: recoinState?.policy.negative_challenge_reward ?? 15,
+    balance_judgment_reward: recoinState?.policy.balance_judgment_reward ?? 10,
+    love_contribution_base_reward: recoinState?.policy.love_contribution_base_reward ?? 18,
+    require_owner_approval_above: recoinState?.policy.require_owner_approval_above,
+    treasury_reserve_ratio_pct: recoinState?.policy.treasury_reserve_ratio_pct ?? 25,
+    generosity_allocation_per_user: recoinState?.policy.generosity_allocation_per_user ?? 100000,
+    generosity_years_total: recoinState?.policy.generosity_years_total ?? 15,
+  };
+  const hasPolicyDraft = Object.keys(policyDraft).some((key) =>
+    policyDraft[key as keyof RecoinPolicy] !== currentPolicyDraftValues[key as keyof RecoinPolicy]
+  );
+  useDirtySignal(
+    hasLoveDraft || hasAssetDraft || hasTransferDraft ||
+    Boolean(relationshipOtherUser.trim()) || Boolean(loanPurpose.trim()) ||
+    Boolean(verificationHash.trim()) || hasPolicyDraft,
+    onDirtyChange
+  );
 
   const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin === true;
   const userWallet = useMemo(
