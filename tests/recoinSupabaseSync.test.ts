@@ -31,7 +31,7 @@ test('RECOIN cloud commit is atomic compare-and-swap with row locking', () => {
   assert.match(migration, /p_expected_revision = 0 and p_action <> 'owner_bootstrap'/i);
   assert.match(migration, /snapshot_already_initialized/i);
   assert.match(migration, /idempotency_key_reused/i);
-  assert.match(migration, /snapshot_hash = pg_catalog\.md5/i);
+  assert.match(migration, /snapshot_hash := pg_catalog\.md5/i);
   assert.match(migration, /octet_length\(p_snapshot::text\) > 8388608/i);
 });
 
