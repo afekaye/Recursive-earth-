@@ -25,6 +25,10 @@ import {
 } from '../../lib/desktopRegistry';
 import { loadOfflineSnapshot, saveOfflineSnapshot } from '../../lib/offlineSync';
 import { restoreDesktopWindowSnapshot } from '../../lib/desktopWindowState';
+import {
+  getUnsavedWindowIdsForAction,
+  type PendingWindowAction,
+} from '../../lib/desktopWindowActions';
 import type {
   AtomicCreationProject,
   AuditLogEntry,
@@ -253,6 +257,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [windowsRestored, setWindowsRestored] = useState(false);
   const [windowRestoreWarning, setWindowRestoreWarning] = useState<string | null>(null);
+  const [pendingWindowAction, setPendingWindowAction] = useState<PendingWindowAction | null>(null);
 
   const windowsRef = useRef(windows);
   windowsRef.current = windows;
@@ -537,43 +542,112 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     setActiveInstanceId(instanceId);
   }, []);
 
-  const handleCloseWindow = useCallback((instanceId: string) => {
-    const remaining = windowsRef.current.filter((w) => w.instanceId !== instanceId);
+  const closeWindowImmediately = useCallback((instanceId: string) => {
+    const remaining = windowsRef.current.filter((window) => window.instanceId !== instanceId);
     const top = remaining
-      .filter((w) => !w.isMinimized)
+      .filter((window) => !window.isMinimized)
       .sort((a, b) => b.zIndex - a.zIndex)[0];
-    setWindows((prev) => prev.filter((w) => w.instanceId !== instanceId));
+    setWindows((prev) => prev.filter((window) => window.instanceId !== instanceId));
     setActiveInstanceId(top?.instanceId || null);
   }, []);
 
-  const handleBackWindow = useCallback(
+  const handleCloseWindow = useCallback(
+    (instanceId: string, force = false) => {
+      const action: PendingWindowAction = { type: 'close', instanceId };
+      const dirtyWindows = getUnsavedWindowIdsForAction(windowsRef.current, action);
+      if (!force && dirtyWindows.length > 0) {
+        setPendingWindowAction(action);
+        return;
+      }
+      closeWindowImmediately(instanceId);
+    },
+    [closeWindowImmediately]
+  );
+
+  const backWindowImmediately = useCallback(
     (instanceId: string) => {
-      const win = windows.find((w) => w.instanceId === instanceId);
+      const win = windowsRef.current.find((window) => window.instanceId === instanceId);
       if (!win) return;
       if (win.history.length > 1) {
         const previousAppId = win.history[win.history.length - 2];
-        const prevApp = appById.get(previousAppId);
-        if (prevApp) {
+        const previousApp = appById.get(previousAppId);
+        if (previousApp) {
           setWindows((prev) =>
-            prev.map((w) =>
-              w.instanceId === instanceId
+            prev.map((window) =>
+              window.instanceId === instanceId
                 ? {
-                    ...w,
-                    appId: prevApp.id,
-                    title: prevApp.title,
-                    history: w.history.slice(0, -1),
+                    ...window,
+                    appId: previousApp.id,
+                    title: previousApp.title,
+                    history: window.history.slice(0, -1),
                   }
-                : w
+                : window
             )
           );
           return;
         }
       }
-      // If no previous sub-route in window history, reveal desktop cleanly by minimizing (preserving unsaved work)
+      // Back with no prior route minimizes and preserves the current window.
       handleMinimizeWindow(instanceId);
     },
-    [windows, appById, handleMinimizeWindow]
+    [appById, handleMinimizeWindow]
   );
+
+  const handleBackWindow = useCallback(
+    (instanceId: string) => {
+      const action: PendingWindowAction = { type: 'back', instanceId };
+      if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+        setPendingWindowAction(action);
+        return;
+      }
+      backWindowImmediately(instanceId);
+    },
+    [backWindowImmediately]
+  );
+
+  const resetWindowLayoutImmediately = useCallback(() => {
+    setWindows([]);
+    setActiveInstanceId(null);
+  }, []);
+
+  const handleResetWindowLayout = useCallback(() => {
+    const action: PendingWindowAction = { type: 'reset' };
+    if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+      setPendingWindowAction(action);
+      return;
+    }
+    resetWindowLayoutImmediately();
+  }, [resetWindowLayoutImmediately]);
+
+  const handleSignOutRequest = useCallback(() => {
+    const action: PendingWindowAction = { type: 'sign_out' };
+    if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+      setPendingWindowAction(action);
+      return;
+    }
+    onSignOut();
+  }, [onSignOut]);
+
+  const confirmPendingWindowAction = useCallback(() => {
+    const action = pendingWindowAction;
+    if (!action) return;
+    setPendingWindowAction(null);
+    if (action.type === 'close') {
+      closeWindowImmediately(action.instanceId);
+    } else if (action.type === 'back') {
+      backWindowImmediately(action.instanceId);
+    } else if (action.type === 'reset') {
+      resetWindowLayoutImmediately();
+    } else {
+      onSignOut();
+    }
+  }, [
+    pendingWindowAction,
+    closeWindowImmediately,
+    backWindowImmediately,
+    resetWindowLayoutImmediately,
+    onSignOut,
+  ]);
 
   const handleUpdateBounds = useCallback((instanceId: string, bounds: WindowBounds) => {
     setWindows((prev) =>
@@ -589,9 +663,27 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     });
   }, []);
 
+  // Warn before browser refresh/navigation while a child app reports unsaved work.
+  useEffect(() => {
+    if (!windows.some((window) => window.isDirty)) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [windows]);
+
   // Global keyboard shortcuts: Ctrl/Cmd+K (Spotlight Search), Alt+Tab (App Switcher), Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pendingWindowAction) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPendingWindowAction(null);
+        }
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setLauncherOpen(false);
@@ -609,7 +701,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [windows.length, launcherOpen, switcherOpen, accountMenuOpen, openOrFocusApp]);
+  }, [windows.length, launcherOpen, switcherOpen, accountMenuOpen, openOrFocusApp, pendingWindowAction]);
 
   const handleTogglePin = async (appId: string) => {
     const next = preferences.pinned_app_ids.includes(appId)
@@ -769,7 +861,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sandboxRuns={sandboxSimulations}
           challenges={negativeChallenges}
           onRefresh={onRefresh}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -813,7 +905,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           syncRevision={syncRevision}
           onRefresh={onRefresh}
           onQueueUpdated={onQueueUpdated}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenDescendantApp={(dId) => openOrFocusApp(`descendant:${dId}`)}
         />
       );
@@ -847,7 +939,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -954,7 +1046,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       return (
         <AfekayeView
           policies={policies}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -966,8 +1058,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -1017,7 +1109,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendants={descendants}
           quantumExperiments={quantumExperiments}
           reCases={reCases}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
         />
       );
     }
@@ -1028,7 +1120,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           registry={registry}
           windows={windows}
           preferences={preferences}
-          onOpenApp={(targetId) => openOrFocusApp(targetId)}
+          onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
           onFocusWindow={handleFocusWindow}
           onCloseWindow={handleCloseWindow}
           onToggleFavorite={handleToggleFavorite}
@@ -1055,14 +1147,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           offlineQueue={offlineQueue}
           lastSyncedAt={lastSyncedAt}
           onUpdatePreferences={onUpdatePreferences}
-          onResetWindowLayout={() => {
-            setWindows([]);
-            setActiveInstanceId(null);
-            void saveOfflineSnapshot(`window_state_${user.id}`, {
-              windows: [],
-              activeInstanceId: null,
-            });
-          }}
+          onResetWindowLayout={handleResetWindowLayout}
         />
       );
     }
@@ -1073,7 +1158,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           descendantId={app.descendantId}
           user={user}
           onRefresh={onRefresh}
-          onDirtyChange={(dirty) => handleSetWindowDirty(win.instanceId, dirty)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
           onOpenWindow={(targetId) => openOrFocusApp(targetId)}
         />
       );
@@ -1321,7 +1406,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onSignOut}
+                  onClick={handleSignOutRequest}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-950/80 text-rose-200 flex items-center gap-2"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -1572,7 +1657,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
               onFocus={handleFocusWindow}
               onMinimize={handleMinimizeWindow}
               onToggleMaximize={handleToggleMaximize}
-              onRequestClose={(id) => handleCloseWindow(id)}
+              onRequestClose={(id, force) => handleCloseWindow(id, force)}
               onBack={handleBackWindow}
               onUpdateBounds={handleUpdateBounds}
               onNewInstance={(appId) => openOrFocusApp(appId, true)}
@@ -1581,6 +1666,46 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
             </DesktopWindowFrame>
           );
         })}
+
+        {pendingWindowAction && (
+          <div className="absolute inset-0 z-[90] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="unsaved-work-title"
+              className="w-full max-w-md rounded-2xl border border-amber-700/70 bg-slate-950 p-5 shadow-2xl"
+            >
+              <h2 id="unsaved-work-title" className="text-base font-semibold text-amber-100">
+                Unsaved work
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                {pendingWindowAction.type === 'reset'
+                  ? `Resetting the desktop will close ${windows.filter((window) => window.isDirty).length} window(s) with unsaved work.`
+                  : pendingWindowAction.type === 'sign_out'
+                    ? `Signing out will close ${windows.filter((window) => window.isDirty).length} window(s) with unsaved work.`
+                    : pendingWindowAction.type === 'back'
+                      ? `Going back will replace ${windows.find((window) => window.instanceId === pendingWindowAction.instanceId)?.title ?? 'this application'} in its window and discard its unsaved work.`
+                      : `Closing ${windows.find((window) => window.instanceId === pendingWindowAction.instanceId)?.title ?? 'this application'} will discard its unsaved work.`}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingWindowAction(null)}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmPendingWindowAction}
+                  className="rounded-lg border border-rose-500/60 bg-rose-950/70 px-3 py-2 text-xs font-semibold text-rose-100 hover:bg-rose-900"
+                >
+                  Discard and Continue
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
 
         {/* APPLICATION LAUNCHER OVERLAY */}
         {launcherOpen && (
