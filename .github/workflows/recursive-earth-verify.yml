@@ -1,0 +1,67 @@
+name: Recursive Earth verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - main
+      - audit/supabase-application-reconciliation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recursive-earth-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Record exact source revision and required safe template
+        run: |
+          git rev-parse HEAD
+          git status --short
+          test -f .env.example
+          grep -q "dropConsole" vite.config.ts
+          grep -q "minify: 'oxc' as const" vite.config.ts
+          grep -q "dropDebugger" vite.config.ts
+          test -f tests/supabaseMigrationContract.test.ts
+          grep -q "await syncProfileToSupabase" server.ts
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked dependencies
+        id: install
+        run: bun install --frozen-lockfile
+
+      - name: Existing hardening regression tests
+        id: tests
+        if: always() && steps.install.outcome == 'success'
+        run: bun run test
+
+      - name: TypeScript validation
+        id: typecheck
+        if: always() && steps.install.outcome == 'success'
+        run: bun run lint
+
+      - name: Focused server and registry TypeScript validation
+        id: focused_typecheck
+        if: always() && steps.install.outcome == 'success'
+        run: bun run lint:server
+
+      - name: Production build
+        id: build
+        if: always() && steps.install.outcome == 'success'
+        run: bun run build

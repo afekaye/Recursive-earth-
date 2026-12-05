@@ -12,7 +12,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
-import { verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -64,10 +64,8 @@ interface AuthenticatedRequest extends Request {
 }
 
 function getClientIp(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
+  // Express resolves req.ip using only the explicitly trusted proxy chain.
+  // Never trust the first raw X-Forwarded-For value supplied by a client.
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
@@ -99,11 +97,9 @@ function extractArchiveCookieToken(req: Request): string | null {
 }
 
 function setArchiveSessionCookie(req: Request, res: Response, token: string): void {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const isHttps = req.secure || forwardedProto === 'https';
+  // req.secure respects only the explicitly configured Express proxy chain.
+  // Do not trust a client-supplied X-Forwarded-Proto header directly.
+  const isHttps = req.secure;
   const attrs = [
     `${ARCHIVE_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
@@ -241,15 +237,23 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
   app.disable('x-powered-by');
+  const trustedProxyHops = Number(process.env.RECURSIVE_EARTH_TRUST_PROXY_HOPS || 0);
+  if (Number.isInteger(trustedProxyHops) && trustedProxyHops >= 1 && trustedProxyHops <= 3) {
+    app.set('trust proxy', trustedProxyHops);
+  }
 
   let lastStartupStage1Check: {
     tablesReady: boolean;
+    connected: boolean;
     missingTables: string[];
+    verificationErrors: string[];
     readWrite: SupabaseReadWriteCheckResult | null;
     rls: SupabaseRlsCheckResult | null;
   } = {
     tablesReady: false,
+    connected: false,
     missingTables: [],
+    verificationErrors: [],
     readWrite: null,
     rls: null,
   };
@@ -392,9 +396,11 @@ async function startServer() {
       supabaseVerification: {
         urlShape: inspectSupabaseUrlShape(),
         tablesReady: lastStartupStage1Check.tablesReady,
+        connected: lastStartupStage1Check.connected,
         missingTablesCount: lastStartupStage1Check.missingTables.length,
         missingTables: lastStartupStage1Check.missingTables,
-        connected: Boolean(lastStartupStage1Check.readWrite?.configured),
+        verificationErrors: lastStartupStage1Check.verificationErrors,
+        connectedToReadWriteProbe: Boolean(lastStartupStage1Check.readWrite?.configured),
         readOk: Boolean(lastStartupStage1Check.readWrite?.readOk),
         writeOk: Boolean(lastStartupStage1Check.readWrite?.writeOk),
         readBackOk: Boolean(lastStartupStage1Check.readWrite?.readBackOk),
@@ -402,6 +408,7 @@ async function startServer() {
         rlsOk: Boolean(lastStartupStage1Check.rls?.ok),
         anonReadsBlocked: Boolean(lastStartupStage1Check.rls?.anonReadsBlocked),
         anonWritesBlocked: Boolean(lastStartupStage1Check.rls?.anonWritesBlocked),
+        anonWritesTested: Boolean(lastStartupStage1Check.rls?.anonWritesTested),
         details: lastStartupStage1Check.readWrite?.details || null,
         rlsDetails: lastStartupStage1Check.rls?.details || null,
       },
@@ -417,12 +424,28 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/auth/claim-owner', (req, res) => {
     const { email, password } = req.body ?? {};
+    const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: 'Email and password are required.' });
       return;
     }
-    const result = store.claimOwnerPassword(email, password);
+    const result = store.claimOwnerPassword(email, password, claimSecret);
     if (!result.ok || !result.user) {
+      const failedClaim = store.recordSecurityIncident({
+        category: 'authentication_failure',
+        severity: 'warning',
+        actor_id: null,
+        actor_email: 'unauthenticated',
+        source_ip: getClientIp(req),
+        endpoint: req.originalUrl,
+        details: 'First-run Owner claim rejected; claim secret and account identifier were not logged.',
+        action_taken: 'logged',
+        trackAnomaly: true,
+      });
+      if (failedClaim.anomalyTriggeredRateLimit || failedClaim.temporaryIsolationApplied) {
+        res.status(429).json({ error: 'Too many failed Owner claim attempts. Try again later.' });
+        return;
+      }
       res.status(400).json({ error: result.error || 'Unable to claim Owner Authority.' });
       return;
     }
@@ -473,7 +496,18 @@ async function startServer() {
           email: normalizedEmail,
           password,
         });
-        if (!error && data.user?.email) {
+        if (
+          !error &&
+          data.user?.id &&
+          data.user.email?.trim().toLowerCase() === normalizedEmail
+        ) {
+          // The Auth UUID comes only from the verified Supabase sign-in response.
+          // Await the mapping attempt so subsequent requests cannot race it. A missing
+          // optional schema does not block the established local authentication path.
+          const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
+          if (!profileSyncOk) {
+            console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
+          }
           const sid = crypto.randomUUID();
           const token = signSessionToken({
             uid: profile.id,
@@ -503,6 +537,21 @@ async function startServer() {
       }
     }
 
+    const failedSignIn = store.recordSecurityIncident({
+      category: 'authentication_failure',
+      severity: 'warning',
+      actor_id: null,
+      actor_email: 'unauthenticated',
+      source_ip: getClientIp(req),
+      endpoint: req.originalUrl,
+      details: 'Sign-in rejected after local and configured Supabase Auth checks; account identifier omitted.',
+      action_taken: 'logged',
+      trackAnomaly: true,
+    });
+    if (failedSignIn.anomalyTriggeredRateLimit || failedSignIn.temporaryIsolationApplied) {
+      res.status(429).json({ error: 'Too many failed sign-in attempts. Try again later.' });
+      return;
+    }
     res.status(401).json({ error: result.error || 'Authentication failed.' });
   });
 
@@ -526,7 +575,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/ecosystem/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const dual = store.getDualEcosystemSnapshot();
+    const dual = store.getDualEcosystemSnapshot(user);
     const sponsorship = store.getSponsorshipSnapshot();
     res.json({
       user,
@@ -552,14 +601,14 @@ async function startServer() {
       social_messages: store.listSocialMessages(undefined, user),
       launch_governance: sponsorship.launch_governance,
       sponsorship_records:
-        user.role === 'owner' || user.permissions.can_manage_sponsorship
+        user.role === 'owner' || user.permissions.can_manage_sponsorship === true
           ? sponsorship.records
           : [],
       recoin_state: store.getRecoinState(user),
       ucre_records: store.listUcreRecords(user),
       negative_challenges: store.listNegativeChallenges(),
       economy_overview: store.getEconomyOverview(user),
-      atomic_overview: store.getAtomicEarthOverview(),
+      atomic_overview: store.getAtomicEarthOverview(user),
       owner_passkeys: user.role === 'owner' ? store.listOwnerPasskeys() : [],
       sync_revision: store.getCurrentDescendantSyncRevision(),
     });
@@ -571,13 +620,16 @@ async function startServer() {
     res.json({ desktop_preferences: updated });
   });
 
-  app.get('/api/system/telemetry', requireAuth, (_req: AuthenticatedRequest, res) => {
+  app.get('/api/system/telemetry', requireAuth, requireOwner, (_req: AuthenticatedRequest, res) => {
     res.json({
       telemetry: store.getSystemTelemetry(),
       supabaseVerification: {
         tablesReady: lastStartupStage1Check.tablesReady,
+        connected: lastStartupStage1Check.connected,
         missingTablesCount: lastStartupStage1Check.missingTables.length,
-        connected: Boolean(lastStartupStage1Check.readWrite?.configured),
+        missingTables: lastStartupStage1Check.missingTables,
+        verificationErrors: lastStartupStage1Check.verificationErrors,
+        connectedToReadWriteProbe: Boolean(lastStartupStage1Check.readWrite?.configured),
         readOk: Boolean(lastStartupStage1Check.readWrite?.readOk),
         writeOk: Boolean(lastStartupStage1Check.readWrite?.writeOk),
         readBackOk: Boolean(lastStartupStage1Check.readWrite?.readBackOk),
@@ -614,11 +666,11 @@ async function startServer() {
           ? body.access_policy
           : 'authorized_loves',
         permissions: {
-          allow_fork: Boolean(body.permissions?.allow_fork),
-          allow_export: Boolean(body.permissions?.allow_export),
-          allow_reverse_engineering: Boolean(body.permissions?.allow_reverse_engineering),
-          allow_commercialization: Boolean(body.permissions?.allow_commercialization),
-          allow_external_share: Boolean(body.permissions?.allow_external_share),
+          allow_fork: body.permissions?.allow_fork === true,
+          allow_export: body.permissions?.allow_export === true,
+          allow_reverse_engineering: body.permissions?.allow_reverse_engineering === true,
+          allow_commercialization: body.permissions?.allow_commercialization === true,
+          allow_external_share: body.permissions?.allow_external_share === true,
         },
         protected_resources: Array.isArray(body.protected_resources)
           ? body.protected_resources.filter((x: unknown): x is string => typeof x === 'string')
@@ -697,7 +749,17 @@ async function startServer() {
   });
 
   app.get('/api/descendants/:id/verify-integrity', requireAuth, (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (
+      user.role === 'restricted' ||
+      user.role === 'suspended' ||
+      (user.role !== 'owner' &&
+        !store.listDescendantsForUser(user).some((descendant) => descendant.id === id))
+    ) {
+      res.status(404).json({ error: 'Descendant application not found.' });
+      return;
+    }
     const integrity = store.verifyDescendantIntegrity(id);
     if (integrity.tampered) {
       store.recordSecurityIncident({
@@ -949,7 +1011,7 @@ async function startServer() {
       ? body.paradigm
       : 'classical';
 
-    if (paradigm !== 'classical' && user.role !== 'owner' && !user.permissions.can_run_quantum_sim) {
+    if (paradigm !== 'classical' && user.role !== 'owner' && user.permissions.can_run_quantum_sim !== true) {
       res.status(403).json({
         error: 'Descendant quantum request denied: your account lacks Quantum Simulation permission.',
       });
@@ -1012,7 +1074,10 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/quantum/simulate', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && !user.permissions.can_run_quantum_sim) {
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) {
       res.status(403).json({ error: 'Quantum simulation permission not granted for your account.' });
       return;
     }
@@ -1032,7 +1097,7 @@ async function startServer() {
       );
       if (
         !policies.allow_quantum_hardware_connectors ||
-        (user.role !== 'owner' && !user.permissions.can_connect_quantum_hardware)
+        user.permissions.can_connect_quantum_hardware !== true
       ) {
         store.recordAudit({
           actor_id: user.id,
@@ -1152,6 +1217,14 @@ async function startServer() {
   });
 
   app.post('/api/quantum/advise', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) {
+      res.status(403).json({ error: 'Quantum Intelligence permission not granted for your account.' });
+      return;
+    }
     const { problem_statement } = req.body ?? {};
     if (typeof problem_statement !== 'string' || problem_statement.trim().length < 10) {
       res.status(400).json({ error: 'Provide a clear scientific or mathematical problem statement (min 10 chars).' });
@@ -1172,7 +1245,10 @@ async function startServer() {
     const user = req.authUser!;
     const policies = store.getPolicies();
 
-    if (user.role !== 'owner' && !user.permissions.can_use_reverse_engineering) {
+    if (
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
+    ) {
       store.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
@@ -1246,11 +1322,32 @@ async function startServer() {
       }
     }
 
-    if (policies.require_owner_approval_for_re && user.role !== 'owner' && authorizationScope === 'owner_authorized_internal') {
-      // Check descendant target permissions if specified
-      if (targetDescendantId) {
-        const targetDesc = store.getDescendantById(targetDescendantId);
-        if (targetDesc && !targetDesc.permissions.allow_reverse_engineering) {
+    if (targetDescendantId) {
+      const targetDesc = store.getDescendantById(targetDescendantId);
+      if (!targetDesc) {
+        res.status(404).json({ error: 'Target descendant was not found.' });
+        return;
+      }
+
+      if (user.role !== 'owner') {
+        const visibleToActor = store
+          .listDescendantsForUser(user)
+          .some((descendant) => descendant.id === targetDescendantId);
+        const isCreator = targetDesc.owner_id === user.id;
+        const selfOwnedScopeMismatch = authorizationScope === 'self_owned' && !isCreator;
+        const reverseEngineeringNotPermitted =
+          !isCreator && targetDesc.permissions.allow_reverse_engineering !== true;
+        const ownerApprovalPermissionMissing =
+          policies.require_owner_approval_for_re &&
+          authorizationScope === 'owner_authorized_internal' &&
+          targetDesc.permissions.allow_reverse_engineering !== true;
+
+        if (
+          !visibleToActor ||
+          selfOwnedScopeMismatch ||
+          reverseEngineeringNotPermitted ||
+          ownerApprovalPermissionMissing
+        ) {
           store.recordSecurityIncident({
             category: 'source_extraction_attempt',
             severity: 'critical',
@@ -1258,12 +1355,12 @@ async function startServer() {
             actor_email: user.email,
             source_ip: getClientIp(req),
             endpoint: req.originalUrl,
-            details: `Blocked reverse engineering of protected descendant "${targetDesc.name}".`,
+            details: `Blocked reverse engineering request against descendant "${targetDesc.name}" because target visibility, ownership, or reverse-engineering permission was not satisfied.`,
             action_taken: 'blocked_403',
             trackAnomaly: true,
           });
           res.status(403).json({
-            error: `Target descendant "${targetDesc.name}" has Reverse Engineering locked by its owner.`,
+            error: 'Reverse Engineering access denied: the target descendant is not visible, not self-owned for this scope, or has not permitted this operation.',
           });
           return;
         }
@@ -1356,23 +1453,23 @@ async function startServer() {
       clearance_tier: Number(body.clearance_tier) || 2,
       password: String(body.password || ''),
       permissions: {
-        can_create_descendant: Boolean(body.permissions?.can_create_descendant),
-        can_use_reverse_engineering: Boolean(body.permissions?.can_use_reverse_engineering),
-        can_run_quantum_sim: Boolean(body.permissions?.can_run_quantum_sim),
-        can_connect_quantum_hardware: Boolean(body.permissions?.can_connect_quantum_hardware),
-        can_export_protected: Boolean(body.permissions?.can_export_protected),
-        can_share_external: Boolean(body.permissions?.can_share_external),
-        can_modify_sectors: Boolean(body.permissions?.can_modify_sectors),
-        can_use_will: Boolean(body.permissions?.can_use_will),
+        can_create_descendant: body.permissions?.can_create_descendant === true,
+        can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
+        can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
+        can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
+        can_export_protected: body.permissions?.can_export_protected === true,
+        can_share_external: body.permissions?.can_share_external === true,
+        can_modify_sectors: body.permissions?.can_modify_sectors === true,
+        can_use_will: body.permissions?.can_use_will === true,
         can_access_game_sector:
           typeof body.permissions?.can_access_game_sector === 'boolean'
             ? body.permissions.can_access_game_sector
             : true,
-        can_manage_sponsorship: Boolean(body.permissions?.can_manage_sponsorship),
+        can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
         can_use_os_intelligence:
           typeof body.permissions?.can_use_os_intelligence === 'boolean'
             ? body.permissions.can_use_os_intelligence
-            : true,
+            : body.role === 'owner' || body.role === 'steward',
         can_access_recoin:
           typeof body.permissions?.can_access_recoin === 'boolean'
             ? body.permissions.can_access_recoin
@@ -1488,17 +1585,23 @@ async function startServer() {
 
   app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
-    const [result, rls] = await Promise.all([
+    const [result, rls, status] = await Promise.all([
       verifySupabaseReadWrite(actor.email),
       verifySupabaseRlsProtection(),
+      store.getSupabaseStatus(),
     ]);
     lastStartupStage1Check = {
-      tablesReady: result.ok,
-      missingTables: [],
+      tablesReady: status.tablesReady && result.ok,
+      connected: status.connected,
+      missingTables: status.missingTables,
+      verificationErrors: [
+        ...status.verificationErrors,
+        ...(!result.ok ? [result.details] : []),
+      ],
       readWrite: result,
       rls,
     };
-    res.json({ verification: result, rls });
+    res.json({ verification: result, rls, status });
   });
 
   // ---------------------------------------------------------------------------
@@ -1794,7 +1897,7 @@ async function startServer() {
 
     const policies = store.getPolicies();
     const collectiveAuthorized =
-      Boolean(policies.allow_afekaye_collective_answer) && Boolean(enable_collective_answer);
+      policies.allow_afekaye_collective_answer === true && enable_collective_answer === true;
     const voiceLang = typeof voice_language === 'string' && voice_language.trim()
       ? voice_language.trim()
       : 'en-US';
@@ -2047,6 +2150,10 @@ async function startServer() {
 
   app.post('/api/balance/evaluate', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot execute BALANCE evaluations.' });
+      return;
+    }
     const body = req.body ?? {};
     const validScopes: BalanceEvaluationScope[] = ['individual', 'sector', 'ecosystem'];
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
@@ -2158,7 +2265,12 @@ async function startServer() {
   // RECOIN Internal Economic Intelligence
   // ---------------------------------------------------------------------------
   app.get('/api/recoin/status', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json(store.getRecoinState(req.authUser!));
+    const user = req.authUser!;
+    if (!store.hasRecoinAccess(user)) {
+      res.status(403).json({ error: 'RECOIN access requires explicit Owner-granted permission.' });
+      return;
+    }
+    res.json(store.getRecoinState(user));
   });
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2336,6 +2448,10 @@ async function startServer() {
   // Universal OS Intelligence Layer Routes
   // ---------------------------------------------------------------------------
   app.get('/api/os-intelligence/profiles', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!store.hasOsIntelligenceAccess(req.authUser!)) {
+      res.status(403).json({ error: 'OS Intelligence access requires explicit Owner-granted permission.' });
+      return;
+    }
     res.json({ profiles: store.listOsProfiles(req.authUser!) });
   });
 
@@ -2448,7 +2564,7 @@ async function startServer() {
   app.patch('/api/social/messages/:id/moderate', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const moderated = Boolean(req.body?.moderated);
+    const moderated = req.body?.moderated === true;
     const out = store.moderateSocialMessage(id, moderated, owner);
     if (!out.ok) {
       res.status(404).json({ error: out.error });
@@ -2462,7 +2578,11 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/sponsorship/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && !user.permissions.can_manage_sponsorship) {
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot access sponsorship governance.' });
+      return;
+    }
+    if (user.role !== 'owner' && user.permissions.can_manage_sponsorship !== true) {
       res.status(403).json({ error: 'Sponsorship Intelligence requires explicit Owner clearance.' });
       return;
     }
@@ -2548,6 +2668,10 @@ async function startServer() {
 
   app.post('/api/ucre', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (user.role === 'restricted' || user.role === 'suspended') {
+      res.status(403).json({ error: 'Restricted accounts cannot register UCRE records.' });
+      return;
+    }
     const body = req.body ?? {};
     if (typeof body.creation_title !== 'string' || !body.creation_title.trim()) {
       res.status(400).json({ error: 'creation_title is required.' });
@@ -2593,7 +2717,7 @@ async function startServer() {
           : [],
         parent_ucre_id: typeof body.parent_ucre_id === 'string' ? body.parent_ucre_id : null,
         lifecycle_stage: stage,
-        physical_validation_required: Boolean(body.physical_validation_required),
+        physical_validation_required: body.physical_validation_required === true,
       },
       user
     );
@@ -2634,7 +2758,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/economy/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2643,7 +2767,7 @@ async function startServer() {
 
   app.post('/api/economy/love-contributions', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2680,7 +2804,7 @@ async function startServer() {
 
   app.post('/api/economy/value-registry', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2718,7 +2842,7 @@ async function startServer() {
 
   app.post('/api/economy/transfer', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_recoin === false) {
+    if (!store.hasRecoinAccess(user)) {
       res.status(403).json({ error: 'RECOIN-SECTOR access denied by Owner permissions.' });
       return;
     }
@@ -2747,16 +2871,16 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.get('/api/atomic-earth/overview', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_atomic_earth === false) {
+    if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access denied by Owner permissions.' });
       return;
     }
-    res.json(store.getAtomicEarthOverview());
+    res.json(store.getAtomicEarthOverview(user));
   });
 
   app.post('/api/atomic-earth/projects', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    if (user.role !== 'owner' && user.permissions.can_access_atomic_earth === false) {
+    if (!store.hasAtomicEarthAccess(user)) {
       res.status(403).json({ error: 'ATOMIC-EARTH access denied by Owner permissions.' });
       return;
     }
@@ -2816,6 +2940,10 @@ async function startServer() {
 
   app.patch('/api/atomic-earth/projects/:id/lifecycle', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (!store.hasAtomicEarthAccess(user)) {
+      res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
+      return;
+    }
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const validStages: CreationLifecycleStage[] = [
       'concept',
@@ -2840,6 +2968,10 @@ async function startServer() {
 
   app.post('/api/atomic-earth/reinvestments', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    if (!store.hasAtomicEarthAccess(user)) {
+      res.status(403).json({ error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' });
+      return;
+    }
     const body = req.body ?? {};
     const out = store.recordReinvestment(
       {
@@ -2929,21 +3061,20 @@ async function startServer() {
     });
   }
 
-  // Hydrate existing Supabase data non-destructively on startup if configured
+  // Startup performs readiness inspection and the existing guarded sync only.
+  // Mutating diagnostic probes are reserved for an explicit Owner verification request.
   if (isSupabaseConfigured()) {
     const syncOut = await store.hydrateAndSyncSupabase();
-    const [rw, rls] = await Promise.all([
-      verifySupabaseReadWrite('startup-check@recursive.earth'),
-      verifySupabaseRlsProtection(),
-    ]);
     lastStartupStage1Check = {
       tablesReady: syncOut.status.tablesReady,
+      connected: syncOut.status.connected,
       missingTables: syncOut.status.missingTables,
-      readWrite: rw,
-      rls,
+      verificationErrors: syncOut.status.verificationErrors,
+      readWrite: null,
+      rls: null,
     };
     console.log(
-      `[Supabase Stage1] tablesReady=${syncOut.status.tablesReady} read=${rw.readOk} write=${rw.writeOk} readBack=${rw.readBackOk} rls=${rls.ok}`
+      `[Supabase Stage1] configured=${syncOut.status.configured} connected=${syncOut.status.connected} tablesReady=${syncOut.status.tablesReady} missing=${syncOut.status.missingTables.length} verificationErrors=${syncOut.status.verificationErrors.length}`
     );
   }
 

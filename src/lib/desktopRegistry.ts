@@ -262,7 +262,7 @@ export function buildDesktopAppRegistry(
       id: 'app:connections',
       title: 'Connection Governance Gateway',
       shortTitle: 'Connections',
-      subtitle: 'Unified internal/external integration control',
+      subtitle: 'Submit connection requests for Owner review',
       category: 'system',
       icon: 'network',
       accentBg: 'bg-cyan-500/15',
@@ -278,6 +278,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Security',
       subtitle: 'Clearance matrix, RLS isolation & containment',
       category: 'system',
+      ownerOnly: true,
       icon: 'lock',
       accentBg: 'bg-rose-500/15',
       accentText: 'text-rose-300',
@@ -336,6 +337,7 @@ export function buildDesktopAppRegistry(
       shortTitle: 'Monitor',
       subtitle: 'Server runtime, memory, DB health & window tasks',
       category: 'system',
+      ownerOnly: true,
       icon: 'activity',
       accentBg: 'bg-emerald-500/15',
       accentText: 'text-emerald-300',
@@ -541,26 +543,52 @@ export function buildDesktopAppRegistry(
 
   return [...coreApps, ...clonedApps].filter((app) => {
     if (app.ownerOnly && user.role !== 'owner') return false;
-    if (app.id === 'app:will' && user.role !== 'owner' && !user.permissions.can_use_will) return false;
-    if (app.id === 'app:sponsorship' && user.role !== 'owner' && !user.permissions.can_manage_sponsorship) return false;
+    if (
+      (user.role === 'restricted' || user.role === 'suspended') &&
+      new Set([
+        'app:neg_sandbox',
+        'app:balance',
+        'app:quantum',
+        'app:reverse_engineering',
+        'app:social_hub',
+        'app:sponsorship',
+        'app:creation_registry',
+        'app:connections',
+      ]).has(app.id)
+    ) {
+      return false;
+    }
+    if (app.id === 'app:os_intelligence' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_os_intelligence !== true)) return false;
+    if (app.id === 'app:will' && user.role !== 'owner' && (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_will !== true)) return false;
+    if (
+      app.id === 'app:quantum' &&
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_run_quantum_sim !== true)
+    ) return false;
+    if (
+      app.id === 'app:reverse_engineering' &&
+      user.role !== 'owner' &&
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
+    ) return false;
+    if (app.id === 'app:sponsorship' && user.role !== 'owner' && user.permissions.can_manage_sponsorship !== true) return false;
     if (
       app.id === 'app:game_sector' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_game_sector === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_game_sector !== true)
     ) {
       return false;
     }
     if (
       app.id === 'app:recoin_economy' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_recoin === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_recoin !== true)
     ) {
       return false;
     }
     if (
       app.id === 'app:atomic_earth' &&
       user.role !== 'owner' &&
-      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_atomic_earth === false)
+      (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_access_atomic_earth !== true)
     ) {
       return false;
     }

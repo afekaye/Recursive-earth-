@@ -15,6 +15,7 @@ export interface SupabaseStatusReport {
   connected: boolean;
   tablesReady: boolean;
   missingTables: string[];
+  verificationErrors: string[];
   lastSyncAt: string | null;
   lastError: string | null;
 }
@@ -32,61 +33,97 @@ const REQUIRED_TABLES = [
 
 let lastSyncAt: string | null = null;
 let lastError: string | null = null;
+let schemaReady = false;
 
 export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
+  schemaReady = false;
   const configured = isSupabaseConfigured();
   if (!configured) {
     return {
       configured: false,
       connected: false,
       tablesReady: false,
-      missingTables: [...REQUIRED_TABLES],
+      missingTables: [],
+      verificationErrors: ['Supabase is not configured; required-table presence cannot be checked.'],
       lastSyncAt,
-      lastError: null,
+      lastError: 'Supabase is not configured; required-table presence cannot be checked.',
     };
   }
 
   const sb = getSupabaseAdmin();
   if (!sb) {
     return {
-      configured: false,
+      configured: true,
       connected: false,
       tablesReady: false,
-      missingTables: [...REQUIRED_TABLES],
+      missingTables: [],
+      verificationErrors: ['Supabase admin client could not be initialized.'],
       lastSyncAt,
       lastError: 'Supabase admin client could not be initialized.',
     };
   }
 
   const missingTables: string[] = [];
+  const verificationErrors: string[] = [];
   let connected = true;
 
   for (const table of REQUIRED_TABLES) {
     const { error } = await sb.from(table).select('id').limit(1);
-    if (error) {
-      // PostgREST error code 42P01 / PGRST205 indicates missing table; network errors indicate connectivity failure
-      const msg = error.message.toLowerCase();
-      if (msg.includes('fetch') || msg.includes('network') || msg.includes('enotfound')) {
-        connected = false;
-        lastError = error.message;
-        break;
-      }
+    if (!error) continue;
+
+    const code = String((error as { code?: string }).code || '');
+    const message = error.message.toLowerCase();
+
+    // Only classify explicit missing-relation/PostgREST schema-cache errors as
+    // missing tables. Permission, column, and other API errors are verification
+    // failures; they must not be hidden as schema omissions.
+    const isMissingTable =
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      (message.includes('could not find the table') && message.includes('schema cache'));
+
+    if (isMissingTable) {
       missingTables.push(table);
-      lastError = error.message;
+    } else {
+      verificationErrors.push(`${table}: ${error.message}`);
     }
+
+    // Connectivity failures are distinct from a reachable database returning
+    // a permission or schema-contract error.
+    const isConnectivityError =
+      message.includes('fetch') ||
+      message.includes('network') ||
+      message.includes('enotfound') ||
+      message.includes('timeout') ||
+      message.includes('connection refused');
+
+    if (isConnectivityError) {
+      connected = false;
+      lastError = error.message;
+      break;
+    }
+
+    lastError = error.message;
   }
 
-  if (connected && missingTables.length === 0) {
-    lastError = null;
-  }
+  const tablesReady =
+    connected && missingTables.length === 0 && verificationErrors.length === 0;
+  schemaReady = tablesReady;
+
+  if (tablesReady) lastError = null;
 
   return {
     configured: true,
     connected,
-    tablesReady: connected && missingTables.length === 0,
+    tablesReady,
     missingTables,
+    verificationErrors,
     lastSyncAt,
-    lastError,
+    lastError: verificationErrors.length > 0
+      ? verificationErrors.join('; ')
+      : missingTables.length > 0
+        ? `Missing required tables: ${missingTables.join(', ')}`
+        : lastError,
   };
 }
 
@@ -109,10 +146,11 @@ export async function verifySupabaseAccessToken(
 
 export async function syncProfileToSupabase(
   user: EcosystemUser,
-  ignoreDuplicates = false
+  ignoreDuplicates = false,
+  verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: user.id,
     email: user.email,
@@ -120,6 +158,7 @@ export async function syncProfileToSupabase(
     role: user.role,
     clearance_tier: user.clearance_tier,
     permissions: user.permissions,
+    ...(verifiedAuthUserId ? { auth_user_id: verifiedAuthUserId } : {}),
     created_at: user.created_at,
     updated_at: user.updated_at,
   };
@@ -139,7 +178,7 @@ export async function syncPoliciesToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: 'global',
     allow_new_descendants: policies.allow_new_descendants,
@@ -168,7 +207,7 @@ export async function syncSectorToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: sector.id,
     code: sector.code,
@@ -197,7 +236,7 @@ export async function syncDescendantToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: desc.id,
     slug: desc.slug,
@@ -234,7 +273,7 @@ export async function syncReCaseToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: reCase.id,
     title: reCase.title,
@@ -267,7 +306,7 @@ export async function syncQuantumExperimentToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: exp.id,
     title: exp.title,
@@ -301,7 +340,7 @@ export async function syncAfekayeSessionToSupabase(
   ignoreDuplicates = false
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: session.id,
     owner_id: ownerId,
@@ -323,7 +362,7 @@ export async function syncAfekayeSessionToSupabase(
 
 export async function syncAuditLogToSupabase(entry: AuditLogEntry): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb) return false;
+  if (!sb || !schemaReady) return false;
   const row = {
     id: entry.id,
     actor_id: entry.actor_id,
@@ -358,7 +397,7 @@ export interface HydratedSupabaseSnapshot {
 
 export async function fetchSupabaseSnapshot(): Promise<HydratedSupabaseSnapshot | null> {
   const sb = getSupabaseAdmin();
-  if (!sb) return null;
+  if (!sb || !schemaReady) return null;
 
   try {
     const [

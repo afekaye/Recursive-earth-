@@ -78,11 +78,11 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
 
   const syncPolicyForm = (d: DescendantApp) => {
     setAccessPolicy(d.access_policy);
-    setAllowFork(d.permissions.allow_fork);
-    setAllowExport(d.permissions.allow_export);
-    setAllowRe(d.permissions.allow_reverse_engineering);
-    setAllowCommercialization(d.permissions.allow_commercialization);
-    setAllowExternalShare(d.permissions.allow_external_share);
+    setAllowFork(d.permissions.allow_fork === true);
+    setAllowExport(d.permissions.allow_export === true);
+    setAllowRe(d.permissions.allow_reverse_engineering === true);
+    setAllowCommercialization(d.permissions.allow_commercialization === true);
+    setAllowExternalShare(d.permissions.allow_external_share === true);
     setExportLocked(d.export_locked);
   };
 
@@ -115,11 +115,11 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
     const d = launchData.descendant;
     const policyModified =
       accessPolicy !== d.access_policy ||
-      allowFork !== d.permissions.allow_fork ||
-      allowExport !== d.permissions.allow_export ||
-      allowRe !== d.permissions.allow_reverse_engineering ||
-      allowCommercialization !== d.permissions.allow_commercialization ||
-      allowExternalShare !== d.permissions.allow_external_share ||
+      allowFork !== (d.permissions.allow_fork === true) ||
+      allowExport !== (d.permissions.allow_export === true) ||
+      allowRe !== (d.permissions.allow_reverse_engineering === true) ||
+      allowCommercialization !== (d.permissions.allow_commercialization === true) ||
+      allowExternalShare !== (d.permissions.allow_external_share === true) ||
       exportLocked !== d.export_locked;
     const dirty = Boolean(newVersion.trim() || changelog.trim() || policyModified);
     onDirtyChangeRef.current(dirty);
@@ -632,8 +632,8 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
             <button
               type="button"
               onClick={handleExport}
-              disabled={exporting}
-              className="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg flex items-center gap-1.5"
+              disabled={exporting || !allowed_actions.can_export}
+              className="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Download className="w-3.5 h-3.5 text-cyan-400" />
               <span>{exporting ? 'Checking Clearance…' : 'Request Controlled Export'}</span>
@@ -659,13 +659,11 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
                 Export Locked: {descendant.export_locked ? 'Yes (Blocked)' : 'Unlocked'}
               </p>
               <p className="font-mono text-slate-200">
-                Descendant Export Flag: {descendant.permissions.allow_export ? 'Enabled' : 'Disabled'}
+                Descendant Export Flag: {descendant.permissions.allow_export === true ? 'Enabled' : 'Disabled'}
               </p>
               <p className="font-mono text-slate-400">
                 Account Export Clearance:{' '}
-                {user.role === 'owner' || user.permissions.can_export_protected
-                  ? 'Granted'
-                  : 'Denied'}
+                {allowed_actions.can_export ? 'Granted' : 'Denied'}
               </p>
             </div>
           </div>

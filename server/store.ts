@@ -2603,16 +2603,27 @@ export class RecursiveEarthStore {
     }
   }
 
-  public isOwnerAuthConfigured(): { envPasscodeActive: boolean; ownerClaimed: boolean; ownerEmail: string } {
+  public isOwnerAuthConfigured(): {
+    envPasscodeActive: boolean;
+    ownerClaimed: boolean;
+    ownerEmail: string;
+    claimSecretConfigured: boolean;
+  } {
     const envPasscodeActive = Boolean(process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim());
+    const claimSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET?.trim() || '';
     return {
       envPasscodeActive,
       ownerClaimed: this.state.owner_claimed,
       ownerEmail: this.state.owner_email,
+      claimSecretConfigured: claimSecret.length >= 32,
     };
   }
 
-  public claimOwnerPassword(email: string, password: string): { ok: boolean; error?: string; user?: EcosystemUser } {
+  public claimOwnerPassword(
+    email: string,
+    password: string,
+    suppliedClaimSecret?: string
+  ): { ok: boolean; error?: string; user?: EcosystemUser } {
     const envPass = process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim();
     if (envPass) {
       return {
@@ -2625,6 +2636,22 @@ export class RecursiveEarthStore {
         ok: false,
         error: 'Original Owner credentials have already been claimed. Please sign in.',
       };
+    }
+    const configuredClaimSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET?.trim() || '';
+    if (configuredClaimSecret.length < 32) {
+      return {
+        ok: false,
+        error: 'First-run Owner claim is disabled until RECURSIVE_EARTH_OWNER_CLAIM_SECRET is configured with at least 32 characters.',
+      };
+    }
+    const suppliedSecret = typeof suppliedClaimSecret === 'string' ? suppliedClaimSecret : '';
+    const expectedBytes = Buffer.from(configuredClaimSecret, 'utf8');
+    const suppliedBytes = Buffer.from(suppliedSecret, 'utf8');
+    if (
+      suppliedBytes.length !== expectedBytes.length ||
+      !crypto.timingSafeEqual(suppliedBytes, expectedBytes)
+    ) {
+      return { ok: false, error: 'Invalid first-run Owner claim authorization secret.' };
     }
     const normalizedEmail = email.trim().toLowerCase();
     if (normalizedEmail !== this.state.owner_email) {
@@ -2884,9 +2911,59 @@ export class RecursiveEarthStore {
   ): { ok: boolean; user?: EcosystemUser; error?: string } {
     const target = this.state.users.find((u) => u.id === targetUserId);
     if (!target) return { ok: false, error: 'User not found.' };
+
+    const allowedRoles: EcosystemUser['role'][] = [
+      'owner',
+      'steward',
+      'love',
+      'restricted',
+      'suspended',
+    ];
+    if (updates.role !== undefined && !allowedRoles.includes(updates.role)) {
+      return { ok: false, error: 'Invalid account role.' };
+    }
     if (target.role === 'owner' && updates.role && updates.role !== 'owner') {
       return { ok: false, error: 'Original Owner authority cannot be downgraded.' };
     }
+    if (updates.clearance_tier !== undefined &&
+      (typeof updates.clearance_tier !== 'number' || !Number.isFinite(updates.clearance_tier))) {
+      return { ok: false, error: 'Clearance tier must be a finite number.' };
+    }
+    if (updates.new_password !== undefined &&
+      (typeof updates.new_password !== 'string' || updates.new_password.length < 8)) {
+      return { ok: false, error: 'New password must contain at least eight characters.' };
+    }
+    if (updates.permissions !== undefined) {
+      const allowedPermissionKeys: (keyof UserPermissions)[] = [
+        'can_create_descendant',
+        'can_use_reverse_engineering',
+        'can_run_quantum_sim',
+        'can_connect_quantum_hardware',
+        'can_export_protected',
+        'can_share_external',
+        'can_modify_sectors',
+        'can_use_will',
+        'can_access_game_sector',
+        'can_manage_sponsorship',
+        'can_use_os_intelligence',
+        'can_access_recoin',
+        'can_access_atomic_earth',
+      ];
+      const rawPermissions = updates.permissions as unknown;
+      if (!rawPermissions || typeof rawPermissions !== 'object' || Array.isArray(rawPermissions)) {
+        return { ok: false, error: 'Permission updates must be an object of boolean capabilities.' };
+      }
+      const permissionEntries = Object.entries(rawPermissions as Record<string, unknown>);
+      if (permissionEntries.some(([key, value]) =>
+        !allowedPermissionKeys.includes(key as keyof UserPermissions) || typeof value !== 'boolean'
+      )) {
+        return {
+          ok: false,
+          error: 'Permission updates must use known capability keys and literal boolean values.',
+        };
+      }
+    }
+
     this.createPreOperationBackup(
       'pre_user_governance',
       actor.email,
@@ -2898,10 +2975,10 @@ export class RecursiveEarthStore {
     if (typeof updates.clearance_tier === 'number') {
       target.clearance_tier = target.role === 'owner' ? 10 : Math.max(1, Math.min(9, updates.clearance_tier));
     }
-    if (updates.permissions) {
+    if (updates.permissions !== undefined) {
       target.permissions = { ...target.permissions, ...updates.permissions };
     }
-    if (updates.new_password && updates.new_password.length >= 8) {
+    if (typeof updates.new_password === 'string') {
       target.password_hash = hashSecret(updates.new_password);
     }
     target.updated_at = new Date().toISOString();
@@ -2954,10 +3031,15 @@ export class RecursiveEarthStore {
 
   public listSectorsForUser(user: EcosystemUser): EcosystemSector[] {
     if (user.role === 'owner') return this.state.sectors;
-    return this.state.sectors.filter((s) => {
-      if (s.status === 'archived') return false;
-      if (s.access_policy === 'owner_only') return false;
-      if (s.allowed_user_ids.length > 0 && !s.allowed_user_ids.includes(user.id)) return false;
+    if (user.role === 'suspended') return [];
+    return this.state.sectors.filter((sector) => {
+      if (sector.status === 'archived') return false;
+      if (sector.access_policy === 'owner_only') return false;
+      const explicitlyAllowed = sector.allowed_user_ids.includes(user.id);
+      if (user.role === 'restricted') {
+        return sector.access_policy === 'public_read' || explicitlyAllowed;
+      }
+      if (sector.allowed_user_ids.length > 0 && !explicitlyAllowed) return false;
       return true;
     });
   }
@@ -3075,13 +3157,21 @@ export class RecursiveEarthStore {
 
   public listDescendantsForUser(user: EcosystemUser): DescendantApp[] {
     if (user.role === 'owner') return this.state.descendants;
+    if (user.role === 'suspended') return [];
+    const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return this.state.descendants
       .filter((d) => {
+        if (user.role === 'restricted') {
+          if (d.access_policy === 'owner_only') return false;
+          return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
+        }
         if (d.owner_id === user.id) return true;
         if (d.access_policy === 'owner_only') return false;
         if (d.access_policy === 'sector_scoped') {
-          const sec = this.state.sectors.find((s) => s.id === d.sector_id);
-          if (sec && sec.access_policy === 'owner_only') return false;
+          // Sector-scoped descendants inherit the complete sector visibility
+          // decision, including archived/owner-only status and allowed_user_ids.
+          // A missing or invisible sector must fail closed.
+          return visibleSectorIds.has(d.sector_id);
         }
         return true;
       })
@@ -3108,6 +3198,9 @@ export class RecursiveEarthStore {
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot create descendants.' };
+    }
     const face: PrimaryEcosystemId = params.ecosystem_face === 'negative' ? 'negative' : 'positive';
     const faceCfg = this.getEcosystemConfigs()[face];
     if (faceCfg && faceCfg.status !== 'active' && actor.role !== 'owner') {
@@ -3116,6 +3209,26 @@ export class RecursiveEarthStore {
         error: `${face.toUpperCase()} ecosystem is currently ${faceCfg.status} by Owner governance.`,
       };
     }
+    if (actor.role !== 'owner') {
+      const visibleSector = this.listSectorsForUser(actor).some((sector) => sector.id === params.sector_id);
+      if (!visibleSector) {
+        this.recordAudit({
+          actor_id: actor.id,
+          actor_email: actor.email,
+          event_type: 'DESCENDANT_CREATE_SECTOR_ACCESS_DENIED',
+          severity: 'warning',
+          resource_type: 'sector',
+          resource_id: params.sector_id || null,
+          outcome: 'denied',
+          details: 'Non-Owner descendant creation was blocked because the target sector is missing or not visible to the actor.',
+        });
+        return {
+          ok: false,
+          error: 'You do not have access to create descendants in the selected sector.',
+        };
+      }
+    }
+
     if (!this.state.policies.allow_new_descendants && actor.role !== 'owner') {
       this.recordAudit({
         actor_id: actor.id,
@@ -3129,7 +3242,7 @@ export class RecursiveEarthStore {
       });
       return { ok: false, error: 'Descendant creation is locked by Owner policy.' };
     }
-    if (!actor.permissions.can_create_descendant && actor.role !== 'owner') {
+    if (actor.role !== 'owner' && actor.permissions.can_create_descendant !== true) {
       this.recordAudit({
         actor_id: actor.id,
         actor_email: actor.email,
@@ -3156,7 +3269,7 @@ export class RecursiveEarthStore {
         return { ok: false, error: 'Parent descendant not found.' };
       }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
-        if (parent.access_policy === 'owner_only' || !parent.permissions.allow_fork) {
+        if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
           this.recordAudit({
             actor_id: actor.id,
             actor_email: actor.email,
@@ -3209,23 +3322,23 @@ export class RecursiveEarthStore {
       ],
       access_policy: params.access_policy,
       permissions: {
-        allow_fork: params.permissions.allow_fork,
+        allow_fork: params.permissions.allow_fork === true,
         allow_export:
           actor.role === 'owner'
-            ? params.permissions.allow_export
-            : params.permissions.allow_export && this.state.policies.allow_protected_exports,
-        allow_reverse_engineering: params.permissions.allow_reverse_engineering,
+            ? params.permissions.allow_export === true
+            : params.permissions.allow_export === true && this.state.policies.allow_protected_exports,
+        allow_reverse_engineering: params.permissions.allow_reverse_engineering === true,
         allow_commercialization:
           actor.role === 'owner'
-            ? params.permissions.allow_commercialization
-            : params.permissions.allow_commercialization && this.state.policies.allow_commercialization,
+            ? params.permissions.allow_commercialization === true
+            : params.permissions.allow_commercialization === true && this.state.policies.allow_commercialization,
         allow_external_share:
           actor.role === 'owner'
-            ? params.permissions.allow_external_share
-            : params.permissions.allow_external_share && this.state.policies.allow_cross_user_sharing,
+            ? params.permissions.allow_external_share === true
+            : params.permissions.allow_external_share === true && this.state.policies.allow_cross_user_sharing,
       },
       protected_resources: params.protected_resources.filter(Boolean),
-      export_locked: !params.permissions.allow_export,
+      export_locked: params.permissions.allow_export !== true,
       blueprint_spec: {
         runtime: params.runtime || 'Cross-Platform Web + Node Sync',
         modules: params.modules.length > 0 ? params.modules : ['CoreIdentity', 'PolicyGuard', 'SyncEngine'],
@@ -3320,6 +3433,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
+    }
     if (actor.role !== 'owner' && desc.owner_id !== actor.id) {
       this.recordAudit({
         actor_id: actor.id,
@@ -3372,9 +3488,26 @@ export class RecursiveEarthStore {
   ): { ok: boolean; payload?: Record<string, unknown>; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot export descendant resources.' };
+    }
 
     const isOwner = actor.role === 'owner';
     const isDescOwner = desc.owner_id === actor.id;
+
+    if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
+      this.recordAudit({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'PROTECTED_EXPORT_BLOCKED',
+        severity: 'warning',
+        resource_type: 'descendant',
+        resource_id: desc.id,
+        outcome: 'denied',
+        details: 'Blocked direct-ID export because the descendant is not visible under the actor’s access policy.',
+      });
+      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+    }
 
     if (!isOwner) {
       if (desc.access_policy === 'owner_only') {
@@ -3392,9 +3525,9 @@ export class RecursiveEarthStore {
       }
       if (
         desc.export_locked ||
-        !desc.permissions.allow_export ||
+        desc.permissions.allow_export !== true ||
         !this.state.policies.allow_protected_exports ||
-        (!isDescOwner && !actor.permissions.can_export_protected)
+        (!isDescOwner && actor.permissions.can_export_protected !== true)
       ) {
         this.recordAudit({
           actor_id: actor.id,
@@ -3456,7 +3589,7 @@ export class RecursiveEarthStore {
 
   public listReverseEngineeringCases(user: EcosystemUser): ReverseEngineeringCase[] {
     if (user.role === 'owner') return this.state.reverse_engineering_cases;
-    if (!user.permissions.can_use_reverse_engineering) return [];
+    if (user.permissions.can_use_reverse_engineering !== true) return [];
     return this.state.reverse_engineering_cases.filter((c) => c.created_by === user.id);
   }
 
@@ -3505,7 +3638,21 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Descendant application not found.' };
     }
     const isOwner = actor.role === 'owner';
+    const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
     const isCreator = desc.owner_id === actor.id;
+    if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
+      this.recordAudit({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
+        severity: 'warning',
+        resource_type: 'descendant',
+        resource_id: desc.id,
+        outcome: 'denied',
+        details: 'Blocked direct-ID launch because the descendant is not visible under the actor’s access policy.',
+      });
+      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+    }
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
@@ -3585,20 +3732,25 @@ export class RecursiveEarthStore {
         descendant: this.sanitizeDescendantForActor(desc, actor),
         sector,
         allowed_actions: {
-          can_evolve: isOwner || isCreator,
-          can_fork: isOwner || isCreator || (desc.permissions.allow_fork && actor.permissions.can_create_descendant),
+          can_evolve: isOwner || (!isRestricted && isCreator),
+          can_fork:
+            isOwner ||
+            (!isRestricted &&
+              (isCreator || (desc.permissions.allow_fork === true && actor.permissions.can_create_descendant === true))),
           can_export:
             isOwner ||
-            (!desc.export_locked &&
-              desc.permissions.allow_export &&
+            (!isRestricted &&
+              !desc.export_locked &&
+              desc.permissions.allow_export === true &&
               this.state.policies.allow_protected_exports &&
-              (isCreator || actor.permissions.can_export_protected)),
-          can_edit_policy: isOwner || isCreator,
+              (isCreator || actor.permissions.can_export_protected === true)),
+          can_edit_policy: isOwner || (!isRestricted && isCreator),
           can_request_external_bridge:
             isOwner ||
-            (this.state.policies.allow_external_integrations &&
-              desc.permissions.allow_external_share &&
-              actor.permissions.can_share_external),
+            (!isRestricted &&
+              this.state.policies.allow_external_integrations &&
+              desc.permissions.allow_external_share === true &&
+              actor.permissions.can_share_external === true),
         },
         connected_channels: channels,
       },
@@ -3617,6 +3769,9 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot alter descendant policies.' };
+    }
 
     const isOwner = actor.role === 'owner';
     if (!isOwner && desc.owner_id !== actor.id) {
@@ -3639,22 +3794,25 @@ export class RecursiveEarthStore {
     if (patch.permissions) {
       const next = { ...desc.permissions, ...patch.permissions };
       desc.permissions = {
-        allow_fork: Boolean(next.allow_fork),
+        allow_fork: next.allow_fork === true,
         allow_export: isOwner
-          ? Boolean(next.allow_export)
-          : Boolean(next.allow_export) && this.state.policies.allow_protected_exports,
-        allow_reverse_engineering: Boolean(next.allow_reverse_engineering),
+          ? next.allow_export === true
+          : next.allow_export === true && this.state.policies.allow_protected_exports,
+        allow_reverse_engineering: next.allow_reverse_engineering === true,
         allow_commercialization: isOwner
-          ? Boolean(next.allow_commercialization)
-          : Boolean(next.allow_commercialization) && this.state.policies.allow_commercialization,
+          ? next.allow_commercialization === true
+          : next.allow_commercialization === true && this.state.policies.allow_commercialization,
         allow_external_share: isOwner
-          ? Boolean(next.allow_external_share)
-          : Boolean(next.allow_external_share) && this.state.policies.allow_cross_user_sharing,
+          ? next.allow_external_share === true
+          : next.allow_external_share === true && this.state.policies.allow_cross_user_sharing,
       };
+      if (desc.permissions.allow_export !== true) {
+        desc.export_locked = true;
+      }
     }
     if (typeof patch.export_locked === 'boolean') {
-      desc.export_locked = patch.export_locked;
-      if (patch.export_locked) {
+      desc.export_locked = patch.export_locked || desc.permissions.allow_export !== true;
+      if (desc.export_locked) {
         desc.permissions.allow_export = false;
       }
     }
@@ -3687,10 +3845,39 @@ export class RecursiveEarthStore {
   public listConnectionChannelsForUser(user: EcosystemUser): ConnectionGovernanceChannel[] {
     const all = this.state.connection_channels || [];
     if (user.role === 'owner') return all;
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const allowedDescendantIds = new Set(this.listDescendantsForUser(user).map((d) => d.id));
-    return all.filter((c) => {
-      if (c.source_kind === 'descendant_app' && !allowedDescendantIds.has(c.source_id)) return false;
-      if (c.target_kind === 'descendant_app' && !allowedDescendantIds.has(c.target_id)) return false;
+    const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
+    return all.filter((channel) => {
+      if (
+        channel.allowed_user_ids?.length &&
+        !channel.allowed_user_ids.includes(user.id)
+      ) return false;
+      if (
+        (channel.source_kind === 'external_service' || channel.target_kind === 'external_service') &&
+        user.permissions.can_share_external !== true
+      ) return false;
+
+      const endpointDescendantIds = [
+        ...(channel.source_kind === 'descendant_app' ? [channel.source_id] : []),
+        ...(channel.target_kind === 'descendant_app' ? [channel.target_id] : []),
+      ];
+      if (endpointDescendantIds.some((id) => !allowedDescendantIds.has(id))) return false;
+      if (
+        channel.allowed_descendant_ids?.length &&
+        endpointDescendantIds.some((id) => !channel.allowed_descendant_ids!.includes(id))
+      ) return false;
+
+      const endpointSectorIds = [
+        ...(channel.source_kind === 'core_sector' ? [channel.source_id] : []),
+        ...(channel.target_kind === 'core_sector' ? [channel.target_id] : []),
+      ];
+      if (endpointSectorIds.some((id) => !visibleSectorIds.has(id))) return false;
+      if (
+        channel.allowed_sector_ids?.length &&
+        endpointSectorIds.some((id) => !channel.allowed_sector_ids!.includes(id))
+      ) return false;
+
       return true;
     });
   }
@@ -3713,6 +3900,15 @@ export class RecursiveEarthStore {
       'Server-side Connection Governance Gateway',
       'No independent descendant public endpoints',
     ];
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return {
+        allowed: false,
+        decision: 'blocked_by_user_permission',
+        reasons: ['Restricted accounts cannot use the Connection Governance Gateway.'],
+        enforced_controls: ['Restricted/Suspended role boundary'],
+        evaluated_at: now,
+      };
+    }
 
     // SSRF & unsafe scheme check for any external target string
     if (input.external_uri && input.external_uri.trim()) {
@@ -3760,15 +3956,29 @@ export class RecursiveEarthStore {
     // Descendant isolation checks
     const checkDescendantIsolation = (descId: string, roleLabel: string): boolean => {
       const desc = this.getDescendantById(descId);
-      if (!desc) return true;
+      if (!desc) {
+        reasons.push(`${roleLabel} descendant does not exist.`);
+        return false;
+      }
       enforced.push(`Descendant isolation (${desc.name}: ${desc.access_policy})`);
+      if (
+        actor.role !== 'owner' &&
+        !this.listDescendantsForUser(actor).some((visibleDescendant) => visibleDescendant.id === descId)
+      ) {
+        reasons.push(`${roleLabel} descendant "${desc.name}" is not visible under the actor's current access policy.`);
+        return false;
+      }
       if (actor.role !== 'owner' && desc.access_policy === 'owner_only') {
         reasons.push(`${roleLabel} descendant "${desc.name}" is locked to Original Owner only.`);
         return false;
       }
+      if (desc.access_policy === 'sector_scoped' && !this.state.sectors.some((sector) => sector.id === desc.sector_id)) {
+        reasons.push(`${roleLabel} descendant "${desc.name}" references a missing host sector.`);
+        return false;
+      }
       if (
         (input.direction === 'internal_to_external' || input.direction === 'external_to_internal') &&
-        !desc.permissions.allow_external_share &&
+        desc.permissions.allow_external_share !== true &&
         actor.role !== 'owner'
       ) {
         reasons.push(`Descendant "${desc.name}" prohibits external bridges (allow_external_share=false).`);
@@ -3790,10 +4000,13 @@ export class RecursiveEarthStore {
 
     const checkSectorAccess = (sectorId: string, roleLabel: string): boolean => {
       const sector = this.state.sectors.find((s) => s.id === sectorId);
-      if (!sector) return true;
+      if (!sector) {
+        reasons.push(`${roleLabel} sector does not exist.`);
+        return false;
+      }
       enforced.push(`Sector boundary (${sector.code}: ${sector.access_policy})`);
-      if (actor.role !== 'owner' && sector.access_policy === 'owner_only') {
-        reasons.push(`${roleLabel} sector "${sector.name}" is restricted to Original Owner only.`);
+      if (actor.role !== 'owner' && !this.listSectorsForUser(actor).some((visibleSector) => visibleSector.id === sectorId)) {
+        reasons.push(`${roleLabel} sector "${sector.name}" is not visible under the actor's current access policy.`);
         return false;
       }
       return true;
@@ -3869,7 +4082,7 @@ export class RecursiveEarthStore {
       input.direction === 'positive_to_negative' || input.direction === 'negative_to_positive';
     if (isCrossEcosystem) {
       enforced.push('Cross-ecosystem POSITIVE ↔ NEGATIVE non-leakage boundary');
-      if (actor.role !== 'owner' && !actor.permissions.can_share_external) {
+      if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
         return {
           allowed: false,
           decision: 'blocked_by_owner_policy',
@@ -3902,7 +4115,7 @@ export class RecursiveEarthStore {
           evaluated_at: now,
         };
       }
-      if (actor.role !== 'owner' && !actor.permissions.can_share_external) {
+      if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
         this.recordAudit({
           actor_id: actor.id,
           actor_email: actor.email,
@@ -4215,6 +4428,82 @@ export class RecursiveEarthStore {
       };
     }
 
+    const denyChannelScope = (reason: string, control: string) => ({
+      ok: false as const,
+      evaluation: {
+        allowed: false as const,
+        decision: 'blocked_by_user_permission' as const,
+        reasons: [reason],
+        enforced_controls: [control],
+        evaluated_at: now,
+      },
+    });
+
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return denyChannelScope(
+        'Restricted accounts cannot invoke governed connection channels.',
+        'Restricted/Suspended role boundary'
+      );
+    }
+
+    if (actor.role !== 'owner' && ch.allowed_user_ids && ch.allowed_user_ids.length > 0 && !ch.allowed_user_ids.includes(actor.id)) {
+      return denyChannelScope(
+        'Your account is not in this channel’s Owner-approved user allowlist.',
+        'User allowlist filter'
+      );
+    }
+
+    const usesExternalEndpoint =
+      ch.source_kind === 'external_service' || ch.target_kind === 'external_service';
+    if (usesExternalEndpoint && actor.permissions.can_share_external !== true) {
+      return denyChannelScope(
+        'External sharing requires explicit Owner-granted per-user permission.',
+        'External sharing permission'
+      );
+    }
+
+    if (actor.role !== 'owner') {
+      const endpointSectorIds = [
+        ...(ch.source_kind === 'core_sector' ? [ch.source_id] : []),
+        ...(ch.target_kind === 'core_sector' ? [ch.target_id] : []),
+      ];
+      if (
+        ch.allowed_sector_ids?.length &&
+        endpointSectorIds.some((sectorId) => !ch.allowed_sector_ids!.includes(sectorId))
+      ) {
+        return denyChannelScope(
+          'One or more channel sectors are outside the Owner-approved sector allowlist.',
+          'Sector allowlist filter'
+        );
+      }
+
+      const endpointDescendantIds = [
+        ...(ch.source_kind === 'descendant_app' ? [ch.source_id] : []),
+        ...(ch.target_kind === 'descendant_app' ? [ch.target_id] : []),
+      ];
+      if (
+        ch.allowed_descendant_ids?.length &&
+        endpointDescendantIds.some((descendantId) => !ch.allowed_descendant_ids!.includes(descendantId))
+      ) {
+        return denyChannelScope(
+          'One or more channel descendants are outside the Owner-approved descendant allowlist.',
+          'Descendant allowlist filter'
+        );
+      }
+    }
+
+    if (ch.allowed_actions?.length) {
+      const permittedActions = requestedAction === 'read'
+        ? ['read', 'read_metadata', 'read_status', 'read_public_status']
+        : ['write', 'write_state', 'write_metadata'];
+      if (!ch.allowed_actions.some((action) => permittedActions.includes(action))) {
+        return denyChannelScope(
+          `The channel action allowlist does not permit ${requestedAction} operations.`,
+          'Action allowlist filter'
+        );
+      }
+    }
+
     if (ch.status !== 'approved' || !ch.owner_approved || ch.revoked_at) {
       ch.last_error = `Channel is ${ch.status}; Owner approval required.`;
       this.recordAudit({
@@ -4270,20 +4559,6 @@ export class RecursiveEarthStore {
           decision: 'blocked_by_expiration_or_quota',
           reasons: [`Daily usage quota exhausted (${used}/${quota}).`],
           enforced_controls: ['Rate & usage quota limiter'],
-          evaluated_at: now,
-        },
-      };
-    }
-
-    if (actor.role !== 'owner' && ch.allowed_user_ids && ch.allowed_user_ids.length > 0 && !ch.allowed_user_ids.includes(actor.id)) {
-      return {
-        ok: false,
-        channel: ch,
-        evaluation: {
-          allowed: false,
-          decision: 'blocked_by_user_permission',
-          reasons: ['Your account is not in this channel’s Owner-approved user allowlist.'],
-          enforced_controls: ['User allowlist filter'],
           evaluated_at: now,
         },
       };
@@ -4760,6 +5035,26 @@ export class RecursiveEarthStore {
     if (!sourceDesc || !targetDesc) {
       return { ok: false, error: 'Source or target descendant application not found.' };
     }
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot invoke inter-descendant bridge calls.' };
+    }
+
+    if (actor.role !== 'owner') {
+      const visibleDescendantIds = new Set(this.listDescendantsForUser(actor).map((item) => item.id));
+      if (!visibleDescendantIds.has(sourceDescId) || !visibleDescendantIds.has(targetDescId)) {
+        this.recordSecurityIncident({
+          category: 'inter_descendant_leak_blocked',
+          severity: 'warning',
+          actor_id: actor.id,
+          actor_email: actor.email,
+          source_ip: 'internal',
+          endpoint: `/api/descendants/${sourceDescId}/bridge-call`,
+          details: 'Blocked direct-ID bridge request because one or both descendants are not visible to the actor.',
+          action_taken: 'blocked_403',
+        });
+        return { ok: false, error: 'Access denied: one or both descendants are not available to your account.' };
+      }
+    }
 
     if (requestedAction === 'read_source_internals') {
       const hasException =
@@ -5043,12 +5338,19 @@ export class RecursiveEarthStore {
     return this.state.ecosystem_configs;
   }
 
-  public getDualEcosystemSnapshot() {
+  public getDualEcosystemSnapshot(user: EcosystemUser) {
+    const isOwner = user.role === 'owner';
     return {
       ecosystem_configs: this.getEcosystemConfigs(),
-      sandbox_simulations: (this.state.sandbox_simulations || []).slice(0, 40),
-      balance_reports: (this.state.balance_reports || []).slice(0, 40),
-      ecosystem_checkpoints: (this.state.ecosystem_checkpoints || []).slice(0, 30),
+      sandbox_simulations: (this.state.sandbox_simulations || [])
+        .filter((record) => isOwner || record.created_by === user.email)
+        .slice(0, 40),
+      balance_reports: (this.state.balance_reports || [])
+        .filter((record) => isOwner || record.created_by === user.email)
+        .slice(0, 40),
+      ecosystem_checkpoints: (this.state.ecosystem_checkpoints || [])
+        .filter((checkpoint) => isOwner || checkpoint.created_by === user.email)
+        .slice(0, 30),
     };
   }
 
@@ -5120,6 +5422,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
+    }
     const negConfig = this.getEcosystemConfigs().negative;
     if (negConfig.status !== 'active' && actor.role !== 'owner') {
       return {
@@ -5732,6 +6037,12 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // RECOIN Internal Economic Intelligence (Configurable & Anti-Gaming)
   // ---------------------------------------------------------------------------
+  public hasRecoinAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_access_recoin === true;
+  }
+
   public getRecoinState(actor?: EcosystemUser): {
     policy: RecoinPolicy;
     ledger: RecoinLedgerEntry[];
@@ -5742,6 +6053,9 @@ export class RecursiveEarthStore {
     }
     if (!Array.isArray(this.state.recoin_ledger)) {
       this.state.recoin_ledger = [];
+    }
+    if (actor && !this.hasRecoinAccess(actor)) {
+      return { policy: this.state.recoin_policy, ledger: [], balances: {} };
     }
     if (actor && actor.role !== 'owner') {
       const actorWalletId = `wallet-user-${actor.id}`;
@@ -5831,7 +6145,7 @@ export class RecursiveEarthStore {
       billing_enabled:
         typeof patch.billing_enabled === 'boolean'
           ? patch.billing_enabled
-          : Boolean(current.billing_enabled),
+          : current.billing_enabled === true,
       launch_day_project_valuation_units:
         typeof patch.launch_day_project_valuation_units === 'number'
           ? Math.max(0, patch.launch_day_project_valuation_units)
@@ -5876,7 +6190,14 @@ export class RecursiveEarthStore {
     ownerLabel: string,
     initialGenerosity = 0
   ): RecoinWallet {
-    if (!Array.isArray(this.state.recoin_wallets)) {
+    if (!Array.isArray(this.state.recoin_wallets) || this.state.recoin_wallets.length === 0) {
+      const ledgerHasHistory =
+        Array.isArray(this.state.recoin_ledger) && this.state.recoin_ledger.length > 0;
+      if (ledgerHasHistory) {
+        throw new Error(
+          'RECOIN wallet records are missing while ledger history exists; automatic wallet reinitialization is blocked to protect balances.'
+        );
+      }
       this.state.recoin_wallets = createDefaultWallets(
         new Date().toISOString(),
         this.state.users.map((u) => this.sanitizeUser(u)),
@@ -5921,6 +6242,9 @@ export class RecursiveEarthStore {
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
   }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
+    if (!this.hasRecoinAccess(params.recipient)) {
+      return { awardedAmount: 0, entry: null };
+    }
     const policy = this.getRecoinState().policy;
     if (!policy.enabled || params.amount <= 0) {
       return { awardedAmount: 0, entry: null };
@@ -6016,6 +6340,9 @@ export class RecursiveEarthStore {
     user: EcosystemUser,
     sessionId: string
   ): { awarded: boolean; amount: number; reason: string; entry?: RecoinLedgerEntry | null } {
+    if (!this.hasRecoinAccess(user)) {
+      return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
@@ -6108,12 +6435,13 @@ export class RecursiveEarthStore {
   // WILL Intelligence (Bounded, Distinct Identity, Explicit Permission)
   // ---------------------------------------------------------------------------
   public hasWillAccess(user: EcosystemUser): boolean {
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
     if (this.state.policies.allow_will_assistant === false && user.role !== 'owner') {
       return false;
     }
     if (user.role === 'owner') return true;
     // "love" role NEVER auto-grants WILL privileges; explicit permission required
-    return Boolean(user.permissions.can_use_will);
+    return user.permissions.can_use_will === true;
   }
 
   public listWillSessions(user: EcosystemUser): WillSession[] {
@@ -6133,20 +6461,27 @@ export class RecursiveEarthStore {
   // GAME-SECTOR (Contained Ecosystem Game & Simulation Modules)
   // ---------------------------------------------------------------------------
   public hasGameAccess(user: EcosystemUser): boolean {
-    const gameSector = this.state.sectors.find((s) => s.code === 'GAME-SECTOR');
+    const gameSector = this.state.sectors.find((sector) => sector.code === 'GAME-SECTOR');
     if (user.role === 'owner') return true;
-    if (!gameSector || gameSector.status === 'archived' || gameSector.access_policy === 'owner_only') {
-      return false;
-    }
-    if (user.role === 'restricted' || user.role === 'suspended') return false;
-    return user.permissions.can_access_game_sector !== false;
+    if (!gameSector || user.role === 'restricted' || user.role === 'suspended') return false;
+    if (!this.listSectorsForUser(user).some((sector) => sector.id === gameSector.id)) return false;
+    return user.permissions.can_access_game_sector === true;
   }
 
   public listGameModules(user: EcosystemUser): GameSectorModule[] {
     if (!this.hasGameAccess(user)) return [];
     const all = this.state.game_modules || [];
     if (user.role === 'owner') return all;
-    return all.filter((m) => m.access_policy !== 'owner_only' || m.creator_id === user.id);
+    return all.filter((module) => {
+      if (module.access_policy === 'owner_only' && module.creator_id !== user.id) return false;
+      if (
+        module.access_policy === 'sector_scoped' &&
+        !this.listSectorsForUser(user).some((sector) => sector.id === module.sector_id)
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
 
   public listGameSessions(user: EcosystemUser): GameSessionRecord[] {
@@ -6167,6 +6502,12 @@ export class RecursiveEarthStore {
   ): { ok: boolean; module?: GameSectorModule; error?: string } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied for your account.' };
+    }
+    if (
+      input.parent_module_id &&
+      !this.listGameModules(actor).some((module) => module.id === input.parent_module_id)
+    ) {
+      return { ok: false, error: 'Parent game module not found or not visible to your account.' };
     }
     const now = new Date().toISOString();
     const slug = `${input.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}-${crypto.randomBytes(2).toString('hex')}`;
@@ -6224,6 +6565,22 @@ export class RecursiveEarthStore {
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    // Enforce the same module-level visibility rule used by listGameModules().
+    // Direct-ID requests must not bypass owner_only or sector_scoped access.
+    if (
+      actor.role !== 'owner' &&
+      mod.access_policy === 'owner_only' &&
+      mod.creator_id !== actor.id
+    ) {
+      return { ok: false, error: 'This game module is restricted to its Owner or creator.' };
+    }
+    if (
+      actor.role !== 'owner' &&
+      mod.access_policy === 'sector_scoped' &&
+      !this.listSectorsForUser(actor).some((sector) => sector.id === mod.sector_id)
+    ) {
+      return { ok: false, error: 'This game module belongs to a sector you cannot access.' };
+    }
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
@@ -6292,9 +6649,16 @@ export class RecursiveEarthStore {
   // Universal OS Intelligence Layer
   // ---------------------------------------------------------------------------
   public listOsProfiles(user: EcosystemUser): OsInteroperabilityProfile[] {
+    if (!this.hasOsIntelligenceAccess(user)) return [];
     const all = this.state.os_profiles || [];
     if (user.role === 'owner') return all;
     return all.filter((p) => p.status === 'authorized');
+  }
+
+  public hasOsIntelligenceAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_use_os_intelligence === true;
   }
 
   public registerOsProfile(
@@ -6308,6 +6672,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+    if (!this.hasOsIntelligenceAccess(actor)) {
+      return { ok: false, error: 'OS Intelligence access requires explicit Owner-granted permission.' };
+    }
     if (this.state.policies.allow_os_interoperability === false && actor.role !== 'owner') {
       return { ok: false, error: 'Universal OS Interoperability is locked by Owner policy.' };
     }
@@ -6371,6 +6738,7 @@ export class RecursiveEarthStore {
   // Social Intelligence & Connectivity Hub
   // ---------------------------------------------------------------------------
   public listSocialCommunities(user: EcosystemUser): SocialCommunity[] {
+    if (user.role === 'restricted' || user.role === 'suspended') return [];
     const all = this.state.social_communities || [];
     if (user.role === 'owner') return all;
     return all.filter((c) => {
@@ -6436,6 +6804,9 @@ export class RecursiveEarthStore {
     scope: SocialMessage['scope'],
     actor: EcosystemUser
   ): { ok: boolean; message?: SocialMessage; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot post social messages.' };
+    }
     const allowed = this.listSocialCommunities(actor).find((c) => c.id === communityId);
     if (!allowed) return { ok: false, error: 'Community not found or unauthorized.' };
     if (allowed.status !== 'active' && actor.role !== 'owner') {
@@ -6446,7 +6817,7 @@ export class RecursiveEarthStore {
         actor.role !== 'owner' &&
         (!this.state.policies.allow_social_external_bridges ||
           !this.state.policies.allow_external_integrations ||
-          !actor.permissions.can_share_external)
+          actor.permissions.can_share_external !== true)
       ) {
         return {
           ok: false,
@@ -6582,7 +6953,10 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
-    if (actor.role !== 'owner' && !actor.permissions.can_manage_sponsorship) {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot manage sponsorship requests.' };
+    }
+    if (actor.role !== 'owner' && actor.permissions.can_manage_sponsorship !== true) {
       return { ok: false, error: 'Sponsorship management clearance is required.' };
     }
     if (this.state.policies.allow_sponsorship_intelligence === false) {
@@ -6828,7 +7202,7 @@ export class RecursiveEarthStore {
           status: ov.status,
           lifecycle_state: ov.lifecycle_state,
           security_state: 'owner_only',
-          permissions_summary: `owner_only · collective=${Boolean(a.collective_enabled)}`,
+          permissions_summary: `owner_only · collective=${a.collective_enabled === true}`,
           dependencies: ['AFEKAYE'],
           descendant_count: 0,
           modifications_count: 1,
@@ -7066,6 +7440,10 @@ export class RecursiveEarthStore {
     }
 
     const processedSet = new Set(this.state.processed_tx_ids);
+    // Every mutation in one queued batch was authored against the same last-known
+    // server revision. Compare against this fixed batch baseline, not the revision
+    // incremented by earlier successful mutations in this same batch.
+    const reconciliationBaseRevision = this.state.sync_revisions.descendants || 1;
 
     for (const m of mutations) {
       const serverRev = this.state.sync_revisions?.descendants || 1;
@@ -7103,12 +7481,17 @@ export class RecursiveEarthStore {
         continue;
       }
 
-      if (typeof m.base_revision === 'number' && m.base_revision < serverRev) {
+      if (
+        !Number.isSafeInteger(m.base_revision) ||
+        m.base_revision !== reconciliationBaseRevision
+      ) {
         results.push({
           id: m.id,
           transaction_id: txId,
           status: 'conflict_review',
-          message: `Revision conflict: queued against rev ${m.base_revision}, server is at rev ${serverRev}. Review before retrying.`,
+          message: Number.isSafeInteger(m.base_revision)
+            ? `Revision conflict: queued against rev ${m.base_revision}, server batch began at rev ${reconciliationBaseRevision}. Review before retrying.`
+            : 'Offline mutation is missing a valid base_revision. Review before retrying.',
           current_revision: serverRev,
         });
         continue;
@@ -7133,7 +7516,7 @@ export class RecursiveEarthStore {
                     typeof p.parent_descendant_id === 'string' ? p.parent_descendant_id : null,
                   access_policy: 'authorized_loves',
                   permissions: {
-                    allow_fork: Boolean((p.permissions as Record<string, unknown>)?.allow_fork),
+                    allow_fork: (p.permissions as Record<string, unknown>)?.allow_fork === true,
                     allow_export: false,
                     allow_reverse_engineering: false,
                     allow_commercialization: false,
@@ -7235,6 +7618,7 @@ export class RecursiveEarthStore {
   // UCRE (Universal Creation Representation) & Creation DNA
   // ---------------------------------------------------------------------------
   public listUcreRecords(actor: EcosystemUser): UcreCreationDna[] {
+    if (actor.role === 'restricted' || actor.role === 'suspended') return [];
     if (!Array.isArray(this.state.ucre_records) || this.state.ucre_records.length === 0) {
       this.state.ucre_records = buildSeedUcreRecords(
         new Date().toISOString(),
@@ -7306,9 +7690,8 @@ export class RecursiveEarthStore {
         .digest('hex')
         .slice(0, 16),
       testing_status: enforcedStage === 'validated' || enforcedStage === 'production' ? 'validated' : 'simulated_only',
-      physical_validation_required: Boolean(
-        input.physical_validation_required || input.domain_classification !== 'digital'
-      ),
+      physical_validation_required:
+        input.physical_validation_required === true || input.domain_classification !== 'digital',
       created_at: now,
       updated_at: now,
     };
@@ -7344,6 +7727,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string } {
+    if (actor.role === 'restricted' || actor.role === 'suspended') {
+      return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE challenges.' };
+    }
     const negCfg = this.getEcosystemConfigs().negative;
     if (negCfg.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `NEGATIVE ecosystem is ${negCfg.status} by Owner governance.` };
@@ -7446,6 +7832,33 @@ export class RecursiveEarthStore {
   } {
     const recoin_state = this.getRecoinState(actor);
     const policy = recoin_state.policy;
+    if (!this.hasRecoinAccess(actor)) {
+      const intelligence: EconomicIntelligenceSnapshot = {
+        total_circulating: 0,
+        generosity_issued: 0,
+        treasury_reserve: 0,
+        login_coins_issued: 0,
+        positive_earnings: 0,
+        negative_earnings: 0,
+        balance_earnings: 0,
+        love_earnings: 0,
+        launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
+        billing_status: policy.billing_enabled
+          ? 'Commercial Billing Active'
+          : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
+        sustainability_index: 0,
+        fraud_flags_count: 0,
+        recommendations: [],
+      };
+      return {
+        recoin_state,
+        wallets: [],
+        love_contributions: [],
+        value_registry: [],
+        ulvees_exchanges: [],
+        intelligence,
+      };
+    }
     this.ensureWallet(
       `wallet-user-${actor.id}`,
       'user',
@@ -7454,17 +7867,17 @@ export class RecursiveEarthStore {
       policy.generosity_allocation_per_user ?? 100000
     );
     const wallets = this.state.recoin_wallets || [];
+    // Non-Owners receive only their own canonical user wallet. System treasury,
+    // reserve, intelligence, and descendant wallets remain Owner-governed records.
     const visibleWallets =
       actor.role === 'owner'
         ? wallets
-        : wallets.filter((w) =>
-            w.owner_type === 'user'
-              ? w.owner_id === actor.id
-              : w.owner_type === 'intelligence' || w.owner_type === 'treasury'
-          );
+        : wallets.filter((wallet) => wallet.owner_type === 'user' && wallet.owner_id === actor.id);
 
     const ledgerForIntelligence = actor.role === 'owner' ? this.state.recoin_ledger || [] : recoin_state.ledger;
-    const walletsForIntelligence = actor.role === 'owner' ? wallets : visibleWallets;
+    // Global totals are aggregate-only transparency metrics; individual system wallet
+    // records remain excluded from the non-Owner wallets array returned below.
+    const walletsForIntelligence = wallets;
     const sumCat = (cat: RecoinIssuanceCategory) =>
       ledgerForIntelligence
         .filter((e) => e.status === 'awarded' && e.issuance_category === cat)
@@ -7503,12 +7916,36 @@ export class RecursiveEarthStore {
       ],
     };
 
+    const visibleLoveContributions =
+      actor.role === 'owner'
+        ? (this.state.love_contributions || []).slice(0, 60)
+        : (this.state.love_contributions || [])
+            .filter((record) => record.contributor_id === actor.id)
+            .slice(0, 60);
+    const ownContributionIds = new Set(visibleLoveContributions.map((record) => record.id));
+    const visibleValueRegistry =
+      actor.role === 'owner'
+        ? (this.state.value_registry || []).slice(0, 60)
+        : (this.state.value_registry || [])
+            .filter((item) => item.attribution === actor.email)
+            .slice(0, 60);
+    const visibleUlveesExchanges =
+      actor.role === 'owner'
+        ? (this.state.ulvees_exchanges || []).slice(0, 60)
+        : (this.state.ulvees_exchanges || [])
+            .filter(
+              (record) =>
+                ownContributionIds.has(record.source_id) ||
+                record.to_wallet_id === `wallet-user-${actor.id}`
+            )
+            .slice(0, 60);
+
     return {
       recoin_state,
       wallets: visibleWallets,
-      love_contributions: (this.state.love_contributions || []).slice(0, 60),
-      value_registry: (this.state.value_registry || []).slice(0, 60),
-      ulvees_exchanges: (this.state.ulvees_exchanges || []).slice(0, 60),
+      love_contributions: visibleLoveContributions,
+      value_registry: visibleValueRegistry,
+      ulvees_exchanges: visibleUlveesExchanges,
       intelligence,
     };
   }
@@ -7523,6 +7960,9 @@ export class RecursiveEarthStore {
     ulvees_record?: UlveesExchangeRecord;
     error?: string;
   } {
+    if (!this.hasRecoinAccess(actor)) {
+      return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const title = input.title.trim();
     const description = input.description.trim();
     if (title.length < 4 || description.length < 12) {
@@ -7638,6 +8078,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): UniversalValueRegistryItem {
+    if (!this.hasRecoinAccess(actor)) {
+      throw new Error('RECOIN access requires explicit Owner-granted permission.');
+    }
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     const item: UniversalValueRegistryItem = {
@@ -7669,6 +8112,9 @@ export class RecursiveEarthStore {
     input: { to_wallet_id: string; amount: number; note: string },
     actor: EcosystemUser
   ): { ok: boolean; error?: string } {
+    if (!this.hasRecoinAccess(actor)) {
+      return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
+    }
     const amount = Math.round(Number(input.amount) || 0);
     if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
 
@@ -7682,6 +8128,22 @@ export class RecursiveEarthStore {
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    if (toWallet.owner_type === 'user') {
+      return {
+        ok: false,
+        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
+      };
+    }
+    if (toWallet.owner_type === 'treasury') {
+      if (toWallet.id !== 'wallet-treasury') {
+        return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
+      }
+    } else if (actor.role !== 'owner') {
+      return {
+        ok: false,
+        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
+      };
+    }
     if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
 
     // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
@@ -7732,7 +8194,13 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Atomic Earth, Universal Scale Layer, Machine Generation & Digital Twins
   // ---------------------------------------------------------------------------
-  public getAtomicEarthOverview() {
+  public hasAtomicEarthAccess(user: EcosystemUser): boolean {
+    if (user.role === 'owner') return true;
+    if (user.role === 'restricted' || user.role === 'suspended') return false;
+    return user.permissions.can_access_atomic_earth === true;
+  }
+
+  public getAtomicEarthOverview(actor?: EcosystemUser) {
     const now = new Date().toISOString();
     const seed = createDefaultAtomicSeed(now, this.state.owner_email);
     if (!Array.isArray(this.state.atomic_projects) || this.state.atomic_projects.length === 0) {
@@ -7741,10 +8209,26 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.digital_twins) || this.state.digital_twins.length === 0) {
       this.state.digital_twins = seed.twins;
     }
+    const denied = actor ? !this.hasAtomicEarthAccess(actor) : false;
+    const isOwner = !actor || actor.role === 'owner';
+    const visibleProjects = denied
+      ? []
+      : isOwner
+        ? this.state.atomic_projects
+        : this.state.atomic_projects.filter((project) => project.created_by === actor!.email);
+    const visibleProjectIds = new Set(visibleProjects.map((project) => project.id));
     return {
-      projects: this.state.atomic_projects,
-      digital_twins: this.state.digital_twins,
-      reinvestments: this.state.reinvestments || [],
+      projects: visibleProjects,
+      digital_twins: denied
+        ? []
+        : isOwner
+          ? this.state.digital_twins
+          : this.state.digital_twins.filter((twin) => visibleProjectIds.has(twin.project_id)),
+      reinvestments: denied
+        ? []
+        : isOwner
+          ? this.state.reinvestments || []
+          : (this.state.reinvestments || []).filter((record) => record.created_by === actor!.email),
       capability_notice:
         'Virtual Atomic Earth & Digital Twin telemetry are strictly simulated until Owner connects and authorizes verified physical lab/manufacturing hardware.',
     };
@@ -7765,6 +8249,9 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna } {
+    if (!this.hasAtomicEarthAccess(actor)) {
+      throw new Error('ATOMIC-EARTH access requires explicit Owner-granted permission.');
+    }
     const now = new Date().toISOString();
     const projId = crypto.randomUUID();
     const twinId = crypto.randomUUID();
@@ -7881,6 +8368,12 @@ export class RecursiveEarthStore {
     ];
     const project = (this.state.atomic_projects || []).find((p) => p.id === projectId);
     if (!project) return { ok: false, error: 'Atomic Earth project not found.' };
+    if (!this.hasAtomicEarthAccess(actor)) {
+      return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
+    }
+    if (actor.role !== 'owner' && project.created_by !== actor.email) {
+      return { ok: false, error: 'Only the project creator or Original Owner may advance this Atomic Earth project.' };
+    }
 
     const curIdx = order.indexOf(project.lifecycle_stage);
     const nextIdx = order.indexOf(nextStage);
@@ -7958,6 +8451,19 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser
   ): { ok: boolean; record?: ReinvestmentRecord; error?: string } {
+    if (!this.hasAtomicEarthAccess(actor)) {
+      return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
+    }
+    if (actor.role !== 'owner') {
+      const ownProject = (this.state.atomic_projects || []).some(
+        (project) =>
+          project.created_by === actor.email &&
+          (project.id === input.source_creation || project.title === input.source_creation.trim())
+      );
+      if (!ownProject) {
+        return { ok: false, error: 'Reinvestment source must be a project created by your account.' };
+      }
+    }
     const units = Math.max(0, Number(input.income_units) || 0);
     const pct = Math.max(1, Math.min(100, Number(input.allocation_pct) || 50));
     if (!input.source_creation.trim() || !input.reinvestment_target.trim()) {
@@ -7966,6 +8472,7 @@ export class RecursiveEarthStore {
     const rec: ReinvestmentRecord = {
       id: crypto.randomUUID(),
       source_creation: input.source_creation.trim(),
+      created_by: actor.email,
       income_units: units,
       reinvestment_target: input.reinvestment_target.trim(),
       allocation_pct: pct,
@@ -8383,9 +8890,18 @@ export class RecursiveEarthStore {
       };
     }
 
-    const previousState = this.state;
+    // Snapshot exact on-disk bytes before any audit or restore write. Rollback must
+    // restore these bytes, not serialize an in-memory candidate or promote it to last-good.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const previousBlockedFlag = this.persistenceBlockedOnCorruption;
-    let primaryFileMutated = false;
+    const previousPersistError = this.lastPersistError;
+    const previousPersistAt = this.lastPersistAt;
+    const previousPrimaryExists = fs.existsSync(this.dataFile);
+    const previousPrimaryRaw = previousPrimaryExists ? fs.readFileSync(this.dataFile, 'utf-8') : null;
+    const previousLastGoodExists = fs.existsSync(this.lastGoodFile);
+    const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
+    const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
+    const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
 
     try {
       this.recordAudit({
@@ -8398,6 +8914,9 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner explicitly approved live state restoration from verified encrypted backup ${staged.backupId}.`,
       });
+      // Keep the approval event in the rollback snapshot and in the restored
+      // candidate's merged audit history, while retaining pre-write disk bytes.
+      previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
 
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
@@ -8468,7 +8987,6 @@ export class RecursiveEarthStore {
       if (this.lastPersistError || !fs.existsSync(this.dataFile)) {
         throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
       }
-      primaryFileMutated = true;
 
       // Phase 2: Independent post-restore disk verification from primary state file BEFORE updating .last-good
       const diskRaw = fs.readFileSync(this.dataFile, 'utf-8');
@@ -8537,17 +9055,47 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Encrypted backup restoration failed for ${staged.backupId}: ${msg}`,
       });
-      if (primaryFileMutated) {
-        this.persistToDisk(previousState, { skipLastGood: true });
-        if (!this.lastPersistError && fs.existsSync(this.dataFile)) {
-          try {
-            atomicWriteFile(this.lastGoodFile, fs.readFileSync(this.dataFile, 'utf-8'));
-          } catch {
-            // Preserve pre-restore .last-good if updating it fails during rollback
+      // Restore each original file independently and verify its exact SHA-256.
+      // Never call persistToDisk here: it may be blocked by corruption protection,
+      // serializes mutable state, and must not promote a failed candidate to .last-good.
+      let rollbackVerified = true;
+      try {
+        if (previousPrimaryExists && previousPrimaryRaw !== null) {
+          atomicWriteFile(this.dataFile, previousPrimaryRaw);
+          const restoredPrimary = fs.readFileSync(this.dataFile, 'utf-8');
+          if (sha256Hex(restoredPrimary) !== previousPrimarySha256) {
+            throw new Error('Primary state rollback SHA-256 mismatch.');
           }
+        } else {
+          fs.rmSync(this.dataFile, { force: true });
+          if (fs.existsSync(this.dataFile)) throw new Error('Primary state rollback could not restore original absence.');
         }
+      } catch (rollbackError) {
+        rollbackVerified = false;
+        this.lastPersistError = `Primary state rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+      }
+      try {
+        if (previousLastGoodExists && previousLastGoodRaw !== null) {
+          atomicWriteFile(this.lastGoodFile, previousLastGoodRaw);
+          const restoredLastGood = fs.readFileSync(this.lastGoodFile, 'utf-8');
+          if (sha256Hex(restoredLastGood) !== previousLastGoodSha256) {
+            throw new Error('.last-good rollback SHA-256 mismatch.');
+          }
+        } else {
+          fs.rmSync(this.lastGoodFile, { force: true });
+          if (fs.existsSync(this.lastGoodFile)) throw new Error('.last-good rollback could not restore original absence.');
+        }
+      } catch (rollbackError) {
+        rollbackVerified = false;
+        this.lastPersistError = `.last-good rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+      }
+      if (rollbackVerified) {
+        this.persistenceBlockedOnCorruption = previousBlockedFlag;
+        this.lastPersistError = previousPersistError;
+        this.lastPersistAt = previousPersistAt;
       } else {
-        this.persistToDisk(previousState, { skipLastGood: false });
+        // Fail closed. Keep the verified last-good copy untouched wherever possible.
+        this.persistenceBlockedOnCorruption = true;
       }
       void syncAuditLogToSupabase(failAudit);
       return { ok: false, error: msg };

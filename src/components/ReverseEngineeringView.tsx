@@ -27,7 +27,7 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
   onRefresh,
   onDirtyChange,
 }) => {
-  const hasClearance = user.role === 'owner' || user.permissions.can_use_reverse_engineering;
+  const hasClearance = user.role === 'owner' || user.permissions.can_use_reverse_engineering === true;
   const [selectedId, setSelectedId] = useState<string>(cases[0]?.id || '');
 
   const [title, setTitle] = useState('');
@@ -247,7 +247,7 @@ export const ReverseEngineeringView: React.FC<ReverseEngineeringViewProps> = ({
               <option value="">External Authorized System / Concept</option>
               {descendants.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} ({d.permissions.allow_reverse_engineering ? 'RE Permitted' : 'RE Locked'})
+                  {d.name} ({d.permissions.allow_reverse_engineering === true ? 'RE Permitted' : 'RE Locked'})
                 </option>
               ))}
             </select>

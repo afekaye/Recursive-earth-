@@ -1,0 +1,319 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RecursiveEarthStore } from '../server/store';
+import type { EcosystemUser } from '../src/types/recursiveEarth';
+
+function atomicInput(title: string) {
+  return {
+    title,
+    scale_level: 'atomic' as const,
+    epistemic_status: 'simulation' as const,
+    atomic_model_summary: 'Isolated access-control regression design.',
+    materials_spec: ['simulated silicon lattice'],
+    safety_constraints: ['simulation only'],
+    machine_name: `${title} simulation rig`,
+    bom_items: ['simulated frame'],
+    manufacturing_plan: 'No physical manufacturing; isolated test fixture.',
+    cnc_or_instruction_program: 'SIMULATION ONLY',
+  };
+}
+
+test('RECOIN and Atomic Earth require explicit permissions and scope private records', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-economy-access-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    assert.ok(owner && steward && love, 'seeded Owner, Steward, and Love fixtures must exist');
+
+    const missingFlags = {
+      ...steward,
+      permissions: { ...steward.permissions },
+    } as EcosystemUser;
+    delete (missingFlags.permissions as unknown as Record<string, unknown>).can_access_recoin;
+    delete (missingFlags.permissions as unknown as Record<string, unknown>).can_access_atomic_earth;
+
+    assert.equal(store.hasRecoinAccess(missingFlags), false);
+    assert.equal(
+      store.awardVerifiedRecoin({
+        recipient: missingFlags,
+        amount: 10,
+        reason: 'Unauthorized reward attempt',
+        verified_source_type: 'test',
+        verified_source_id: 'no-access',
+        dedupeKey: 'no-access-reward',
+      }).entry,
+      null
+    );
+    assert.equal(
+      store.awardLoginCoin(missingFlags, 'no-access-login-session').awarded,
+      false
+    );
+    assert.equal(store.getRecoinState(missingFlags).ledger.length, 0);
+    assert.deepEqual(store.getRecoinState(missingFlags).balances, {});
+    assert.equal(store.getEconomyOverview(missingFlags).wallets.length, 0);
+    assert.equal(store.getEconomyOverview(missingFlags).love_contributions.length, 0);
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'blocked test' }, missingFlags).ok,
+      false
+    );
+    assert.equal(
+      store.submitLoveContribution({
+        love_category: 'idea',
+        title: 'Blocked contribution',
+        description: 'This contribution should be rejected without explicit RECOIN permission.',
+      }, missingFlags).ok,
+      false
+    );
+    assert.throws(
+      () => store.registerValueAsset({
+        title: 'Blocked value asset',
+        asset_kind: 'creation',
+        valuation_units: 10,
+        valuation_method: 'test',
+        evidence: [],
+      }, missingFlags),
+      /RECOIN access requires explicit/
+    );
+
+    assert.equal(store.hasRecoinAccess(steward), true);
+    assert.equal(store.hasRecoinAccess({ ...steward, role: 'restricted' } as EcosystemUser), false);
+    assert.equal(store.hasRecoinAccess(owner), true);
+
+    assert.equal(store.hasAtomicEarthAccess(missingFlags), false);
+    assert.deepEqual(store.getAtomicEarthOverview(missingFlags).projects, []);
+    assert.deepEqual(store.getAtomicEarthOverview(missingFlags).digital_twins, []);
+    assert.throws(
+      () => store.createAtomicProject(atomicInput('Blocked Atomic Project'), missingFlags),
+      /ATOMIC-EARTH access requires explicit/
+    );
+    assert.equal(store.hasAtomicEarthAccess(steward), true);
+    assert.equal(store.hasAtomicEarthAccess({ ...steward, role: 'restricted' } as EcosystemUser), false);
+    assert.equal(store.hasAtomicEarthAccess(owner), true);
+
+    const stewardProject = store.createAtomicProject(atomicInput('Steward Atomic Project'), steward).project;
+    const ownerProject = store.createAtomicProject(atomicInput('Owner Atomic Project'), owner).project;
+
+    const stewardOverview = store.getAtomicEarthOverview(steward);
+    assert.ok(stewardOverview.projects.some((project) => project.id === stewardProject.id));
+    assert.equal(stewardOverview.projects.some((project) => project.id === ownerProject.id), false);
+    assert.ok(stewardOverview.digital_twins.every((twin) => twin.project_id === stewardProject.id));
+
+    const ownerOverview = store.getAtomicEarthOverview(owner);
+    assert.ok(ownerOverview.projects.some((project) => project.id === stewardProject.id));
+    assert.ok(ownerOverview.projects.some((project) => project.id === ownerProject.id));
+
+    assert.equal(
+      store.advanceAtomicLifecycle(stewardProject.id, 'simulated', love).ok,
+      false,
+      'another Love must not advance a project created by the Steward'
+    );
+    assert.equal(
+      store.advanceAtomicLifecycle(stewardProject.id, 'simulated', steward).ok,
+      true,
+      'the project creator may advance within the permitted lifecycle stages'
+    );
+
+    assert.equal(
+      store.recordReinvestment({
+        source_creation: stewardProject.id,
+        income_units: 100,
+        reinvestment_target: 'test reinvestment',
+        allocation_pct: 25,
+        notes: 'creator-owned source',
+      }, steward).ok,
+      true
+    );
+    assert.equal(
+      store.recordReinvestment({
+        source_creation: ownerProject.id,
+        income_units: 100,
+        reinvestment_target: 'unauthorized source',
+        allocation_pct: 25,
+        notes: 'must not attach to another creator project',
+      }, steward).ok,
+      false
+    );
+    assert.equal(
+      store.recordReinvestment({
+        source_creation: stewardProject.id,
+        income_units: 100,
+        reinvestment_target: 'no permission',
+        allocation_pct: 25,
+        notes: 'missing flag',
+      }, missingFlags).ok,
+      false
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN and Atomic Earth HTTP routes enforce the server access predicates', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(source, /app\.get\('\/api\/recoin\/status'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.get\('\/api\/economy\/overview'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.post\('\/api\/economy\/transfer'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.get\('\/api\/atomic-earth\/overview'[\s\S]*?hasAtomicEarthAccess\(user\)/);
+  assert.match(source, /app\.post\('\/api\/atomic-earth\/projects'[\s\S]*?hasAtomicEarthAccess\(user\)/);
+  assert.match(source, /atomic_overview:\s*store\.getAtomicEarthOverview\(user\)/);
+});
+
+
+test('RECOIN personal economy views isolate contribution, value, and ULVEES records', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-private-views-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const permittedLove = {
+      ...love,
+      permissions: { ...love.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+
+    assert.equal(store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Steward private contribution',
+      description: 'A steward-only contribution used to verify personal record isolation.',
+    }, permittedSteward).ok, true);
+    assert.equal(store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Love private contribution',
+      description: 'A Love-only contribution used to verify personal record isolation.',
+    }, permittedLove).ok, true);
+
+    const stewardView = store.getEconomyOverview(permittedSteward);
+    const loveView = store.getEconomyOverview(permittedLove);
+    assert.ok(stewardView.wallets.every((wallet) => wallet.owner_type === 'user' && wallet.owner_id === steward.id));
+    assert.ok(loveView.wallets.every((wallet) => wallet.owner_type === 'user' && wallet.owner_id === love.id));
+    assert.ok(loveView.intelligence.treasury_reserve > 0, 'aggregate treasury transparency remains available without exposing wallet rows');
+    assert.ok(stewardView.love_contributions.every((record) => record.contributor_id === steward.id));
+    assert.ok(loveView.love_contributions.every((record) => record.contributor_id === love.id));
+    assert.ok(stewardView.value_registry.every((item) => item.attribution === steward.email));
+    assert.ok(loveView.value_registry.every((item) => item.attribution === love.email));
+    assert.ok(stewardView.ulvees_exchanges.every((record) =>
+      record.to_wallet_id === `wallet-user-${steward.id}`
+    ));
+    assert.ok(loveView.ulvees_exchanges.every((record) =>
+      record.to_wallet_id === `wallet-user-${love.id}`
+    ));
+    assert.equal(store.getEconomyOverview(owner).love_contributions.length >= 2, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN preserves Treasury deposits and pauses unverified peer/system transfers', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-wallet-target-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const owner = users.find((user) => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const permittedLove = {
+      ...love,
+      permissions: { ...love.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: permittedSteward,
+      amount: 20,
+      reason: 'Verified test reward',
+      verified_source_type: 'test',
+      verified_source_id: 'treasury-transfer-test',
+      dedupeKey: 'treasury-transfer-test',
+    }).awardedAmount > 0);
+
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'Treasury contribution' }, permittedSteward).ok,
+      true,
+      'non-Owner users may contribute earned RECOIN to the canonical Treasury'
+    );
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 10, note: 'must be Owner-only' }, permittedSteward).ok,
+      false
+    );
+
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: permittedLove,
+      amount: 10,
+      reason: 'Recipient test wallet seed',
+      verified_source_type: 'test',
+      verified_source_id: 'peer-transfer-test',
+      dedupeKey: 'peer-transfer-test',
+    }).awardedAmount > 0);
+    assert.ok(store.awardVerifiedRecoin({
+      recipient: owner,
+      amount: 10,
+      reason: 'Owner system-wallet test seed',
+      verified_source_type: 'test',
+      verified_source_id: 'owner-system-transfer-test',
+      dedupeKey: 'owner-system-transfer-test',
+    }).awardedAmount > 0);
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: `wallet-user-${love.id}`, amount: 5, note: 'peer transfer' }, permittedSteward).ok,
+      false,
+      'peer transfers stay paused until relationship verification, recipient consent, and Owner authorization are recorded'
+    );
+
+    assert.equal(
+      store.transferRecoin({ to_wallet_id: 'wallet-intel-negative', amount: 1, note: 'Owner-authorized system movement' }, owner).ok,
+      true,
+      'Owner retains authority over internal system wallet transfers'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN does not reseed empty wallets when ledger history exists', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-missing-wallet-history-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: { recoin_wallets: unknown[]; recoin_ledger: unknown[] };
+    };
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [{ id: 'historical-entry-must-be-preserved' }];
+    assert.throws(
+      () => store.getEconomyOverview(owner),
+      /wallet records are missing while ledger history exists/
+    );
+    assert.equal(internal.state.recoin_wallets.length, 0, 'must not invent replacement balances');
+    assert.equal(internal.state.recoin_ledger.length, 1, 'must preserve existing ledger history');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

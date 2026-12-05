@@ -160,6 +160,30 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
     setFeedback(null);
     setSubmitting(true);
     try {
+      if (!isOnline) {
+        await enqueueOfflineMutation({
+          id: crypto.randomUUID(),
+          transaction_id: crypto.randomUUID(),
+          base_revision: syncRevision,
+          retry_count: 0,
+          last_error: null,
+          status: 'pending',
+          endpoint: `/api/descendants/${selected.id}/evolve`,
+          method: 'POST',
+          payload: { new_version: evolveVersion, changelog: evolveNotes },
+          created_at: new Date().toISOString(),
+          label: `Evolve descendant "${selected.name}" to ${evolveVersion}`,
+        });
+        await onQueueUpdated();
+        setEvolveVersion('');
+        setEvolveNotes('');
+        setFeedback({
+          type: 'ok',
+          text: `Offline mode: queued evolution of "${selected.name}" for server permission and revision verification upon reconnect.`,
+        });
+        return;
+      }
+
       const res = await apiRequest<{ descendant: DescendantApp }>(
         `/api/descendants/${selected.id}/evolve`,
         {
@@ -289,7 +313,7 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
                 <option value="">Recursive Earth Core (Gen 0 → Gen 1)</option>
                 {descendants.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.name} (Gen {d.generation_number} · {d.permissions.allow_fork ? 'Forkable' : 'Fork Locked'})
+                    {d.name} (Gen {d.generation_number} · {d.permissions.allow_fork === true ? 'Forkable' : 'Fork Locked'})
                   </option>
                 ))}
               </select>
@@ -514,15 +538,15 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
                 </h3>
                 <ul className="space-y-1.5 text-xs text-slate-300 font-mono">
                   <li>Access Policy: {selected.access_policy}</li>
-                  <li>Forking: {selected.permissions.allow_fork ? 'Permitted' : 'Denied'}</li>
-                  <li>Export: {selected.permissions.allow_export ? 'Permitted' : 'Locked'}</li>
+                  <li>Forking: {selected.permissions.allow_fork === true ? 'Permitted' : 'Denied'}</li>
+                  <li>Export: {selected.permissions.allow_export === true ? 'Permitted' : 'Locked'}</li>
                   <li>
                     Reverse Eng.:{' '}
-                    {selected.permissions.allow_reverse_engineering ? 'Authorized' : 'Locked'}
+                    {selected.permissions.allow_reverse_engineering === true ? 'Authorized' : 'Locked'}
                   </li>
                   <li>
                     Commercialization:{' '}
-                    {selected.permissions.allow_commercialization ? 'Enabled' : 'Disabled'}
+                    {selected.permissions.allow_commercialization === true ? 'Enabled' : 'Disabled'}
                   </li>
                 </ul>
               </div>

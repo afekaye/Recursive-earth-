@@ -552,7 +552,8 @@ export type SecurityIncidentCategory =
   | 'external_clone_attempt'
   | 'ai_ip_extraction_attempt'
   | 'client_instrumentation_signal'
-  | 'inter_descendant_leak_blocked';
+  | 'inter_descendant_leak_blocked'
+  | 'authentication_failure';
 
 export interface SecurityIncidentRecord {
   id: string;
@@ -1203,6 +1204,7 @@ export interface DigitalTwinRecord {
 export interface ReinvestmentRecord {
   id: string;
   source_creation: string;
+  created_by?: string;
   income_units: number;
   reinvestment_target: string;
   allocation_pct: number;

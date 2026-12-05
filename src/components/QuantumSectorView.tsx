@@ -15,6 +15,7 @@ import type {
 } from '../types/recursiveEarth';
 
 interface QuantumSectorViewProps {
+  onDirtyChange?: (dirty: boolean) => void;
   policies: PlatformPolicies;
   experiments: QuantumExperimentRecord[];
   hardwareProfiles: QuantumHardwareProfile[];

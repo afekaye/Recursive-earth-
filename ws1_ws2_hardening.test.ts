@@ -11,9 +11,9 @@ const singletonSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-ws12-sing
 process.env.RECURSIVE_EARTH_DATA_FILE = path.join(singletonSandboxRoot, '.recursive-earth-state.json');
 process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(singletonSandboxRoot, 'backups');
 
-const { RecursiveEarthStore, mergeHydratedStateSafely } = await import('../server/store.ts');
-const { buildRecursiveEarthProjectZip } = await import('../server/projectArchive.ts');
-const { sha256Hex } = await import('../server/backupManager.ts');
+const { RecursiveEarthStore, mergeHydratedStateSafely } = await import('./server/store.ts');
+const { buildRecursiveEarthProjectZip } = await import('./server/projectArchive.ts');
+const { sha256Hex } = await import('./server/backupManager.ts');
 
 const PROJECT_ROOT = process.cwd();
 
@@ -31,36 +31,45 @@ test.after(() => {
   fs.rmSync(singletonSandboxRoot, { recursive: true, force: true });
 });
 
-test('WS-1: protected specifications are preserved intact outside public/ and removed from public static serving', () => {
+test('WS-1: protected specifications are never placed in public static serving', () => {
   const publicSpecsDir = path.join(PROJECT_ROOT, 'public', 'assets', 'aistudio');
   assert.equal(fs.existsSync(publicSpecsDir), false, 'public/assets/aistudio must not exist');
-
-  const protectedDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
-  assert.equal(fs.existsSync(protectedDir), true, 'backups/protected-specs/aistudio must exist');
-
-  const spec1 = path.join(protectedDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
-  const spec2 = path.join(protectedDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
-  assert.equal(fs.existsSync(spec1), true);
-  assert.equal(fs.existsSync(spec2), true);
-
-  assert.equal(
-    sha256Hex(fs.readFileSync(spec1)),
-    '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
-  );
-  assert.equal(
-    sha256Hex(fs.readFileSync(spec2)),
-    '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
-  );
 });
 
-test('WS-1: debug.keystore remains protected in place and project ZIP archive excludes keystores, specs, state, and backups', () => {
-  const keystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
-  assert.equal(fs.existsSync(keystorePath), true, 'debug.keystore must be preserved in place');
-  assert.equal(
-    sha256Hex(fs.readFileSync(keystorePath)),
-    'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
-  );
+const protectedSpecsDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
+test(
+  'WS-1: protected specifications remain intact in the local protected backup',
+  { skip: !fs.existsSync(protectedSpecsDir) ? 'Local protected specification backups are intentionally not stored in GitHub CI.' : false },
+  () => {
+    const spec1 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
+    const spec2 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
+    assert.equal(fs.existsSync(spec1), true);
+    assert.equal(fs.existsSync(spec2), true);
+    assert.equal(
+      sha256Hex(fs.readFileSync(spec1)),
+      '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
+    );
+    assert.equal(
+      sha256Hex(fs.readFileSync(spec2)),
+      '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
+    );
+  }
+);
 
+const protectedKeystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
+test(
+  'WS-1: local debug.keystore remains protected in place',
+  { skip: !fs.existsSync(protectedKeystorePath) ? 'Local signing keystore is intentionally not stored in GitHub CI.' : false },
+  () => {
+    assert.equal(fs.existsSync(protectedKeystorePath), true);
+    assert.equal(
+      sha256Hex(fs.readFileSync(protectedKeystorePath)),
+      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
+    );
+  }
+);
+
+test('WS-1: project ZIP archive excludes keystores, specs, state, backups, and secret env files', () => {
   const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
   assert.ok(archive.fileCount > 10, 'Archive should include legitimate project files');
   assert.ok(archive.entries.includes('package.json'));
@@ -471,6 +480,122 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
   }
 });
 
+test('WS-2.3: offline queued descendant evolution is replayed through the server authorization path', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-evolve-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'Offline Evolution Anchor',
+        purpose: 'Verify offline version evolution replay.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: false,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Offline-First Web + Node Sync',
+        modules: ['OfflineQueue', 'PolicyGuard'],
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.descendant);
+
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const reconciled = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-offline-evolve',
+          transaction_id: `tx-${crypto.randomUUID()}`,
+          base_revision: baseRevision,
+          endpoint: `/api/descendants/${created.descendant!.id}/evolve`,
+          method: 'POST',
+          payload: { new_version: '2.0.0', changelog: 'Queued while offline.' },
+          created_at: new Date().toISOString(),
+          label: 'Evolve Offline Evolution Anchor',
+        },
+      ],
+      owner
+    );
+
+    assert.equal(reconciled.results[0].status, 'applied');
+    const evolved = store.listDescendantsForUser(owner).find((item) => item.id === created.descendant!.id);
+    assert.equal(evolved?.version, '2.0.0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.3: a queued batch accepts sequential mutations sharing one base revision', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-batch-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'Offline Batch Evolution Anchor',
+        purpose: 'Verify multiple queued evolutions from one offline revision.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: false,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Offline-First Web + Node Sync',
+        modules: ['OfflineQueue', 'PolicyGuard'],
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.descendant);
+
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const endpoint = `/api/descendants/${created.descendant!.id}/evolve`;
+    const reconciled = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-offline-batch-1',
+          transaction_id: 'tx-offline-batch-1',
+          base_revision: baseRevision,
+          endpoint,
+          method: 'POST',
+          payload: { new_version: '2.0.0', changelog: 'First queued evolution.' },
+          created_at: '2026-01-01T00:00:01.000Z',
+          label: 'First queued evolution',
+        },
+        {
+          id: 'mut-offline-batch-2',
+          transaction_id: 'tx-offline-batch-2',
+          base_revision: baseRevision,
+          endpoint,
+          method: 'POST',
+          payload: { new_version: '3.0.0', changelog: 'Second queued evolution.' },
+          created_at: '2026-01-01T00:00:02.000Z',
+          label: 'Second queued evolution',
+        },
+      ],
+      owner
+    );
+
+    assert.deepEqual(reconciled.results.map((result) => result.status), ['applied', 'applied']);
+    assert.equal(reconciled.current_revision, baseRevision + 2);
+    const evolved = store.listDescendantsForUser(owner).find((item) => item.id === created.descendant!.id);
+    assert.equal(evolved?.version, '3.0.0');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, never truncates if archive write fails, and preserves encrypted restore round-trip', () => {
   const { dir, store, owner } = createIsolatedStore('re-ws2-audit-');
   try {
@@ -517,6 +642,9 @@ test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, ne
     });
     assert.equal(restored.ok, true);
     assert.equal(restored.result?.verified_post_restore, true);
+    const restoreAuditTypes = store.listAuditLogs(owner).map((entry) => entry.event_type);
+    assert.ok(restoreAuditTypes.includes('BACKUP_RESTORE_APPROVED'));
+    assert.ok(restoreAuditTypes.includes('BACKUP_RESTORE_COMPLETED'));
     assert.equal(fs.existsSync(path.join(dir, '.recursive-earth-state.json.last-good')), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -555,5 +683,135 @@ test('WS-2.4 & Stage 1A-2: audit history archives overflow non-destructively, ne
     );
   } finally {
     fs.rmSync(failDir, { recursive: true, force: true });
+  }
+});
+
+test('Stage 1A-2: malformed encrypted-backup KDF and nonce fields are rejected safely', () => {
+  const { store, owner } = createIsolatedStore('re-ws1a2-kdf-');
+  const passphrase = 'Validated-Recovery-Passphrase-8842!';
+  const exported = store.exportEncryptedBackup(owner, passphrase);
+  assert.equal(exported.ok, true);
+  assert.ok(exported.bundle);
+
+  const invalidCases: Array<{
+    name: string;
+    mutate: (candidate: any) => void;
+  }> = [
+    { name: 'non-power-of-two N', mutate: (candidate) => { candidate.crypto.kdf_params.N = 20000; } },
+    { name: 'fractional N', mutate: (candidate) => { candidate.crypto.kdf_params.N = 32768.5; } },
+    { name: 'fractional r', mutate: (candidate) => { candidate.crypto.kdf_params.r = 8.5; } },
+    { name: 'fractional p', mutate: (candidate) => { candidate.crypto.kdf_params.p = 1.5; } },
+    { name: 'invalid salt length', mutate: (candidate) => { candidate.crypto.salt_hex = 'abcd'; } },
+    { name: 'invalid IV length', mutate: (candidate) => { candidate.crypto.iv_hex = 'abcd'; } },
+    { name: 'invalid authentication-tag length', mutate: (candidate) => { candidate.crypto.auth_tag_hex = 'abcd'; } },
+  ];
+
+  for (const invalidCase of invalidCases) {
+    const candidate = JSON.parse(JSON.stringify(exported.bundle));
+    invalidCase.mutate(candidate);
+    assert.doesNotThrow(() => {
+      const result = store.previewEncryptedBackupImport(owner, candidate, passphrase);
+      assert.equal(result.ok, false, `${invalidCase.name} must be rejected`);
+    }, `${invalidCase.name} must return a structured rejection, not throw`);
+  }
+
+  const validPreview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+  assert.equal(validPreview.ok, true, 'existing valid backup parameters must remain import-compatible');
+  assert.ok(validPreview.preview?.verification.valid_and_recoverable);
+});
+
+test('Stage 1A-2: encrypted restore rollback restores exact original files and verifies both hashes', () => {
+  const storeSource = fs.readFileSync(path.join(PROJECT_ROOT, 'server/store.ts'), 'utf8');
+  const start = storeSource.indexOf('public confirmEncryptedBackupRestore(');
+  const end = storeSource.indexOf('\nexport const store =', start);
+  assert.ok(start >= 0 && end > start, 'Encrypted restore implementation must exist');
+  const restore = storeSource.slice(start, end);
+  assert.match(restore, /previousPrimaryRaw/);
+  assert.match(restore, /previousLastGoodRaw/);
+  assert.match(restore, /previousPrimarySha256/);
+  assert.match(restore, /previousLastGoodSha256/);
+  assert.match(restore, /atomicWriteFile\(this\.dataFile, previousPrimaryRaw\)/);
+  assert.match(restore, /atomicWriteFile\(this\.lastGoodFile, previousLastGoodRaw\)/);
+  assert.match(restore, /if \(rollbackVerified\)[\s\S]*?this\.persistenceBlockedOnCorruption = previousBlockedFlag/);
+  assert.doesNotMatch(restore, /persistToDisk\(previousState/);
+  assert.match(restore, /BACKUP_RESTORE_APPROVED/);
+  assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
+});
+
+
+test('Stage 1A-2: injected last-good promotion failure restores exact pre-restore bytes', () => {
+  const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-rollback-injection-');
+  const lastGoodFile = `${dataFile}.last-good`;
+  try {
+    const passphrase = 'Rollback-Injection-Passphrase-8841!';
+    const exported = store.exportEncryptedBackup(owner, passphrase);
+    assert.equal(exported.ok, true);
+    assert.ok(exported.bundle);
+
+    const sectorId = store.listSectorsForUser(owner)[0]?.id;
+    assert.ok(sectorId, 'seeded sector is required for isolated rollback test');
+    const added = store.createDescendant({
+      name: 'State Added After Backup',
+      purpose: 'Ensures rollback restores the state that existed immediately before the failed restore.',
+      sector_id: sectorId,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-rollback-test',
+      modules: ['RollbackInjection'],
+    }, owner);
+    assert.equal(added.ok, true);
+
+    const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+    assert.equal(preview.ok, true);
+    assert.ok(preview.preview?.verification.valid_and_recoverable);
+
+    // Snapshot after preview, immediately before confirmation mutates live state.
+    const originalPrimary = fs.readFileSync(dataFile, 'utf8');
+    const originalLastGood = fs.readFileSync(lastGoodFile, 'utf8');
+
+    type PersistHook = (
+      targetState?: unknown,
+      options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
+    ) => void;
+    const internalStore = store as unknown as { persistToDisk: PersistHook };
+    const originalPersistToDisk = internalStore.persistToDisk;
+    let injectedFailure = false;
+    internalStore.persistToDisk = function (targetState, options) {
+      originalPersistToDisk.call(store, targetState, options);
+      if (options?.skipLastGood && !injectedFailure) {
+        injectedFailure = true;
+        throw new Error('Injected failure after primary write and before .last-good promotion.');
+      }
+    };
+
+    const restored = store.confirmEncryptedBackupRestore({
+      stageId: preview.preview!.stage_id,
+      confirmPhrase: 'CONFIRM RESTORE LIVE STATE',
+      expectedBackupId: preview.preview!.backup_id,
+      owner,
+    });
+
+    assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
+    assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
+    assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
+    assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
+    assert.ok(
+      store.listDescendantsForUser(owner).some((desc) => desc.name === 'State Added After Backup'),
+      'in-memory state must return to the pre-restore state'
+    );
+    assert.equal(
+      (store as unknown as { persistenceBlockedOnCorruption: boolean }).persistenceBlockedOnCorruption,
+      false,
+      'verified rollback must restore the previous persistence-blocked flag'
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
