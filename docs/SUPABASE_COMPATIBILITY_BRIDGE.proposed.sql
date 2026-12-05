@@ -26,24 +26,10 @@ create index recursive_earth_sync_records_identity_idx
 
 alter table public.recursive_earth_sync_records enable row level security;
 
-create policy "recursive earth owner reads sync records"
-  on public.recursive_earth_sync_records
-  for select to authenticated
-  using (public.is_recursive_earth_owner());
-
-create policy "recursive earth owner inserts sync records"
-  on public.recursive_earth_sync_records
-  for insert to authenticated
-  with check (public.is_recursive_earth_owner());
-
-create policy "recursive earth owner updates sync records"
-  on public.recursive_earth_sync_records
-  for update to authenticated
-  using (public.is_recursive_earth_owner())
-  with check (public.is_recursive_earth_owner());
-
-grant select, insert, update on public.recursive_earth_sync_records to authenticated;
-grant select, insert, update, delete on public.recursive_earth_sync_records to service_role;
+-- The bridge is accessed through the authenticated server using service_role.
+-- No direct table privileges are granted to anon or authenticated clients.
+revoke all on table public.recursive_earth_sync_records from public, anon, authenticated;
+grant select, insert, update on public.recursive_earth_sync_records to service_role;
 
 create table public.recursive_earth_sync_events (
   id uuid primary key,
@@ -67,17 +53,8 @@ create index recursive_earth_sync_events_actor_idx
 
 alter table public.recursive_earth_sync_events enable row level security;
 
-create policy "recursive earth owner reads sync events"
-  on public.recursive_earth_sync_events
-  for select to authenticated
-  using (public.is_recursive_earth_owner());
-
-create policy "recursive earth owner appends sync events"
-  on public.recursive_earth_sync_events
-  for insert to authenticated
-  with check (public.is_recursive_earth_owner());
-
-grant select, insert on public.recursive_earth_sync_events to authenticated;
+-- Audit events are read/written only through the authenticated server.
+revoke all on table public.recursive_earth_sync_events from public, anon, authenticated;
 grant select, insert on public.recursive_earth_sync_events to service_role;
 
 -- Intentionally no UPDATE or DELETE grants/policies for audit events.
