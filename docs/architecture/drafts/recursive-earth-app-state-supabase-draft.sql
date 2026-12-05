@@ -1,4 +1,6 @@
 -- DRAFT ONLY — do not execute against production without Owner review.
+-- Public-schema RPC wrappers are service-role-only; underlying tables remain in
+-- the unexposed recursive_earth_private schema. Functions use SECURITY INVOKER.
 -- Additive objects only. Existing RECOIN objects, public tables, re_descendants,
 -- and protected root records are intentionally untouched.
 -- Run only after verifying the schema exists and the target project is correct.
@@ -45,7 +47,7 @@ grant usage on schema recursive_earth_private to service_role;
 grant select, insert, update on recursive_earth_private.app_state_snapshots to service_role;
 grant select, insert on recursive_earth_private.app_state_mutations to service_role;
 
-create or replace function recursive_earth_private.read_app_state_snapshot(
+create or replace function public.read_recursive_earth_app_state_snapshot(
   p_installation_id uuid
 ) returns jsonb
 language plpgsql
@@ -81,7 +83,7 @@ begin
 end;
 $function$;
 
-create or replace function recursive_earth_private.commit_app_state_snapshot(
+create or replace function public.commit_recursive_earth_app_state_snapshot(
   p_installation_id uuid,
   p_expected_revision bigint,
   p_mutation_id uuid,
@@ -179,13 +181,13 @@ begin
 end;
 $function$;
 
-revoke all on function recursive_earth_private.read_app_state_snapshot(uuid)
+revoke all on function public.read_recursive_earth_app_state_snapshot(uuid)
   from public, anon, authenticated;
-revoke all on function recursive_earth_private.commit_app_state_snapshot(
+revoke all on function public.commit_recursive_earth_app_state_snapshot(
   uuid, bigint, uuid, jsonb, text, text, text, text
 ) from public, anon, authenticated;
-grant execute on function recursive_earth_private.read_app_state_snapshot(uuid)
+grant execute on function public.read_recursive_earth_app_state_snapshot(uuid)
   to service_role;
-grant execute on function recursive_earth_private.commit_app_state_snapshot(
+grant execute on function public.commit_recursive_earth_app_state_snapshot(
   uuid, bigint, uuid, jsonb, text, text, text, text
 ) to service_role;
