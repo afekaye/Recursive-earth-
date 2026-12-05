@@ -43,9 +43,22 @@ jobs:
         env:
           PGPASSWORD: recursive-earth-test
         run: |
-          psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
+          psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS; CREATE ROLE authenticator NOINHERIT LOGIN PASSWORD 'recursive-earth-test'; GRANT anon, authenticated, service_role TO authenticator;"
           psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -f supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql
           psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -f tests/recoinSupabaseSync.pg.sql
+      - name: Start disposable PostgREST API
+        run: |
+          docker run -d --name recoin-postgrest --network host \
+            -e PGRST_DB_URI=postgres://authenticator:recursive-earth-test@127.0.0.1:5432/recursive_earth_test \
+            -e PGRST_DB_SCHEMAS=public \
+            -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_JWT_SECRET=recursive-earth-ci-jwt-secret-32-characters-long \
+            postgrest/postgrest:v12.2.3
+      - name: Verify RECOIN RPC through PostgREST
+        env:
+          POSTGREST_URL: http://127.0.0.1:3000
+          PGRST_JWT_SECRET: recursive-earth-ci-jwt-secret-32-characters-long
+        run: node tests/recoinSupabaseSync.postgrest.mjs
       - name: Verify concurrent two-device RECOIN compare-and-swap
         env:
           PGPASSWORD: recursive-earth-test
