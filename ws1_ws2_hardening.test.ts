@@ -11,9 +11,9 @@ const singletonSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-ws12-sing
 process.env.RECURSIVE_EARTH_DATA_FILE = path.join(singletonSandboxRoot, '.recursive-earth-state.json');
 process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(singletonSandboxRoot, 'backups');
 
-const { RecursiveEarthStore, mergeHydratedStateSafely } = await import('../server/store.ts');
-const { buildRecursiveEarthProjectZip } = await import('../server/projectArchive.ts');
-const { sha256Hex } = await import('../server/backupManager.ts');
+const { RecursiveEarthStore, mergeHydratedStateSafely } = await import('./server/store.ts');
+const { buildRecursiveEarthProjectZip } = await import('./server/projectArchive.ts');
+const { sha256Hex } = await import('./server/backupManager.ts');
 
 const PROJECT_ROOT = process.cwd();
 
