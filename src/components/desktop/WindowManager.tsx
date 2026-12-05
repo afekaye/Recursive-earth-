@@ -262,9 +262,10 @@ export const DesktopWindowFrame: React.FC<WindowFrameProps> = ({
           <button
             type="button"
             onClick={() => onMinimize(win.instanceId)}
-            title="Minimise to Dock"
+            disabled={win.isDirty}
+            title={win.isDirty ? 'Wait for this draft to save before minimising' : 'Minimise to Dock'}
             aria-label={`Minimise ${win.title}`}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
