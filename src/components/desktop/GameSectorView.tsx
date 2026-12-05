@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   EcosystemUser,
   GameSectorModule,
@@ -25,6 +26,7 @@ interface GameSectorViewProps {
   sessions: GameSessionRecord[];
   ecosystemFace?: PrimaryEcosystemId;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const INITIAL_GRID = [1, 0, 1, 0, 1, 1, 0, 0, 1]; // 3x3 Lattice Equilibrium Board (all 1s = stabilized)
@@ -35,23 +37,28 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   sessions,
   ecosystemFace = 'positive',
   onRefresh,
+  onDirtyChange,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(modules[0]?.id || '');
-  const [showCreator, setShowCreator] = useState(false);
-  const [name, setName] = useState('');
-  const [genre, setGenre] = useState<GameSectorModule['genre']>('quantum_puzzle');
-  const [description, setDescription] = useState('');
+  const durable = useDurableDraft(`re:draft:${user.id}:game-sector:${ecosystemFace}`, {
+    selectedId: modules[0]?.id || '', showCreator: false, name: '',
+    genre: 'quantum_puzzle' as GameSectorModule['genre'], description: '',
+    playingModuleId: modules[0]?.id || null, grid: INITIAL_GRID, turns: 0, score: 120,
+  });
+  const { selectedId, showCreator, name, genre, description, playingModuleId, grid, turns, score } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setSelectedId = (selectedId: string) => patchDraft({ selectedId });
+  const setShowCreator = (showCreator: boolean) => patchDraft({ showCreator });
+  const setName = (name: string) => patchDraft({ name });
+  const setGenre = (genre: GameSectorModule['genre']) => patchDraft({ genre });
+  const setDescription = (description: string) => patchDraft({ description });
+  const setPlayingModuleId = (playingModuleId: string | null) => patchDraft({ playingModuleId });
+  const setGrid = (next: number[] | ((current: number[]) => number[])) => durable.setValue((prev) => ({ ...prev, grid: typeof next === 'function' ? next(prev.grid) : next }));
+  const setTurns = (next: number | ((current: number) => number)) => durable.setValue((prev) => ({ ...prev, turns: typeof next === 'function' ? next(prev.turns) : next }));
+  const setScore = (next: number | ((current: number) => number)) => durable.setValue((prev) => ({ ...prev, score: typeof next === 'function' ? next(prev.score) : next }));
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  // Interactive Contained Simulation Board State
-  const [playingModuleId, setPlayingModuleId] = useState<string | null>(
-    modules[0]?.id || null
-  );
-  const [grid, setGrid] = useState<number[]>(INITIAL_GRID);
-  const [turns, setTurns] = useState(0);
-  const [score, setScore] = useState(120);
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
 
   const selected =
     modules.find((m) => m.id === selectedId) ||
