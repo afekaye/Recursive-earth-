@@ -72,7 +72,7 @@ export const NegativeLabOverviewApp: React.FC<{
   const setTargetTitle = (targetTitle: string) => patchDraft({ targetTitle });
   const setChallengeThesis = (challengeThesis: string) => patchDraft({ challengeThesis });
   const setSeverity = (severity: NegativeChallengeRecord['severity']) => patchDraft({ severity });
-  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
   const [chalBusy, setChalBusy] = useState(false);
   const [chalMsg, setChalMsg] = useState<string | null>(null);
   const [chalErr, setChalErr] = useState<string | null>(null);
@@ -354,7 +354,7 @@ export const NegativeSandboxApp: React.FC<{
   const setScenarioType = (scenarioType: SandboxSimulationRun['scenario_type']) => patchDraft({ scenarioType });
   const setTitle = (title: string) => patchDraft({ title });
   const setTargetModel = (targetModel: string) => patchDraft({ targetModel });
-  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
   const [running, setRunning] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -556,7 +556,7 @@ export const BalanceEvaluationApp: React.FC<{
   const setTargetRef = (targetRef: string) => patchDraft({ targetRef });
   const setCheckpointLabel = (checkpointLabel: string) => patchDraft({ checkpointLabel });
   const setCheckpointFace = (checkpointFace: PrimaryEcosystemId) => patchDraft({ checkpointFace });
-  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
