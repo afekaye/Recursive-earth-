@@ -370,7 +370,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       </div>
 
       {activeTab === 'competitions' && (
-        <CompetitionHubView user={user} onRefresh={onRefresh} />
+        <CompetitionHubView user={user} onRefresh={onRefresh} onDirtyChange={onDirtyChange} />
       )}
 
       {activeTab === 'wallets' && (
