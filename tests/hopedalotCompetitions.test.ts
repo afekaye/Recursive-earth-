@@ -111,7 +111,11 @@ test('scheduled competitions close even when first inspected after their end tim
     persisted.hopedalot_competitions[0].status = 'scheduled';
     fs.writeFileSync(dataFile, JSON.stringify(persisted));
 
-    const snapshot = store.getHopedalotCompetitionSnapshot(owner);
+    const reloadedStore = new RecursiveEarthStore({
+      dataFile,
+      backupRoot: path.join(root, 'backups'),
+    });
+    const snapshot = reloadedStore.getHopedalotCompetitionSnapshot(owner);
     assert.equal(snapshot.competitions[0].status, 'submission_closed');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
