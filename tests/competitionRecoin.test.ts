@@ -12,6 +12,7 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const users = store.listUsersForOwner();
     const owner = users.find(u => u.role === 'owner')!;
     const steward = users.find(u => u.role === 'steward')!;
+    const love = users.find(u => u.role === 'love')!;
     store.updateRecoinPolicy({ enabled: true }, owner);
     const start_at = new Date(Date.now() - 60_000).toISOString();
     const end_at = new Date(Date.now() + 86_400_000).toISOString();
@@ -23,7 +24,7 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     assert.equal(store.listCompetitions(steward).length, 1, 'eligible Love can browse without RECOIN capability');
     assert.equal(store.submitCompetitionEntry(id, { title: 'Missing metrics', description: 'A valid description but no performance metrics.', submission_url: 'https://example.test/no-metrics' }, steward).ok, false);
     assert.equal(store.submitCompetitionEntry(id, { title: 'Invalid metrics', description: 'Artwork views must be a whole number.', submission_url: 'https://example.test/bad-metrics', performance_metrics: { views: 1.5 } }, steward).ok, false);
-    const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100, votes: 10 } }, steward);
+    const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100, votes: 10 }, allow_public_promotion: true }, steward);
     assert.equal(entry.ok, true);
     assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate', performance_metrics: { views: 100, votes: 10 } }, steward).ok, false);
     assert.equal(store.submitCompetitionEntry(id, { title: 'Another artwork', description: 'The same evidence URL cannot be submitted twice.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100 } }, steward).ok, false);
@@ -40,6 +41,10 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const state = store.getRecoinState(owner);
     assert.ok(state.ledger.some(x => x.id === paid.ledger_id && x.event_id === `competition:${id}:${entry.entry!.id}` && x.issuance_category === 'competition_prize' && x.amount === 75));
     assert.equal(store.getEconomyOverview(owner).wallets.find(w => w.owner_id === steward.id)?.earned_balance, 75);
+    assert.equal(store.listCompetitions(love).find(p => p.id === id)?.entries.length, 0, 'unpublished results stay private');
+    assert.equal(store.setCompetitionStatus(id, 'closed', owner).ok, true);
+    assert.equal(store.publishCompetitionResults(id, true, owner).ok, true);
+    assert.equal(store.listCompetitions(love).find(p => p.id === id)?.entries.some(e => e.id === entry.entry!.id), true, 'only opted-in winners appear after publication');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
