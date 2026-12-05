@@ -1430,6 +1430,21 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           </button>
         </div>
       )}
+      {windowRestoreWarning && (
+        <div
+          role="status"
+          className="relative z-30 bg-amber-950/95 border-b border-amber-700 px-4 py-2 text-xs text-amber-100 flex items-center justify-between gap-4"
+        >
+          <span>{windowRestoreWarning}</span>
+          <button
+            type="button"
+            onClick={() => setWindowRestoreWarning(null)}
+            className="text-amber-300 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* MAIN DESKTOP CANVAS + MANAGED WINDOWS */}
       <main ref={workspaceRef} className="relative flex-1 min-h-0 overflow-hidden">
@@ -1650,6 +1665,46 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
             </DesktopWindowFrame>
           );
         })}
+
+        {pendingWindowAction && (
+          <div className="absolute inset-0 z-[90] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="unsaved-work-title"
+              className="w-full max-w-md rounded-2xl border border-amber-700/70 bg-slate-950 p-5 shadow-2xl"
+            >
+              <h2 id="unsaved-work-title" className="text-base font-semibold text-amber-100">
+                Unsaved work
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                {pendingWindowAction.type === 'reset'
+                  ? `Resetting the desktop will close ${windows.filter((window) => window.isDirty).length} window(s) with unsaved work.`
+                  : pendingWindowAction.type === 'sign_out'
+                    ? `Signing out will close ${windows.filter((window) => window.isDirty).length} window(s) with unsaved work.`
+                    : pendingWindowAction.type === 'back'
+                      ? `Going back will replace ${windows.find((window) => window.instanceId === pendingWindowAction.instanceId)?.title ?? 'this application'} in its window and discard its unsaved work.`
+                      : `Closing ${windows.find((window) => window.instanceId === pendingWindowAction.instanceId)?.title ?? 'this application'} will discard its unsaved work.`}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingWindowAction(null)}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmPendingWindowAction}
+                  className="rounded-lg border border-rose-500/60 bg-rose-950/70 px-3 py-2 text-xs font-semibold text-rose-100 hover:bg-rose-900"
+                >
+                  Discard and Continue
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
 
         {/* APPLICATION LAUNCHER OVERLAY */}
         {launcherOpen && (
