@@ -1307,7 +1307,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
               RECOIN Shared Supabase Synchronization
             </h2>
             <span className={`font-mono ${recoinSyncStatus.initialized ? 'text-emerald-300' : recoinSyncStatus.enabled ? 'text-amber-300' : 'text-slate-400'}`}>
-              {recoinSyncStatus.initialized ? 'INITIALIZED' : recoinSyncStatus.enabled ? 'AWAITING OWNER SEED' : 'DISABLED'}
+              {recoinSyncStatus.error ? 'RPC UNAVAILABLE' : recoinSyncStatus.initialized ? 'INITIALIZED' : recoinSyncStatus.enabled ? 'AWAITING OWNER SEED' : 'DISABLED'}
             </span>
           </div>
           <p className="text-slate-400">
