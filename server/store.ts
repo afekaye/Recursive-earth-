@@ -6309,6 +6309,7 @@ export class RecursiveEarthStore {
       finalAmount = 0;
     }
 
+    const stateBefore = JSON.stringify(this.state);
     const userWallet = this.ensureWallet(
       `wallet-user-${params.recipient.id}`,
       'user',
@@ -6358,6 +6359,10 @@ export class RecursiveEarthStore {
     ledger.unshift(entry);
     this.state.recoin_ledger = retainRecentRecoinLedgerEntries(ledger);
     this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { awardedAmount: 0, entry: null };
+    }
     return { awardedAmount: finalAmount, entry };
   }
 
@@ -6400,6 +6405,7 @@ export class RecursiveEarthStore {
       }
     }
 
+    const stateBefore = JSON.stringify(this.state);
     const userWallet = this.ensureWallet(
       `wallet-user-${user.id}`,
       'user',
@@ -6448,6 +6454,10 @@ export class RecursiveEarthStore {
       details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
     });
     this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { awarded: false, amount: 0, reason: 'Login Coin award rolled back because durable persistence failed.' };
+    }
     return {
       awarded: true,
       amount: rewardAmount,
@@ -8417,6 +8427,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Transfer amount must be a positive whole RECOIN amount.' };
     }
 
+    const stateBefore = JSON.stringify(this.state);
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
       'user',
@@ -8486,7 +8497,12 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}.`,
     });
+    this.state.recoin_ledger = retainRecentRecoinLedgerEntries(this.state.recoin_ledger);
     this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'RECOIN transfer rolled back because durable persistence failed.' };
+    }
     return { ok: true };
   }
 
