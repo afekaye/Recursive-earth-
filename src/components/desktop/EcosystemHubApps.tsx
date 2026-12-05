@@ -166,7 +166,7 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   const setMode = (mode: 'novice' | 'amateur' | 'professional') => durable.setValue((prev) => ({ ...prev, mode }));
   useEffect(() => {
     onDirtyChange?.(durable.hasUnsavedChanges);
-  }, [durable.status, onDirtyChange]);
+  }, [durable.hasUnsavedChanges, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latest, setLatest] = useState<WillSession | null>(null);
@@ -221,7 +221,7 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
   const setShowCreate = (value: boolean | ((current: boolean) => boolean)) => patchDraft({ showCreate: typeof value === 'function' ? value(showCreate) : value });
   useEffect(() => {
     onDirtyChange?.(durable.hasUnsavedChanges);
-  }, [durable.status, onDirtyChange]);
+  }, [durable.hasUnsavedChanges, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -276,7 +276,7 @@ export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsIntero
   const setMode = (mode: OsInteroperabilityProfile['sandbox_mode']) => patchDraft({ mode });
   const setCapabilities = (capabilities: string) => patchDraft({ capabilities });
   const setNotes = (notes: string) => patchDraft({ notes });
-  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.hasUnsavedChanges, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
@@ -308,7 +308,7 @@ export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGo
   const setSupport = (support: string) => patchDraft({ support });
   const setNotes = (notes: string) => patchDraft({ notes });
   const setLaunchNotes = (launchNotes: string) => patchDraft({ launchNotes });
-  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.hasUnsavedChanges, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
