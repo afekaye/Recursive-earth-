@@ -175,6 +175,7 @@ const LEGACY_TAB_MAP: Record<string, string> = {
   afekaye: 'app:afekaye',
   game_sector: 'app:game_sector',
   recoin_economy: 'app:recoin_economy',
+  competitions: 'app:competitions',
   atomic_earth: 'app:atomic_earth',
   will: 'app:will',
   social_hub: 'app:social_hub',
