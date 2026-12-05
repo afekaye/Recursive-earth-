@@ -93,6 +93,7 @@ import {
 } from './EcosystemHubApps';
 import { GameSectorView } from './GameSectorView';
 import { RecoinEconomyView } from './RecoinEconomyView';
+import { CompetitionHubView } from './CompetitionHubView';
 import {
   AppManagerApp,
   ConnectionGovernanceApp,
@@ -963,6 +964,16 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
           sessions={gameSessions}
           ecosystemFace={primaryFace}
+          onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+        />
+      );
+    }
+
+    if (app.id === 'app:competitions') {
+      return (
+        <CompetitionHubView
+          user={user}
           onRefresh={onRefresh}
           onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
