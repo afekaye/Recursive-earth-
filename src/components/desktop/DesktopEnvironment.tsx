@@ -1403,6 +1403,18 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           </button>
         </div>
       )}
+      {windowRestoreWarning && (
+        <div role="status" className="relative z-30 bg-amber-950/95 border-b border-amber-700 px-4 py-2 text-xs text-amber-100 flex items-center justify-between gap-4">
+          <span>{windowRestoreWarning}</span>
+          <button
+            type="button"
+            onClick={() => setWindowRestoreWarning(null)}
+            className="text-amber-300 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* MAIN DESKTOP CANVAS + MANAGED WINDOWS */}
       <main ref={workspaceRef} className="relative flex-1 min-h-0 overflow-hidden">
