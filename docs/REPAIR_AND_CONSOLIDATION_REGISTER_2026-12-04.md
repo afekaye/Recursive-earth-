@@ -418,3 +418,14 @@ These requirements are consolidated as architecture direction and Owner requirem
 - The only new application-code change in this continuation is the isolated PR #2 route validation update. PR #4 remains an isolated authorization guard under review.
 - No change to `main`, Supabase, SQL, RLS, secrets, canonical/historical roots, `re_descendants`, Netlify configuration or deployment was made.
 - The docs register itself remains on its documentation-only branch. No production release is authorized or claimed.
+
+
+## 15. GAME-SECTOR fail-closed permission correction — 5 December 2026
+
+A deeper comparison of `main` and the audit branch exposed an additional authorization mismatch that the earlier PR #4 review had not captured:
+- `main` and the initial PR #4 branch used `user.permissions.can_access_game_sector !== false`, which treats an absent/undefined optional permission as an allow.
+- The audit branch already used the safer explicit-grant rule and checked sector visibility. PR #4 now carries the minimal equivalent protection into its isolated repair branch rather than merging the broad audit branch.
+- Non-Owner access now requires the literal boolean `can_access_game_sector === true`, visibility of GAME-SECTOR through `listSectorsForUser`, and a non-restricted/non-suspended role. Archived and owner-only GAME-SECTOR restrictions remain enforced.
+- Module listing now filters `owner_only` modules to the Owner/creator and `sector_scoped` modules to users who can access the referenced sector.
+- Latest PR #4 commit: `91c0ed94f801bc0581fbc8e356c4f6f818b33e5c`; static source re-fetched and inspected. No workflow run was returned for this commit. Runtime tests and full build remain outstanding; this is a code-level correction awaiting verification, not a release.
+- This correction is isolated to PR #4's `server/store.ts`. No changes to `main`, Supabase, SQL, protected lineage, secrets or deployment.
