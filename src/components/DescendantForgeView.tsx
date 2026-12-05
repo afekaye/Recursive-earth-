@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { GitBranch, Plus, Download, ArrowUpCircle, Lock, ShieldAlert, CheckCircle2, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { enqueueOfflineMutation } from '../lib/offlineSync';
+import { useDurableDraft } from '../lib/useDurableDraft';
 import type {
   DescendantAccessPolicy,
   DescendantApp,
@@ -36,22 +37,29 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
   onOpenDescendantApp,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(descendants[0]?.id || '');
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [evolveVersion, setEvolveVersion] = useState('');
-  const [evolveNotes, setEvolveNotes] = useState('');
+  const durable = useDurableDraft(`re:draft:${user.id}:descendant-forge:${ecosystemFace}`, {
+    showCreateForm: false, evolveVersion: '', evolveNotes: '', name: '', purpose: '',
+    parentId: '', sectorId: sectors[0]?.id || '',
+    accessPolicy: 'authorized_loves' as DescendantAccessPolicy,
+    allowFork: true, allowExport: false, allowRe: false,
+    protectedResources: 'core_weights.bin, lineage_manifest.json',
+  });
+  const { showCreateForm, evolveVersion, evolveNotes, name, purpose, parentId, sectorId, accessPolicy, allowFork, allowExport, allowRe, protectedResources } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setShowCreateForm = (value: boolean | ((current: boolean) => boolean)) => patchDraft({ showCreateForm: typeof value === 'function' ? value(showCreateForm) : value });
+  const setEvolveVersion = (evolveVersion: string) => patchDraft({ evolveVersion });
+  const setEvolveNotes = (evolveNotes: string) => patchDraft({ evolveNotes });
+  const setName = (name: string) => patchDraft({ name });
+  const setPurpose = (purpose: string) => patchDraft({ purpose });
+  const setParentId = (parentId: string) => patchDraft({ parentId });
+  const setSectorId = (sectorId: string) => patchDraft({ sectorId });
+  const setAccessPolicy = (accessPolicy: DescendantAccessPolicy) => patchDraft({ accessPolicy });
+  const setAllowFork = (allowFork: boolean) => patchDraft({ allowFork });
+  const setAllowExport = (allowExport: boolean) => patchDraft({ allowExport });
+  const setAllowRe = (allowRe: boolean) => patchDraft({ allowRe });
+  const setProtectedResources = (protectedResources: string) => patchDraft({ protectedResources });
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [exportedJson, setExportedJson] = useState<string | null>(null);
-
-  // Create/Fork Form State
-  const [name, setName] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [parentId, setParentId] = useState('');
-  const [sectorId, setSectorId] = useState(sectors[0]?.id || '');
-  const [accessPolicy, setAccessPolicy] = useState<DescendantAccessPolicy>('authorized_loves');
-  const [allowFork, setAllowFork] = useState(true);
-  const [allowExport, setAllowExport] = useState(false);
-  const [allowRe, setAllowRe] = useState(false);
-  const [protectedResources, setProtectedResources] = useState('core_weights.bin, lineage_manifest.json');
   const [submitting, setSubmitting] = useState(false);
 
   const selected = descendants.find((d) => d.id === selectedId) || descendants[0] || null;
@@ -61,13 +69,13 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    const dirty = Boolean(
+    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(
       (showCreateForm && (name.trim() || purpose.trim())) ||
         evolveVersion.trim() ||
         evolveNotes.trim()
     );
     onDirtyChangeRef.current(dirty);
-  }, [showCreateForm, name, purpose, evolveVersion, evolveNotes]);
+  }, [showCreateForm, name, purpose, evolveVersion, evolveNotes, durable.status]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
