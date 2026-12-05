@@ -16,7 +16,7 @@ const METRICS: Record<CompetitionKind, { key: string; label: string }[]> = {
   video_ambassador: [{key:'views',label:'Video views'},{key:'likes',label:'Likes'},{key:'comments',label:'Comments'},{key:'shares',label:'Shares'},{key:'watch_minutes',label:'Watch minutes'}],
   farmer_of_the_year: [{key:'production_kg',label:'Production (kg)'},{key:'quality_score',label:'Quality score'},{key:'sustainability_score',label:'Sustainability score'},{key:'on_time_deliveries',label:'On-time deliveries'}],
 };
-type EntryDraft = { title:string; description:string; url:string; metrics:Record<string,number> };
+type EntryDraft = { title:string; description:string; url:string; metrics:Record<string,number>; allow_public_promotion:boolean };
 const calculateIndicators = (kind:CompetitionKind, metrics:Record<string,number> = {}) => {
   const ratio = (numerator:number, denominator:number) => denominator > 0 ? `${((numerator/denominator)*100).toFixed(2)}%` : '—';
   if (kind === 'monthly_advertiser') return [
@@ -60,7 +60,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
     Object.values(entryDrafts).some(x => x.title.trim() || x.description.trim() || x.url.trim() || Object.keys(x.metrics).length > 0));
   useDirtySignal(dirty, onDirtyChange);
   const patchEntry = (id:string, patch:Partial<EntryDraft>) => setEntryDrafts(prev=>({
-    ...prev,[id]:{title:prev[id]?.title||'',description:prev[id]?.description||'',url:prev[id]?.url||'',metrics:prev[id]?.metrics||{},...patch}
+    ...prev,[id]:{title:prev[id]?.title||'',description:prev[id]?.description||'',url:prev[id]?.url||'',metrics:prev[id]?.metrics||{},allow_public_promotion:prev[id]?.allow_public_promotion||false,...patch}
   }));
 
   const load = async () => {
@@ -91,11 +91,11 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
     void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/status`,{method:'PATCH',body:{status}}); },`Programme status changed to ${status}.`);
 
   const submit = (p:CompetitionProgram,event:React.FormEvent) => {
-    event.preventDefault(); const draft=entryDrafts[p.id] || {title:'',description:'',url:'',metrics:{}};
+    event.preventDefault(); const draft=entryDrafts[p.id] || {title:'',description:'',url:'',metrics:{},allow_public_promotion:false};
     void run(async()=>{
       await apiRequest(`/api/competitions/${encodeURIComponent(p.id)}/entries`,{method:'POST',body:{
         title:draft.title,description:draft.description,submission_url:draft.url,
-        performance_metrics:draft.metrics,
+        performance_metrics:draft.metrics,allow_public_promotion:draft.allow_public_promotion,
       }});
       setEntryDrafts(prev=>({...prev,[p.id]:{title:'',description:'',url:'',metrics:{}}}));
     },'Entry submitted for Owner review.');
@@ -109,6 +109,9 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
   };
   const payout = (p:CompetitionProgram,eid:string) =>
     void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/entries/${encodeURIComponent(eid)}/payout`,{method:'POST'}); },'Owner-approved RECOIN prize issued and recorded.');
+  const publishResults = (p:CompetitionProgram,published:boolean) =>
+    void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/results`,{method:'PATCH',body:{published}}); },
+      published ? 'Consent-based leaderboard published.' : 'Public leaderboard withdrawn.');
 
   const totals = useMemo(()=>{
     const entries=programs.flatMap(p=>p.entries);
@@ -153,7 +156,8 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
       </div>
       <p className="text-slate-400">{p.description}</p>
       <p className="text-[11px] text-slate-500">{new Date(p.start_at).toLocaleString()} — {new Date(p.end_at).toLocaleString()}</p>
-      {isOwner && <div className="flex flex-wrap gap-2">{p.status==='draft' && <button disabled={busy} onClick={()=>setStatus(p,'active')} className="rounded-lg border border-emerald-700 px-3 py-2 text-emerald-300">Activate</button>}{p.status==='active' && <button disabled={busy} onClick={()=>setStatus(p,'closed')} className="rounded-lg border border-slate-700 px-3 py-2 text-slate-300">Close submissions</button>}</div>}
+      {p.results_published && <p className="text-emerald-300">Public leaderboard published · only participants who opted in are shown</p>}
+      {isOwner && <div className="flex flex-wrap gap-2">{p.status==='draft' && <button disabled={busy} onClick={()=>setStatus(p,'active')} className="rounded-lg border border-emerald-700 px-3 py-2 text-emerald-300">Activate</button>}{p.status==='active' && <button disabled={busy} onClick={()=>setStatus(p,'closed')} className="rounded-lg border border-slate-700 px-3 py-2 text-slate-300">Close submissions</button>}{(p.status==='closed'||p.status==='archived') && <button disabled={busy} onClick={()=>publishResults(p,!p.results_published)} className="rounded-lg border border-fuchsia-700 px-3 py-2 text-fuchsia-300">{p.results_published?'Withdraw public leaderboard':'Publish consented winners'}</button>}</div>}
       {p.status==='active' && <form onSubmit={e=>submit(p,e)} className="grid grid-cols-1 md:grid-cols-2 gap-2 rounded-lg bg-slate-900/60 p-3">
         <h5 className="md:col-span-2 text-slate-200 font-semibold">Submit your entry</h5>
         <input required placeholder="Entry title" value={entryDrafts[p.id]?.title||''} onChange={e=>patchEntry(p.id,{title:e.target.value})} className="rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100"/>
@@ -163,10 +167,11 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
           <p className="col-span-full text-slate-300 font-semibold">Category performance metrics (participant-submitted; Owner verifies against evidence)</p>
           {METRICS[p.kind].map(metric=><label key={metric.key} className="space-y-1 text-slate-400">{metric.label}<input type="number" min="0" step={['production_kg','watch_minutes','quality_score','sustainability_score'].includes(metric.key) ? 'any' : '1'} value={entryDrafts[p.id]?.metrics?.[metric.key] ?? ''} onChange={e=>{const metrics={...(entryDrafts[p.id]?.metrics||{})}; if(e.target.value==='') delete metrics[metric.key]; else metrics[metric.key]=Number(e.target.value); patchEntry(p.id,{metrics});}} className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>)}
         </div>
+        <label className="md:col-span-2 flex items-start gap-2 text-slate-400"><input type="checkbox" checked={entryDrafts[p.id]?.allow_public_promotion||false} onChange={e=>patchEntry(p.id,{allow_public_promotion:e.target.checked})} className="mt-0.5"/> I consent to my display name, entry, evidence link and verified result being shown in the public winners leaderboard if the Owner publishes results. This is optional.</label>
         <button disabled={busy} className="md:col-span-2 rounded-lg bg-cyan-600 px-3 py-2 font-semibold text-white disabled:opacity-50">Submit for Review</button>
       </form>}
       <div className="space-y-2"><h5 className="font-semibold text-slate-200">Entries ({p.entries.length})</h5>
-        {p.entries.map(e=><div key={e.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 space-y-2">
+        {[...p.entries].sort((a,b)=>(a.rank??Number.MAX_SAFE_INTEGER)-(b.rank??Number.MAX_SAFE_INTEGER)||(b.score??-1)-(a.score??-1)).map(e=><div key={e.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 space-y-2">
           <div className="flex flex-wrap justify-between gap-2"><div><p className="font-semibold text-slate-100">{e.title}</p><p className="text-slate-400">{e.participant_name} · {e.status}</p><p className="text-slate-500">{e.description}</p><p className="text-[11px] text-slate-400">Submitted metrics: {Object.entries(e.performance_metrics||{}).map(([k,v])=>`${k.replaceAll('_',' ')} ${v}`).join(' · ') || 'None'} · Owner verified: {e.metrics_verified ? 'Yes' : 'No'}</p><p className="text-[11px] text-cyan-300">Calculated indicators: {calculateIndicators(p.kind,e.performance_metrics||{}).join(' · ')}</p><a href={e.submission_url} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Open evidence</a></div><div className="text-right font-mono text-amber-300">{e.score===null?'Not judged':`Score ${e.score} · Rank ${e.rank}`}</div></div>
           {isOwner && e.status!=='paid' && e.status!=='rejected' && <div className="flex flex-wrap items-end gap-2 border-t border-slate-800 pt-2">
             <label className="text-slate-400">Score<input type="number" min="0" max="100" value={judgments[e.id]?.score??e.score??0} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:Number(x.target.value),rank:v[e.id]?.rank??e.rank??1,prize:v[e.id]?.prize??e.proposed_prize??0,metrics_verified:v[e.id]?.metrics_verified??e.metrics_verified??false}}))} className="block w-20 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
