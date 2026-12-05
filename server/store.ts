@@ -76,6 +76,11 @@ import type {
   UserPermissions,
   WebAuthnCredentialMeta,
   WillSession,
+  HopedalotCompetition,
+  HopedalotCompetitionEntry,
+  HopedalotCompetitionEarning,
+  HopedalotCompetitionSnapshot,
+  HopedalotCompetitionStream,
 } from '../src/types/recursiveEarth.ts';
 import { runQuantumStatevectorSimulation } from './quantumEngine.ts';
 import {
@@ -161,6 +166,9 @@ interface RecursiveEarthState {
   social_messages?: SocialMessage[];
   launch_governance?: LaunchGovernanceState;
   sponsorship_records?: SponsorshipRecord[];
+  hopedalot_competitions?: HopedalotCompetition[];
+  hopedalot_entries?: HopedalotCompetitionEntry[];
+  hopedalot_earnings?: HopedalotCompetitionEarning[];
   sync_revisions?: Record<string, number>;
   processed_tx_ids?: string[];
   creation_overrides?: Record<
@@ -6865,6 +6873,229 @@ export class RecursiveEarthStore {
     });
     this.persistToDisk();
     return { ok: true };
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // HOPEDALOT CREATIVE, AMBASSADORSHIP & AWARDS CENTRE
+  // ---------------------------------------------------------------------------
+  public getHopedalotCompetitionSnapshot(actor: EcosystemUser): HopedalotCompetitionSnapshot {
+    const competitions = (this.state.hopedalot_competitions || []).slice().sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const allEntries = this.state.hopedalot_entries || [];
+    const allEarnings = this.state.hopedalot_earnings || [];
+    const isOwner = actor.role === 'owner';
+    return {
+      competitions,
+      entries: allEntries.filter((entry) => isOwner || entry.participant_id === actor.id),
+      earnings: allEarnings.filter((earning) => isOwner || earning.participant_id === actor.id),
+    };
+  }
+
+  public createHopedalotCompetition(
+    input: {
+      stream: HopedalotCompetitionStream;
+      title: string;
+      cycle_label: string;
+      sequence_number?: number | null;
+      starts_at: string;
+      ends_at: string;
+      rules_summary: string;
+      prize_pool_amount?: number;
+      prize_unit?: 'RECOIN' | 'NGN' | 'USD' | 'unfunded';
+    },
+    owner: EcosystemUser
+  ): { ok: boolean; competition?: HopedalotCompetition; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required.' };
+    const title = input.title.trim();
+    const cycle = input.cycle_label.trim();
+    const rules = input.rules_summary.trim();
+    const start = Date.parse(input.starts_at);
+    const end = Date.parse(input.ends_at);
+    if (!title || !cycle || !rules || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      return { ok: false, error: 'Title, cycle, rules and a valid increasing schedule are required.' };
+    }
+    const amount = Number(input.prize_pool_amount ?? 0);
+    if (!Number.isFinite(amount) || amount < 0) return { ok: false, error: 'Prize pool must be a non-negative finite amount.' };
+    const allowedStreams: HopedalotCompetitionStream[] = ['currency_artwork', 'monthly_advertiser', 'monthly_video_ambassador', 'farmers_of_the_year'];
+    if (!allowedStreams.includes(input.stream)) return { ok: false, error: 'Unsupported competition stream.' };
+    if (!this.state.hopedalot_competitions) this.state.hopedalot_competitions = [];
+    const now = new Date().toISOString();
+    const competition: HopedalotCompetition = {
+      id: crypto.randomUUID(),
+      stream: input.stream,
+      title,
+      cycle_label: cycle,
+      sequence_number: input.sequence_number == null ? null : Math.max(1, Math.floor(input.sequence_number)),
+      status: start > Date.now() ? 'scheduled' : end > Date.now() ? 'open' : 'submission_closed',
+      starts_at: new Date(start).toISOString(),
+      ends_at: new Date(end).toISOString(),
+      rules_version: 1,
+      rules_summary: rules,
+      entry_fee_enabled: false,
+      prize_pool_amount: amount,
+      prize_unit: input.prize_unit || 'unfunded',
+      created_by: owner.id,
+      created_at: now,
+      updated_at: now,
+    };
+    this.state.hopedalot_competitions.unshift(competition);
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'HOPEDALOT_COMPETITION_CREATED',
+      severity: 'info',
+      resource_type: 'hopedalot_competition',
+      resource_id: competition.id,
+      outcome: 'allowed',
+      details: `Owner created ${competition.stream} competition ${competition.title}; entry fees remain disabled.`,
+    });
+    this.persistToDisk();
+    return { ok: true, competition };
+  }
+
+  public submitHopedalotEntry(
+    competitionId: string,
+    input: { submission_title: string; description: string; media_references?: string[]; rights_confirmed: boolean; sponsorship_disclosed?: boolean },
+    actor: EcosystemUser
+  ): { ok: boolean; entry?: HopedalotCompetitionEntry; error?: string } {
+    const competition = (this.state.hopedalot_competitions || []).find((item) => item.id === competitionId);
+    if (!competition) return { ok: false, error: 'Competition not found.' };
+    const nowMs = Date.now();
+    if (competition.status !== 'open' || nowMs < Date.parse(competition.starts_at) || nowMs > Date.parse(competition.ends_at)) {
+      return { ok: false, error: 'This competition is not accepting submissions.' };
+    }
+    const title = input.submission_title.trim();
+    if (!title || !input.rights_confirmed) return { ok: false, error: 'A submission title and confirmation of submission rights are required.' };
+    const refs = Array.isArray(input.media_references) ? input.media_references.filter((v) => typeof v === 'string' && v.trim()).slice(0, 10) : [];
+    if (!this.state.hopedalot_entries) this.state.hopedalot_entries = [];
+    const duplicate = this.state.hopedalot_entries.find((entry) => entry.competition_id === competitionId && entry.participant_id === actor.id && entry.status !== 'withdrawn');
+    if (duplicate) return { ok: false, error: 'Only one active entry per participant is currently allowed in this competition.' };
+    const now = new Date().toISOString();
+    const entry: HopedalotCompetitionEntry = {
+      id: crypto.randomUUID(),
+      competition_id: competitionId,
+      participant_id: actor.id,
+      participant_name: actor.display_name,
+      submission_title: title,
+      description: input.description.trim().slice(0, 4000),
+      media_references: refs,
+      rights_confirmed: true,
+      sponsorship_disclosed: input.sponsorship_disclosed === true,
+      status: 'submitted',
+      score: null,
+      judge_notes: '',
+      created_at: now,
+      updated_at: now,
+    };
+    this.state.hopedalot_entries.unshift(entry);
+    this.recordAudit({
+      actor_id: actor.id,
+      actor_email: actor.email,
+      event_type: 'HOPEDALOT_ENTRY_SUBMITTED',
+      severity: 'info',
+      resource_type: 'hopedalot_competition_entry',
+      resource_id: entry.id,
+      outcome: 'allowed',
+      details: `Participant submitted an entry to competition ${competitionId}; entry fee is zero.`,
+    });
+    this.persistToDisk();
+    return { ok: true, entry };
+  }
+
+  public reviewHopedalotEntry(
+    entryId: string,
+    input: { status: 'under_review' | 'approved' | 'disqualified'; score?: number | null; judge_notes?: string },
+    owner: EcosystemUser
+  ): { ok: boolean; entry?: HopedalotCompetitionEntry; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required for consequential judging decisions.' };
+    const entry = (this.state.hopedalot_entries || []).find((item) => item.id === entryId);
+    if (!entry) return { ok: false, error: 'Competition entry not found.' };
+    const score = input.score == null ? null : Number(input.score);
+    if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) return { ok: false, error: 'Score must be between 0 and 100.' };
+    entry.status = input.status;
+    entry.score = score;
+    entry.judge_notes = String(input.judge_notes || '').trim().slice(0, 2000);
+    entry.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'HOPEDALOT_ENTRY_REVIEWED',
+      severity: input.status === 'disqualified' ? 'warning' : 'info',
+      resource_type: 'hopedalot_competition_entry',
+      resource_id: entry.id,
+      outcome: 'allowed',
+      details: `Owner updated entry review status to ${input.status}; score ${score === null ? 'not set' : score}.`,
+    });
+    this.persistToDisk();
+    return { ok: true, entry };
+  }
+
+  public recordHopedalotEarning(
+    input: { competition_id: string; entry_id: string; participant_id: string; participant_name: string; source_type: HopedalotCompetitionEarning['source_type']; amount: number; unit: HopedalotCompetitionEarning['unit']; idempotency_key: string; evidence_reference: string },
+    owner: EcosystemUser
+  ): { ok: boolean; earning?: HopedalotCompetitionEarning; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required to approve competition earnings.' };
+    const amount = Number(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || !input.idempotency_key.trim() || !input.evidence_reference.trim()) {
+      return { ok: false, error: 'A positive amount, idempotency key and evidence reference are required.' };
+    }
+    const entry = (this.state.hopedalot_entries || []).find((item) => item.id === input.entry_id && item.competition_id === input.competition_id && item.participant_id === input.participant_id);
+    if (!entry || entry.status !== 'approved') return { ok: false, error: 'Earnings require a matching approved competition entry.' };
+    if (!this.state.hopedalot_earnings) this.state.hopedalot_earnings = [];
+    if (this.state.hopedalot_earnings.some((item) => item.idempotency_key === input.idempotency_key)) {
+      return { ok: false, error: 'Duplicate earning event rejected by idempotency key.' };
+    }
+    const now = new Date().toISOString();
+    const earning: HopedalotCompetitionEarning = {
+      id: crypto.randomUUID(),
+      competition_id: input.competition_id,
+      entry_id: input.entry_id,
+      participant_id: input.participant_id,
+      participant_name: input.participant_name,
+      source_type: input.source_type,
+      amount,
+      unit: input.unit,
+      status: 'pending_owner_release',
+      idempotency_key: input.idempotency_key,
+      evidence_reference: input.evidence_reference,
+      approved_by: owner.id,
+      created_at: now,
+      updated_at: now,
+    };
+    this.state.hopedalot_earnings.unshift(earning);
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'HOPEDALOT_EARNING_APPROVED',
+      severity: 'warning',
+      resource_type: 'hopedalot_competition_earning',
+      resource_id: earning.id,
+      outcome: 'allowed',
+      details: `Competition earning approved and held pending Owner release; settlement is not automatic.`,
+    });
+    this.persistToDisk();
+    return { ok: true, earning };
+  }
+
+  public releaseHopedalotEarning(earningId: string, owner: EcosystemUser): { ok: boolean; earning?: HopedalotCompetitionEarning; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required.' };
+    const earning = (this.state.hopedalot_earnings || []).find((item) => item.id === earningId);
+    if (!earning) return { ok: false, error: 'Competition earning not found.' };
+    if (earning.status !== 'pending_owner_release') return { ok: false, error: 'Only pending Owner-release earnings may be released.' };
+    earning.status = 'released';
+    earning.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'HOPEDALOT_EARNING_RELEASED',
+      severity: 'warning',
+      resource_type: 'hopedalot_competition_earning',
+      resource_id: earning.id,
+      outcome: 'allowed',
+      details: 'Owner marked competition earning released; no external payment or RECOIN minting is performed by this action.',
+    });
+    this.persistToDisk();
+    return { ok: true, earning };
   }
 
   // ---------------------------------------------------------------------------
