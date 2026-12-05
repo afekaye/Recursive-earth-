@@ -519,3 +519,130 @@ test('RECOIN transaction ledger retains more than 300 events for audit and dupli
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Verified Loved Ones require both consents and Owner tier verification before peer transfers', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-loved-ones-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const request = store.createRecoinLovedOnesRelationship(steward.email, love);
+    assert.equal(request.ok, true);
+    assert.equal(request.relationship?.status, 'pending_consent');
+    assert.equal(store.verifyRecoinLovedOnesRelationship(request.relationship!.id, {
+      verification_tier: 'Basic', verification_reference_hash: 'a'.repeat(64),
+    }, owner).ok, false, 'Owner cannot verify until both participants consent');
+    const consent = store.consentRecoinLovedOnesRelationship(request.relationship!.id, true, steward);
+    assert.equal(consent.relationship?.status, 'pending_owner_verification');
+
+    const verified = store.verifyRecoinLovedOnesRelationship(request.relationship!.id, {
+      verification_tier: 'Basic',
+      verification_reference_hash: 'a'.repeat(64),
+    }, owner);
+    assert.equal(verified.ok, true);
+    assert.equal(verified.relationship?.status, 'active');
+    assert.equal(verified.relationship?.transfer_limit_per_transaction, 1000);
+    assert.equal(verified.relationship?.transfer_daily_limit, 5000);
+    assert.equal(verified.relationship?.loan_limit, 1000);
+
+    store.updateRecoinPolicy({ daily_user_cap: 1000, require_owner_approval_above: 1000 }, owner);
+    const earned = store.awardVerifiedRecoin({
+      recipient: love,
+      amount: 500,
+      reason: 'Verified relationship transfer funding',
+      verified_source_type: 'loved_ones_test',
+      verified_source_id: 'loved-ones-funding',
+      dedupeKey: 'loved-ones-funding',
+    });
+    assert.equal(earned.awardedAmount, 500);
+    const transfer = store.transferRecoin({
+      to_wallet_id: `wallet-user-${steward.id}`,
+      amount: 300,
+      note: 'Consented Loved Ones transfer',
+    }, love);
+    assert.equal(transfer.ok, true);
+    assert.equal(store.transferRecoin({
+      to_wallet_id: `wallet-user-${steward.id}`,
+      amount: 1001,
+      note: 'Above Basic tier limit',
+    }, love).ok, false);
+    const internal = store as unknown as { state: { recoin_ledger: Array<{ relationship_id?: string; issuance_category?: string; direction?: string }> } };
+    const transferLegs = internal.state.recoin_ledger.filter((entry) =>
+      entry.relationship_id === request.relationship!.id && entry.issuance_category === 'transfer'
+    );
+    assert.deepEqual(transferLegs.slice(0, 2).map((entry) => entry.direction).sort(), ['credit', 'debit']);
+    assert.equal(store.listRecoinLovedOnes(love).length, 1);
+    assert.equal(store.listRecoinLovedOnes(owner).length, 1);
+    assert.equal(store.revokeRecoinLovedOnesRelationship(request.relationship!.id, 'Test revocation', owner).ok, true);
+    assert.equal(store.transferRecoin({
+      to_wallet_id: `wallet-user-${steward.id}`,
+      amount: 10,
+      note: 'Should be blocked after revocation',
+    }, love).ok, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Verified Loved Ones lending requires lender consent and Owner funding approval; repayments are zero-interest', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-loved-ones-loan-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const relationship = store.createRecoinLovedOnesRelationship(steward.id, love).relationship!;
+    assert.equal(store.consentRecoinLovedOnesRelationship(relationship.id, true, steward).ok, true);
+    assert.equal(store.verifyRecoinLovedOnesRelationship(relationship.id, {
+      verification_tier: 'Basic',
+      verification_reference_hash: 'b'.repeat(64),
+    }, owner).ok, true);
+    store.updateRecoinPolicy({ daily_user_cap: 1000, require_owner_approval_above: 1000 }, owner);
+    assert.equal(store.awardVerifiedRecoin({
+      recipient: steward, amount: 600, reason: 'Lender earned balance funding',
+      verified_source_type: 'test', verified_source_id: 'loan-lender-funding',
+      dedupeKey: 'loan-lender-funding',
+    }).awardedAmount, 600);
+
+    const request = store.requestRecoinLoan({
+      relationship_id: relationship.id,
+      lender_id: steward.id,
+      amount: 400,
+      purpose: 'Emergency farm equipment repair',
+      due_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+    }, love);
+    assert.equal(request.ok, true);
+    assert.equal(request.loan?.status, 'requested');
+    assert.equal(request.loan?.interest_rate_bps, 0);
+    assert.equal(store.approveRecoinLoan(request.loan!.id, owner).ok, false, 'Owner cannot fund before lender consent');
+    assert.equal(store.respondToRecoinLoan(request.loan!.id, true, steward).ok, true);
+    const funded = store.approveRecoinLoan(request.loan!.id, owner);
+    assert.equal(funded.ok, true);
+    assert.equal(funded.loan?.status, 'active');
+    assert.equal(funded.loan?.outstanding_balance, 400);
+
+    const partial = store.repayRecoinLoan(request.loan!.id, 150, love);
+    assert.equal(partial.ok, true);
+    assert.equal(partial.loan?.outstanding_balance, 250);
+    assert.equal(partial.loan?.status, 'active');
+    const final = store.repayRecoinLoan(request.loan!.id, 250, love);
+    assert.equal(final.ok, true);
+    assert.equal(final.loan?.outstanding_balance, 0);
+    assert.equal(final.loan?.status, 'repaid');
+
+    const overview = store.getEconomyOverview(owner);
+    assert.equal(overview.loans.find((loan) => loan.id === request.loan!.id)?.status, 'repaid');
+    const internal = store as unknown as { state: { recoin_ledger: Array<{ issuance_category?: string; direction?: string; amount: number }> } };
+    const loanEntries = internal.state.recoin_ledger.filter((entry) =>
+      entry.issuance_category === 'loan_disbursement' || entry.issuance_category === 'loan_repayment'
+    );
+    assert.equal(loanEntries.length, 6, 'disbursement and two repayments each have debit and credit legs');
+    assert.equal(loanEntries.reduce((sum, entry) => sum + (entry.direction === 'credit' ? entry.amount : -entry.amount), 0), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
