@@ -41,6 +41,7 @@ import type {
   AuthorizationScope,
   BalanceEvaluationScope,
   ComputationParadigm,
+  CompetitionKind,
   CreationDomainKind,
   CreationLifecycleStage,
   EarthScaleLevel,
@@ -2288,9 +2289,8 @@ async function startServer() {
 
   app.post('/api/owner/competitions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const body = req.body ?? {};
-    const kinds = ['currency_artwork', 'monthly_advertiser', 'video_ambassador', 'farmer_of_the_year'];
     const out = store.createCompetition({
-      kind: kinds.includes(body.kind) ? body.kind : 'currency_artwork',
+      kind: String(body.kind || '') as CompetitionKind,
       title: String(body.title || ''), period_key: String(body.period_key || ''),
       description: String(body.description || ''), start_at: String(body.start_at || ''),
       end_at: String(body.end_at || ''), prize_pool: Number(body.prize_pool),
