@@ -709,8 +709,10 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Ecosystem Overview & Sectors
   // ---------------------------------------------------------------------------
-  app.get('/api/ecosystem/overview', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/ecosystem/overview', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
+    const refreshed = await refreshRecoinCloudState();
+    if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
     const dual = store.getDualEcosystemSnapshot(user);
     const sponsorship = store.getSponsorshipSnapshot();
     res.json({
