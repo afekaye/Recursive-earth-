@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SECTOR_CATALOGUE } from './src/data/sectorCatalogue';
+import { SECTOR_CATALOGUE } from '../src/data/sectorCatalogue';
 
 test('sector catalogue preserves all 47 reconciled entries with unique stable IDs', () => {
   assert.equal(SECTOR_CATALOGUE.length, 47);
