@@ -5722,7 +5722,7 @@ export class RecursiveEarthStore {
       reason: `Verified BALANCE (${scope}) evaluation: ${input.title.trim() || 'Architecture Review'}`,
       verified_source_type: 'balance_report',
       verified_source_id: reportId,
-      dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
+      dedupeKey: `balance:${reportId}`,
       issuance_category: 'balance_intelligence',
       intelligence_pool_id: 'wallet-intel-balance',
     });
@@ -8253,9 +8253,7 @@ export class RecursiveEarthStore {
       balance_earnings: sumCat('balance_intelligence'),
       love_earnings: sumCat('love_contribution'),
       launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
-      billing_status: policy.billing_enabled
-        ? 'Commercial Billing Active'
-        : `${policy.generosity_years_total ?? 15}-Year Generosity Programme Active (Billing Disabled)`,
+      billing_status: 'External billing disabled pending legal, payment-provider and Owner release gates',
       sustainability_index: Math.max(70, Math.min(99, 96 - fraudFlags * 2)),
       fraud_flags_count: fraudFlags,
       recommendations: [
