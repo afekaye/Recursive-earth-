@@ -102,6 +102,21 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       });
     return () => { active = false; };
   }, [user.id]);
+
+  useEffect(() => {
+    const policy = recoinState?.policy;
+    if (!policy) return;
+    setPolicyDraft({
+      positive_reward_amount: policy.positive_reward_amount ?? 12,
+      negative_challenge_reward: policy.negative_challenge_reward ?? 15,
+      balance_judgment_reward: policy.balance_judgment_reward ?? 10,
+      love_contribution_base_reward: policy.love_contribution_base_reward ?? 18,
+      require_owner_approval_above: policy.require_owner_approval_above,
+      treasury_reserve_ratio_pct: policy.treasury_reserve_ratio_pct ?? 25,
+      generosity_allocation_per_user: policy.generosity_allocation_per_user ?? 100000,
+      generosity_years_total: policy.generosity_years_total ?? 15,
+    });
+  }, [recoinState?.policy]);
   const [loveCategory, setLoveCategory] = useState<LoveCategory>('idea');
   const [loveTitle, setLoveTitle] = useState('');
   const [loveDesc, setLoveDesc] = useState('');
@@ -116,6 +131,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   const [loanPurpose, setLoanPurpose] = useState('');
   const [loanDueAt, setLoanDueAt] = useState('');
   const [repaymentAmount, setRepaymentAmount] = useState(10);
+  const [policyDraft, setPolicyDraft] = useState<Partial<RecoinPolicy>>({});
 
   const [assetTitle, setAssetTitle] = useState('');
   const [assetKind, setAssetKind] = useState<UniversalValueRegistryItem['asset_kind']>('creation');
@@ -1027,6 +1043,34 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                     {policy.reject_manufactured_disputes ? 'ACTIVE' : 'PAUSED'}
                   </div>
                 </button>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+                <div className="font-semibold text-slate-200">Owner Reward, Generosity &amp; Reserve Policy</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {([
+                    ['positive_reward_amount', 'POSITIVE reward', 0, 500],
+                    ['negative_challenge_reward', 'NEGATIVE challenge reward', 0, 500],
+                    ['balance_judgment_reward', 'BALANCE reward', 0, 500],
+                    ['love_contribution_base_reward', 'LOVE base reward', 0, 500],
+                    ['require_owner_approval_above', 'Owner approval threshold', 1, 1000],
+                    ['treasury_reserve_ratio_pct', 'Minimum reserve coverage %', 0, 100],
+                    ['generosity_allocation_per_user', 'Initial generosity per user', 0, 10000000],
+                    ['generosity_years_total', 'Generosity programme years', 1, 100],
+                  ] as const).map(([key, label, min, max]) => (
+                    <label key={key} className="text-slate-400">
+                      {label}
+                      <input type="number" min={min} max={max} step={1}
+                        value={Number(policyDraft[key] ?? 0)}
+                        onChange={(event) => setPolicyDraft((current) => ({ ...current, [key]: Number(event.target.value) }))}
+                        className="mt-1 w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100" />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-500">Changing generosity allocation affects future wallet creation only. Existing balances and issued RECOIN are not rewritten.</p>
+                  <button type="button" disabled={busy} onClick={() => void handleOwnerPolicyPatch(policyDraft)}
+                    className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40">Save economic policy</button>
+                </div>
               </div>
               {intelligence && (
                 <div className="pt-2 border-t border-slate-800 text-slate-400">
