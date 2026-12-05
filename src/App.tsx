@@ -242,6 +242,13 @@ export default function App() {
 
   const refreshOfflineQueue = useCallback(async () => {
     const q = await listOfflineMutations();
+    if (q === null) {
+      setSyncStatus('retry_required');
+      setSyncBanner(
+        'The local offline queue could not be read. Existing queued changes have been left untouched.'
+      );
+      return;
+    }
     setOfflineQueue(q);
     if (!navigator.onLine) {
       setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
@@ -323,7 +330,13 @@ export default function App() {
       const now = new Date().toISOString();
       setLastSyncedAt(now);
       const pendingQueue = await listOfflineMutations();
-      if (pendingQueue.some((m) => m.status === 'conflict_review')) {
+      const localWarnings: string[] = [];
+      if (pendingQueue === null) {
+        setSyncStatus('retry_required');
+        localWarnings.push(
+          'Cloud data loaded, but the local offline queue could not be read. No queued changes were synchronized or discarded.'
+        );
+      } else if (pendingQueue.some((m) => m.status === 'conflict_review')) {
         setSyncStatus('conflict_review');
       } else if (pendingQueue.some((m) => m.status === 'retry_required')) {
         setSyncStatus('retry_required');
@@ -332,12 +345,23 @@ export default function App() {
       } else {
         setSyncStatus('last_successful_sync');
       }
-      await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      const localSnapshotSaved = await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
+      if (!localSnapshotSaved) {
+        localWarnings.push(
+          'The local offline snapshot could not be saved. Offline recovery may be unavailable until browser storage is available.'
+        );
+      }
+      if (localWarnings.length > 0) {
+        setSyncBanner(localWarnings.join(' '));
+      }
     } catch (err) {
       const currentUser = userRef.current;
+      let cachedSnapshotLoaded = false;
+      let cachedSnapshotUnavailable = false;
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
-        if (cached) {
+        if (cached.status === 'found') {
+          cachedSnapshotLoaded = true;
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
           setQuantumExperiments(cached.data.quantum_experiments);
@@ -372,11 +396,19 @@ export default function App() {
             setDesktopPreferences(cached.data.desktop_preferences);
           }
           setLastSyncedAt(cached.saved_at);
+        } else if (cached.status === 'unavailable') {
+          cachedSnapshotUnavailable = true;
         }
       }
       if (!navigator.onLine) {
-        setSyncStatus('saved_locally');
-        setSyncBanner('Offline mode active: reading authorized local snapshot.');
+        setSyncStatus(cachedSnapshotLoaded ? 'saved_locally' : 'offline');
+        setSyncBanner(
+          cachedSnapshotLoaded
+            ? 'Offline mode active: reading authorized local snapshot.'
+            : cachedSnapshotUnavailable
+              ? 'Offline mode active, but local snapshot storage could not be read. Reconnect to restore the latest data.'
+              : 'Offline mode active, but no local snapshot exists yet. Reconnect to restore the latest data.'
+        );
       } else if (err instanceof Error && err.message.includes('401')) {
         setSyncStatus('sign_in_required');
         setUser(null);
@@ -395,6 +427,11 @@ export default function App() {
     setSyncStatus('synchronizing');
     try {
       const queued = await listOfflineMutations();
+      if (queued === null) {
+        throw new Error(
+          'The local offline queue is unavailable; no queued changes were synchronized or cleared.'
+        );
+      }
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
