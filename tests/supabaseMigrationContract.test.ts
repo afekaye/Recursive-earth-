@@ -12,20 +12,21 @@ const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 
-test('readiness probes exact live columns and both additive bridge relations', () => {
+test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
+  assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
+  assert.doesNotMatch(syncSource, /\.from\(['"](?:identities|app_owners|app_access|app_instances|app_versions|generation_lineage|recursive_earth_root_registry)['"]\)/);
   for (const table of ['identities','app_owners','app_access','app_instances','app_versions','generation_lineage','recursive_earth_root_registry','experiments','reverse_engineering_operations','intelligence_sessions','recursive_earth_sync_records','recursive_earth_sync_events']) {
-    assert.ok(syncSource.includes("table: '" + table + "'"), table);
+    assert.ok(proposedSql.includes("('" + table + "'") || proposedSql.includes("public." + table), table);
   }
-  assert.match(syncSource, /table: 'app_owners', columns: 'app_id,identity_id,ownership_level'/);
-  assert.doesNotMatch(syncSource, /from\(check\.table\)\.select\('id'\)/);
-  assert.match(syncSource, /code === '42P01'/);
-  assert.match(syncSource, /code === 'PGRST205'/);
+  assert.match(proposedSql, /recursive_earth_sync_schema_status/);
+  assert.match(proposedSql, /resolve_recursive_earth_sync_identity/);
   assert.match(syncSource, /CLOUD_SYNC_ENABLED = false/);
 });
 
 test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
-  assert.match(bridgeSource, /external_auth_id/);
-  assert.match(bridgeSource, /data\.status !== 'active'/);
+  assert.match(bridgeSource, /resolve_recursive_earth_sync_identity/);
+  assert.match(proposedSql, /i\.external_auth_id = p_external_auth_id/);
+  assert.match(proposedSql, /i\.status = 'active'/);
   assert.match(bridgeSource, /resolveInternalIdentityId/);
   assert.match(bridgeSource, /if \(!isUuid\(verifiedAuthUserId\)\) return null/);
 });
