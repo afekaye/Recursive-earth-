@@ -154,7 +154,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                   <p className="text-[11px] text-slate-500">{new Date(e.created_at).toLocaleString()}</p>
                 </div>
                 <span className={e.status === 'awarded' ? 'text-emerald-400 font-bold' : 'text-rose-400'}>
-                  {e.status === 'awarded' ? `+${e.amount} RC` : e.status}
+                  {e.status === 'awarded' ? e.direction === 'debit' ? `−${e.amount} RC` : e.direction === 'opening' ? `Opening ${e.amount} RC` : `+${e.amount} RC` : e.status}
                 </span>
               </div>
             ))}
@@ -592,7 +592,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
               disabled={busy}
               className="w-full py-2 bg-pink-500 hover:bg-pink-400 disabled:opacity-50 text-slate-950 font-semibold rounded-lg"
             >
-              Evaluate via ULVEES
+              Submit for Owner review
             </button>
           </form>
 
