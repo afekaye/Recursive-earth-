@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   EconomicIntelligenceSnapshot,
   EcosystemUser,
@@ -38,6 +39,7 @@ interface RecoinEconomyViewProps {
   intelligence: EconomicIntelligenceSnapshot | null;
   walletFocusKey?: number;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const LOVE_CATEGORIES: LoveCategory[] = [
@@ -63,6 +65,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   intelligence,
   walletFocusKey = 0,
   onRefresh,
+  onDirtyChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger'>('wallets');
 
@@ -71,18 +74,26 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       setActiveTab('wallets');
     }
   }, [walletFocusKey]);
-  const [loveCategory, setLoveCategory] = useState<LoveCategory>('idea');
-  const [loveTitle, setLoveTitle] = useState('');
-  const [loveDesc, setLoveDesc] = useState('');
-
-  const [assetTitle, setAssetTitle] = useState('');
-  const [assetKind, setAssetKind] = useState<UniversalValueRegistryItem['asset_kind']>('creation');
-  const [assetUnits, setAssetUnits] = useState(5000);
-  const [assetMethod, setAssetMethod] = useState('Internal Ecosystem Unit Reference Model');
-
-  const [transferTo, setTransferTo] = useState('wallet-treasury');
-  const [transferAmount, setTransferAmount] = useState(5);
-  const [transferNote, setTransferNote] = useState('Ecosystem collaboration settlement');
+  const durable = useDurableDraft(`re:draft:${user.id}:recoin`, {
+    loveCategory: 'idea' as LoveCategory, loveTitle: '', loveDesc: '',
+    assetTitle: '', assetKind: 'creation' as UniversalValueRegistryItem['asset_kind'],
+    assetUnits: 5000, assetMethod: 'Internal Ecosystem Unit Reference Model',
+    transferTo: 'wallet-treasury', transferAmount: 5,
+    transferNote: 'Ecosystem collaboration settlement',
+  });
+  const { loveCategory, loveTitle, loveDesc, assetTitle, assetKind, assetUnits, assetMethod, transferTo, transferAmount, transferNote } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setLoveCategory = (loveCategory: LoveCategory) => patchDraft({ loveCategory });
+  const setLoveTitle = (loveTitle: string) => patchDraft({ loveTitle });
+  const setLoveDesc = (loveDesc: string) => patchDraft({ loveDesc });
+  const setAssetTitle = (assetTitle: string) => patchDraft({ assetTitle });
+  const setAssetKind = (assetKind: UniversalValueRegistryItem['asset_kind']) => patchDraft({ assetKind });
+  const setAssetUnits = (assetUnits: number) => patchDraft({ assetUnits });
+  const setAssetMethod = (assetMethod: string) => patchDraft({ assetMethod });
+  const setTransferTo = (transferTo: string) => patchDraft({ transferTo });
+  const setTransferAmount = (transferAmount: number) => patchDraft({ transferAmount });
+  const setTransferNote = (transferNote: string) => patchDraft({ transferNote });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
