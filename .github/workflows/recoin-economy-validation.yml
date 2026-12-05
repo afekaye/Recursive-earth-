@@ -15,9 +15,33 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: recursive-earth-test
+          POSTGRES_DB: recursive_earth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recursive_earth_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Apply RECOIN migration to disposable PostgreSQL
+        env:
+          PGPASSWORD: recursive-earth-test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;"
+          psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -f supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql
+          psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -f tests/recoinSupabaseSync.pg.sql
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
