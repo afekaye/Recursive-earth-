@@ -24,6 +24,7 @@ import {
   type DesktopAppDefinition,
 } from '../../lib/desktopRegistry';
 import { loadOfflineSnapshot, saveOfflineSnapshot } from '../../lib/offlineSync';
+import { restoreDesktopWindowSnapshot } from '../../lib/desktopWindowState';
 import type {
   AtomicCreationProject,
   AuditLogEntry,
@@ -251,9 +252,12 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   const [windows, setWindows] = useState<DesktopWindowState[]>([]);
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [windowsRestored, setWindowsRestored] = useState(false);
+  const [windowRestoreWarning, setWindowRestoreWarning] = useState<string | null>(null);
 
   const windowsRef = useRef(windows);
   windowsRef.current = windows;
+  const windowSnapshotRevisionRef = useRef(0);
+  const windowSnapshotWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const [workspaceRect, setWorkspaceRect] = useState({ width: 1280, height: 680 });
@@ -335,39 +339,81 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     };
   }, []);
 
-  // Restore saved window state per user cleanly from IndexedDB
+  // Restore saved windows without dropping descendants whose app definitions register later.
+  // Unavailable/corrupt snapshots are preserved and never replaced with an empty state.
   useEffect(() => {
     let mounted = true;
     void loadOfflineSnapshot<{
       windows: DesktopWindowState[];
       activeInstanceId: string | null;
     }>(`window_state_${user.id}`)
-      .then((snap) => {
-        if (!mounted || !snap?.data?.windows) return;
-        const sanitized = snap.data.windows
-          .filter((w) => appById.has(w.appId))
-          .map((w) => ({ ...w, isDirty: false }));
-        if (sanitized.length > 0) {
-          setWindows(sanitized);
-          setActiveInstanceId(snap.data.activeInstanceId);
+      .then((result) => {
+        if (!mounted) return;
+        if (result.status === 'unavailable') {
+          setWindowRestoreWarning(
+            `Saved desktop state could not be read; the original snapshot was left untouched. ${result.message}`
+          );
+          return;
         }
+        if (result.status === 'missing') {
+          setWindows([]);
+          setActiveInstanceId(null);
+          setWindowsRestored(true);
+          return;
+        }
+        const restored = restoreDesktopWindowSnapshot(result.data);
+        if (restored.status === 'invalid') {
+          setWindowRestoreWarning(restored.message);
+          return;
+        }
+        setWindows(restored.windows.map((window) => ({ ...window, isDirty: false })));
+        setActiveInstanceId(restored.activeInstanceId);
+        setWindowsRestored(true);
       })
-      .finally(() => {
-        if (mounted) setWindowsRestored(true);
+      .catch((error: unknown) => {
+        if (!mounted) return;
+        const message = error instanceof Error ? error.message : 'Unknown local storage error.';
+        setWindowRestoreWarning(
+          `Saved desktop state could not be read; the original snapshot was left untouched. ${message}`
+        );
       });
     return () => {
       mounted = false;
     };
   }, [user.id]);
 
-  // Persist window geometry & open state whenever windows change (after hydration)
+  // Queue writes by revision so a late older snapshot cannot become the final state.
   useEffect(() => {
     if (!windowsRestored) return;
-    void saveOfflineSnapshot(`window_state_${user.id}`, {
-      windows: windows.map((w) => ({ ...w, isDirty: false })),
+    const revision = ++windowSnapshotRevisionRef.current;
+    const snapshot = {
+      windows: windows.map((window) => ({ ...window, isDirty: false })),
       activeInstanceId,
-    });
+    };
+    windowSnapshotWriteQueueRef.current = windowSnapshotWriteQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (revision !== windowSnapshotRevisionRef.current) return;
+        const saved = await saveOfflineSnapshot(`window_state_${user.id}`, snapshot);
+        if (revision !== windowSnapshotRevisionRef.current) return;
+        if (!saved) {
+          setWindowRestoreWarning(
+            'Window state could not be saved to browser storage. The current windows remain open, but recovery after a reload may be unavailable.'
+          );
+        } else {
+          setWindowRestoreWarning((current) =>
+            current?.startsWith('Window state could not be saved') ? null : current
+          );
+        }
+      });
   }, [windows, activeInstanceId, windowsRestored, user.id]);
+
+  useEffect(
+    () => () => {
+      windowSnapshotRevisionRef.current += 1;
+    },
+    []
+  );
 
   const isCompactViewport = workspaceRect.width < 768;
   const theme = DESKTOP_THEMES[preferences.theme] || DESKTOP_THEMES['sovereign-obsidian'];
