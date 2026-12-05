@@ -7826,8 +7826,12 @@ export class RecursiveEarthStore {
     if (actor.role === 'restricted' || actor.role === 'suspended') return [];
     const all = this.state.competitions || [];
     if (actor.role === 'owner') return all;
-    return all.filter(p => p.status === 'active' || p.status === 'closed')
-      .map(p => ({ ...p, entries: p.entries.filter(e => e.participant_id === actor.id) }));
+    return all.filter(p => p.status === 'active' || p.status === 'closed' || p.status === 'archived')
+      .map(p => ({ ...p, entries: p.entries.filter(e =>
+        e.participant_id === actor.id ||
+        (p.results_published === true && e.allow_public_promotion === true &&
+          (e.status === 'approved_for_payout' || e.status === 'paid'))
+      ) }));
   }
 
   public createCompetition(input: {
@@ -7847,7 +7851,7 @@ export class RecursiveEarthStore {
     const competition: CompetitionProgram = {
       id: crypto.randomUUID(), kind: input.kind, title: input.title.trim(), period_key: input.period_key.trim(),
       description: input.description.trim(), start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(),
-      prize_pool: pool, paid_total: 0, status: 'draft', entries: [], created_by: owner.id, created_at: now, updated_at: now
+      prize_pool: pool, paid_total: 0, status: 'draft', results_published: false, entries: [], created_by: owner.id, created_at: now, updated_at: now
     };
     const stateBefore = JSON.stringify(this.state);
     this.state.competitions.unshift(competition);
@@ -7879,7 +7883,27 @@ export class RecursiveEarthStore {
     return { ok: true };
   }
 
-  public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[]; performance_metrics?: Record<string, number> }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
+  public publishCompetitionResults(id: string, published: boolean, owner: EcosystemUser): { ok: boolean; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const p = (this.state.competitions || []).find(x => x.id === id);
+    if (!p) return { ok: false, error: 'Competition not found.' };
+    if (published && p.status !== 'closed' && p.status !== 'archived')
+      return { ok: false, error: 'Close the competition before publishing its leaderboard.' };
+    const stateBefore = JSON.stringify(this.state);
+    p.results_published = published;
+    p.updated_at = new Date().toISOString();
+    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RESULTS_PUBLICATION_CHANGED',
+      severity: 'warning', resource_type: 'competition', resource_id: id, outcome: 'allowed',
+      details: `Owner ${published ? 'published' : 'withdrew'} consented competition results.` });
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Leaderboard publication change was rolled back because durable persistence failed.' };
+    }
+    return { ok: true };
+  }
+
+  public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[]; performance_metrics?: Record<string, number>; allow_public_promotion?: boolean }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') return { ok: false, error: 'This account is not eligible to submit competition entries.' };
     const p = (this.state.competitions || []).find(x => x.id === id);
     if (!p || p.status !== 'active' || Date.now() < Date.parse(p.start_at) || Date.now() > Date.parse(p.end_at))
@@ -7912,6 +7936,7 @@ export class RecursiveEarthStore {
       participant_name: actor.display_name, title, description, submission_url: url,
       evidence_refs: (input.evidence_refs || []).filter(x => typeof x === 'string').slice(0,10),
       performance_metrics: performanceMetrics, metrics_verified: false,
+      allow_public_promotion: input.allow_public_promotion === true,
       score: null, rank: null, proposed_prize: 0, status: 'submitted' as const,
       payout_ledger_id: null, created_at: now, judged_at: null };
     const stateBefore = JSON.stringify(this.state);
