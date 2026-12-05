@@ -61,6 +61,9 @@ import type {
   RecoinLedgerEntry,
   RecoinPolicy,
   RecoinWallet,
+  RecoinLovedOnesRelationship,
+  RecoinLoanRecord,
+  RecoinVerificationTier,
   ReinvestmentRecord,
   ReverseEngineeringCase,
   SandboxSimulationRun,
@@ -154,6 +157,8 @@ interface RecursiveEarthState {
   recoin_policy?: RecoinPolicy;
   recoin_ledger?: RecoinLedgerEntry[];
   recoin_ledger_initialized_at?: string;
+  recoin_loved_ones_relationships?: RecoinLovedOnesRelationship[];
+  recoin_loans?: RecoinLoanRecord[];
   will_sessions?: WillSession[];
   game_modules?: GameSectorModule[];
   game_sessions?: GameSessionRecord[];
@@ -1316,6 +1321,8 @@ function createInitialState(): RecursiveEarthState {
     ecosystem_checkpoints: [],
     recoin_policy: createDefaultRecoinPolicy(now),
     recoin_ledger: [],
+    recoin_loved_ones_relationships: [],
+    recoin_loans: [],
     will_sessions: [],
     game_modules: createDefaultGameModules(now, ownerId, 'Original Owner'),
     game_sessions: [],
@@ -2290,6 +2297,14 @@ export class RecursiveEarthStore {
           }
           if (!Array.isArray(parsed.recoin_ledger)) {
             parsed.recoin_ledger = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.recoin_loved_ones_relationships)) {
+            parsed.recoin_loved_ones_relationships = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.recoin_loans)) {
+            parsed.recoin_loans = [];
             dirty = true;
           }
           const seededWallets = createDefaultWallets(
