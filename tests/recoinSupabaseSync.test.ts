@@ -15,6 +15,7 @@ const api = read('src/lib/api.ts');
 const ownerView = read('src/components/OwnerAuthorityView.tsx');
 const pgTest = read('tests/recoinSupabaseSync.pg.sql');
 const workflow = read('.github/workflows/recoin-economy-validation.yml');
+const concurrentTest = read('tests/recoinSupabaseSync.concurrent.sh');
 
 test('RECOIN cloud storage is additive, private-schema and server-only', () => {
   assert.match(migration, /create schema if not exists recursive_earth_private/);
