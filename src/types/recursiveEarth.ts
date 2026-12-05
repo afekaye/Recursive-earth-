@@ -854,7 +854,8 @@ export type RecoinIssuanceCategory =
   | 'reserve_allocation'
   | 'reinvestment'
   | 'earned_coin'
-  | 'transfer';
+  | 'transfer'
+  | 'opening_balance';
 
 export interface RecoinLedgerEntry {
   id: string;
@@ -864,10 +865,17 @@ export interface RecoinLedgerEntry {
   recipient_id: string;
   recipient_email: string;
   amount: number;
+  requested_amount?: number;
+  direction?: 'credit' | 'debit' | 'opening';
+  transaction_id?: string;
+  counterparty_wallet_id?: string;
+  source_wallet_id?: string;
+  approved_by?: string;
+  approved_at?: string;
   reason: string;
   verified_source_type: string;
   verified_source_id: string;
-  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval';
+  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval' | 'blocked_insufficient_funds' | 'rejected_owner';
   created_at: string;
 }
 
@@ -1124,7 +1132,7 @@ export interface UlveesExchangeRecord {
   to_wallet_id: string;
   recoin_amount: number;
   multiplier_note: string;
-  status: 'settled' | 'blocked_policy';
+  status: 'settled' | 'blocked_policy' | 'pending_review' | 'rejected';
   created_at: string;
 }
 
