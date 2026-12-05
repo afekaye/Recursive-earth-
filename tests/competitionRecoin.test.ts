@@ -23,6 +23,7 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork' }, steward);
     assert.equal(entry.ok, true);
     assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate' }, steward).ok, false);
+    assert.equal(store.submitCompetitionEntry(id, { title: 'Another artwork', description: 'The same evidence URL cannot be submitted twice.', submission_url: 'https://example.test/artwork' }, steward).ok, false);
     assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, steward).ok, false);
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, steward).ok, false);
     assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, owner).ok, true);
