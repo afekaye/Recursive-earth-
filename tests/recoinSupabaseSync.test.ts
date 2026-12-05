@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+const root = process.cwd();
+const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+const migration = read('supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql');
+const adapter = read('server/recoinSupabaseSync.ts');
+const store = read('server/store.ts');
+const server = read('server.ts');
+const api = read('src/lib/api.ts');
+
+test('RECOIN cloud storage is additive, private-schema and server-only', () => {
+  assert.match(migration, /create schema if not exists recursive_earth_private/);
+  assert.match(migration, /alter table recursive_earth_private\.recoin_sync_state enable row level security/);
+  assert.match(migration, /alter table recursive_earth_private\.recoin_sync_mutations enable row level security/);
+  assert.match(migration, /revoke all on table recursive_earth_private\.recoin_sync_state\s+from public, anon, authenticated/i);
+  assert.match(migration, /grant select, insert, update on table recursive_earth_private\.recoin_sync_state\s+to service_role/i);
+  assert.match(migration, /grant select, insert on table recursive_earth_private\.recoin_sync_mutations\s+to service_role/i);
+  assert.match(migration, /security invoker/i);
+  assert.match(migration, /revoke all on function public\.commit_recursive_earth_recoin_snapshot[\s\S]+from public, anon, authenticated/i);
+  assert.match(migration, /grant execute on function public\.commit_recursive_earth_recoin_snapshot[\s\S]+to service_role/i);
+  assert.doesNotMatch(migration, /re_descendants|recursive_earth_root_registry|app_instances|generation_lineage/i);
+});
+
+test('RECOIN cloud commit is atomic compare-and-swap with row locking', () => {
+  assert.match(migration, /for update/i);
+  assert.match(migration, /current_revision <> p_expected_revision/i);
+  assert.match(migration, /revision = p_expected_revision/i);
+  assert.match(migration, /p_expected_revision = 0 and p_action <> 'owner_bootstrap'/i);
+  assert.match(migration, /snapshot_already_initialized/i);
+  assert.match(migration, /idempotency_key_reused/i);
+  assert.match(migration, /snapshot_hash = pg_catalog\.md5/i);
+  assert.match(migration, /octet_length\(p_snapshot::text\) > 8388608/i);
+});
+
+test('RECOIN cloud adapter validates snapshot payloads and uses only restricted RPCs', () => {
+  assert.match(adapter, /validateRecoinCloudSnapshot/);
+  assert.match(adapter, /RECURSIVE_EARTH_RECOIN_CLOUD_SYNC === 'true'/);
+  assert.match(adapter, /rpc\('read_recursive_earth_recoin_snapshot'/);
+  assert.match(adapter, /rpc\('commit_recursive_earth_recoin_snapshot'/);
+  assert.doesNotMatch(adapter, /\.from\(/);
+  assert.doesNotMatch(adapter, /CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE/i);
+});
+
+test('cloud snapshot includes wallets, immutable ledger, Loved Ones, loans and RECOIN-linked registries', () => {
+  for (const key of [
+    'policy:', 'wallets:', 'ledger:', 'ledger_initialized_at:', 'relationships:', 'loans:',
+    'love_contributions:', 'value_registry:', 'ulvees_exchanges:', 'negative_challenges:',
+    'reinvestments:', 'login_award_timestamps:', 'awarded_login_session_ids:',
+  ]) assert.ok(store.includes(key), key);
+  assert.match(store, /getRecoinCloudRevision/);
+  assert.match(store, /getRecoinCloudSnapshot/);
+  assert.match(store, /applyRecoinCloudSnapshot/);
+});
+
+test('financial mutations use the shared serialized CAS coordinator and reads hydrate remote state', () => {
+  assert.match(server, /runRecoinCloudMutation/);
+  assert.match(server, /recoinCloudMutationTail/);
+  assert.match(server, /refreshRecoinCloudState/);
+  for (const action of [
+    'wallet_transfer', 'loan_request', 'loan_repayment', 'loan_owner_approval',
+    'loved_ones_request', 'loved_ones_consent', 'loved_ones_owner_verification',
+    'loved_ones_revoke', 'pending_award_review', 'love_contribution_review',
+    'login_reward', 'policy_update',
+  ]) assert.ok(server.includes(`'${action}'`), action);
+});
+
+test('cloud seeding is an explicit Owner-only first-time operation', () => {
+  assert.match(server, /\/api\/owner\/recoin\/sync\/initialize/);
+  assert.match(server, /requireAuth, requireOwner, async \(req: AuthenticatedRequest, res\)/);
+  assert.match(server, /req\.body\?\.confirm !== true/);
+  assert.match(server, /action: 'owner_bootstrap'/);
+});
+
+test('every mutating API request receives a UUID idempotency key', () => {
+  assert.match(api, /function createIdempotencyKey/);
+  assert.match(api, /method !== 'GET'/);
+  assert.match(api, /headers\['Idempotency-Key'\]/);
+  assert.match(api, /idempotencyKey\?: string/);
+});
