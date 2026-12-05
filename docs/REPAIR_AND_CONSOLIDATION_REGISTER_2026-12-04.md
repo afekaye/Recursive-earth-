@@ -450,3 +450,28 @@ No workflow run or status check was returned for the latest PR #4 commit. Do not
 A follow-up static inspection checked the general authenticated application-state response as well as the dedicated GAME-SECTOR overview and play route. The general state response calls `listGameModules(user)`; that store method returns no modules when `hasGameAccess(user)` is false and filters owner-only and sector-scoped modules for non-Owners. `listGameSessions(user)` returns only the requesting user's own sessions for non-Owners, with the broader bounded list reserved for the Owner. The dedicated `GET /api/game/overview` route also rejects users without GAME-SECTOR access. No additional read-path patch was made because the inspected methods already enforce these boundaries.
 
 This is a source inspection, not an integration test. It does not prove every UI or API consumer is correctly authorized; the full route/caller matrix remains a release gate. The inspection does not change the outstanding runtime test, TypeScript, build, desktop recovery or encrypted-restore blockers.
+
+
+## 17. Desktop source-history recovery check — 5 December 2026
+
+A targeted history and repository recovery pass was performed for the two unresolved desktop modules.
+
+### 17.1 `EcosystemHubApps.tsx`
+- Prior conversation history records that the Owner supplied a complete `EcosystemHubApps.tsx` source on 4 December 2026, reported as 1,163 lines.
+- The historical record and prior recovery notes preserve the upload event and line-count claim, but the actual source body is not available in the retrievable history context.
+- A title-only Library search and a recursive Library filename inventory did not return an `EcosystemHubApps.tsx` artifact. The inventory did return the separate `DualEcosystemApps.tsx` artifact; it is not a substitute.
+- GitHub content lookup returned 404 for `src/components/desktop/EcosystemHubApps.tsx` on `main` and on `audit/supabase-application-reconciliation`.
+- Result: source submission is historically evidenced, but no exact bytes can currently be restored or verified. Do not reconstruct, replace, or commit an inferred implementation.
+
+### 17.2 `SystemApps.tsx`
+- No complete `SystemApps.tsx` source, upload body, version, line count, or prior recovery is evidenced in the retrievable history.
+- A title-only Library search and recursive Library filename inventory did not return a `SystemApps.tsx` artifact.
+- GitHub content lookup returned 404 for `src/components/desktop/SystemApps.tsx` on `main` and on `audit/supabase-application-reconciliation`.
+- Result: exact source remains unrecovered. Do not create a placeholder or invent exports/components.
+
+### 17.3 Recovery boundary and next safe action
+- Preserve the recovered `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, `DualEcosystemApps.tsx`, `clientIntegrityGuard.ts`, and other existing source as separate artifacts; do not treat any as a replacement for either missing module.
+- The two 404 checks cover the named paths on the two specified refs; they are not proof that no differently named or differently located copy exists in every historical Git object, branch, external workspace, or device.
+- No source file, application path, database, protected lineage, permission, secret, or deployment was changed by this recovery check.
+- Next recovery target is the original 4 December upload/message containing the 1,163-line `EcosystemHubApps.tsx` body, followed by any original workspace/archive copy of `SystemApps.tsx`. Once exact bytes are recovered, verify hashes, imports/exports, dependency closure, and TypeScript/build tests before integrating.
+- Until then, the desktop import/build blocker remains open. This register update records evidence; it does not resolve the missing-source blocker or certify a build.
