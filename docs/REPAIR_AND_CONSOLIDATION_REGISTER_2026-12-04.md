@@ -519,3 +519,10 @@ This review is static source inspection only. No application code, tests, main b
 - It also injects an exception after the candidate primary write and before `.last-good` promotion, then checks exact restoration of both files and in-memory state.
 - PR #1's recorded workflow run `47335347022` (commit `006a96c40e640d9a2d78d3f6ef07c1ac0a1c20ce`) reports 61 tests, 59 passed, 0 failed, 2 intentional local-only skips, with focused server/registry TypeScript validation passing. This is evidence for the audit-branch regression suite at that tested commit, not for `main`, PR #2/#4 heads, or the latest documentation commits.
 - The regression does **not** inject failure into the rollback writes themselves, kill/restart the process between phases, verify startup journal reconciliation, or prove fsync/directory durability. Those remain required tests. PR #1 remains a broad draft and must not be merged wholesale.
+
+
+### 17.4 Exact historical message locator
+- Personal-context history search identifies the inline `EcosystemHubApps.tsx` paste at approximately **4 December 2026, 08:09 UTC** and records it as a complete 1,163-line TSX message. It is not recorded as a separately uploaded attachment with a file ID or retrievable file artifact.
+- A targeted follow-up retrieval for the beginning of that message returned no matching conversation/source text. The historical locator is therefore useful for locating the original chat message in the user's chat history, but it is not a source recovery.
+- The earlier `DesktopEnvironment.tsx` paste is separately located at approximately 07:19 UTC; its imports establish the expected `./EcosystemHubApps` and `./SystemApps` dependency names, not the implementation of either module.
+- No `SystemApps.tsx` source message or attachment is evidenced by the retrieved history.
