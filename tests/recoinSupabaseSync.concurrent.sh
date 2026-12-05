@@ -4,7 +4,7 @@ set -euo pipefail
 tmp_dir="$(mktemp -d)"
 base_state="$(psql -X -A -t -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
   -c "SET ROLE service_role; SELECT public.read_recursive_earth_recoin_snapshot()->>'revision';")"
-base_revision="$(printf '%s\\n' "$base_state" | tail -n 1)"
+base_revision="$(printf '%s\n' "$base_state" | tail -n 1)"
 if ! [[ "$base_revision" =~ ^[0-9]+$ ]]; then
   echo "Could not read authoritative base revision: $base_revision"
   exit 1
@@ -19,7 +19,7 @@ psql -X -A -t -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=
 pid_a=$!
 
 psql -X -A -t -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
-  -c "SET ROLE service_role; SELECT public.commit_recursive_earth_recoin_snapshot(2, '20000000-0000-4000-8000-000000000002', '{\"schema_version\":1,\"marker\":\"device-b\"}'::jsonb, 'device-b', 'device-b@example.invalid', 'wallet_transfer');" \
+  -c "SET ROLE service_role; SELECT public.commit_recursive_earth_recoin_snapshot($expected_revision, '20000000-0000-4000-8000-000000000002', '{\"schema_version\":1,\"marker\":\"device-b\"}'::jsonb, 'device-b', 'device-b@example.invalid', 'wallet_transfer');" \
   > "$tmp_dir/device-b.out" &
 pid_b=$!
 
