@@ -129,3 +129,17 @@ The adapter:
 The adapter code is implemented, but `CLOUD_SYNC_ENABLED` remains false. The live project does not yet have the two bridge relations, and no development Supabase branch is available for a safe migration test. The proposed SQL remains a review artifact. No production DDL or data writes have been run.
 
 After an isolated development schema exists, run contract tests for authenticated Owner identity resolution, inactive identities, duplicate delivery, stale revision conflicts, event append-only behavior, offline replay, and no descendant/root mutation. Only then apply the additive migration and separately authorize cloud-sync go-live.
+
+
+### Live privilege boundary and RPC-only bridge access
+
+A fresh read-only privilege query on 2026-12-05 confirms that `service_role` has no direct SELECT/INSERT/UPDATE privilege on the canonical application tables, including `identities`, `app_owners`, `app_access`, `app_instances`, `app_versions`, `generation_lineage`, and the domain tables. The authenticated role also has no direct SELECT on those core tables except the separately protected root registry. RLS is enabled on all 40 live public tables.
+
+The adapter therefore does **not** attempt to query canonical tables directly using the service-role client. The proposed bridge migration adds two restricted SECURITY DEFINER RPCs with an empty search path and fully schema-qualified references:
+
+- `resolve_recursive_earth_sync_identity(uuid)`: service_role-only EXECUTE; returns only the active internal identity UUID matching the verified Auth UUID in `identities.external_auth_id`. The live column has a unique index.
+- `recursive_earth_sync_schema_status()`: service_role-only EXECUTE; returns only readiness and missing table/column names for the known contract. It returns no row data.
+
+No direct table grants are proposed for canonical core tables. The only direct service_role grants in the proposed migration are on the two new bridge tables: SELECT/INSERT/UPDATE on sync records, and SELECT/INSERT on append-only sync events. PUBLIC, anon and authenticated are explicitly revoked from those bridge tables and RPCs. Audit events have no UPDATE/DELETE grants or functions.
+
+This design preserves the live RPC-only privilege model instead of broadening access. The TypeScript adapter now uses the two RPCs; production writes remain disabled until the migration is tested in an isolated development database and a separate Owner go-live approval is recorded.
