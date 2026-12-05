@@ -8990,7 +8990,20 @@ export class RecursiveEarthStore {
       `${actor.display_name} (${actor.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    const toWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === input.to_wallet_id);
+    let toWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === input.to_wallet_id);
+    if (!toWallet && input.to_wallet_id.startsWith('wallet-user-')) {
+      const targetUserId = input.to_wallet_id.slice('wallet-user-'.length);
+      const targetUser = this.getUserById(targetUserId);
+      if (targetUser) {
+        toWallet = this.ensureWallet(
+          input.to_wallet_id,
+          'user',
+          targetUser.id,
+          `${targetUser.display_name} (${targetUser.role})`,
+          this.hasRecoinAccess(targetUser) ? this.getRecoinState().policy.generosity_allocation_per_user ?? 100000 : 0
+        );
+      }
+    }
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
     let relationship: RecoinLovedOnesRelationship | undefined;
