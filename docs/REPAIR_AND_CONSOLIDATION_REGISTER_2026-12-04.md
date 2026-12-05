@@ -444,3 +444,9 @@ A further static review of PR #4 found that filtering `sector_scoped` modules in
 
 ### 16.1 Verification and merge boundary
 No workflow run or status check was returned for the latest PR #4 commit. Do not infer that absence of checks means success. Keep PR #4 draft and unmerged until the authorization matrix is executed in a reproducible test environment. No changes to `main`, Supabase, SQL, protected roots, `re_descendants`, Netlify configuration or deployment were made.
+
+
+### 16.2 GAME-SECTOR read-path cross-check — 5 December 2026
+A follow-up static inspection checked the general authenticated application-state response as well as the dedicated GAME-SECTOR overview and play route. The general state response calls `listGameModules(user)`; that store method returns no modules when `hasGameAccess(user)` is false and filters owner-only and sector-scoped modules for non-Owners. `listGameSessions(user)` returns only the requesting user's own sessions for non-Owners, with the broader bounded list reserved for the Owner. The dedicated `GET /api/game/overview` route also rejects users without GAME-SECTOR access. No additional read-path patch was made because the inspected methods already enforce these boundaries.
+
+This is a source inspection, not an integration test. It does not prove every UI or API consumer is correctly authorized; the full route/caller matrix remains a release gate. The inspection does not change the outstanding runtime test, TypeScript, build, desktop recovery or encrypted-restore blockers.
