@@ -191,6 +191,25 @@ interface RecursiveEarthState {
   displaced_checkpoint_archives?: DisplacedCheckpointArchiveMeta[];
 }
 
+export function retainRecentRecoinLedgerEntries(
+  entries: RecoinLedgerEntry[],
+  now: Date = new Date()
+): RecoinLedgerEntry[] {
+  const currentUtcDay = now.toISOString().slice(0, 10);
+  const retained = entries.slice(0, 300);
+  const retainedIds = new Set(retained.map((entry) => entry.id));
+
+  // Keep every current-day award: daily issuance checks must not lose evidence
+  // merely because the display/history retention window has been exceeded.
+  for (const entry of entries) {
+    if (entry.created_at.startsWith(currentUtcDay) && !retainedIds.has(entry.id)) {
+      retained.push(entry);
+      retainedIds.add(entry.id);
+    }
+  }
+  return retained;
+}
+
 const DEFAULT_OWNER_EMAIL = 'oladepobabatunde16@gmail.com';
 const VALID_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -6334,7 +6353,7 @@ export class RecursiveEarthStore {
       created_at: now.toISOString(),
     };
     ledger.unshift(entry);
-    this.state.recoin_ledger = ledger.slice(0, 300);
+    this.state.recoin_ledger = retainRecentRecoinLedgerEntries(ledger);
     this.persistToDisk();
     return { awardedAmount: finalAmount, entry };
   }
@@ -6411,7 +6430,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
     this.state.recoin_ledger.unshift(entry);
-    this.state.recoin_ledger = this.state.recoin_ledger.slice(0, 300);
+    this.state.recoin_ledger = this.state.recoin_retainRecentRecoinLedgerEntries(ledger);
     this.state.awarded_login_session_ids.unshift(sessionId);
     this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
     this.state.login_award_timestamps[user.id] = now;
@@ -8080,7 +8099,7 @@ export class RecursiveEarthStore {
       verified_source_type: 'competition_prize', verified_source_id: e.id, status: 'awarded', created_at: now };
     if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
     this.state.recoin_ledger.unshift(ledger);
-    this.state.recoin_ledger = this.state.recoin_ledger.slice(0, 300);
+    this.state.recoin_ledger = this.state.recoin_retainRecentRecoinLedgerEntries(ledger);
     p.paid_total += amount; e.status = 'paid'; e.payout_ledger_id = ledger.id; p.updated_at = now;
     this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RECOIN_PAID',
       severity: 'critical', resource_type: 'recoin_ledger', resource_id: ledger.id, outcome: 'allowed',
