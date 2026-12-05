@@ -457,11 +457,18 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   }, []);
 
   const handleMinimizeWindow = useCallback((instanceId: string) => {
+    const target = windowsRef.current.find((w) => w.instanceId === instanceId);
+    // The window content unmounts while minimized. Keep it mounted until the
+    // active draft is safely persisted or the user resolves the save error.
+    if (target?.isDirty) {
+      handleFocusWindow(instanceId);
+      return;
+    }
     setWindows((prev) =>
       prev.map((w) => (w.instanceId === instanceId ? { ...w, isMinimized: true } : w))
     );
     setActiveInstanceId((curr) => (curr === instanceId ? null : curr));
-  }, []);
+  }, [handleFocusWindow]);
 
   const handleToggleMaximize = useCallback((instanceId: string) => {
     setWindows((prev) => {
