@@ -17,13 +17,25 @@ export class ApiError extends Error {
   }
 }
 
+function createIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     body?: unknown;
+    idempotencyKey?: string;
   } = {}
 ): Promise<T> {
+  const method = options.method || 'GET';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Requested-With': 'RecursiveEarthClient',
@@ -31,9 +43,12 @@ export async function apiRequest<T>(
   if (memoryToken) {
     headers['Authorization'] = `Bearer ${memoryToken}`;
   }
+  if (method !== 'GET') {
+    headers['Idempotency-Key'] = options.idempotencyKey || createIdempotencyKey();
+  }
 
   const res = await fetch(path, {
-    method: options.method || 'GET',
+    method,
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
