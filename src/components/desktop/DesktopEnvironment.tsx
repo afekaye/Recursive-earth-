@@ -807,7 +807,9 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
           hardwareProfiles={hardwareProfiles}
           ecosystemFace={primaryFace}
+          draftScope={user.id}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -843,6 +845,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sessions={gameSessions}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -872,6 +875,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           reinvestments={reinvestments}
           capabilityNotice={atomicCapabilityNotice}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
