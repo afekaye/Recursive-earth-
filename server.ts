@@ -780,7 +780,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Descendant Applications Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/descendants', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/descendants', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const body = req.body ?? {};
     if (typeof body.name !== 'string' || !body.name.trim()) {
@@ -789,7 +789,8 @@ async function startServer() {
     }
     const ecosystemFace: PrimaryEcosystemId =
       body.ecosystem_face === 'negative' ? 'negative' : 'positive';
-    const result = store.createDescendant(
+    const transaction = await runRecoinCloudMutation(req, user, 'positive_descendant_creation_reward',
+      () => store.createDescendant(
       {
         name: body.name,
         purpose: typeof body.purpose === 'string' ? body.purpose : 'Autonomous Recursive Earth descendant.',
@@ -820,13 +821,26 @@ async function startServer() {
           : ['CoreIdentity', 'PolicyGuard', 'SyncEngine'],
       },
       user
-    );
-
+    ));
+    if (!transaction.ok) {
+      if (transaction.value && typeof transaction.value === 'object' &&
+          (transaction.value as { ok?: boolean }).ok === true) {
+        res.status(201).json({
+          descendant: (transaction.value as { descendant?: unknown }).descendant,
+          recoin_sync_pending: true,
+          warning: transaction.error,
+        });
+      } else {
+        res.status(transaction.status).json({ error: transaction.error });
+      }
+      return;
+    }
+    const result = transaction.value;
     if (!result.ok) {
       res.status(403).json({ error: result.error });
       return;
     }
-    res.status(201).json({ descendant: result.descendant });
+    res.status(201).json({ descendant: result.descendant, recoin_synced: transaction.synced });
   });
 
   app.post('/api/descendants/:id/evolve', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -2259,7 +2273,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Dual-Ecosystem (NEGATIVE Sandbox, BALANCE Observer & Owner Checkpoints)
   // ---------------------------------------------------------------------------
-  app.post('/api/negative/sandbox-simulate', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/negative/sandbox-simulate', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const body = req.body ?? {};
     const validScenarios = [
@@ -2272,14 +2286,27 @@ async function startServer() {
     const scenarioType = validScenarios.includes(body.scenario_type)
       ? body.scenario_type
       : 'failure_cascade';
-    const out = store.runNegativeSandboxSimulation(
-      {
-        scenario_type: scenarioType,
-        title: typeof body.title === 'string' ? body.title : '',
-        target_model: typeof body.target_model === 'string' ? body.target_model : 'Cloned Topology',
-      },
-      user
-    );
+    const transaction = await runRecoinCloudMutation(req, user, 'negative_sandbox_reward',
+      () => store.runNegativeSandboxSimulation(
+        {
+          scenario_type: scenarioType,
+          title: typeof body.title === 'string' ? body.title : '',
+          target_model: typeof body.target_model === 'string' ? body.target_model : 'Cloned Topology',
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value && typeof transaction.value === 'object' &&
+          (transaction.value as { ok?: boolean }).ok === true) {
+        res.status(201).json({
+          simulation: (transaction.value as { simulation?: unknown }).simulation,
+          recoin_sync_pending: true,
+          warning: transaction.error,
+        });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(403).json({ error: out.error });
       return;
@@ -2287,7 +2314,7 @@ async function startServer() {
     res.status(201).json({ simulation: out.simulation });
   });
 
-  app.post('/api/balance/evaluate', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/balance/evaluate', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (user.role === 'restricted' || user.role === 'suspended') {
       res.status(403).json({ error: 'Restricted accounts cannot execute BALANCE evaluations.' });
@@ -2298,16 +2325,23 @@ async function startServer() {
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
       ? body.evaluation_scope
       : 'ecosystem';
-    const report = store.createBalanceComparison(
-      {
-        title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
-        topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
-        evaluation_scope: scope,
-        target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
-      },
-      user
-    );
-    res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    const transaction = await runRecoinCloudMutation(req, user, 'balance_evaluation_reward',
+      () => store.createBalanceComparison(
+        {
+          title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
+          topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
+          evaluation_scope: scope,
+          target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
+        },
+        user
+      ));
+    if (!transaction.ok) {
+      if (transaction.value) {
+        res.status(201).json({ report: transaction.value, recoin_sync_pending: true, warning: transaction.error });
+      } else { res.status(transaction.status).json({ error: transaction.error }); }
+      return;
+    }
+    res.status(201).json({ report: transaction.value, recoin_state: store.getRecoinState(), recoin_synced: transaction.synced });
   });
 
   app.patch('/api/owner/ecosystems/:face', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
