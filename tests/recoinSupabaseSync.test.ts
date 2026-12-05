@@ -12,6 +12,7 @@ const adapter = read('server/recoinSupabaseSync.ts');
 const store = read('server/store.ts');
 const server = read('server.ts');
 const api = read('src/lib/api.ts');
+const ownerView = read('src/components/OwnerAuthorityView.tsx');
 
 test('RECOIN cloud storage is additive, private-schema and server-only', () => {
   assert.match(migration, /create schema if not exists recursive_earth_private/);
@@ -65,7 +66,7 @@ test('financial mutations use the shared serialized CAS coordinator and reads hy
     'wallet_transfer', 'loan_request', 'loan_repayment', 'loan_owner_approval',
     'loved_ones_request', 'loved_ones_consent', 'loved_ones_owner_verification',
     'loved_ones_revoke', 'pending_award_review', 'love_contribution_review',
-    'login_reward', 'policy_update',
+    'login_reward', 'policy_update', 'user_wallet_initial_allocation',
   ]) assert.ok(server.includes(`'${action}'`), action);
 });
 
@@ -110,4 +111,11 @@ test('RECOIN overview reads never auto-create or reseed missing wallets', () => 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Owner UI requires explicit confirmation before the one-time RECOIN seed', () => {
+  assert.match(ownerView, /RECOIN Shared Supabase Synchronization/);
+  assert.match(ownerView, /window\.confirm/);
+  assert.match(ownerView, /body: \{ confirm: true \}/);
+  assert.match(ownerView, /Initialize Supabase from existing local RECOIN state/);
 });
