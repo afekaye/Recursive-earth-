@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Atom, Play, Cpu, Sparkles, Copy, Check, AlertCircle, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { useDurableDraft } from '../lib/useDurableDraft';
 import type {
   ClassicalCouplingEdge,
   ClassicalProblemSpec,
@@ -20,6 +21,8 @@ interface QuantumSectorViewProps {
   hardwareProfiles: QuantumHardwareProfile[];
   ecosystemFace?: PrimaryEcosystemId;
   onRefresh: () => Promise<void>;
+  draftScope?: string;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const PRESET_BELL: QuantumGateInstruction[] = [
@@ -403,28 +406,41 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
   hardwareProfiles,
   ecosystemFace = 'positive',
   onRefresh,
+  draftScope = 'user',
+  onDirtyChange,
 }) => {
-  const [title, setTitle] = useState('Bell State Verification Circuit');
-  const [paradigm, setParadigm] = useState<ComputationParadigm>('quantum_simulation');
-  const [qubitCount, setQubitCount] = useState(2);
-  const [shots, setShots] = useState(1024);
-  const [seed, setSeed] = useState(42);
-  const [errorMitigation, setErrorMitigation] = useState<ErrorMitigationMethod>('zne_linear');
-  const [gates, setGates] = useState<QuantumGateInstruction[]>(PRESET_BELL);
-
-  // Classical & Hybrid Ising/MaxCut Problem Spec
-  const [variableCount, setVariableCount] = useState(4);
-  const [annealingSteps, setAnnealingSteps] = useState(240);
-  const [edges, setEdges] = useState<ClassicalCouplingEdge[]>(DEFAULT_EDGES_4);
-  const [edgeI, setEdgeI] = useState(0);
-  const [edgeJ, setEdgeJ] = useState(1);
-  const [edgeW, setEdgeW] = useState(1);
-
-  // Add gate inputs
-  const [newGateType, setNewGateType] = useState<QuantumGateType>('H');
-  const [newTarget, setNewTarget] = useState(0);
-  const [newControl, setNewControl] = useState(0);
-  const [newAngle, setNewAngle] = useState(1.5708);
+  const durable = useDurableDraft(`re:draft:${draftScope}:quantum:${ecosystemFace}`, {
+    title: 'Bell State Verification Circuit',
+    paradigm: 'quantum_simulation' as ComputationParadigm,
+    qubitCount: 2, shots: 1024, seed: 42,
+    errorMitigation: 'zne_linear' as ErrorMitigationMethod,
+    gates: PRESET_BELL,
+    variableCount: 4, annealingSteps: 240, edges: DEFAULT_EDGES_4,
+    edgeI: 0, edgeJ: 1, edgeW: 1,
+    newGateType: 'H' as QuantumGateType, newTarget: 0, newControl: 0, newAngle: 1.5708,
+    problemInput: '',
+  });
+  const { title, paradigm, qubitCount, shots, seed, errorMitigation, gates, variableCount, annealingSteps, edges, edgeI, edgeJ, edgeW, newGateType, newTarget, newControl, newAngle, problemInput } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setTitle = (title: string) => patchDraft({ title });
+  const setParadigm = (paradigm: ComputationParadigm) => patchDraft({ paradigm });
+  const setQubitCount = (qubitCount: number) => patchDraft({ qubitCount });
+  const setShots = (shots: number) => patchDraft({ shots });
+  const setSeed = (seed: number) => patchDraft({ seed });
+  const setErrorMitigation = (errorMitigation: ErrorMitigationMethod) => patchDraft({ errorMitigation });
+  const setGates = (next: QuantumGateInstruction[] | ((current: QuantumGateInstruction[]) => QuantumGateInstruction[])) => durable.setValue((prev) => ({ ...prev, gates: typeof next === 'function' ? next(prev.gates) : next }));
+  const setVariableCount = (variableCount: number) => patchDraft({ variableCount });
+  const setAnnealingSteps = (annealingSteps: number) => patchDraft({ annealingSteps });
+  const setEdges = (next: ClassicalCouplingEdge[] | ((current: ClassicalCouplingEdge[]) => ClassicalCouplingEdge[])) => durable.setValue((prev) => ({ ...prev, edges: typeof next === 'function' ? next(prev.edges) : next }));
+  const setEdgeI = (edgeI: number) => patchDraft({ edgeI });
+  const setEdgeJ = (edgeJ: number) => patchDraft({ edgeJ });
+  const setEdgeW = (edgeW: number) => patchDraft({ edgeW });
+  const setNewGateType = (newGateType: QuantumGateType) => patchDraft({ newGateType });
+  const setNewTarget = (newTarget: number) => patchDraft({ newTarget });
+  const setNewControl = (newControl: number) => patchDraft({ newControl });
+  const setNewAngle = (newAngle: number) => patchDraft({ newAngle });
+  const setProblemInput = (problemInput: string) => patchDraft({ problemInput });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
 
   const [selectedExpId, setSelectedExpId] = useState<string | null>(experiments[0]?.id || null);
   const activeExp = useMemo(
@@ -443,7 +459,7 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
   );
 
   // Problem Advisor State
-  const [problemInput, setProblemInput] = useState('');
+
   const [advising, setAdvising] = useState(false);
   const [advice, setAdvice] = useState<{
     recommended_paradigm: string;
