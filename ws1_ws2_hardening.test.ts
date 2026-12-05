@@ -76,8 +76,8 @@ test(
     } else {
       // CI intentionally has no private signing key; verify no signing key is exported.
       const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
-      assert.equal(archive.entries.some((entry) => /(^|\\/)debug\\.keystore$/i.test(entry)), false);
-      assert.equal(archive.entries.some((entry) => /\\.keystore$/i.test(entry)), false);
+      assert.equal(archive.entries.some((entry) => entry.toLowerCase() === 'debug.keystore' || entry.toLowerCase().endsWith('/debug.keystore')), false);
+      assert.equal(archive.entries.some((entry) => entry.toLowerCase().endsWith('.keystore')), false);
     }
   }
 );
