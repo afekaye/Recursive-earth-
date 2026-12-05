@@ -7899,10 +7899,13 @@ export class RecursiveEarthStore {
     };
     const rawMetrics = input.performance_metrics || {};
     const metricEntries = Object.entries(rawMetrics);
+    const countMetrics = new Set(['views','votes','downloads','impressions','clicks','conversions','likes','comments','shares','on_time_deliveries']);
     if (metricEntries.length === 0 || metricEntries.some(([key, value]) =>
       !allowedMetrics[p.kind].includes(key) || typeof value !== 'number' ||
-      !Number.isFinite(value) || value < 0 || value > 1_000_000_000_000
-    )) return { ok: false, error: 'Provide valid non-negative metrics for this competition category.' };
+      !Number.isFinite(value) || value < 0 || value > 1_000_000_000_000 ||
+      (countMetrics.has(key) && !Number.isSafeInteger(value)) ||
+      ((key === 'quality_score' || key === 'sustainability_score') && value > 100)
+    )) return { ok: false, error: 'Provide valid category metrics: counts must be whole numbers and quality/sustainability scores must be 0–100.' };
     const performanceMetrics = Object.fromEntries(metricEntries);
     const now = new Date().toISOString();
     const entry = { id: crypto.randomUUID(), participant_id: actor.id, participant_email: actor.email,
