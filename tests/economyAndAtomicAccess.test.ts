@@ -685,3 +685,55 @@ test('RECOIN generosity is reserve-funded and Owner reserve coverage target bloc
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('RECOIN transfers, Loved Ones relationship changes, and loan movements fail closed during offline replay', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-offline-finance-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const love = users.find((user) => user.role === 'love')!;
+    const actor = {
+      ...love,
+      permissions: { ...love.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const internal = store as unknown as {
+      state: {
+        recoin_wallets: unknown[];
+        recoin_loans: unknown[];
+        recoin_loved_ones_relationships: unknown[];
+      };
+    };
+    const walletsBefore = structuredClone(internal.state.recoin_wallets);
+    const loansBefore = structuredClone(internal.state.recoin_loans || []);
+    const relationshipsBefore = structuredClone(internal.state.recoin_loved_ones_relationships || []);
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const endpoints = [
+      { endpoint: '/api/economy/transfer', method: 'POST' as const, payload: { to_wallet_id: 'wallet-treasury', amount: 1, note: 'offline replay must not transfer' } },
+      { endpoint: '/api/economy/loved-ones/relationships', method: 'POST' as const, payload: { other_user_id: users.find((user) => user.id !== love.id)?.id || '' } },
+      { endpoint: '/api/economy/loved-ones/loans', method: 'POST' as const, payload: { relationship_id: 'offline-relationship', lender_id: 'offline-lender', amount: 1, purpose: 'offline replay must not create a loan' } },
+      { endpoint: '/api/economy/loved-ones/loans/offline-loan/repay', method: 'POST' as const, payload: { amount: 1 } },
+    ];
+    const result = store.reconcileOfflineMutations(endpoints.map((item, index) => ({
+      id: `offline-recoin-${index}`,
+      transaction_id: `offline-recoin-tx-${index}`,
+      base_revision: baseRevision,
+      endpoint: item.endpoint,
+      method: item.method,
+      payload: item.payload,
+      created_at: new Date(index * 1000).toISOString(),
+      label: 'RECOIN offline safety regression',
+    })), actor);
+
+    assert.equal(result.results.length, endpoints.length);
+    assert.ok(result.results.every((item) => item.status === 'rejected_unauthorized'));
+    assert.ok(result.results.every((item) => item.message.includes('not permitted for offline replay')));
+    assert.deepEqual(internal.state.recoin_wallets, walletsBefore, 'offline replay must not move any RECOIN balance');
+    assert.deepEqual(internal.state.recoin_loans || [], loansBefore, 'offline replay must not create, fund, or repay loans');
+    assert.deepEqual(internal.state.recoin_loved_ones_relationships || [], relationshipsBefore, 'offline replay must not change consent or relationship status');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
