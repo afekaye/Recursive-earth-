@@ -260,13 +260,21 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
   </div>;
 };
 
-export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler }> = ({ user, profiles, onRefresh }) => {
-  const [name,setName]=useState('');
-  const [kind,setKind]=useState<OsInteroperabilityProfile['architecture_kind']>('desktop');
-  const [family,setFamily]=useState('Linux / Web Runtime');
-  const [mode,setMode]=useState<OsInteroperabilityProfile['sandbox_mode']>('strict_container');
-  const [capabilities,setCapabilities]=useState('Contained window host, read-only telemetry');
-  const [notes,setNotes]=useState('');
+export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, profiles, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:os-intelligence`, {
+    name: '', kind: 'desktop' as OsInteroperabilityProfile['architecture_kind'],
+    family: 'Linux / Web Runtime', mode: 'strict_container' as OsInteroperabilityProfile['sandbox_mode'],
+    capabilities: 'Contained window host, read-only telemetry', notes: '',
+  });
+  const { name, kind, family, mode, capabilities, notes } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setName = (name: string) => patchDraft({ name });
+  const setKind = (kind: OsInteroperabilityProfile['architecture_kind']) => patchDraft({ kind });
+  const setFamily = (family: string) => patchDraft({ family });
+  const setMode = (mode: OsInteroperabilityProfile['sandbox_mode']) => patchDraft({ mode });
+  const setCapabilities = (capabilities: string) => patchDraft({ capabilities });
+  const setNotes = (notes: string) => patchDraft({ notes });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
@@ -284,19 +292,28 @@ export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsIntero
   </div>;
 };
 
-export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler }> = ({ user, launchGovernance, records, onRefresh }) => {
-  const [sponsor,setSponsor]=useState('');
-  const [category,setCategory]=useState<SponsorshipRecord['category']>('research_grant');
-  const [scope,setScope]=useState('Pre-launch research and development');
-  const [support,setSupport]=useState('Research grant / compute credits');
-  const [notes,setNotes]=useState('');
+export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, launchGovernance, records, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:sponsorship`, {
+    sponsor: '', category: 'research_grant' as SponsorshipRecord['category'],
+    scope: 'Pre-launch research and development', support: 'Research grant / compute credits',
+    notes: '', launchNotes: launchGovernance.notes,
+  });
+  const { sponsor, category, scope, support, notes, launchNotes } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setSponsor = (sponsor: string) => patchDraft({ sponsor });
+  const setCategory = (category: SponsorshipRecord['category']) => patchDraft({ category });
+  const setScope = (scope: string) => patchDraft({ scope });
+  const setSupport = (support: string) => patchDraft({ support });
+  const setNotes = (notes: string) => patchDraft({ notes });
+  const setLaunchNotes = (launchNotes: string) => patchDraft({ launchNotes });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
   const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
-  const [launchNotes,setLaunchNotes]=useState(launchGovernance.notes);
+  const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
   const owner=user.role==='owner';
-  useEffect(()=>{setStatus(launchGovernance.status);setLaunchNotes(launchGovernance.notes);},[launchGovernance.status,launchGovernance.notes]);
+  useEffect(()=>{setStatus(launchGovernance.status);},[launchGovernance.status]);
   const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{await apiRequest('/api/sponsorship/requests',{method:'POST',body:{sponsor_name:sponsor,category,target_scope:scope,requested_support:support,notes}});setSponsor('');setNotes('');setSuccess('Sponsorship request recorded for governed review. No external contact was initiated.');await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Sponsorship request rejected.');}finally{setBusy(false);}};
   const updateRecord=async(record:SponsorshipRecord,next:SponsorshipRecord['status'])=>{setBusy(true);setError(null);try{await apiRequest(`/api/sponsorship/requests/${encodeURIComponent(record.id)}`,{method:'PATCH',body:{status:next}});setSuccess(`${record.sponsor_name}: ${next.replaceAll('_',' ')}`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Owner governance update rejected.');}finally{setBusy(false);}};
   const updateLaunch=async(e:React.FormEvent)=>{e.preventDefault();if(!owner)return;setBusy(true);setError(null);try{await apiRequest('/api/owner/launch-governance',{method:'POST',body:{status,notes:launchNotes}});setSuccess(`Launch governance declared: ${status.replaceAll('_',' ')}.`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Launch governance declaration rejected.');}finally{setBusy(false);}};
