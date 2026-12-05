@@ -6248,6 +6248,13 @@ export class RecursiveEarthStore {
     ) {
       return { ok: false, error: 'This game module is restricted to its creator and the Original Owner.' };
     }
+    if (
+      mod.access_policy === 'sector_scoped' &&
+      actor.role !== 'owner' &&
+      !this.listSectorsForUser(actor).some((sector) => sector.id === mod.sector_id)
+    ) {
+      return { ok: false, error: 'You do not have access to this game module sector.' };
+    }
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
