@@ -6617,6 +6617,7 @@ export class RecursiveEarthStore {
         item.direction !== 'opening' &&
         item.issuance_category !== 'transfer' &&
         item.issuance_category !== 'opening_balance' &&
+        item.issuance_category !== 'generosity_allocation' &&
         (item.status === 'awarded' || item.status === 'pending_owner_approval')
       )
       .reduce((total, item) =>
