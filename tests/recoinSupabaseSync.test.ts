@@ -50,7 +50,7 @@ test('RECOIN cloud adapter validates snapshot payloads and uses only restricted 
 test('cloud snapshot includes wallets, immutable ledger, Loved Ones, loans and RECOIN-linked registries', () => {
   for (const key of [
     'policy:', 'wallets:', 'ledger:', 'ledger_initialized_at:', 'relationships:', 'loans:',
-    'love_contributions:', 'value_registry:', 'ulvees_exchanges:', 'negative_challenges:',
+    'love_contributions:', 'value_registry:', 'ucre_records:', 'ulvees_exchanges:', 'negative_challenges:',
     'reinvestments:', 'login_award_timestamps:', 'awarded_login_session_ids:',
   ]) assert.ok(store.includes(key), key);
   assert.match(store, /getRecoinCloudRevision/);
