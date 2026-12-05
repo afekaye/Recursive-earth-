@@ -701,3 +701,52 @@ This verifies the new offline and desktop hydration logic against the current te
 - No source reconstruction for `EcosystemHubApps` or `SystemApps` is permitted.
 
 No SQL/Supabase, secrets, permissions, canonical/historical roots, `re_descendants`, Netlify settings or deployment changed in PR #8.
+
+
+
+## 22. Centralized desktop dirty-work action guard — 5 December 2026
+
+### 22.1 Implementation branch
+
+PR #9: https://github.com/afekaye/Recursive-earth-/pull/9  
+Branch: `repair/desktop-unsaved-work-guards-2026-12-05`  
+Latest head: `50a6a617d5cb6ecf23d136fcb2790b16708769ac`  
+Base: PR #8 offline persistence branch  
+State: open, draft, unmerged.
+
+### 22.2 Guarded actions
+
+- Direct close callbacks used by App Manager and System Monitor now pass through the parent dirty-window guard.
+- Window frame close now forwards its optional force argument; the existing local confirmation remains and is not duplicated.
+- Back-navigation prompts before replacing a dirty in-window route. When no previous route exists, Back minimizes the window and preserves it.
+- Settings layout reset prompts before clearing dirty windows.
+- Sign-out prompts before closing windows that report unsaved work.
+- A shared alert dialog offers Keep Editing or Discard and Continue; Escape cancels the pending action.
+- Browser before-unload warning is installed whenever any open window reports dirty state.
+- Pure action-decision helper tests cover close, clean/missing close, back with/without history, reset, and sign-out.
+
+### 22.3 Exact CI evidence — run 47471123549
+
+| Gate | Result |
+|---|---|
+| Tests | PASS — 27 total, 26 passed, 0 failed, 1 intentional skip |
+| Server/test TypeScript | PASS |
+| Canonical application/server TypeScript | FAIL — exactly 2 missing desktop imports |
+| Production build | FAIL — the same 2 missing desktop imports |
+
+The only remaining canonical TypeScript errors are unresolved imports for `./EcosystemHubApps` and `./SystemApps`. Four callback implicit-any errors that reappeared during the first guard commit were corrected with explicit boolean/string callback types and are no longer present.
+
+### 22.4 Dirty-state coverage gap — do not overclaim
+
+The parent guard only protects data when the child app reports `onDirtyChange`. Static review found existing callbacks in Descendant Forge, Reverse Engineering, AFEKAYE and Contained Descendant. The following available modules contain editable local state but currently have no dirty callback:
+- `AtomicEarthView.tsx`
+- `DualEcosystemApps.tsx` (Negative overview, sandbox and Balance evaluation)
+- `GameSectorView.tsx`
+- `RecoinEconomyView.tsx`
+- `QuantumSectorView.tsx`
+
+The unavailable `SystemApps.tsx` and `EcosystemHubApps.tsx` also prevent a complete editor audit. Add app-specific dirty tracking and ensure successful saves clear only the corresponding saved draft. Do not mark the entire desktop clean when a separate form still contains unsaved work.
+
+Window metadata persistence is not app form/editor persistence. The before-unload guard is a warning, not a durable draft backup. Durable per-app draft serialization remains a separate requirement.
+
+No SQL/Supabase, secrets, permissions, protected roots, `re_descendants`, Netlify settings or deployments changed in PR #9.
