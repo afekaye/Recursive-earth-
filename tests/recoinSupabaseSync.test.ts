@@ -21,7 +21,7 @@ test('RECOIN cloud storage is additive, private-schema and server-only', () => {
   assert.match(migration, /security invoker/i);
   assert.match(migration, /revoke all on function public\.commit_recursive_earth_recoin_snapshot[\s\S]+from public, anon, authenticated/i);
   assert.match(migration, /grant execute on function public\.commit_recursive_earth_recoin_snapshot[\s\S]+to service_role/i);
-  assert.doesNotMatch(migration, /(?:create|alter|drop)\\s+table\\s+(?:public\\.)?(?:re_descendants|recursive_earth_root_registry|app_instances|generation_lineage)/i);
+  assert.doesNotMatch(migration, /(?:create|alter|drop)\s+table\s+(?:public\.)?(?:re_descendants|recursive_earth_root_registry|app_instances|generation_lineage)/i);
 });
 
 test('RECOIN cloud commit is atomic compare-and-swap with row locking', () => {
