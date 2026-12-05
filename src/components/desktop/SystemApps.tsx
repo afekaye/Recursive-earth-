@@ -88,7 +88,7 @@ export const FilesManagerApp: React.FC<{
     ...reCases.map(r=>({id:r.id,title:r.title,kind:'Reverse engineering case',detail:`${r.analysis_type} · ${r.status}`,search:[r.title,r.analysis_type,r.input_summary].join(' '),target:'app:reverse_engineering'}))
   ],[descendants,quantumExperiments,reCases]);
   const visible=artifacts.filter(a=>[a.title,a.kind,a.detail,a.search].join(' ').toLowerCase().includes(query.toLowerCase()));
-  const save=()=>{setError(null);void durable.setValue(draft);};
+  const save=()=>{setError(null);void durable.saveNow().then((ok)=>{if(!ok)setError('Could not persist this draft locally. Keep this window open and copy the text before leaving.');});};
   const discard=()=>{if(!window.confirm('Restore the last automatically saved scratchpad draft?'))return;setDraft(saved);};
   return <div className="space-y-5 text-xs"><Heading icon={Folder} title="File & Artifact Manager" description="A governed index of Recursive Earth artifacts plus a private local scratchpad. Source files and protected manifests are not exposed by this catalogue; exports remain governed by server policy."/>
     <div className="grid grid-cols-2 gap-2 md:grid-cols-3"><Metric label="Descendant apps" value={descendants.length}/><Metric label="Quantum records" value={quantumExperiments.length}/><Metric label="RE cases" value={reCases.length}/></div>
