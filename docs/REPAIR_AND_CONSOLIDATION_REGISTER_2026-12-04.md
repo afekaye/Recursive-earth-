@@ -280,3 +280,102 @@ Never collapse “implemented”, “verified”, “accepted” and “released
 ### 12.5 Single source-of-truth policy
 
 This register is the engineering closeout index for current blockers and release gates. The architecture additions, sector relationship contract, source recovery ledger and Supabase-specific analyses remain specialized supporting records. When evidence changes, update the specialized record and this index with the exact commit, test, owner decision and date. Do not create competing copies of root identity, lineage, permissions or authoritative records merely to simplify documentation.
+
+
+## 13. Sovereign AI, quantum, and self-sustaining ecosystem consolidation
+
+This section consolidates the previously established Owner requirements and the cross-cutting AI/quantum research direction. It is architecture and governance direction only unless a specific implementation is independently evidenced and accepted.
+
+### 13.1 Sovereign AI operating model
+
+Recursive Earth should remain model/provider neutral. No external AI provider, model, API, agent framework, or cloud platform becomes a controlling dependency or a higher authority than the Owner.
+
+The intended layered architecture is:
+1. **Owner policy and capability gateway:** central policy decisions, scoped delegation, consent, budget, data classification and audit.
+2. **Model/provider adapters:** interchangeable hosted, self-hosted, open-weight and specialist models behind stable interfaces.
+3. **Orchestration and task planning:** routes work to suitable models/tools based on capability, cost, privacy, latency, reliability and availability.
+4. **Isolated specialist agents:** sector-scoped agents with least privilege, bounded memory, explicit tool allowlists and independent resource budgets.
+5. **Evidence and evaluation:** tests factuality, security, policy compliance, output quality, reproducibility and uncertainty.
+6. **Human/Owner decision boundary:** recommendations remain proposals; protected execution requires the appropriate Owner authorization.
+7. **Continuity layer:** graceful degradation to local models, deterministic software, cached knowledge and manual operation when providers or networks are unavailable.
+
+Required controls:
+- separate planning, approval and execution; an agent must not approve its own sensitive action;
+- no implicit privilege inheritance between agents or descendants;
+- validate tool arguments, external content, structured outputs and inter-agent messages;
+- limit tokens, time, retries, concurrency, tool calls and financial spend;
+- isolate secrets and sensitive data; do not expose provider credentials to clients or untrusted agents;
+- log actor, model/version, prompt or task provenance as policy permits, tool actions, evidence, approvals, result and cost;
+- support revocation, emergency stop, replay-safe operations and independent review;
+- evaluate models on representative sector tasks before assigning authority or production duties.
+
+Open-weight models, including the previously researched GPT-OSS family, are candidates for controlled evaluation rather than presumed production selections. Benchmark actual hardware, memory, throughput, energy, operational cost, security and quality. A hosted model may be used as a secondary operator, never as the sole irreplaceable source of intelligence or authority.
+
+### 13.2 AI independence and ecosystem continuity
+
+Self-sufficiency means control over essential data, identity, policy, source code, recovery, operational knowledge and the ability to continue core services. It does not mean pretending every external dependency can immediately be eliminated.
+
+Track each critical capability against:
+- internal ownership and source availability;
+- documented interfaces and exportability;
+- provider substitution and portability;
+- offline/local fallback;
+- data and key custody;
+- recovery time and recovery point objectives;
+- tested restoration and continuity;
+- cost and resource sustainability;
+- legal, safety and specialist dependencies that cannot responsibly be self-certified.
+
+Use a staged maturity model: awareness → internally operable → continuity during provider/network outage → independently verifiable → self-improving → sustainable ecosystem contribution. A capability advances only on evidence and a recorded test.
+
+### 13.3 Quantum and quantum-inspired research architecture
+
+Maintain a provider-neutral research architecture with classical computing as the mandatory reference baseline. Distinguish:
+- classical high-performance computing;
+- quantum-inspired algorithms running on classical hardware;
+- quantum simulation/statevector and noisy simulation;
+- physical quantum processing unit execution;
+- post-quantum cryptography, which is a separate cryptographic transition discipline.
+
+The existing Quantum Sector's 1–6 qubit statevector capability remains preserved. Hardware remains disabled unless the Owner enables both the global integration and the specific user capability.
+
+Research lifecycle:
+1. Register the problem, objective, owner, data classification and expected measurable benefit.
+2. Establish a reproducible classical baseline.
+3. Compare classical, quantum-inspired and simulated quantum approaches.
+4. Document algorithm, assumptions, circuit depth, connectivity, shots, noise model, resource estimate and limitations.
+5. If hardware is justified, compare eligible providers through an adapter layer; IBM Quantum, Amazon Braket and Azure Quantum are candidates, not exclusive dependencies.
+6. Require explicit Owner authorization, scoped credentials, budget and data approval before any physical QPU submission.
+7. Verify outputs independently, repeat experiments and compare quality, runtime, cost and energy against the baseline.
+8. Record whether a genuine advantage was demonstrated; never infer quantum advantage from novelty, a single run or vendor claims.
+9. Retain experiment artifacts, versions, provenance, failures and reproducibility details.
+
+The AI–Quantum Research and Discovery Engine may discover problems, review literature, generate candidate algorithms, run local simulation, design experiments and prepare reports. It cannot silently enable hardware, spend funds, transmit protected data, alter cryptography or authorize its own experiments.
+
+### 13.4 Post-quantum cryptographic readiness
+
+Treat post-quantum cryptography as a separate security workstream, coordinated with the existing identity, key-management and crypto-agility architecture.
+
+The research baseline includes NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), with algorithm and implementation status rechecked against current authoritative publications before adoption. Inventory cryptographic uses, data retention horizons, certificates, signatures, key exchange, backups, device links and third-party protocols. Plan crypto agility and staged interoperability testing; do not rotate production keys or replace live algorithms without a separately reviewed, Owner-authorized migration and recovery plan.
+
+### 13.5 Universal care, benefit, improvement and renewal duties
+
+Every sector, application, AI, integration, experiment, business and operational process should be assessed against the same ecosystem duties:
+- **Care:** protect people, rights, privacy, safety, accessibility and the environment.
+- **Benefit:** define intended beneficiaries and measurable value.
+- **Improve:** identify defects and learn from evidence and outcomes.
+- **Upgrade:** maintain security, compatibility, performance and usability.
+- **Consolidate:** reuse shared capabilities and reduce needless fragmentation while retaining justified specialist redundancy.
+- **Sustain:** account for cost, energy, maintenance, skills and continuity.
+- **Protect:** preserve identity, authority, data, resources and recoverability.
+- **Interoperate:** use documented, permission-scoped interfaces without surrendering control.
+- **Verify:** test claims and disclose limitations, confidence and unresolved risks.
+- **Account:** preserve provenance, ownership, decisions, dependencies, costs and outcomes.
+- **Renew:** safely evolve or retire obsolete components without erasing valuable history.
+- **Serve:** contribute measurable value to the wider ecosystem.
+
+A shared Ecosystem Care and Improvement Engine may monitor neglected duties, fragmentation, single-provider exposure, cost, obsolete dependencies, resource waste, unresolved risks and improvement opportunities. It proposes prioritized actions to the Owner; it does not silently change access, spend, deploy, migrate, delete or replace systems.
+
+### 13.6 Decision and implementation status
+
+These requirements are consolidated as architecture direction and Owner requirements. They do not assert that a sovereign model gateway, self-hosted AI fleet, quantum hardware connector, PQC migration, or ecosystem improvement engine is already implemented. Each future implementation needs a bounded specification, dependency and threat analysis, resource estimate, test plan, rollback plan, data-preservation review and explicit authorization appropriate to risk.
