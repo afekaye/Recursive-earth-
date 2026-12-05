@@ -30,7 +30,7 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const dirty = Boolean(title.trim() || period.trim() || description.trim() ||
+  const dirty = Boolean(kind !== 'currency_artwork' || title.trim() || period.trim() || description.trim() || pool !== 1000 ||
     Object.values(entryDrafts).some(x => x.title.trim() || x.description.trim() || x.url.trim()));
   useDirtySignal(dirty, onDirtyChange);
 
