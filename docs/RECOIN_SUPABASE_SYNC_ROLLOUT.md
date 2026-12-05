@@ -34,7 +34,7 @@ Status: implemented on the open draft PR; not applied to Supabase and not deploy
 
 ## Snapshot contents
 
-The version-1 snapshot contains RECOIN policy, wallets, the complete ledger, opening-balance initialization metadata, Loved Ones relationships, loans, LOVE contributions, Universal Value Registry entries and linked UCRE provenance records, ULVEES exchanges, NEGATIVE challenges, reinvestments, and login-reward deduplication state.
+The version-1 snapshot contains RECOIN policy, wallets, the complete ledger, opening-balance initialization metadata, Loved Ones relationships, loans, LOVE contributions, Universal Value Registry entries with their UCRE references, ULVEES exchanges, NEGATIVE challenges, reinvestments, and login-reward deduplication state.
 
 ## Enablement sequence
 
