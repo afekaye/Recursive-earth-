@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { validateRecoinCloudSnapshot } from '../server/recoinSupabaseSync.ts';
 
 const root = process.cwd();
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -156,7 +157,7 @@ test('competition programmes are validated in cloud snapshots and legacy snapsho
     internal.state.competitions = [programme];
     assert.equal(localStore.applyRecoinCloudSnapshot(legacy as never, 1), true);
     assert.deepEqual(localStore.listCompetitions(owner).map((item) => item.id), ['competition-1']);
-    assert.equal(localStore.applyRecoinCloudSnapshot(current, 2), true);
+    assert.equal(localStore.applyRecoinCloudSnapshot(current as never, 2), true);
     assert.deepEqual(localStore.listCompetitions(owner).map((item) => item.id), ['competition-1']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
