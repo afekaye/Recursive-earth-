@@ -598,3 +598,56 @@ The latest verified PR #5 workflow remains the only exact CI evidence available 
 The connected Netlify project `recursive-earth-app` returned no deploy records in the current read-only check. No deployment is verified.
 
 No PR was merged. No SQL/Supabase, permissions, secrets, canonical/historical roots, `re_descendants`, production configuration, Netlify settings or deployment was changed in this source-recovery pass.
+
+
+
+## 20. Canonical TypeScript project boundary and CI reconciliation — 5 December 2026
+
+### 20.1 Confirmed executable entrypoints
+
+The repository contains older root-level duplicate files alongside the active source tree. The current browser entry is `index.html` → `src/main.tsx` → `src/App.tsx`. The Node application entry is root `server.ts`, which imports its implementation from `server/**` and shared types/helpers from `src/**`. The two root test files are `ws1_ws2_hardening.test.ts` and `game-sector-authorization.test.ts`.
+
+The all-files default TypeScript project had been compiling unreferenced root-level duplicate source files such as root `App.tsx`, `store.ts`, `supabaseSync.ts`, `offlineSync.ts`, `desktopRegistry.ts`, and root copies of frontend components. These files are preserved; no deletion or move was made. They are not imported by the active browser or server entrypoints.
+
+### 20.2 Isolated project-scope correction
+
+PR #7: https://github.com/afekaye/Recursive-earth-/pull/7  
+Branch: `repair/canonical-typescript-project-scope-2026-12-05`  
+Head: `c021eff0fec08920db4eff042b72f5dd0b53e668`  
+Base: PR #6 source-recovery branch `recovery/desktop-source-integration-2026-12-05`  
+State: open, draft, unmerged.
+
+Changes:
+- Added `tsconfig.project.json` with explicit active roots: `src/**/*.ts`, `src/**/*.tsx`, `server/**/*.ts`, `server.ts`, `vite.config.ts`, and the two test files.
+- Updated `bun run lint` to run `tsc --noEmit -p tsconfig.project.json`.
+- Preserved the prior all-files sweep as `bun run typecheck:legacy`; it is not represented as passing.
+- Renamed the CI job to “Canonical application and server TypeScript validation”.
+- Inherited the existing compiler options and did not weaken strictness, add error suppressions, or delete legacy files.
+
+This is a project-boundary correction, not a claim that the app currently typechecks.
+
+### 20.3 Exact CI evidence — run 47470085654
+
+| Gate | Result |
+|---|---|
+| Persistence + authorization tests | PASS — 16 passed, 0 failed, 1 intentional skip |
+| Server/test TypeScript | PASS |
+| Canonical application/server TypeScript | FAIL — 6 errors, all tied to the two unavailable desktop modules and callback props from the missing SystemApps exports |
+| Production build | FAIL — exactly two unresolved imports: `./EcosystemHubApps` and `./SystemApps` |
+
+The six canonical TypeScript errors are:
+- Cannot find module `./EcosystemHubApps`.
+- Cannot find module `./SystemApps`.
+- Four implicit-any callback parameters on `FilesManagerApp`, `UniversalSearchApp`, and `AppManagerApp` usages. These component prop types are supplied by the missing SystemApps module; do not invent annotations until its exact interface is recovered.
+
+The earlier all-files sweep on PR #6 reported 238 errors. The explicit active project configuration reduces the canonical app/server check to the six errors above while retaining the old broad sweep as a separate command. This establishes that the immediate canonical build/typecheck blocker is source closure, not hundreds of active-source defects.
+
+### 20.4 Next steps
+
+1. Recover exact `EcosystemHubApps.tsx` source body and complete `SystemApps.tsx` source; history evidence alone is not source bytes.
+2. Re-run canonical typecheck and build on the exact source-closure commit.
+3. Only then apply and test the DesktopEnvironment lifecycle repairs in section 19.4.
+4. Keep the legacy root-level source copies preserved and separately inventoried; decide their long-term archival status only after confirming no hidden tool or script depends on them.
+5. Do not merge PR #6 or #7 until the full dependency graph, active typecheck, build, and desktop regression tests pass.
+
+No runtime behavior, SQL/Supabase, secrets, permissions, protected roots, `re_descendants`, Netlify settings, or deployment was changed by PR #7.
