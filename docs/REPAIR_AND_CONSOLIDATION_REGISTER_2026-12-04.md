@@ -512,3 +512,10 @@ The current `main` implementation and the broader audit-branch implementation we
 
 ### 18.5 Change boundary
 This review is static source inspection only. No application code, tests, main branch, audit branch, database, SQL, protected roots, `re_descendants`, permissions, secrets, Netlify configuration, or deployment was changed. The audit-branch rollback improvement is evidence to reuse selectively, not approval to merge the broad audit branch. The journal and startup reconciliation design remains proposed and awaits explicit Owner approval before code changes.
+
+
+### 18.6 Existing regression evidence and its limits
+- PR #1's `ws1_ws2_hardening.test.ts` adds a source assertion for exact original primary/last-good snapshots, SHA-256 checks and the absence of `persistToDisk(previousState)` in rollback.
+- It also injects an exception after the candidate primary write and before `.last-good` promotion, then checks exact restoration of both files and in-memory state.
+- PR #1's recorded workflow run `47335347022` (commit `006a96c40e640d9a2d78d3f6ef07c1ac0a1c20ce`) reports 61 tests, 59 passed, 0 failed, 2 intentional local-only skips, with focused server/registry TypeScript validation passing. This is evidence for the audit-branch regression suite at that tested commit, not for `main`, PR #2/#4 heads, or the latest documentation commits.
+- The regression does **not** inject failure into the rollback writes themselves, kill/restart the process between phases, verify startup journal reconciliation, or prove fsync/directory durability. Those remain required tests. PR #1 remains a broad draft and must not be merged wholesale.
