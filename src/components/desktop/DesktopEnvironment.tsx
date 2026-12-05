@@ -1004,6 +1004,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           sessions={willSessions}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -1016,6 +1017,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           communities={socialCommunities}
           messages={socialMessages}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -1026,6 +1028,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           profiles={osProfiles}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -1041,6 +1044,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           launchGovernance={launchGovernance}
           records={sponsorshipRecords}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
