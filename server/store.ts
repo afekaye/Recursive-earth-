@@ -8304,8 +8304,17 @@ export class RecursiveEarthStore {
         intelligence,
       };
     }
-    // Reads must never create or reseed a wallet. Missing wallets with ledger
-    // history remain an Owner-reconciliation issue, not an implicit allocation.
+    // Preserve legacy local initialization when cloud sync is off. Once the
+    // shared cloud ledger is enabled, a read must never create or reseed a wallet.
+    if (process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC !== 'true') {
+      this.ensureWallet(
+        `wallet-user-${actor.id}`,
+        'user',
+        actor.id,
+        `${actor.display_name} (${actor.role})`,
+        policy.generosity_allocation_per_user ?? 100000
+      );
+    }
     const wallets = this.state.recoin_wallets || [];
     // Non-Owners receive only their own canonical user wallet. System treasury,
     // reserve, intelligence, and descendant wallets remain Owner-governed records.
