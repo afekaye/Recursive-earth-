@@ -317,3 +317,57 @@ test('RECOIN does not reseed empty wallets when ledger history exists', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN frozen wallets reject every verified reward path without ledger or balance changes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-frozen-award-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as { state: { recoin_wallets: Array<{ id: string; frozen: boolean; balance: number }> ; recoin_ledger: unknown[] } };
+    const wallet = internal.state.recoin_wallets.find((item) => item.id === `wallet-user-${steward.id}`)!;
+    wallet.frozen = true;
+    const beforeBalance = wallet.balance;
+    const beforeLedger = internal.state.recoin_ledger.length;
+    const award = store.awardVerifiedRecoin({
+      recipient: permitted, amount: 10, reason: 'Verified frozen-wallet reward',
+      verified_source_type: 'test', verified_source_id: 'frozen-wallet',
+      dedupeKey: 'frozen-wallet-award',
+    });
+    assert.equal(award.awardedAmount, 0);
+    assert.equal(award.entry, null);
+    assert.equal(wallet.balance, beforeBalance);
+    assert.equal(internal.state.recoin_ledger.length, beforeLedger);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfers reject fractional, unsafe, zero and negative amounts instead of rounding', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-transfer-amount-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    for (const amount of [0.4, 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(
+        store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount, note: 'invalid amount test' }, permitted).ok,
+        false,
+        `must reject invalid transfer amount ${amount}`
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
