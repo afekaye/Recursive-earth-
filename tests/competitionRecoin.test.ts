@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RecursiveEarthStore } from '../server/store';
+import { RecursiveEarthStore, retainRecentRecoinLedgerEntries } from '../server/store';
 
 test('competition awards require Owner approval and settle once into the RECOIN ledger', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-'));
@@ -137,4 +137,24 @@ test('annual calendar generation rolls back completely when durable persistence 
     assert.equal(result.ok, false);
     assert.equal(store.listCompetitions(owner).length, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('RECOIN ledger retention preserves every current-day award beyond the 300-entry history window', () => {
+  const now = new Date('2026-12-05T19:00:00.000Z');
+  const yesterday = '2026-12-04T23:59:59.000Z';
+  const today = '2026-12-05T00:00:01.000Z';
+  const entries = Array.from({ length: 300 }, (_, i) => ({
+    id: `older-${i}`, recipient_id: 'recipient', recipient_email: 'recipient@example.test',
+    amount: 1, reason: 'older retained history', verified_source_type: 'test',
+    verified_source_id: String(i), status: 'awarded' as const, created_at: yesterday,
+  }));
+  const currentDayEntries = Array.from({ length: 5 }, (_, i) => ({
+    id: `today-${i}`, recipient_id: 'recipient', recipient_email: 'recipient@example.test',
+    amount: 1, reason: 'current-day award', verified_source_type: 'test',
+    verified_source_id: String(i), status: 'awarded' as const, created_at: today,
+  }));
+  const retained = retainRecentRecoinLedgerEntries([...entries, ...currentDayEntries], now);
+  assert.equal(retained.length, 305, 'all current-day awards survive even when older history fills the first 300 slots');
+  assert.equal(retained.filter(entry => entry.created_at.startsWith('2026-12-05')).length, 5);
+  assert.ok(retained.slice(0, 300).every(entry => entry.id.startsWith('older-')));
 });
