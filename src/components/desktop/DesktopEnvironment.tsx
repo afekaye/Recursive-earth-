@@ -862,6 +862,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           challenges={negativeChallenges}
           onRefresh={onRefresh}
           onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -872,6 +873,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           negativeConfig={ecosystemConfigs.negative}
           sandboxRuns={sandboxSimulations}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -886,6 +888,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           channels={connectionChannels}
           recoinState={recoinState}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -923,6 +926,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           hardwareProfiles={hardwareProfiles}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -958,6 +962,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           sessions={gameSessions}
           ecosystemFace={primaryFace}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -974,6 +979,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           intelligence={economicIntelligence}
           walletFocusKey={walletFocusKey}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -987,6 +993,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           reinvestments={reinvestments}
           capabilityNotice={atomicCapabilityNotice}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
