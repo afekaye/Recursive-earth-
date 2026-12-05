@@ -58,3 +58,36 @@ test('competition prize commitments cannot exceed the Owner-defined pool', () =>
     assert.equal(store.judgeCompetitionEntry(p.id, e.id, { score: 90, rank: 1, prize: 11, approved: true }, owner).ok, false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+
+test('competition payout restores the exact in-memory state when durable persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-persist-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find(u => u.role === 'owner')!;
+    const steward = users.find(u => u.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const start_at = new Date(Date.now() - 60_000).toISOString();
+    const end_at = new Date(Date.now() + 86_400_000).toISOString();
+    const p = store.createCompetition({ kind: 'video_ambassador', title: 'Video Ambassador', period_key: '2026-12', description: '', start_at, end_at, prize_pool: 100 }, owner).competition!;
+    store.setCompetitionStatus(p.id, 'active', owner);
+    const entry = store.submitCompetitionEntry(p.id, {
+      title: 'Launch video', description: 'Video campaign with source analytics and audience evidence.',
+      submission_url: 'https://example.test/video', performance_metrics: { views: 500, likes: 50, shares: 10, watch_minutes: 120 },
+    }, steward).entry!;
+    store.judgeCompetitionEntry(p.id, entry.id, { score: 90, rank: 1, prize: 75, approved: true, metrics_verified: true }, owner);
+    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null };
+    const originalPersist = internal.persistToDisk;
+    internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+    const payout = store.approveCompetitionPayout(p.id, entry.id, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(payout.ok, false);
+    assert.equal(store.getRecoinState(owner).ledger.some(x => x.event_id === `competition:${p.id}:${entry.id}`), false);
+    const restored = store.listCompetitions(owner).find(x => x.id === p.id)!.entries.find(x => x.id === entry.id)!;
+    assert.equal(restored.status, 'approved_for_payout');
+    assert.equal(restored.payout_ledger_id, null);
+    assert.notEqual(store.getEconomyOverview(owner).wallets.find(w => w.owner_id === steward.id)?.earned_balance, 75);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
