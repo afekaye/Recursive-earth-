@@ -13,6 +13,8 @@ const store = read('server/store.ts');
 const server = read('server.ts');
 const api = read('src/lib/api.ts');
 const ownerView = read('src/components/OwnerAuthorityView.tsx');
+const pgTest = read('tests/recoinSupabaseSync.pg.sql');
+const workflow = read('.github/workflows/recoin-economy-validation.yml');
 
 test('RECOIN cloud storage is additive, private-schema and server-only', () => {
   assert.match(migration, /create schema if not exists recursive_earth_private/);
@@ -126,4 +128,16 @@ test('Owner UI requires explicit confirmation before the one-time RECOIN seed', 
   assert.match(ownerView, /window\.confirm/);
   assert.match(ownerView, /body: \{ confirm: true \}/);
   assert.match(ownerView, /Initialize Supabase from existing local RECOIN state/);
+});
+
+test('CI executes the migration and CAS contract against disposable PostgreSQL', () => {
+  assert.match(workflow, /image: postgres:16/);
+  assert.match(workflow, /Apply RECOIN migration to disposable PostgreSQL/);
+  assert.match(workflow, /-f supabase\/migrations\/20261205200000_recursive_earth_recoin_transactional_sync\.sql/);
+  assert.match(workflow, /-f tests\/recoinSupabaseSync\.pg\.sql/);
+  assert.match(pgTest, /SET ROLE service_role/);
+  assert.match(pgTest, /idempotency_key_reused/);
+  assert.match(pgTest, /revision_mismatch/);
+  assert.match(pgTest, /has_function_privilege/);
+  assert.match(pgTest, /must have RLS enabled/);
 });
