@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getNormalizedSupabaseUrl, getSupabaseAdmin } from './security.ts';
+import { getSupabaseAdmin } from './security.ts';
 import type {
   LoveContributionRecord,
   CompetitionProgram,
@@ -132,57 +132,13 @@ export function isRecoinCloudSyncEnabled(): boolean {
   return process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC === 'true';
 }
 
-interface BridgeResponse {
-  configured: boolean;
-  ok: boolean;
-  data?: unknown;
-}
-
-async function callRecoinBridge(payload: Record<string, unknown>): Promise<BridgeResponse> {
-  const secret = process.env.RECOIN_BRIDGE_SECRET?.trim();
-  if (!secret) return { configured: false, ok: false };
-
-  const baseUrl = process.env.RECOIN_BRIDGE_URL?.trim() || getNormalizedSupabaseUrl();
-  if (!baseUrl) return { configured: true, ok: false };
-  const endpoint = `${baseUrl.replace(/\/+$/, '')}/functions/v1/recoin-private-bridge`;
-
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${secret}`,
-        'cache-control': 'no-store',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) return { configured: true, ok: false };
-    const result: unknown = await response.json();
-    if (!isObject(result) || !Object.prototype.hasOwnProperty.call(result, 'data')) {
-      return { configured: true, ok: false };
-    }
-    return { configured: true, ok: true, data: result.data };
-  } catch {
-    return { configured: true, ok: false };
-  }
-}
-
 export async function readRecoinCloudSnapshot(): Promise<RecoinCloudRead | null> {
   if (!isRecoinCloudSyncEnabled()) return null;
-
-  const bridge = await callRecoinBridge({ action: 'read' });
-  let data: unknown;
-  if (bridge.configured) {
-    if (!bridge.ok) return null;
-    data = bridge.data;
-  } else {
-    const sb = getSupabaseAdmin();
-    if (!sb) return null;
-    const result = await sb.rpc('read_recursive_earth_recoin_snapshot');
-    if (result.error) return null;
-    data = result.data;
-  }
+  const sb = getSupabaseAdmin();
+  if (!sb) return null;
+  const result = await sb.rpc('read_recursive_earth_recoin_snapshot');
+  if (result.error) return null;
+  const data: unknown = result.data;
 
   if (!isObject(data) || typeof data.exists !== 'boolean' ||
       !Number.isSafeInteger(data.revision) || (data.revision as number) < 0) return null;
@@ -218,40 +174,21 @@ export async function commitRecoinCloudSnapshot(input: {
     return { ok: false, conflict: false, reason: 'invalid_recoin_snapshot_or_actor' };
   }
 
+  const sb = getSupabaseAdmin();
+  if (!sb) return { ok: false, conflict: false, reason: 'supabase_not_configured' };
   const mutationId = input.mutationId || crypto.randomUUID();
-  const bridge = await callRecoinBridge({
-    action: 'commit',
-    expectedRevision: input.expectedRevision,
-    mutationId,
-    snapshot,
-    actorId: input.actorId,
-    actorEmail: input.actorEmail,
-    auditAction: input.action,
+  const result = await sb.rpc('commit_recursive_earth_recoin_snapshot', {
+    p_expected_revision: input.expectedRevision,
+    p_mutation_id: mutationId,
+    p_snapshot: snapshot,
+    p_actor_local_id: input.actorId,
+    p_actor_email: input.actorEmail,
+    p_action: input.action,
   });
-
-  let data: unknown;
-  if (bridge.configured) {
-    if (!bridge.ok) {
-      return { ok: false, conflict: false, reason: 'recoin_bridge_unavailable_or_rejected' };
-    }
-    data = bridge.data;
-  } else {
-    const sb = getSupabaseAdmin();
-    if (!sb) return { ok: false, conflict: false, reason: 'supabase_not_configured' };
-    const result = await sb.rpc('commit_recursive_earth_recoin_snapshot', {
-      p_expected_revision: input.expectedRevision,
-      p_mutation_id: mutationId,
-      p_snapshot: snapshot,
-      p_actor_local_id: input.actorId,
-      p_actor_email: input.actorEmail,
-      p_action: input.action,
-    });
-    if (result.error) {
-      return { ok: false, conflict: false, reason: result.error.message || 'supabase_commit_failed' };
-    }
-    data = result.data;
+  if (result.error) {
+    return { ok: false, conflict: false, reason: result.error.message || 'supabase_commit_failed' };
   }
-
+  const data: unknown = result.data;
   if (!isObject(data) || typeof data.ok !== 'boolean') {
     return { ok: false, conflict: false, reason: 'invalid_supabase_commit_response' };
   }
