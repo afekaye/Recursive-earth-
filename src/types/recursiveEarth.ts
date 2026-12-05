@@ -1402,3 +1402,83 @@ export interface EncryptedRestoreResult {
 }
 
 
+
+
+/* HOPEDALOT CREATIVE, AMBASSADORSHIP & AWARDS CENTRE */
+export type HopedalotCompetitionStream =
+  | 'currency_artwork'
+  | 'monthly_advertiser'
+  | 'monthly_video_ambassador'
+  | 'farmers_of_the_year';
+
+export type HopedalotCompetitionStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'open'
+  | 'submission_closed'
+  | 'judging'
+  | 'results_provisional'
+  | 'appeal_window'
+  | 'finalized'
+  | 'archived'
+  | 'paused'
+  | 'cancelled';
+
+export interface HopedalotCompetition {
+  id: string;
+  stream: HopedalotCompetitionStream;
+  title: string;
+  cycle_label: string;
+  sequence_number: number | null;
+  status: HopedalotCompetitionStatus;
+  starts_at: string;
+  ends_at: string;
+  rules_version: number;
+  rules_summary: string;
+  entry_fee_enabled: false;
+  prize_pool_amount: number;
+  prize_unit: 'RECOIN' | 'NGN' | 'USD' | 'unfunded';
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HopedalotCompetitionEntry {
+  id: string;
+  competition_id: string;
+  participant_id: string;
+  participant_name: string;
+  submission_title: string;
+  description: string;
+  media_references: string[];
+  rights_confirmed: boolean;
+  sponsorship_disclosed: boolean;
+  status: 'submitted' | 'under_review' | 'approved' | 'disqualified' | 'withdrawn';
+  score: number | null;
+  judge_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HopedalotCompetitionEarning {
+  id: string;
+  competition_id: string;
+  entry_id: string;
+  participant_id: string;
+  participant_name: string;
+  source_type: 'prize' | 'verified_performance' | 'approved_creator_fee' | 'adjustment' | 'reversal';
+  amount: number;
+  unit: 'RECOIN' | 'NGN' | 'USD';
+  status: 'estimated' | 'pending_verification' | 'approved' | 'pending_owner_release' | 'released' | 'reversed' | 'disputed' | 'blocked';
+  idempotency_key: string;
+  evidence_reference: string;
+  approved_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HopedalotCompetitionSnapshot {
+  competitions: HopedalotCompetition[];
+  entries: HopedalotCompetitionEntry[];
+  earnings: HopedalotCompetitionEarning[];
+}
