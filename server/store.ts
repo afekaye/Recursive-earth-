@@ -6299,6 +6299,21 @@ export class RecursiveEarthStore {
   }
 
 
+  private hasTreasuryReserveCoverageAfterDebit(sourceWalletId: string, amount: number): boolean {
+    if (!Number.isSafeInteger(amount) || amount < 0) return false;
+    const wallets = this.state.recoin_wallets || [];
+    const treasuryReserve = wallets
+      .filter((wallet) => wallet.owner_type === 'treasury' || wallet.owner_type === 'reserve')
+      .reduce((sum, wallet) => sum + Math.max(0, wallet.balance || 0), 0);
+    const totalSupply = wallets.reduce((sum, wallet) => sum + Math.max(0, wallet.balance || 0), 0);
+    if (totalSupply <= 0) return false;
+    const projectedReserve = treasuryReserve -
+      (sourceWalletId === 'wallet-treasury' || sourceWalletId === 'wallet-reserve' ? amount : 0);
+    if (projectedReserve < 0) return false;
+    const targetPct = this.state.recoin_policy?.treasury_reserve_ratio_pct ?? 25;
+    return (projectedReserve / totalSupply) * 100 >= targetPct;
+  }
+
   private ensureWallet(
     walletId: string,
     ownerType: RecoinWallet['owner_type'],
@@ -6331,8 +6346,12 @@ export class RecursiveEarthStore {
         if (reserve && !reserve.frozen) {
           fundedGenerosity = Math.min(
             Math.max(0, Math.floor(initialGenerosity)),
-            Math.min(Math.max(0, Math.floor(reserve.generosity_balance)), Math.max(0, Math.floor(reserve.balance)))
+            Math.max(0, Math.floor(reserve.generosity_balance)),
+            Math.max(0, Math.floor(reserve.balance))
           );
+          if (!this.hasTreasuryReserveCoverageAfterDebit(reserve.id, fundedGenerosity)) {
+            fundedGenerosity = 0;
+          }
         }
       }
       wallet = {
@@ -6483,7 +6502,8 @@ export class RecursiveEarthStore {
       !treasury ||
       treasury.frozen ||
       treasury.balance < params.amount ||
-      treasury.earned_balance < params.amount
+      treasury.earned_balance < params.amount ||
+      !this.hasTreasuryReserveCoverageAfterDebit(treasury.id, params.amount)
     )) {
       status = 'blocked_insufficient_funds';
     }
@@ -6604,7 +6624,8 @@ export class RecursiveEarthStore {
     if (!wallet || wallet.owner_type !== 'user' || wallet.frozen) {
       return { ok: false, error: 'Recipient wallet is missing, invalid, or frozen.' };
     }
-    if (!treasury || treasury.frozen || treasury.balance < amount || treasury.earned_balance < amount) {
+    if (!treasury || treasury.frozen || treasury.balance < amount || treasury.earned_balance < amount ||
+      !this.hasTreasuryReserveCoverageAfterDebit(treasury.id, amount)) {
       return { ok: false, error: 'Treasury has insufficient available earned RECOIN to fund this award.' };
     }
     const dayPrefix = entry.created_at.slice(0, 10);
