@@ -57,10 +57,16 @@ test('RECOIN and Atomic Earth require explicit permissions and scope private rec
       store.awardLoginCoin(missingFlags, 'no-access-login-session').awarded,
       false
     );
-    assert.equal(store.getRecoinState(missingFlags).ledger.length, 0);
-    assert.deepEqual(store.getRecoinState(missingFlags).balances, {});
-    assert.equal(store.getEconomyOverview(missingFlags).wallets.length, 0);
-    assert.equal(store.getEconomyOverview(missingFlags).love_contributions.length, 0);
+    const readOnlyState = store.getRecoinState(missingFlags);
+    assert.ok(readOnlyState.ledger.every((entry) =>
+      entry.recipient_id === missingFlags.id ||
+      entry.wallet_id === `wallet-user-${missingFlags.id}` ||
+      entry.counterparty_wallet_id === `wallet-user-${missingFlags.id}`
+    ), 'users without sector access may see only their own wallet history');
+    assert.equal(readOnlyState.balances[missingFlags.email], store.getEconomyOverview(missingFlags).wallets[0]?.balance ?? 0);
+    const readOnlyEconomy = store.getEconomyOverview(missingFlags);
+    assert.ok(readOnlyEconomy.wallets.every((wallet) => wallet.owner_type === 'user' && wallet.owner_id === missingFlags.id));
+    assert.equal(readOnlyEconomy.love_contributions.length, 0);
     assert.equal(
       store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'blocked test' }, missingFlags).ok,
       false
