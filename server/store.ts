@@ -8340,6 +8340,17 @@ export class RecursiveEarthStore {
     };
   }
 
+  private persistRecoinMutation(snapshotBeforeJson: string): boolean {
+    this.persistToDisk();
+    if (this.lastPersistError) {
+      // Financial and consent mutations must never remain in memory when durable
+      // persistence fails; clients can safely retry because no state was committed.
+      this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
+      return false;
+    }
+    return true;
+  }
+
   public listRecoinLovedOnes(actor: EcosystemUser): RecoinLovedOnesRelationship[] {
     const all = this.state.recoin_loved_ones_relationships || [];
     return actor.role === 'owner'
@@ -8357,7 +8368,8 @@ export class RecursiveEarthStore {
   public createRecoinLovedOnesRelationship(
     otherUserId: string,
     actor: EcosystemUser
-  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
     if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     if (!otherUserId || otherUserId === actor.id) return { ok: false, error: 'Choose another active user; self-relationships are not permitted.' };
     const other = this.getUserById(otherUserId) || this.getUserByEmail(otherUserId.trim().toLowerCase());
@@ -8403,7 +8415,9 @@ export class RecursiveEarthStore {
       outcome: 'recorded',
       details: 'A private Verified Loved Ones relationship request was created; it is not active and enables no transfer or loan.',
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, relationship };
   }
 
@@ -8411,7 +8425,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     consent: boolean,
     actor: EcosystemUser
-  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship) return { ok: false, error: 'Relationship request not found.' };
     if (actor.id !== relationship.participant_a_id && actor.id !== relationship.participant_b_id) {
@@ -8445,7 +8460,9 @@ export class RecursiveEarthStore {
         ? 'One participant consent recorded; relationship remains inactive until both consent and Owner verification.'
         : 'Participant declined the relationship request; no transfer or loan capability was enabled.',
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, relationship };
   }
 
@@ -8453,7 +8470,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     input: { verification_tier: RecoinVerificationTier; verification_reference_hash: string },
     owner: EcosystemUser
-  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to verify economic relationships.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship || relationship.status !== 'pending_owner_verification' ||
@@ -8493,7 +8511,9 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner reviewed privacy-preserving attestation and activated ${input.verification_tier} relationship limits (transfer ${caps.transfer}/tx, ${caps.daily}/day; loan ${caps.loan}). No raw identity documents were stored.`,
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, relationship };
   }
 
@@ -8501,7 +8521,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     reason: string,
     owner: EcosystemUser
-  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship || relationship.status !== 'active') return { ok: false, error: 'Active relationship not found.' };
@@ -8518,14 +8539,17 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner revoked future transfers and new loans. Existing loan repayment obligations remain enforceable. Reason: ${reason.slice(0, 400)}`,
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, relationship };
   }
 
   public requestRecoinLoan(
     input: { relationship_id: string; lender_id: string; amount: number; purpose: string; due_at?: string | null },
     borrower: EcosystemUser
-  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
     if (!this.hasRecoinAccess(borrower)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     if (!Number.isSafeInteger(input.amount) || input.amount <= 0) return { ok: false, error: 'Loan amount must be a positive whole number of RECOIN.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
@@ -8586,7 +8610,9 @@ export class RecursiveEarthStore {
       outcome: 'recorded',
       details: `Borrower requested ${input.amount} internal RECOIN from a verified Loved One; zero interest; lender and Owner approval required before funding.`,
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, loan };
   }
 
@@ -8594,7 +8620,8 @@ export class RecursiveEarthStore {
     loanId: string,
     accept: boolean,
     lender: EcosystemUser
-  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId);
     if (!loan || loan.status !== 'requested') return { ok: false, error: 'Open loan request not found.' };
     if (loan.lender_id !== lender.id) return { ok: false, error: 'Only the named lender may accept or decline this request.' };
@@ -8614,11 +8641,14 @@ export class RecursiveEarthStore {
         ? 'Lender consent recorded; loan remains unfunded until Owner approval.'
         : 'Lender declined the request; no wallet balances changed.',
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, loan };
   }
 
-  public approveRecoinLoan(loanId: string, owner: EcosystemUser): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  public approveRecoinLoan(loanId: string, owner: EcosystemUser): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to approve loan funding.' };
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'pending_owner_approval');
     if (!loan || !loan.lender_consent_at) return { ok: false, error: 'Loan is not awaiting Owner funding approval.' };
@@ -8681,7 +8711,9 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner funded zero-interest internal loan of ${loan.principal} RC from lender earned balance; no new RECOIN was issued.`,
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, loan };
   }
 
@@ -8689,7 +8721,8 @@ export class RecursiveEarthStore {
     loanId: string,
     amount: number,
     borrower: EcosystemUser
-  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): {
+    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
     if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Repayment must be a positive whole number of RECOIN.' };
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'active');
     if (!loan || loan.borrower_id !== borrower.id) return { ok: false, error: 'Active loan for this borrower was not found.' };
@@ -8747,7 +8780,9 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Borrower repaid ${amount} RC; remaining principal ${loan.outstanding_balance} RC. No interest was charged.`,
     });
-    this.persistToDisk();
+    if (!this.persistRecoinMutation(snapshotBeforeJson)) {
+      return { ok: false, error: 'Durable persistence failed; no relationship, consent, loan, or wallet change was committed.' };
+    }
     return { ok: true, loan };
   }
 
