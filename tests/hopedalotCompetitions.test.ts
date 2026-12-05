@@ -84,3 +84,36 @@ test('HOPEDALOT competitions enforce Owner controls, private entries and idempot
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('scheduled competitions close even when first inspected after their end time', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'recursive-earth-hopedalot-expired-'));
+  const dataFile = path.join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile,
+      backupRoot: path.join(root, 'backups'),
+    });
+    const owner = store.getUserById(store.getOwnerId())!;
+    const created = store.createHopedalotCompetition({
+      stream: 'monthly_advertiser',
+      title: 'Expired monthly advertiser cycle',
+      cycle_label: '2099-01',
+      starts_at: new Date(Date.now() + 60_000).toISOString(),
+      ends_at: new Date(Date.now() + 120_000).toISOString(),
+      rules_summary: 'Test missed-window closure.',
+    }, owner);
+    assert.equal(created.ok, true);
+
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    persisted.hopedalot_competitions[0].starts_at = new Date(Date.now() - 120_000).toISOString();
+    persisted.hopedalot_competitions[0].ends_at = new Date(Date.now() - 60_000).toISOString();
+    persisted.hopedalot_competitions[0].status = 'scheduled';
+    fs.writeFileSync(dataFile, JSON.stringify(persisted));
+
+    const snapshot = store.getHopedalotCompetitionSnapshot(owner);
+    assert.equal(snapshot.competitions[0].status, 'submission_closed');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
