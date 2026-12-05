@@ -624,6 +624,12 @@ test('Verified Loved Ones lending requires lender consent and Owner funding appr
     assert.equal(funded.ok, true);
     assert.equal(funded.loan?.status, 'active');
     assert.equal(funded.loan?.outstanding_balance, 400);
+    const afterLoanReward = store.awardVerifiedRecoin({
+      recipient: love, amount: 800, reason: 'Independent verified reward after loan funding',
+      verified_source_type: 'test', verified_source_id: 'after-loan-reward',
+      dedupeKey: 'after-loan-reward',
+    });
+    assert.equal(afterLoanReward.awardedAmount, 800, 'loan disbursement is not counted against daily reward issuance caps');
 
     const partial = store.repayRecoinLoan(request.loan!.id, 150, love);
     assert.equal(partial.ok, true);
