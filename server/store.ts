@@ -7823,7 +7823,7 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Owner-governed competitions; no prize is issued before a separate Owner payout action.
   public listCompetitions(actor: EcosystemUser): CompetitionProgram[] {
-    if (!this.hasRecoinAccess(actor)) return [];
+    if (actor.role === 'restricted' || actor.role === 'suspended') return [];
     const all = this.state.competitions || [];
     if (actor.role === 'owner') return all;
     return all.filter(p => p.status === 'active' || p.status === 'closed')
@@ -7869,7 +7869,7 @@ export class RecursiveEarthStore {
   }
 
   public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[] }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
-    if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'Explicit RECOIN/competition access is required.' };
+    if (actor.role === 'restricted' || actor.role === 'suspended') return { ok: false, error: 'This account is not eligible to submit competition entries.' };
     const p = (this.state.competitions || []).find(x => x.id === id);
     if (!p || p.status !== 'active' || Date.now() < Date.parse(p.start_at) || Date.now() > Date.parse(p.end_at))
       return { ok: false, error: 'Competition is not accepting submissions.' };
