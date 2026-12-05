@@ -14,6 +14,11 @@ import {
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import {
+  commitRecoinCloudSnapshot,
+  isRecoinCloudSyncEnabled,
+  readRecoinCloudSnapshot,
+} from './server/recoinSupabaseSync.ts';
+import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
   verifySupabaseRlsProtection,
@@ -200,6 +205,119 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     trackAnomaly: true,
   });
   res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
+}
+
+let recoinCloudMutationTail: Promise<void> = Promise.resolve();
+
+type RecoinCloudMutationResult<T> =
+  | { ok: true; value: T; synced: boolean; revision: number | null }
+  | { ok: false; status: number; error: string; committed?: boolean };
+
+async function refreshRecoinCloudState(): Promise<{ ok: boolean; error?: string }> {
+  if (!isRecoinCloudSyncEnabled()) return { ok: true };
+  const remote = await readRecoinCloudSnapshot();
+  if (!remote) return { ok: false, error: 'Supabase RECOIN snapshot could not be read or validated.' };
+  if (!remote.exists || !remote.snapshot) {
+    return { ok: false, error: 'RECOIN cloud state is not initialized. The Original Owner must initialize it from the preserved local state.' };
+  }
+  const localRevision = store.getRecoinCloudRevision();
+  if (remote.revision > localRevision) {
+    if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+      return { ok: false, error: 'The latest Supabase RECOIN snapshot could not be durably hydrated locally.' };
+    }
+  } else if (remote.revision < localRevision) {
+    return { ok: false, error: 'Local RECOIN revision is ahead of Supabase. Automatic overwrite is blocked.' };
+  }
+  return { ok: true };
+}
+
+async function runRecoinCloudMutation<T>(
+  req: AuthenticatedRequest,
+  actor: EcosystemUser,
+  action: string,
+  mutate: () => T,
+  shouldCommit: (value: T) => boolean = (value) =>
+    !(value && typeof value === 'object' && 'ok' in (value as object) &&
+      (value as { ok?: unknown }).ok === false)
+): Promise<RecoinCloudMutationResult<T>> {
+  if (!isRecoinCloudSyncEnabled()) {
+    return { ok: true, value: mutate(), synced: false, revision: null };
+  }
+
+  const rawKey = req.headers['idempotency-key'];
+  const suppliedKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+  const mutationId = (typeof suppliedKey === 'string' ? suppliedKey : req.body?.mutation_id);
+  if (typeof mutationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(mutationId)) {
+    return { ok: false, status: 400, error: 'A valid UUID Idempotency-Key is required for synchronized RECOIN mutations.' };
+  }
+
+  const previous = recoinCloudMutationTail;
+  let release!: () => void;
+  recoinCloudMutationTail = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    const remote = await readRecoinCloudSnapshot();
+    if (!remote) {
+      return { ok: false, status: 503, error: 'Supabase RECOIN sync is enabled but its transactional snapshot RPC is unavailable.' };
+    }
+    if (!remote.exists || !remote.snapshot) {
+      return { ok: false, status: 428, error: 'RECOIN cloud state is not initialized. The Original Owner must initialize it before synchronized financial actions.' };
+    }
+
+    const localRevision = store.getRecoinCloudRevision();
+    if (remote.revision > localRevision) {
+      if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+        return { ok: false, status: 503, error: 'Could not durably hydrate the latest RECOIN state before mutation.' };
+      }
+    } else if (remote.revision < localRevision) {
+      return { ok: false, status: 409, error: 'Local RECOIN revision is ahead of Supabase; mutation blocked for Owner reconciliation.' };
+    }
+
+    const before = store.getRecoinCloudSnapshot();
+    const result = mutate();
+    if (!shouldCommit(result)) {
+      return { ok: true, value: result, synced: false, revision: remote.revision };
+    }
+    const candidate = store.getRecoinCloudSnapshot();
+
+    // Restore the durable pre-mutation snapshot before attempting the cloud
+    // transaction. The cloud compare-and-swap is the commit point.
+    if (!store.applyRecoinCloudSnapshot(before, remote.revision)) {
+      return { ok: false, status: 503, error: 'Could not restore the pre-commit RECOIN snapshot; cloud mutation was not attempted.' };
+    }
+
+    const committed = await commitRecoinCloudSnapshot({
+      expectedRevision: remote.revision,
+      mutationId,
+      snapshot: candidate,
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action,
+    });
+    if (!committed.ok) {
+      if (committed.conflict) {
+        const latest = await readRecoinCloudSnapshot();
+        if (latest?.exists && latest.snapshot) {
+          store.applyRecoinCloudSnapshot(latest.snapshot, latest.revision);
+        }
+        return { ok: false, status: 409, error: 'Another device committed RECOIN changes first. Latest state was refreshed; review and retry this action.' };
+      }
+      return { ok: false, status: 503, error: 'Supabase rejected the RECOIN transaction: ' + committed.reason };
+    }
+
+    if (!store.applyRecoinCloudSnapshot(candidate, committed.revision)) {
+      return {
+        ok: false,
+        status: 503,
+        committed: true,
+        error: 'Supabase committed this RECOIN mutation, but the local cache could not be updated. Refresh RECOIN state before retrying with the same Idempotency-Key.',
+      };
+    }
+    return { ok: true, value: result, synced: true, revision: committed.revision };
+  } finally {
+    release();
+  }
 }
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
