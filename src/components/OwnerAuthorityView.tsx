@@ -46,7 +46,9 @@ interface SupabaseStatusView {
 
 interface RecoinSyncStatusView {
   enabled: boolean;
+  available?: boolean;
   initialized: boolean;
+  error?: string;
   cloud_revision?: number;
   local_revision: number;
   local_counts?: { wallets: number; ledger_entries: number; relationships: number; loans: number };
@@ -1309,7 +1311,9 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
             </span>
           </div>
           <p className="text-slate-400">
-            {recoinSyncStatus.enabled
+            {recoinSyncStatus.error
+              ? recoinSyncStatus.error
+              : recoinSyncStatus.enabled
               ? recoinSyncStatus.initialized
                 ? 'Shared wallet, ledger, Loved Ones and loan state is stored in Supabase with transactional revision checks.'
                 : 'The cloud feature gate is enabled, but no cloud snapshot exists. Existing local RECOIN data remains unchanged until you explicitly initialize it.'
@@ -1324,7 +1328,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
               </span>
             )}
           </div>
-          {recoinSyncStatus.enabled && !recoinSyncStatus.initialized && (
+          {recoinSyncStatus.enabled && recoinSyncStatus.available !== false && !recoinSyncStatus.initialized && (
             <button
               type="button"
               disabled={seedingRecoinSync}
