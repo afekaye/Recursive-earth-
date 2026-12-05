@@ -12,6 +12,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   AtomicCreationProject,
   CreationLifecycleStage,
@@ -28,6 +29,7 @@ interface AtomicEarthViewProps {
   reinvestments: ReinvestmentRecord[];
   capabilityNotice: string;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const LIFECYCLE_ORDER: CreationLifecycleStage[] = [
@@ -46,21 +48,32 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
   reinvestments,
   capabilityNotice,
   onRefresh,
+  onDirtyChange,
 }) => {
-  const [title, setTitle] = useState('');
-  const [scaleLevel, setScaleLevel] = useState<EarthScaleLevel>('atomic');
-  const [epistemicStatus, setEpistemicStatus] =
-    useState<AtomicCreationProject['epistemic_status']>('simulation');
-  const [modelSummary, setModelSummary] = useState('');
-  const [machineName, setMachineName] = useState('');
-  const [materialsText, setMaterialsText] = useState('Silicon Carbide Lattice (Simulated), Carbon Nanotube');
-  const [bomText, setBomText] = useState('Precision Cryo Chamber (Sim), Stepper Controller');
-  const [cncProgram, setCncProgram] = useState('G21 G90 ; Simulated machine toolpath\nG00 X0 Y0 Z5');
-
-  const [reinvSource, setReinvSource] = useState('');
-  const [reinvUnits, setReinvUnits] = useState(1000);
-  const [reinvTarget, setReinvTarget] = useState('Simulation Lab & Safety Validation');
-  const [reinvPct, setReinvPct] = useState(60);
+  const durable = useDurableDraft(`re:draft:${user.id}:atomic-earth`, {
+    title: '', scaleLevel: 'atomic' as EarthScaleLevel,
+    epistemicStatus: 'simulation' as AtomicCreationProject['epistemic_status'],
+    modelSummary: '', machineName: '',
+    materialsText: 'Silicon Carbide Lattice (Simulated), Carbon Nanotube',
+    bomText: 'Precision Cryo Chamber (Sim), Stepper Controller',
+    cncProgram: 'G21 G90 ; Simulated machine toolpath\nG00 X0 Y0 Z5',
+    reinvSource: '', reinvUnits: 1000, reinvTarget: 'Simulation Lab & Safety Validation', reinvPct: 60,
+  });
+  const { title, scaleLevel, epistemicStatus, modelSummary, machineName, materialsText, bomText, cncProgram, reinvSource, reinvUnits, reinvTarget, reinvPct } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setTitle = (title: string) => patchDraft({ title });
+  const setScaleLevel = (scaleLevel: EarthScaleLevel) => patchDraft({ scaleLevel });
+  const setEpistemicStatus = (epistemicStatus: AtomicCreationProject['epistemic_status']) => patchDraft({ epistemicStatus });
+  const setModelSummary = (modelSummary: string) => patchDraft({ modelSummary });
+  const setMachineName = (machineName: string) => patchDraft({ machineName });
+  const setMaterialsText = (materialsText: string) => patchDraft({ materialsText });
+  const setBomText = (bomText: string) => patchDraft({ bomText });
+  const setCncProgram = (cncProgram: string) => patchDraft({ cncProgram });
+  const setReinvSource = (reinvSource: string) => patchDraft({ reinvSource });
+  const setReinvUnits = (reinvUnits: number) => patchDraft({ reinvUnits });
+  const setReinvTarget = (reinvTarget: string) => patchDraft({ reinvTarget });
+  const setReinvPct = (reinvPct: number) => patchDraft({ reinvPct });
+  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
