@@ -10,11 +10,4 @@ export function useDirtySignal(
   useEffect(() => {
     callbackRef.current?.(dirty);
   }, [dirty]);
-
-  useEffect(
-    () => () => {
-      callbackRef.current?.(false);
-    },
-    []
-  );
 }
