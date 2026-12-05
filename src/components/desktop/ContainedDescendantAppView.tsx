@@ -142,7 +142,7 @@ export const ContainedDescendantAppView: React.FC<ContainedDescendantAppViewProp
     allowCommercialization,
     allowExternalShare,
     exportLocked,
-    durable.status,
+    durable.hasUnsavedChanges,
   ]);
 
   const handleRunGatewayCompute = async () => {
