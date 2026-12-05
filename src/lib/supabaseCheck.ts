@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
 export interface SupabaseReadWriteCheckResult {
@@ -43,7 +42,7 @@ function normalizeSupabaseProjectUrl(rawUrl: string | undefined): string | null 
  * Must ONLY execute in Node.js server contexts where privileged env vars exist.
  */
 export async function verifySupabaseReadWrite(
-  actorEmail = 'system@recursive.earth'
+  _actorEmail = 'system@recursive.earth'
 ): Promise<SupabaseReadWriteCheckResult> {
   if (typeof window !== 'undefined') {
     throw new Error('verifySupabaseReadWrite must only execute on the server.');
@@ -55,204 +54,67 @@ export async function verifySupabaseReadWrite(
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   const anonKeyConfigured = Boolean(process.env.SUPABASE_ANON_KEY?.trim());
 
+  const base = {
+    configured: Boolean(supabaseUrl && serviceRoleKey),
+    anonKeyConfigured,
+    readOk: false,
+    writeOk: false,
+    readBackOk: false,
+    cleanupOk: false,
+    latencyMs: 0,
+    probeAuditId: null as string | null,
+    checkedAt,
+  };
+
   if (!supabaseUrl || !serviceRoleKey) {
     return {
+      ...base,
       ok: false,
-      configured: false,
-      anonKeyConfigured,
-      readOk: false,
-      writeOk: false,
-      readBackOk: false,
-      cleanupOk: false,
       latencyMs: Date.now() - startedAt,
-      probeAuditId: null,
-      details:
-        'SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not configured in server environment variables.',
-      checkedAt,
+      details: 'SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not configured in server environment variables.',
     };
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  let readOk = false;
-  let writeOk = false;
-  let readBackOk = false;
-  let cleanupOk = false;
-  let probeAuditId: string | null = null;
+  // Read-only checks use the real canonical live schema. The previous probe
+  // wrote to re_* tables that do not exist in the connected project.
+  const liveChecks = [
+    { table: 'identities', column: 'id' },
+    { table: 'app_instances', column: 'id' },
+    { table: 'app_owners', column: 'app_id' },
+    { table: 'app_access', column: 'app_id' },
+    { table: 'recursive_earth_root_registry', column: 'id' },
+  ] as const;
 
   try {
-    // 1. Non-destructive READ verification across core governance tables
-    const { error: policyReadError } = await supabase
-      .from('re_platform_policies')
-      .select('id, updated_at')
-      .limit(1);
-
-    if (policyReadError) {
-      return {
-        ok: false,
-        configured: true,
-        anonKeyConfigured,
-        readOk: false,
-        writeOk: false,
-        readBackOk: false,
-        cleanupOk: false,
-        latencyMs: Date.now() - startedAt,
-        probeAuditId: null,
-        details: `Read check failed on re_platform_policies: ${sanitizeError(policyReadError.message)}`,
-        checkedAt,
-      };
-    }
-
-    const { error: profileReadError } = await supabase
-      .from('re_profiles')
-      .select('id')
-      .limit(1);
-
-    if (profileReadError) {
-      return {
-        ok: false,
-        configured: true,
-        anonKeyConfigured,
-        readOk: false,
-        writeOk: false,
-        readBackOk: false,
-        cleanupOk: false,
-        latencyMs: Date.now() - startedAt,
-        probeAuditId: null,
-        details: `Read check failed on re_profiles: ${sanitizeError(profileReadError.message)}`,
-        checkedAt,
-      };
-    }
-
-    readOk = true;
-
-    // 2. Non-destructive WRITE verification (temporary diagnostic probe in re_audit_logs)
-    const candidateId = crypto.randomUUID();
-    const { error: writeError } = await supabase.from('re_audit_logs').insert({
-      id: candidateId,
-      actor_id: null,
-      actor_email: actorEmail,
-      event_type: 'SUPABASE_CONNECTIVITY_VERIFIED',
-      severity: 'info',
-      resource_type: 'database',
-      resource_id: 'supabase_check',
-      outcome: 'recorded',
-      details: 'Server-side read/write connectivity check succeeded.',
-      created_at: checkedAt,
-    });
-
-    if (writeError) {
-      return {
-        ok: false,
-        configured: true,
-        anonKeyConfigured,
-        readOk: true,
-        writeOk: false,
-        readBackOk: false,
-        cleanupOk: false,
-        latencyMs: Date.now() - startedAt,
-        probeAuditId: null,
-        details: `Write check failed on re_audit_logs: ${sanitizeError(writeError.message)}`,
-        checkedAt,
-      };
-    }
-
-    writeOk = true;
-    probeAuditId = candidateId;
-
-    // 3. Read-back verification confirming persisted record visibility
-    const { data: readBackRow, error: readBackError } = await supabase
-      .from('re_audit_logs')
-      .select('id, event_type')
-      .eq('id', candidateId)
-      .single();
-
-    if (readBackError || !readBackRow || readBackRow.id !== candidateId) {
-      // Never leave a diagnostic row behind when the read-back step fails.
-      const { error: failedReadBackCleanupError } = await supabase
-        .from('re_audit_logs')
-        .delete()
-        .eq('id', candidateId)
-        .eq('event_type', 'SUPABASE_CONNECTIVITY_VERIFIED')
-        .eq('resource_id', 'supabase_check');
-      cleanupOk = !failedReadBackCleanupError;
-      return {
-        ok: false,
-        configured: true,
-        anonKeyConfigured,
-        readOk: true,
-        writeOk: true,
-        readBackOk: false,
-        cleanupOk,
-        latencyMs: Date.now() - startedAt,
-        probeAuditId: cleanupOk ? null : probeAuditId,
-        details: `Read-back check failed after insert: ${sanitizeError(
-          readBackError?.message || 'Probe record not returned'
-        )}; ${cleanupOk ? 'temporary probe cleaned up' : `cleanup failed: ${sanitizeError(failedReadBackCleanupError?.message)}`}`,
-        checkedAt,
-      };
-    }
-
-    readBackOk = true;
-
-    // 4. Safe cleanup of ONLY the temporary diagnostic probe row by exact UUID
-    const { error: deleteError } = await supabase
-      .from('re_audit_logs')
-      .delete()
-      .eq('id', candidateId)
-      .eq('event_type', 'SUPABASE_CONNECTIVITY_VERIFIED')
-      .eq('resource_id', 'supabase_check');
-
-    cleanupOk = !deleteError;
-
-    return {
-      ok: cleanupOk,
-      configured: true,
-      anonKeyConfigured,
-      readOk,
-      writeOk,
-      readBackOk,
-      cleanupOk,
-      latencyMs: Date.now() - startedAt,
-      probeAuditId,
-      details: cleanupOk
-        ? 'Supabase read, temporary write, read-back, and exact probe cleanup succeeded.'
-        : `Supabase read, write, and read-back succeeded; probe cleanup FAILED and the diagnostic row may remain: ${sanitizeError(deleteError?.message)}`,
-      checkedAt,
-    };
-  } catch (err) {
-    // If an unexpected exception occurs after insertion, make one final exact-ID
-    // cleanup attempt before reporting the diagnostic probe as potentially retained.
-    if (probeAuditId && !cleanupOk) {
-      try {
-        const { error: cleanupError } = await supabase
-          .from('re_audit_logs')
-          .delete()
-          .eq('id', probeAuditId)
-          .eq('event_type', 'SUPABASE_CONNECTIVITY_VERIFIED')
-          .eq('resource_id', 'supabase_check');
-        cleanupOk = !cleanupError;
-      } catch {
-        cleanupOk = false;
+    for (const check of liveChecks) {
+      const { error } = await supabase.from(check.table).select(check.column).limit(1);
+      if (error) {
+        return {
+          ...base,
+          ok: false,
+          latencyMs: Date.now() - startedAt,
+          details: `Read-only live-schema check failed on ${check.table}: ${sanitizeError(error.message)}`,
+        };
       }
     }
+
     return {
+      ...base,
       ok: false,
-      configured: true,
-      anonKeyConfigured,
-      readOk,
-      writeOk,
-      readBackOk,
-      cleanupOk,
+      readOk: true,
       latencyMs: Date.now() - startedAt,
-      probeAuditId: cleanupOk ? null : probeAuditId,
-      details: `Supabase connectivity exception: ${sanitizeError(err)}; ${probeAuditId ? (cleanupOk ? 'temporary probe cleaned up' : 'temporary probe cleanup failed; row may remain') : 'no probe row was confirmed inserted'}`,
-      checkedAt,
+      details: 'Read-only checks against the canonical live schema succeeded. Write/read-back/cleanup were not attempted because the typed compatibility bridge is not installed; cloud synchronization remains disabled.',
+    };
+  } catch (err) {
+    return {
+      ...base,
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      details: `Supabase read-only compatibility check exception: ${sanitizeError(err)}`,
     };
   }
 }
