@@ -1,0 +1,137 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { apiRequest } from '../../lib/api';
+import { useDirtySignal } from '../../lib/useDirtySignal';
+import type { CompetitionKind, CompetitionProgram, EcosystemUser } from '../../types/recursiveEarth';
+
+interface Props { user: EcosystemUser; onRefresh: () => Promise<void>; onDirtyChange?: (dirty: boolean) => void; }
+const KINDS: { value: CompetitionKind; label: string }[] = [
+  { value: 'currency_artwork', label: 'Currency Artwork' },
+  { value: 'monthly_advertiser', label: 'Monthly Advertiser' },
+  { value: 'video_ambassador', label: 'Video Ambassador' },
+  { value: 'farmer_of_the_year', label: 'Farmer of the Year' },
+];
+const localDateTime = (date: Date) => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyChange }) => {
+  const isOwner = user.role === 'owner';
+  const [programs, setPrograms] = useState<CompetitionProgram[]>([]);
+  const [kind, setKind] = useState<CompetitionKind>('currency_artwork');
+  const [title, setTitle] = useState('');
+  const [period, setPeriod] = useState('');
+  const [description, setDescription] = useState('');
+  const [startAt, setStartAt] = useState(() => localDateTime(new Date()));
+  const [endAt, setEndAt] = useState(() => localDateTime(new Date(Date.now()+30*86400000)));
+  const [pool, setPool] = useState(1000);
+  const [entryDrafts, setEntryDrafts] = useState<Record<string,{title:string;description:string;url:string}>>({});
+  const [judgments, setJudgments] = useState<Record<string,{score:number;rank:number;prize:number}>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const dirty = Boolean(title.trim() || period.trim() || description.trim() ||
+    Object.values(entryDrafts).some(x => x.title.trim() || x.description.trim() || x.url.trim()));
+  useDirtySignal(dirty, onDirtyChange);
+
+  const load = async () => {
+    const result = await apiRequest<{competitions:CompetitionProgram[]}>('/api/competitions');
+    setPrograms(result.competitions || []);
+  };
+  useEffect(() => { void load().catch(e => setError(e instanceof Error ? e.message : 'Unable to load competitions.')); }, []);
+
+  const run = async (action: () => Promise<void>, success: string) => {
+    setBusy(true); setError(''); setMessage('');
+    try { await action(); setMessage(success); await load(); await onRefresh(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Competition action failed.'); }
+    finally { setBusy(false); }
+  };
+
+  const create = (event: React.FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await apiRequest('/api/owner/competitions', { method:'POST', body:{
+        kind,title,period_key:period,description,start_at:new Date(startAt).toISOString(),
+        end_at:new Date(endAt).toISOString(),prize_pool:pool,
+      }});
+      setTitle(''); setPeriod(''); setDescription('');
+    }, 'Competition programme created as a draft. Activate it when ready to receive entries.');
+  };
+
+  const setStatus = (p:CompetitionProgram,status:CompetitionProgram['status']) =>
+    void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/status`,{method:'PATCH',body:{status}}); },`Programme status changed to ${status}.`);
+
+  const submit = (p:CompetitionProgram,event:React.FormEvent) => {
+    event.preventDefault(); const draft=entryDrafts[p.id] || {title:'',description:'',url:''};
+    void run(async()=>{
+      await apiRequest(`/api/competitions/${encodeURIComponent(p.id)}/entries`,{method:'POST',body:{
+        title:draft.title,description:draft.description,submission_url:draft.url,
+      }});
+      setEntryDrafts(prev=>({...prev,[p.id]:{title:'',description:'',url:''}}));
+    },'Entry submitted for Owner review.');
+  };
+
+  const judge = (p:CompetitionProgram,eid:string) => {
+    const j=judgments[eid] || {score:0,rank:1,prize:0};
+    void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/entries/${encodeURIComponent(eid)}/judge`,{
+      method:'PATCH',body:{score:j.score,rank:j.rank,prize:j.prize,approved:true},
+    }); },'Judgment saved. A separate Owner payout action is still required.');
+  };
+  const payout = (p:CompetitionProgram,eid:string) =>
+    void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/entries/${encodeURIComponent(eid)}/payout`,{method:'POST'}); },'Owner-approved RECOIN prize issued and recorded.');
+
+  const totals = useMemo(()=>({count:programs.length,paid:programs.reduce((n,p)=>n+p.paid_total,0)}),[programs]);
+  return <section className="space-y-4 text-xs">
+    <div className="rounded-xl border border-amber-500/30 bg-[#0D111A] p-5 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-amber-300">Creator, Advertiser &amp; Farmer Competitions</h3>
+        <span className="font-mono text-slate-400">{totals.count} programmes · {totals.paid.toLocaleString()} RECOIN paid</span>
+      </div>
+      <p className="text-slate-400">Discover and enter curated competitions for currency artwork, advertising, video ambassadorship and farming. Entries are reviewed and ranked by the Owner. Prize-pool values are programme limits, not escrowed funds or guaranteed cash value. RECOIN is issued only after separate Owner approval and policy checks.</p>
+    </div>
+    {error && <div className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-rose-200">{error}</div>}
+    {message && <div className="rounded-lg border border-emerald-800 bg-emerald-950/30 p-3 text-emerald-200">{message}</div>}
+    {isOwner && <form onSubmit={create} className="rounded-xl border border-slate-800 bg-[#0D111A] p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
+      <h4 className="md:col-span-2 text-slate-100 font-semibold">Owner: Create a Competition Programme</h4>
+      <label className="space-y-1 text-slate-400">Category<select value={kind} onChange={e=>setKind(e.target.value as CompetitionKind)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100">{KINDS.map(k=><option key={k.value} value={k.value}>{k.label}</option>)}</select></label>
+      <label className="space-y-1 text-slate-400">Programme title<input required value={title} onChange={e=>setTitle(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <label className="space-y-1 text-slate-400">Period key<input required placeholder="2026-12 or 2026" value={period} onChange={e=>setPeriod(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <label className="space-y-1 text-slate-400">Prize pool (internal RECOIN units)<input type="number" min="0" step="1" required value={pool} onChange={e=>setPool(Number(e.target.value))} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <label className="space-y-1 text-slate-400">Starts<input type="datetime-local" required value={startAt} onChange={e=>setStartAt(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <label className="space-y-1 text-slate-400">Ends<input type="datetime-local" required value={endAt} onChange={e=>setEndAt(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <label className="md:col-span-2 space-y-1 text-slate-400">Rules and description<textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)} className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100"/></label>
+      <button disabled={busy} className="md:col-span-2 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">Create Draft Programme</button>
+    </form>}
+    {programs.map(p=><article key={p.id} className="rounded-xl border border-slate-800 bg-[#0D111A] p-5 space-y-3">
+      <div className="flex flex-wrap justify-between gap-3">
+        <div><h4 className="text-sm font-semibold text-slate-100">{p.title}</h4><p className="text-slate-400">{KINDS.find(k=>k.value===p.kind)?.label} · {p.period_key} · {p.status.toUpperCase()}</p></div>
+        <div className="text-right font-mono text-amber-300">{p.paid_total.toLocaleString()} / {p.prize_pool.toLocaleString()} RC paid</div>
+      </div>
+      <p className="text-slate-400">{p.description}</p>
+      <p className="text-[11px] text-slate-500">{new Date(p.start_at).toLocaleString()} — {new Date(p.end_at).toLocaleString()}</p>
+      {isOwner && <div className="flex flex-wrap gap-2">{p.status==='draft' && <button disabled={busy} onClick={()=>setStatus(p,'active')} className="rounded-lg border border-emerald-700 px-3 py-2 text-emerald-300">Activate</button>}{p.status==='active' && <button disabled={busy} onClick={()=>setStatus(p,'closed')} className="rounded-lg border border-slate-700 px-3 py-2 text-slate-300">Close submissions</button>}</div>}
+      {p.status==='active' && <form onSubmit={e=>submit(p,e)} className="grid grid-cols-1 md:grid-cols-2 gap-2 rounded-lg bg-slate-900/60 p-3">
+        <h5 className="md:col-span-2 text-slate-200 font-semibold">Submit your entry</h5>
+        <input required placeholder="Entry title" value={entryDrafts[p.id]?.title||''} onChange={e=>setEntryDrafts(v=>({...v,[p.id]:{title:e.target.value,description:v[p.id]?.description||'',url:v[p.id]?.url||''}}))} className="rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100"/>
+        <input required type="url" pattern="https://.*" placeholder="HTTPS link to artwork, advert, video or farm evidence" value={entryDrafts[p.id]?.url||''} onChange={e=>setEntryDrafts(v=>({...v,[p.id]:{title:v[p.id]?.title||'',description:v[p.id]?.description||'',url:e.target.value}}))} className="rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100"/>
+        <textarea required minLength={20} rows={2} placeholder="Describe the work and supporting evidence" value={entryDrafts[p.id]?.description||''} onChange={e=>setEntryDrafts(v=>({...v,[p.id]:{title:v[p.id]?.title||'',description:e.target.value,url:v[p.id]?.url||''}}))} className="md:col-span-2 rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100"/>
+        <button disabled={busy} className="md:col-span-2 rounded-lg bg-cyan-600 px-3 py-2 font-semibold text-white disabled:opacity-50">Submit for Review</button>
+      </form>}
+      <div className="space-y-2"><h5 className="font-semibold text-slate-200">Entries ({p.entries.length})</h5>
+        {p.entries.map(e=><div key={e.id} className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 space-y-2">
+          <div className="flex flex-wrap justify-between gap-2"><div><p className="font-semibold text-slate-100">{e.title}</p><p className="text-slate-400">{e.participant_name} · {e.status}</p><p className="text-slate-500">{e.description}</p><a href={e.submission_url} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Open evidence</a></div><div className="text-right font-mono text-amber-300">{e.score===null?'Not judged':`Score ${e.score} · Rank ${e.rank}`}</div></div>
+          {isOwner && e.status!=='paid' && e.status!=='rejected' && <div className="flex flex-wrap items-end gap-2 border-t border-slate-800 pt-2">
+            <label className="text-slate-400">Score<input type="number" min="0" max="100" value={judgments[e.id]?.score??e.score??0} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:Number(x.target.value),rank:v[e.id]?.rank??e.rank??1,prize:v[e.id]?.prize??e.proposed_prize??0}}))} className="block w-20 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
+            <label className="text-slate-400">Rank<input type="number" min="1" step="1" value={judgments[e.id]?.rank??e.rank??1} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:v[e.id]?.score??e.score??0,rank:Number(x.target.value),prize:v[e.id]?.prize??e.proposed_prize??0}}))} className="block w-20 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
+            <label className="text-slate-400">Prize<input type="number" min="0" step="1" value={judgments[e.id]?.prize??e.proposed_prize??0} onChange={x=>setJudgments(v=>({...v,[e.id]:{score:v[e.id]?.score??e.score??0,rank:v[e.id]?.rank??e.rank??1,prize:Number(x.target.value)}}))} className="block w-24 rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"/></label>
+            <button disabled={busy} onClick={()=>judge(p,e.id)} className="rounded-lg bg-amber-500 px-3 py-2 font-semibold text-slate-950">Approve Award</button>
+          </div>}
+          {isOwner && e.status==='approved_for_payout' && <button disabled={busy} onClick={()=>payout(p,e.id)} className="rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white">Issue Owner-Approved RECOIN Prize</button>}
+          {e.status==='paid' && <p className="text-emerald-300">Paid · Ledger reference {e.payout_ledger_id}</p>}
+        </div>)}
+        {p.entries.length===0 && <p className="text-slate-500">No entries submitted yet.</p>}
+      </div>
+    </article>)}
+    {programs.length===0 && <p className="rounded-xl border border-slate-800 bg-[#0D111A] p-6 text-center text-slate-400">No competition programmes are published yet.</p>}
+  </section>;
+};
