@@ -73,7 +73,7 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
   const setReinvUnits = (reinvUnits: number) => patchDraft({ reinvUnits });
   const setReinvTarget = (reinvTarget: string) => patchDraft({ reinvTarget });
   const setReinvPct = (reinvPct: number) => patchDraft({ reinvPct });
-  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.hasUnsavedChanges, onDirtyChange]);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
