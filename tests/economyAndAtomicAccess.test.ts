@@ -330,6 +330,7 @@ test('RECOIN frozen wallets reject every verified reward path without ledger or 
     const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
     const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
     store.updateRecoinPolicy({ enabled: true }, owner);
+    store.getEconomyOverview(permitted);
     const internal = store as unknown as { state: { recoin_wallets: Array<{ id: string; frozen: boolean; balance: number }> ; recoin_ledger: unknown[] } };
     const wallet = internal.state.recoin_wallets.find((item) => item.id === `wallet-user-${steward.id}`)!;
     wallet.frozen = true;
