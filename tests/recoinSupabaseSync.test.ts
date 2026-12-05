@@ -54,7 +54,7 @@ test('cloud snapshot includes wallets, immutable ledger, Loved Ones, loans and R
   for (const key of [
     'policy:', 'wallets:', 'ledger:', 'ledger_initialized_at:', 'relationships:', 'loans:',
     'love_contributions:', 'value_registry:', 'ulvees_exchanges:', 'negative_challenges:',
-    'reinvestments:', 'login_award_timestamps:', 'awarded_login_session_ids:',
+    'reinvestments:', 'login_award_timestamps:', 'awarded_login_session_ids:', 'competitions:',
   ]) assert.ok(store.includes(key), key);
   assert.match(store, /getRecoinCloudRevision/);
   assert.match(store, /getRecoinCloudSnapshot/);
@@ -73,6 +73,8 @@ test('financial mutations use the shared serialized CAS coordinator and reads hy
     'balance_evaluation_reward', 'positive_descendant_creation_reward', 'login_reward', 'policy_update',
     'user_wallet_initial_allocation',
     'reinvestment_record', 'checkpoint_restore_wallet_reconciliation',
+    'competition_create', 'competition_calendar_generate', 'competition_status', 'competition_entry_submit',
+    'competition_entry_judge', 'competition_results_publication', 'competition_prize',
   ]) assert.ok(server.includes(`'${action}'`), action);
 });
 
@@ -121,6 +123,41 @@ test('RECOIN overview reads never auto-create or reseed missing wallets', () => 
       if (previousSyncFlag === undefined) delete process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC;
       else process.env.RECURSIVE_EARTH_RECOIN_CLOUD_SYNC = previousSyncFlag;
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('competition programmes are validated in cloud snapshots and legacy snapshots preserve local competition state', () => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'recursive-earth-competition-cloud-'));
+  try {
+    const localStore = new RecursiveEarthStore({
+      dataFile: path.join(root, 'state.json'),
+      backupRoot: path.join(root, 'backups'),
+    });
+    const owner = localStore.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const base = localStore.getRecoinCloudSnapshot();
+    const programme = {
+      id: 'competition-1', kind: 'currency_artwork' as const, title: 'Artwork', period_key: '2026-12',
+      start_at: '2026-12-01T00:00:00.000Z', end_at: '2026-12-31T23:59:59.000Z',
+      prize_pool: 100, paid_total: 0, status: 'draft' as const, entries: [],
+      created_by: owner.id, created_at: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-01T00:00:00.000Z',
+    };
+    const current = { ...base, competitions: [programme] };
+    assert.ok(validateRecoinCloudSnapshot(current), 'well-formed competition programme should validate');
+    assert.equal(validateRecoinCloudSnapshot({ ...base, competitions: [{ ...programme, status: 'tampered' }] }), null);
+
+    const legacy = { ...base } as Record<string, unknown>;
+    delete legacy.competitions;
+    assert.ok(validateRecoinCloudSnapshot(legacy), 'pre-competition cloud snapshots remain compatible');
+
+    const internal = localStore as unknown as { state: { competitions?: typeof programme[] } };
+    internal.state.competitions = [programme];
+    assert.equal(localStore.applyRecoinCloudSnapshot(legacy as never, 1), true);
+    assert.deepEqual(localStore.listCompetitions(owner).map((item) => item.id), ['competition-1']);
+    assert.equal(localStore.applyRecoinCloudSnapshot(current, 2), true);
+    assert.deepEqual(localStore.listCompetitions(owner).map((item) => item.id), ['competition-1']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
