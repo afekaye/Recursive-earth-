@@ -72,6 +72,7 @@ import type {
 import { AfekayeView } from '../AfekayeView';
 import { DescendantForgeView } from '../DescendantForgeView';
 import { OverviewSectorsView } from '../OverviewSectorsView';
+import { SectorDiscoveryCatalogueView } from '../SectorDiscoveryCatalogueView';
 import { OwnerAuthorityView } from '../OwnerAuthorityView';
 import { QuantumSectorView } from '../QuantumSectorView';
 import { ReverseEngineeringView } from '../ReverseEngineeringView';
@@ -1110,6 +1111,10 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
         />
       );
+    }
+
+    if (app.id === 'app:sector_catalogue') {
+      return <SectorDiscoveryCatalogueView />;
     }
 
     if (app.id === 'app:search') {
