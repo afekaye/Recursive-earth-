@@ -152,7 +152,7 @@ test('competition programmes are validated in cloud snapshots and legacy snapsho
     delete legacy.competitions;
     assert.ok(validateRecoinCloudSnapshot(legacy), 'pre-competition cloud snapshots remain compatible');
 
-    const internal = localStore as unknown as { state: { competitions?: typeof programme[] } };
+    const internal = localStore as unknown as { state: { competitions?: Array<typeof programme> } };
     internal.state.competitions = [programme];
     assert.equal(localStore.applyRecoinCloudSnapshot(legacy as never, 1), true);
     assert.deepEqual(localStore.listCompetitions(owner).map((item) => item.id), ['competition-1']);
