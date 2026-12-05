@@ -10,23 +10,25 @@ export interface SectorCatalogueEntry {
   description: string;
   group: 'Core ecosystem' | 'Medical & life sciences' | 'Global domains' | 'Business & economy';
   lifecycle: SectorCatalogueLifecycle;
+  persistedCode?: string;
+  desktopAppId?: string;
 }
 
 export const SECTOR_CATALOGUE: readonly SectorCatalogueEntry[] = [
-  { id: 'core-governance', name: 'Core Platform & Governance', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Foundational identity, server-enforced authorization, offline reconciliation and Owner authority controls.' },
-  { id: 'descendant-forge', name: 'Descendant Applications Forge', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Generates governed descendant applications with verifiable identity, lineage, generation and capability boundaries.' },
-  { id: 'quantum-solver', name: 'Quantum Computation & Problem-Solving', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Classical solvers, statevector quantum simulations, hybrid experiments and Owner-gated physical hardware.' },
-  { id: 'reverse-eng-dept', name: 'Authorized Reverse Engineering', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Authorized clean-room architecture decomposition, code analysis and comparative evaluation.' },
-  { id: 'game-sector', name: 'Interactive Game & Simulation Sector', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Contained simulations, provenance-tracked game modules, sessions and Owner governance.' },
-  { id: 'recoin-sector', name: 'Universal RECOIN, LOVE & ULVEES Economy', group: 'Business & economy', lifecycle: 'persisted_sector', description: 'Ecosystem wallets, ledger, contribution valuation, exchange and Owner economic controls.' },
-  { id: 'atomic-earth', name: 'Atomic Earth, Scale Layer & Digital Twins', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Atomic-to-planetary modeling, machine CAD/BOM workflows and simulated digital twins.' },
-  { id: 'neg-core', name: 'NEGATIVE Adversarial & Failure Lab', group: 'Core ecosystem', lifecycle: 'persisted_sector', description: 'Defensive fault testing, adversarial stress, deconstruction and recovery validation in authorized containment.' },
+  { id: 'core-governance', name: 'Core Platform & Governance', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'CORE-GOVERNANCE', desktopAppId: 'app:owner_authority', description: 'Foundational identity, server-enforced authorization, offline reconciliation and Owner authority controls.' },
+  { id: 'descendant-forge', name: 'Descendant Applications Forge', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'DESCENDANT-FORGE', desktopAppId: 'app:descendants', description: 'Generates governed descendant applications with verifiable identity, lineage, generation and capability boundaries.' },
+  { id: 'quantum-solver', name: 'Quantum Computation & Problem-Solving', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'QUANTUM-SOLVER', desktopAppId: 'app:quantum', description: 'Classical solvers, statevector quantum simulations, hybrid experiments and Owner-gated physical hardware.' },
+  { id: 'reverse-eng-dept', name: 'Authorized Reverse Engineering', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'REVERSE-ENG-DEPT', desktopAppId: 'app:reverse_engineering', description: 'Authorized clean-room architecture decomposition, code analysis and comparative evaluation.' },
+  { id: 'game-sector', name: 'Interactive Game & Simulation Sector', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'GAME-SECTOR', desktopAppId: 'app:game_sector', description: 'Contained simulations, provenance-tracked game modules, sessions and Owner governance.' },
+  { id: 'recoin-sector', name: 'Universal RECOIN, LOVE & ULVEES Economy', group: 'Business & economy', lifecycle: 'persisted_sector', persistedCode: 'RECOIN-SECTOR', desktopAppId: 'app:recoin_economy', description: 'Ecosystem wallets, ledger, contribution valuation, exchange and Owner economic controls.' },
+  { id: 'atomic-earth', name: 'Atomic Earth, Scale Layer & Digital Twins', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'ATOMIC-EARTH', desktopAppId: 'app:atomic_earth', description: 'Atomic-to-planetary modeling, machine CAD/BOM workflows and simulated digital twins.' },
+  { id: 'neg-core', name: 'NEGATIVE Adversarial & Failure Lab', group: 'Core ecosystem', lifecycle: 'persisted_sector', persistedCode: 'NEG-CORE', desktopAppId: 'app:neg_overview', description: 'Defensive fault testing, adversarial stress, deconstruction and recovery validation in authorized containment.' },
 
-  { id: 'social-hub', name: 'Social Intelligence & Connectivity Hub', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Internal community intelligence and separately governed external connectivity.' },
-  { id: 'universal-os', name: 'Universal OS Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Authorized, non-destructive interoperability across desktop, mobile, cloud, embedded, virtualized and hardware environments.' },
-  { id: 'afekaye', name: 'AFEKAYE Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Owner-exclusive cross-sector intelligence and analysis.' },
-  { id: 'will', name: 'WILL Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', description: 'Personal and collective intelligence with Novice, Amateur and Professional modes.' },
-  { id: 'sponsorship', name: 'Sponsorship & Launch Governance', group: 'Business & economy', lifecycle: 'runtime_capability', description: 'Governed launch and sponsorship records; external contact and commercialization remain Owner-authorized.' },
+  { id: 'social-hub', name: 'Social Intelligence & Connectivity Hub', group: 'Core ecosystem', lifecycle: 'runtime_capability', desktopAppId: 'app:social_hub', description: 'Internal community intelligence and separately governed external connectivity.' },
+  { id: 'universal-os', name: 'Universal OS Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', desktopAppId: 'app:os_intelligence', description: 'Authorized, non-destructive interoperability across desktop, mobile, cloud, embedded, virtualized and hardware environments.' },
+  { id: 'afekaye', name: 'AFEKAYE Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', desktopAppId: 'app:afekaye', description: 'Owner-exclusive cross-sector intelligence and analysis.' },
+  { id: 'will', name: 'WILL Intelligence', group: 'Core ecosystem', lifecycle: 'runtime_capability', desktopAppId: 'app:will', description: 'Personal and collective intelligence with Novice, Amateur and Professional modes.' },
+  { id: 'sponsorship', name: 'Sponsorship & Launch Governance', group: 'Business & economy', lifecycle: 'runtime_capability', desktopAppId: 'app:sponsorship', description: 'Governed launch and sponsorship records; external contact and commercialization remain Owner-authorized.' },
 
   { id: 'medical', name: 'Medical Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Independent medical intelligence and healthcare architecture; clinical workflows require qualified human oversight and separate verification.' },
   { id: 'medical-healthcare', name: 'Medical & Healthcare Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Independent healthcare research, knowledge, care pathways and sector intelligence.' },
