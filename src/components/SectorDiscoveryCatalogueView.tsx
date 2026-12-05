@@ -1,24 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, Compass, Search, Sparkles } from 'lucide-react';
+import { BookOpen, CheckCircle2, Compass, Search, Sparkles, Layers } from 'lucide-react';
 import { SECTOR_CATALOGUE, type SectorCatalogueLifecycle } from '../data/sectorCatalogue';
 
 type CatalogueFilter = 'all' | SectorCatalogueLifecycle;
 
 const STATUS_LABEL: Record<SectorCatalogueLifecycle, string> = {
-  reported_runtime: 'Reported runtime',
+  persisted_sector: 'Persisted sector',
+  runtime_capability: 'Runtime capability',
   approved_planned: 'Approved / planned',
   discovery_domain: 'Discovery domain',
 };
 
 const STATUS_STYLE: Record<SectorCatalogueLifecycle, string> = {
-  reported_runtime: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  persisted_sector: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  runtime_capability: 'border-violet-500/30 bg-violet-500/10 text-violet-300',
   approved_planned: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300',
   discovery_domain: 'border-slate-600 bg-slate-800/70 text-slate-300',
 };
 
 const FILTERS: Array<{ id: CatalogueFilter; label: string }> = [
   { id: 'all', label: 'All entries' },
-  { id: 'reported_runtime', label: 'Reported runtime' },
+  { id: 'persisted_sector', label: 'Persisted sectors' },
+  { id: 'runtime_capability', label: 'Runtime capabilities' },
   { id: 'approved_planned', label: 'Approved / planned' },
   { id: 'discovery_domain', label: 'Discovery domains' },
 ];
@@ -29,7 +32,8 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
 
   const counts = useMemo(() => ({
     all: SECTOR_CATALOGUE.length,
-    reported_runtime: SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'reported_runtime').length,
+    persisted_sector: SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'persisted_sector').length,
+    runtime_capability: SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'runtime_capability').length,
     approved_planned: SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'approved_planned').length,
     discovery_domain: SECTOR_CATALOGUE.filter((entry) => entry.lifecycle === 'discovery_domain').length,
   }), []);
@@ -69,7 +73,7 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
           <div className="max-w-3xl">
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Universal Sector Discovery Catalogue</h1>
             <p className="mt-2 text-sm leading-6 text-slate-300">
-              A consolidated directory of existing, approved and emerging sector domains across the Recursive Earth ecosystem.
+              A consolidated directory of persisted sectors, runtime capabilities, approved plans and emerging domains.
               Each sector retains its own identity and responsibility while cooperating through governed interfaces.
             </p>
           </div>
@@ -80,7 +84,10 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
         </div>
         <div className="mt-5 flex flex-wrap gap-2 text-xs text-slate-300">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" /> {counts.reported_runtime} reported runtime
+            <Layers className="h-3.5 w-3.5 text-emerald-300" /> {counts.persisted_sector} persisted sectors
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/25 bg-violet-500/10 px-3 py-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 text-violet-300" /> {counts.runtime_capability} runtime capabilities
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/25 bg-cyan-500/10 px-3 py-1.5">
             <Sparkles className="h-3.5 w-3.5 text-cyan-300" /> {counts.approved_planned} approved / planned
@@ -153,7 +160,8 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
 
       <footer className="rounded-xl border border-amber-500/20 bg-amber-950/15 p-4 text-xs leading-5 text-amber-100/80">
         <strong className="font-semibold text-amber-200">Lifecycle and capability boundary:</strong>{' '}
-        “Reported runtime” records prior project-reported capabilities and does not certify production readiness.
+        “Persisted sector” means an existing core sector record in the current application store.
+        “Runtime capability” identifies an existing application capability that is not represented as a separate core sector record.
         “Approved / planned” and “Discovery domain” entries are catalogue records only; they do not create operational modules,
         database sector rows, permissions, integrations or launch routes. Each capability must be reconciled and verified before activation.
       </footer>
