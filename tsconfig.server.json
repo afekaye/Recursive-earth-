@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "server/**/*.ts",
+    "src/types/**/*.ts",
+    "game-sector-authorization.test.ts",
+    "ws1_ws2_hardening.test.ts"
+  ],
+  "exclude": ["dist", "backups", "node_modules"]
+}
