@@ -6477,6 +6477,8 @@ export class RecursiveEarthStore {
         entry.issuance_category !== 'transfer' &&
         entry.issuance_category !== 'opening_balance' &&
         entry.issuance_category !== 'generosity_allocation' &&
+        entry.issuance_category !== 'loan_disbursement' &&
+        entry.issuance_category !== 'loan_repayment' &&
         (entry.status === 'awarded' || entry.status === 'pending_owner_approval')
       )
       .reduce((total, entry) =>
@@ -6639,6 +6641,8 @@ export class RecursiveEarthStore {
         item.issuance_category !== 'transfer' &&
         item.issuance_category !== 'opening_balance' &&
         item.issuance_category !== 'generosity_allocation' &&
+        item.issuance_category !== 'loan_disbursement' &&
+        item.issuance_category !== 'loan_repayment' &&
         (item.status === 'awarded' || item.status === 'pending_owner_approval')
       )
       .reduce((total, item) =>
