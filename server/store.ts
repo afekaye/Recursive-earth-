@@ -7051,7 +7051,7 @@ export class RecursiveEarthStore {
       competition_id: input.competition_id,
       entry_id: input.entry_id,
       participant_id: input.participant_id,
-      participant_name: input.participant_name,
+      participant_name: entry.participant_name,
       source_type: input.source_type,
       amount,
       unit: input.unit,
