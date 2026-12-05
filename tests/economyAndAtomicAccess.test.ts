@@ -328,9 +328,11 @@ test('RECOIN awards are Treasury-funded, double-entry, idempotent, and never inf
     const steward = users.find((user) => user.role === 'steward')!;
     const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
     const before = store.getEconomyOverview(owner);
-    const treasuryBefore = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!;
-    const recipientBefore = before.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!;
-    const poolBefore = before.wallets.find((wallet) => wallet.id === 'wallet-intel-positive')!;
+    const treasuryBeforeBalance = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance;
+    const treasuryBeforeEarned = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.earned_balance;
+    const recipientBeforeBalance = before.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.balance;
+    const recipientBeforeEarned = before.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.earned_balance;
+    const poolBeforeBalance = before.wallets.find((wallet) => wallet.id === 'wallet-intel-positive')!.balance;
     const awarded = store.awardVerifiedRecoin({
       recipient: permitted,
       amount: 17,
@@ -346,11 +348,11 @@ test('RECOIN awards are Treasury-funded, double-entry, idempotent, and never inf
     const treasuryAfter = after.wallets.find((wallet) => wallet.id === 'wallet-treasury')!;
     const recipientAfter = after.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!;
     const poolAfter = after.wallets.find((wallet) => wallet.id === 'wallet-intel-positive')!;
-    assert.equal(treasuryBefore.balance - treasuryAfter.balance, 17);
-    assert.equal(treasuryBefore.earned_balance - treasuryAfter.earned_balance, 17);
-    assert.equal(recipientAfter.balance - recipientBefore.balance, 17);
-    assert.equal(recipientAfter.earned_balance - recipientBefore.earned_balance, 17);
-    assert.equal(poolAfter.balance, poolBefore.balance, 'intelligence attribution must not mint a second copy');
+    assert.equal(treasuryBeforeBalance - treasuryAfter.balance, 17);
+    assert.equal(treasuryBeforeEarned - treasuryAfter.earned_balance, 17);
+    assert.equal(recipientAfter.balance - recipientBeforeBalance, 17);
+    assert.equal(recipientAfter.earned_balance - recipientBeforeEarned, 17);
+    assert.equal(poolAfter.balance, poolBeforeBalance, 'intelligence attribution must not mint a second copy');
     assert.equal(awarded.entry?.direction, 'credit');
     const internal = store as unknown as { state: { recoin_ledger: Array<{ transaction_id?: string; direction?: string; event_id?: string }> } };
     const legs = internal.state.recoin_ledger.filter((entry) => entry.transaction_id === awarded.entry?.transaction_id);
