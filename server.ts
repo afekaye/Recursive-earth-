@@ -216,17 +216,17 @@ type RecoinCloudMutationResult<T> =
 async function refreshRecoinCloudState(): Promise<{ ok: boolean; enabled: boolean; initialized: boolean; revision: number; error?: string }> {
   if (!isRecoinCloudSyncEnabled()) return { ok: true, enabled: false, initialized: false, revision: store.getRecoinCloudRevision() };
   const remote = await readRecoinCloudSnapshot();
-  if (!remote) return { ok: false, error: 'Supabase RECOIN snapshot could not be read or validated.' };
+  if (!remote) return { ok: false, enabled: true, initialized: false, revision: store.getRecoinCloudRevision(), error: 'Supabase RECOIN snapshot could not be read or validated.' };
   if (!remote.exists || !remote.snapshot) {
     return { ok: true, enabled: true, initialized: false, revision: 0 };
   }
   const localRevision = store.getRecoinCloudRevision();
   if (remote.revision > localRevision) {
     if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
-      return { ok: false, error: 'The latest Supabase RECOIN snapshot could not be durably hydrated locally.' };
+      return { ok: false, enabled: true, initialized: true, revision: remote.revision, error: 'The latest Supabase RECOIN snapshot could not be durably hydrated locally.' };
     }
   } else if (remote.revision < localRevision) {
-    return { ok: false, error: 'Local RECOIN revision is ahead of Supabase. Automatic overwrite is blocked.' };
+    return { ok: false, enabled: true, initialized: true, revision: remote.revision, error: 'Local RECOIN revision is ahead of Supabase. Automatic overwrite is blocked.' };
   }
   return { ok: true, enabled: true, initialized: true, revision: remote.revision };
 }
@@ -2439,7 +2439,7 @@ async function startServer() {
   // RECOIN Internal Economic Intelligence
   // ---------------------------------------------------------------------------
   app.get('/api/owner/recoin/sync/status', requireAuth, requireOwner, async (_req: AuthenticatedRequest, res) => {
-    const local = store.getRecoinCloudSnapshot();
+    let local = store.getRecoinCloudSnapshot();
     if (!isRecoinCloudSyncEnabled()) {
       res.json({
         enabled: false, initialized: false,
@@ -2457,6 +2457,7 @@ async function startServer() {
         return;
       }
     }
+    local = store.getRecoinCloudSnapshot();
     res.json({
       enabled: true,
       initialized: remote.exists,
