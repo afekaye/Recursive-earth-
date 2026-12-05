@@ -64,6 +64,8 @@ export function validateRecoinCloudSnapshot(value: unknown): RecoinCloudSnapshot
   if (!arrays.every((key) => isObjectArray(value[key]))) return null;
   if (value.competitions !== undefined && !isObjectArray(value.competitions)) return null;
   if (Array.isArray(value.competitions)) {
+    if (value.competitions.length > 600) return null;
+    let totalCompetitionEntries = 0;
     const validKinds = ['currency_artwork', 'monthly_advertiser', 'video_ambassador', 'farmer_of_the_year'];
     const validStatuses = ['draft', 'active', 'closed', 'archived'];
     for (const program of value.competitions as Record<string, unknown>[]) {
@@ -72,10 +74,21 @@ export function validateRecoinCloudSnapshot(value: unknown): RecoinCloudSnapshot
           !validStatuses.includes(String(program.status)) ||
           !isFiniteNumber(program.prize_pool) || !isFiniteNumber(program.paid_total) ||
           !Array.isArray(program.entries) || !program.entries.every(isObject)) return null;
+      totalCompetitionEntries += program.entries.length;
+      if (totalCompetitionEntries > 1000 || String(program.title).length > 120 ||
+          String(program.period_key).length > 64 || (typeof program.description === 'string' && program.description.length > 2000)) return null;
       for (const entry of program.entries as Record<string, unknown>[]) {
         if (typeof entry.id !== 'string' || typeof entry.participant_id !== 'string' ||
             !['submitted', 'under_review', 'approved_for_payout', 'paid', 'rejected'].includes(String(entry.status)) ||
-            !isFiniteNumber(entry.proposed_prize)) return null;
+            !isFiniteNumber(entry.proposed_prize) ||
+            typeof entry.title !== 'string' || entry.title.length > 120 ||
+            typeof entry.description !== 'string' || entry.description.length > 2000 ||
+            typeof entry.submission_url !== 'string' || entry.submission_url.length > 2048 ||
+            !Array.isArray(entry.evidence_refs) || entry.evidence_refs.length > 5 ||
+            !entry.evidence_refs.every((ref) => typeof ref === 'string' && ref.length <= 512 && /^https:\/\//i.test(ref)) ||
+            (entry.performance_metrics !== undefined && (!isObject(entry.performance_metrics) ||
+              Object.keys(entry.performance_metrics).length > 5 ||
+              !Object.values(entry.performance_metrics).every(isFiniteNumber)))) return null;
       }
     }
   }
