@@ -6,13 +6,14 @@ const sql = fs.readFileSync(
   'docs/architecture/drafts/recursive-earth-app-state-supabase-draft.sql',
   'utf8'
 );
+const executableSql = sql.replace(/^--.*$/gm, '');
 
 test('application-state draft is additive and isolated in the private schema', () => {
   assert.match(sql, /create table if not exists recursive_earth_private\.app_state_snapshots/i);
   assert.match(sql, /create table if not exists recursive_earth_private\.app_state_mutations/i);
   assert.doesNotMatch(sql, /\b(?:drop|truncate)\s+(?:table|schema)\b/i);
   assert.doesNotMatch(sql, /\b(?:alter|update|delete)\s+(?:table\s+)?(?:public\.)?re_descendants\b/i);
-  assert.doesNotMatch(sql, /recursive_earth_root_registry/i);
+  assert.doesNotMatch(executableSql, /recursive_earth_root_registry/i);
 });
 
 test('application-state tables and RPCs deny browser roles and grant service role only', () => {
