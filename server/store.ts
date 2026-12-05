@@ -2319,7 +2319,7 @@ export class RecursiveEarthStore {
               if (wallet.owner_type === 'user') {
                 const requested = Math.max(0, Math.floor(wallet.generosity_balance || 0));
                 const funded = reserve && !reserve.frozen
-                  ? Math.min(requested, Math.max(0, Math.floor(reserve.generosity_balance || 0)))
+                  ? Math.min(requested, Math.max(0, Math.floor(reserve.generosity_balance || 0)), Math.max(0, Math.floor(reserve.balance || 0)))
                   : 0;
                 wallet.balance = funded;
                 wallet.generosity_balance = funded;
@@ -6176,9 +6176,17 @@ export class RecursiveEarthStore {
         if (user) balances[user.email] = wallet.balance;
       }
     }
+    const recentLedger = this.state.recoin_ledger.slice(0, 80);
+    const pendingLedger = this.state.recoin_ledger.filter((entry) =>
+      entry.status === 'pending_owner_approval' || entry.status === 'blocked_insufficient_funds'
+    );
+    const recentIds = new Set(recentLedger.map((entry) => entry.id));
     return {
       policy: this.state.recoin_policy,
-      ledger: this.state.recoin_ledger.slice(0, 80),
+      ledger: [
+        ...pendingLedger.filter((entry) => !recentIds.has(entry.id)),
+        ...recentLedger,
+      ],
       balances,
     };
   }
@@ -6295,7 +6303,7 @@ export class RecursiveEarthStore {
         if (reserve && !reserve.frozen) {
           fundedGenerosity = Math.min(
             Math.max(0, Math.floor(initialGenerosity)),
-            Math.max(0, Math.floor(reserve.generosity_balance))
+            Math.min(Math.max(0, Math.floor(reserve.generosity_balance)), Math.max(0, Math.floor(reserve.balance)))
           );
         }
       }
