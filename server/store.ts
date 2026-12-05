@@ -6517,7 +6517,7 @@ export class RecursiveEarthStore {
   ): { ok: boolean; entry?: RecoinLedgerEntry; error?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to review pending RECOIN.' };
     const entry = (this.state.recoin_ledger || []).find((item) =>
-      item.id === entryId && item.status === 'pending_owner_approval' && item.direction !== 'debit'
+      item.id === entryId && (item.status === 'pending_owner_approval' || item.status === 'blocked_insufficient_funds') && item.direction !== 'debit'
     );
     if (!entry) return { ok: false, error: 'Pending RECOIN award was not found.' };
     const now = new Date().toISOString();
@@ -8144,7 +8144,12 @@ export class RecursiveEarthStore {
     const walletsForIntelligence = wallets;
     const sumCat = (cat: RecoinIssuanceCategory) =>
       ledgerForIntelligence
-        .filter((e) => e.status === 'awarded' && e.issuance_category === cat)
+        .filter((e) =>
+          e.status === 'awarded' &&
+          e.issuance_category === cat &&
+          e.direction !== 'debit' &&
+          e.direction !== 'opening'
+        )
         .reduce((acc, e) => acc + e.amount, 0);
 
     const generosityIssued = walletsForIntelligence
@@ -8357,8 +8362,10 @@ export class RecursiveEarthStore {
     const requestedReward = Math.round((policy.love_contribution_base_reward ?? 18) * valueScore / 100);
     let awardedAmount = 0;
     if (requestedReward > 0) {
+      const contributor = this.getUserById(contribution.contributor_id);
+      if (!contributor) return { ok: false, error: 'The original contributor account is unavailable; no reward was issued.' };
       const award = this.awardVerifiedRecoin({
-        recipient: this.getUserById(contribution.contributor_id) || owner,
+        recipient: contributor,
         amount: requestedReward,
         reason: `Owner-verified LOVE contribution: ${contribution.title}`,
         verified_source_type: 'love_contribution',
