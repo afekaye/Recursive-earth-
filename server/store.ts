@@ -6176,6 +6176,7 @@ export class RecursiveEarthStore {
       loans: this.state.recoin_loans || [],
       love_contributions: this.state.love_contributions || [],
       value_registry: this.state.value_registry || [],
+      ucre_records: this.state.ucre_records || [],
       ulvees_exchanges: this.state.ulvees_exchanges || [],
       negative_challenges: this.state.negative_challenges || [],
       reinvestments: this.state.reinvestments || [],
@@ -6196,6 +6197,7 @@ export class RecursiveEarthStore {
     this.state.recoin_loans = structuredClone(snapshot.loans);
     this.state.love_contributions = structuredClone(snapshot.love_contributions);
     this.state.value_registry = structuredClone(snapshot.value_registry);
+    this.state.ucre_records = structuredClone(snapshot.ucre_records);
     this.state.ulvees_exchanges = structuredClone(snapshot.ulvees_exchanges);
     this.state.negative_challenges = structuredClone(snapshot.negative_challenges);
     this.state.reinvestments = structuredClone(snapshot.reinvestments);
@@ -6212,6 +6214,7 @@ export class RecursiveEarthStore {
       this.state.recoin_loans = previous.loans;
       this.state.love_contributions = previous.love_contributions;
       this.state.value_registry = previous.value_registry;
+      this.state.ucre_records = previous.ucre_records;
       this.state.ulvees_exchanges = previous.ulvees_exchanges;
       this.state.negative_challenges = previous.negative_challenges;
       this.state.reinvestments = previous.reinvestments;
