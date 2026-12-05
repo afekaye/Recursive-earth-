@@ -2298,6 +2298,12 @@ async function startServer() {
     res.status(out.ok ? 201 : 400).json(out);
   });
 
+  app.post('/api/owner/competitions/calendar/:year/generate', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const year = Number(req.params.year);
+    const out = store.generateAnnualCompetitionCalendar(year, req.authUser!);
+    res.status(out.ok ? 201 : 400).json(out);
+  });
+
   app.patch('/api/owner/competitions/:id/status', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const allowed = ['draft', 'active', 'closed', 'archived'];
