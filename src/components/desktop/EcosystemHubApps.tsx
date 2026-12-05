@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import {
   Activity, AlertTriangle, Archive, ArrowRight, BadgeCheck, Bot, BrainCircuit,
   CheckCircle2, ChevronDown, CircleDot, Cpu, Database, ExternalLink, Globe2,
@@ -152,9 +153,10 @@ export const CreationRegistryView: React.FC<{ onRefresh: RefreshHandler }> = ({ 
   </div>;
 };
 
-export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler }> = ({ user, sessions, onRefresh }) => {
+export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, sessions, onRefresh, onDirtyChange }) => {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState('Personal learning and ecosystem guidance');
+  useDirtySignal(query.trim().length > 0, onDirtyChange);
   const [mode, setMode] = useState<'novice' | 'amateur' | 'professional'>('professional');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +192,7 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   </div>;
 };
 
-export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler }> = ({ user, policies, communities, messages, onRefresh }) => {
+export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, policies, communities, messages, onRefresh, onDirtyChange }) => {
   const [selected, setSelected] = useState('');
   const [draft, setDraft] = useState('');
   const [communityName, setCommunityName] = useState('');
@@ -200,6 +202,13 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  useDirtySignal(
+    draft.trim().length > 0 ||
+      communityName.trim().length > 0 ||
+      communityDescription.trim().length > 0 ||
+      visibility !== 'internal_loves',
+    onDirtyChange
+  );
   const activeCommunities = communities.filter(c => c.status === 'active');
   const current = activeCommunities.find(c => c.id === selected) || activeCommunities[0] || null;
   const visibleMessages = messages.filter(m => !current || m.community_id === current.id).sort((a,b) => a.created_at.localeCompare(b.created_at));
@@ -209,7 +218,7 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
     e.preventDefault(); setBusy(true); setError(null); setSuccess(null);
     try {
       const result = await apiRequest<{community: SocialCommunity}>('/api/social/communities',{method:'POST',body:{name:communityName,description:communityDescription,visibility}});
-      setCommunityName(''); setCommunityDescription(''); setShowCreate(false); setSelected(result.community.id); setSuccess('Community created inside the governed internal network.'); await load();
+      setCommunityName(''); setCommunityDescription(''); setVisibility('internal_loves'); setShowCreate(false); setSelected(result.community.id); setSuccess('Community created inside the governed internal network.'); await load();
     } catch(e) { setError(e instanceof Error ? e.message : 'Community creation was rejected.'); } finally { setBusy(false); }
   };
   const sendMessage = async (e: React.FormEvent) => {
@@ -237,7 +246,7 @@ export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies
   </div>;
 };
 
-export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler }> = ({ user, profiles, onRefresh }) => {
+export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsInteroperabilityProfile[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, profiles, onRefresh, onDirtyChange }) => {
   const [name,setName]=useState('');
   const [kind,setKind]=useState<OsInteroperabilityProfile['architecture_kind']>('desktop');
   const [family,setFamily]=useState('Linux / Web Runtime');
@@ -248,8 +257,17 @@ export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsIntero
   const [error,setError]=useState<string|null>(null);
   const [success,setSuccess]=useState<string|null>(null);
   const [filter,setFilter]=useState('all');
+  useDirtySignal(
+    name.trim().length > 0 ||
+      kind !== 'desktop' ||
+      family !== 'Linux / Web Runtime' ||
+      mode !== 'strict_container' ||
+      capabilities !== 'Contained window host, read-only telemetry' ||
+      notes.trim().length > 0,
+    onDirtyChange
+  );
   const visible=profiles.filter(p=>filter==='all'||p.status===filter);
-  const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{const r=await apiRequest<{profile:OsInteroperabilityProfile}>('/api/os-intelligence/profiles',{method:'POST',body:{name,architecture_kind:kind,os_family:family,sandbox_mode:mode,capabilities:capabilities.split(',').map(s=>s.trim()).filter(Boolean),notes}});setName('');setNotes('');setSuccess(`Profile registered: ${r.profile.name}. Owner review is required before privileged interoperability.`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'OS profile registration rejected.');}finally{setBusy(false);}};
+  const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{const r=await apiRequest<{profile:OsInteroperabilityProfile}>('/api/os-intelligence/profiles',{method:'POST',body:{name,architecture_kind:kind,os_family:family,sandbox_mode:mode,capabilities:capabilities.split(',').map(s=>s.trim()).filter(Boolean),notes}});setName('');setKind('desktop');setFamily('Linux / Web Runtime');setMode('strict_container');setCapabilities('Contained window host, read-only telemetry');setNotes('');setSuccess(`Profile registered: ${r.profile.name}. Owner review is required before privileged interoperability.`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'OS profile registration rejected.');}finally{setBusy(false);}};
   const update=async(profile:OsInteroperabilityProfile,status:OsInteroperabilityProfile['status'])=>{if(user.role!=='owner')return;setBusy(true);setError(null);try{await apiRequest(`/api/os-intelligence/profiles/${encodeURIComponent(profile.id)}`,{method:'PATCH',body:{status}});setSuccess(`${profile.name}: ${status.replaceAll('_',' ')}`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Owner status update rejected.');}finally{setBusy(false);}};
   return <div className="space-y-5 text-xs">
     <SectionHeading icon={Cpu} eyebrow="UNIVERSAL OS INTELLIGENCE" title="Cross-Platform Interoperability Layer" description="A capability registry for desktop, mobile, server, cloud, embedded, virtualized and hardware environments. Every profile declares its isolation mode; Owner approval remains the authority for privileged bridges." trailing={<button className={subtleButton} onClick={()=>void onRefresh()}><RefreshCw className="h-3.5 w-3.5"/>Refresh</button>}/>
@@ -261,7 +279,7 @@ export const UniversalOsView: React.FC<{ user: EcosystemUser; profiles: OsIntero
   </div>;
 };
 
-export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler }> = ({ user, launchGovernance, records, onRefresh }) => {
+export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGovernance: LaunchGovernanceState; records: SponsorshipRecord[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, launchGovernance, records, onRefresh, onDirtyChange }) => {
   const [sponsor,setSponsor]=useState('');
   const [category,setCategory]=useState<SponsorshipRecord['category']>('research_grant');
   const [scope,setScope]=useState('Pre-launch research and development');
@@ -272,9 +290,19 @@ export const SponsorshipGovernanceView: React.FC<{ user: EcosystemUser; launchGo
   const [success,setSuccess]=useState<string|null>(null);
   const [status,setStatus]=useState<LaunchGovernanceState['status']>(launchGovernance.status);
   const [launchNotes,setLaunchNotes]=useState(launchGovernance.notes);
+  useDirtySignal(
+    sponsor.trim().length > 0 ||
+      category !== 'research_grant' ||
+      scope !== 'Pre-launch research and development' ||
+      support !== 'Research grant / compute credits' ||
+      notes.trim().length > 0 ||
+      status !== launchGovernance.status ||
+      launchNotes !== launchGovernance.notes,
+    onDirtyChange
+  );
   const owner=user.role==='owner';
   useEffect(()=>{setStatus(launchGovernance.status);setLaunchNotes(launchGovernance.notes);},[launchGovernance.status,launchGovernance.notes]);
-  const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{await apiRequest('/api/sponsorship/requests',{method:'POST',body:{sponsor_name:sponsor,category,target_scope:scope,requested_support:support,notes}});setSponsor('');setNotes('');setSuccess('Sponsorship request recorded for governed review. No external contact was initiated.');await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Sponsorship request rejected.');}finally{setBusy(false);}};
+  const create=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError(null);setSuccess(null);try{await apiRequest('/api/sponsorship/requests',{method:'POST',body:{sponsor_name:sponsor,category,target_scope:scope,requested_support:support,notes}});setSponsor('');setCategory('research_grant');setScope('Pre-launch research and development');setSupport('Research grant / compute credits');setNotes('');setSuccess('Sponsorship request recorded for governed review. No external contact was initiated.');await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Sponsorship request rejected.');}finally{setBusy(false);}};
   const updateRecord=async(record:SponsorshipRecord,next:SponsorshipRecord['status'])=>{setBusy(true);setError(null);try{await apiRequest(`/api/sponsorship/requests/${encodeURIComponent(record.id)}`,{method:'PATCH',body:{status:next}});setSuccess(`${record.sponsor_name}: ${next.replaceAll('_',' ')}`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Owner governance update rejected.');}finally{setBusy(false);}};
   const updateLaunch=async(e:React.FormEvent)=>{e.preventDefault();if(!owner)return;setBusy(true);setError(null);try{await apiRequest('/api/owner/launch-governance',{method:'POST',body:{status,notes:launchNotes}});setSuccess(`Launch governance declared: ${status.replaceAll('_',' ')}.`);await onRefresh();}catch(e){setError(e instanceof Error?e.message:'Launch governance declaration rejected.');}finally{setBusy(false);}};
   const sunset=launchGovernance.sunset_triggered;
