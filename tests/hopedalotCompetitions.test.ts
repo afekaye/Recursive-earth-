@@ -117,3 +117,32 @@ test('scheduled competitions close even when first inspected after their end tim
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner annual calendar generation creates all 35 cycles once and rejects duplicates atomically', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'recursive-earth-hopedalot-calendar-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(root, 'state.json'),
+      backupRoot: path.join(root, 'backups'),
+    });
+    const owner = store.getUserById(store.getOwnerId())!;
+    const participant = store.getUserByEmail('love.marcus@recursive.earth')!;
+    assert.equal(store.generateHopedalotAnnualCalendar(2098, participant).ok, false);
+
+    const generated = store.generateHopedalotAnnualCalendar(2098, owner);
+    assert.equal(generated.ok, true);
+    assert.equal(generated.created, 35);
+    assert.equal(generated.competitions?.filter((item) => item.stream === 'currency_artwork').length, 10);
+    assert.equal(generated.competitions?.filter((item) => item.stream === 'monthly_advertiser').length, 12);
+    assert.equal(generated.competitions?.filter((item) => item.stream === 'monthly_video_ambassador').length, 12);
+    assert.equal(generated.competitions?.filter((item) => item.stream === 'farmers_of_the_year').length, 1);
+    assert.ok(generated.competitions?.every((item) => item.entry_fee_enabled === false && item.prize_pool_amount === 0 && item.prize_unit === 'unfunded'));
+
+    const duplicate = store.generateHopedalotAnnualCalendar(2098, owner);
+    assert.equal(duplicate.ok, false);
+    assert.equal(store.getHopedalotCompetitionSnapshot(owner).competitions.length, 35);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
