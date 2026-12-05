@@ -26,20 +26,9 @@ export interface SupabaseStatusReport {
 // as if they were the live contract.
 // Exact read-only column probes for the current live PostgreSQL schema.
 // app_owners intentionally has no generic id column; use its composite key.
-const REQUIRED_TABLES = [
-  { table: 'identities', columns: 'id,external_auth_id,status' },
-  { table: 'app_owners', columns: 'app_id,identity_id,ownership_level' },
-  { table: 'app_access', columns: 'id,app_id,identity_id,access_level,permissions,status' },
-  { table: 'app_instances', columns: 'id,parent_id,root_id,name,generation,status' },
-  { table: 'app_versions', columns: 'id,app_id,version_number,generation,architecture,capabilities,behavior' },
-  { table: 'generation_lineage', columns: 'id,parent_app_id,child_app_id,generation,creation_request_id,creation_method' },
-  { table: 'recursive_earth_root_registry', columns: 'id,root_id,canonical_root_id,record_role,approved_by_identity_id' },
-  { table: 'experiments', columns: 'id,app_id,experiment_type,configuration,observations,result,success' },
-  { table: 'reverse_engineering_operations', columns: 'id,source_app_id,analyst_app_id,objective,discovered_structure,discovered_behavior,status' },
-  { table: 'intelligence_sessions', columns: 'id,app_id,input_id,objective,analysis,status' },
-  { table: 'recursive_earth_sync_records', columns: 'record_type,record_id,identity_id,payload,schema_version,record_version,source_updated_at' },
-  { table: 'recursive_earth_sync_events', columns: 'id,actor_identity_id,actor_email,event_type,severity,resource_type,resource_id,outcome,details,occurred_at' },
-] as const;
+// Canonical schema inspection is performed by a restricted SECURITY DEFINER
+// RPC because the live service_role intentionally has no direct access to core tables.
+
 
 // Adapter code is implemented. Production cloud writes remain behind a separate
 // rollout gate until the additive bridge migration is applied and validated.
@@ -84,43 +73,51 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   const verificationErrors: string[] = [];
   let connected = true;
 
-  for (const check of REQUIRED_TABLES) {
-    const { error } = await sb.from(check.table).select(check.columns).limit(1);
-    if (!error) continue;
+  // Do not query identities/app_owners/app_instances directly: the live database
+  // deliberately grants service_role no direct table privileges on canonical data.
+  const { data, error } = await sb.rpc('recursive_earth_sync_schema_status');
 
-    const code = String((error as { code?: string }).code || '');
+  if (error) {
     const message = error.message.toLowerCase();
+    const code = String((error as { code?: string }).code || '');
+    const isMissingFunction =
+      code === 'PGRST202' ||
+      code === '42883' ||
+      (message.includes('could not find the function') && message.includes('schema cache')) ||
+      message.includes('function public.recursive_earth_sync_schema_status');
 
-    // Only classify explicit missing-relation/PostgREST schema-cache errors as
-    // missing tables. Permission, column, and other API errors are verification
-    // failures; they must not be hidden as schema omissions.
-    const isMissingTable =
-      code === '42P01' ||
-      code === 'PGRST205' ||
-      (message.includes('could not find the table') && message.includes('schema cache'));
-
-    if (isMissingTable) {
-      missingTables.push(check.table);
+    if (isMissingFunction) {
+      missingTables.push('recursive_earth_sync_schema_status()');
+      missingTables.push('recursive_earth_sync_records');
+      missingTables.push('recursive_earth_sync_events');
+      verificationErrors.push(
+        'The additive compatibility bridge migration is not installed; the schema-status RPC and bridge relations are missing.'
+      );
     } else {
-      verificationErrors.push(`${check.table}: ${error.message}`);
+      verificationErrors.push(`Live schema status RPC failed: ${error.message}`);
     }
 
-    // Connectivity failures are distinct from a reachable database returning
-    // a permission or schema-contract error.
     const isConnectivityError =
       message.includes('fetch') ||
       message.includes('network') ||
       message.includes('enotfound') ||
       message.includes('timeout') ||
       message.includes('connection refused');
-
-    if (isConnectivityError) {
-      connected = false;
-      lastError = error.message;
-      break;
+    if (isConnectivityError) connected = false;
+    lastError = verificationErrors.join('; ');
+  } else if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    verificationErrors.push('Live schema status RPC returned an invalid contract payload.');
+    lastError = verificationErrors[0];
+  } else {
+    const status = data as { ready?: unknown; missing?: unknown };
+    if (Array.isArray(status.missing)) {
+      for (const item of status.missing) {
+        if (typeof item === 'string' && item.trim()) missingTables.push(item);
+      }
     }
-
-    lastError = error.message;
+    if (status.ready !== true) {
+      verificationErrors.push('The live schema status RPC reports missing or incompatible required objects.');
+    }
   }
 
   const physicalContractReady =
@@ -129,10 +126,11 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   schemaReady = tablesReady && CLOUD_SYNC_ENABLED;
 
   if (tablesReady && !CLOUD_SYNC_ENABLED) {
-    lastError = 'Schema mapping and typed adapter are ready, but cloud writes/hydration remain disabled until the bridge migration is applied and the Owner authorizes go-live.';
+    lastError = 'Schema mapping and typed adapter are ready, but cloud writes/hydration remain disabled until the Owner authorizes go-live.';
   } else if (tablesReady) {
     lastError = null;
   }
+
 
   return {
     configured: true,
