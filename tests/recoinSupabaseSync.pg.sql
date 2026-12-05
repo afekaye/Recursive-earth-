@@ -1,20 +1,6 @@
 -- Executed only against the ephemeral PostgreSQL service in GitHub Actions.
 -- The migration itself is applied to this disposable database, never to Supabase.
 
-DO $roles$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'anon') THEN
-    CREATE ROLE anon NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticated') THEN
-    CREATE ROLE authenticated NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
-    CREATE ROLE service_role NOLOGIN BYPASSRLS;
-  END IF;
-END
-$roles$;
-
 DO $privileges$
 BEGIN
   IF pg_catalog.has_table_privilege('anon', 'recursive_earth_private.recoin_sync_state', 'SELECT') THEN
@@ -29,7 +15,9 @@ BEGIN
   IF pg_catalog.has_function_privilege('authenticated', 'public.commit_recursive_earth_recoin_snapshot(bigint,uuid,jsonb,text,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'authenticated unexpectedly can execute RECOIN commit RPC';
   END IF;
-  IF NOT pg_catalog.has_table_privilege('service_role', 'recursive_earth_private.recoin_sync_state', 'SELECT,INSERT,UPDATE') THEN
+  IF NOT (pg_catalog.has_table_privilege('service_role', 'recursive_earth_private.recoin_sync_state', 'SELECT')
+      AND pg_catalog.has_table_privilege('service_role', 'recursive_earth_private.recoin_sync_state', 'INSERT')
+      AND pg_catalog.has_table_privilege('service_role', 'recursive_earth_private.recoin_sync_state', 'UPDATE')) THEN
     RAISE EXCEPTION 'service_role is missing RECOIN state table privileges';
   END IF;
   IF NOT pg_catalog.has_function_privilege('service_role', 'public.read_recursive_earth_recoin_snapshot()', 'EXECUTE') THEN
@@ -38,6 +26,9 @@ BEGIN
   IF NOT pg_catalog.has_function_privilege('service_role', 'public.commit_recursive_earth_recoin_snapshot(bigint,uuid,jsonb,text,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'service_role is missing RECOIN commit RPC privilege';
   END IF;
+  IF pg_catalog.has_table_privilege('service_role', 'recursive_earth_private.recoin_sync_mutations', 'UPDATE') THEN
+    RAISE EXCEPTION 'service_role must not update the append-only RECOIN journal';
+  END IF;
   IF NOT (
     SELECT c.relrowsecurity
     FROM pg_catalog.pg_class c
@@ -45,6 +36,14 @@ BEGIN
     WHERE n.nspname = 'recursive_earth_private' AND c.relname = 'recoin_sync_state'
   ) THEN
     RAISE EXCEPTION 'RECOIN state table must have RLS enabled';
+  END IF;
+  IF NOT (
+    SELECT c.relrowsecurity
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'recursive_earth_private' AND c.relname = 'recoin_sync_mutations'
+  ) THEN
+    RAISE EXCEPTION 'RECOIN mutation journal must have RLS enabled';
   END IF;
 END
 $privileges$;
