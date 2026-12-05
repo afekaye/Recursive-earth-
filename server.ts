@@ -1597,49 +1597,59 @@ async function startServer() {
     });
   });
 
-  app.post('/api/owner/users', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/users', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const body = req.body ?? {};
-    const out = store.createLoveUser({
-      email: String(body.email || ''),
-      display_name: String(body.display_name || ''),
-      role: ['steward', 'love', 'restricted'].includes(body.role) ? body.role : 'love',
-      clearance_tier: Number(body.clearance_tier) || 2,
-      password: String(body.password || ''),
-      permissions: {
-        can_create_descendant: body.permissions?.can_create_descendant === true,
-        can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
-        can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
-        can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
-        can_export_protected: body.permissions?.can_export_protected === true,
-        can_share_external: body.permissions?.can_share_external === true,
-        can_modify_sectors: body.permissions?.can_modify_sectors === true,
-        can_use_will: body.permissions?.can_use_will === true,
-        can_access_game_sector:
-          typeof body.permissions?.can_access_game_sector === 'boolean'
-            ? body.permissions.can_access_game_sector
-            : true,
-        can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
-        can_use_os_intelligence:
-          typeof body.permissions?.can_use_os_intelligence === 'boolean'
-            ? body.permissions.can_use_os_intelligence
-            : body.role === 'owner' || body.role === 'steward',
-        can_access_recoin:
-          typeof body.permissions?.can_access_recoin === 'boolean'
-            ? body.permissions.can_access_recoin
-            : body.role !== 'restricted',
-        can_access_atomic_earth:
-          typeof body.permissions?.can_access_atomic_earth === 'boolean'
-            ? body.permissions.can_access_atomic_earth
-            : body.role !== 'restricted',
-      },
-      actor,
-    });
+    const transaction = await runRecoinCloudMutation(req, actor, 'user_wallet_initial_allocation',
+      () => store.createLoveUser({
+        email: String(body.email || ''),
+        display_name: String(body.display_name || ''),
+        role: ['steward', 'love', 'restricted'].includes(body.role) ? body.role : 'love',
+        clearance_tier: Number(body.clearance_tier) || 2,
+        password: String(body.password || ''),
+        permissions: {
+          can_create_descendant: body.permissions?.can_create_descendant === true,
+          can_use_reverse_engineering: body.permissions?.can_use_reverse_engineering === true,
+          can_run_quantum_sim: body.permissions?.can_run_quantum_sim === true,
+          can_connect_quantum_hardware: body.permissions?.can_connect_quantum_hardware === true,
+          can_export_protected: body.permissions?.can_export_protected === true,
+          can_share_external: body.permissions?.can_share_external === true,
+          can_modify_sectors: body.permissions?.can_modify_sectors === true,
+          can_use_will: body.permissions?.can_use_will === true,
+          can_access_game_sector:
+            typeof body.permissions?.can_access_game_sector === 'boolean'
+              ? body.permissions.can_access_game_sector
+              : true,
+          can_manage_sponsorship: body.permissions?.can_manage_sponsorship === true,
+          can_use_os_intelligence:
+            typeof body.permissions?.can_use_os_intelligence === 'boolean'
+              ? body.permissions.can_use_os_intelligence
+              : body.role === 'owner' || body.role === 'steward',
+          can_access_recoin:
+            typeof body.permissions?.can_access_recoin === 'boolean'
+              ? body.permissions.can_access_recoin
+              : body.role !== 'restricted',
+          can_access_atomic_earth:
+            typeof body.permissions?.can_access_atomic_earth === 'boolean'
+              ? body.permissions.can_access_atomic_earth
+              : body.role !== 'restricted',
+        },
+        actor,
+      }));
+    if (!transaction.ok) {
+      if (transaction.value?.ok) {
+        res.status(201).json({ user: transaction.value.user, recoin_wallet_sync_pending: true, warning: transaction.error });
+      } else {
+        res.status(transaction.status).json({ error: transaction.error });
+      }
+      return;
+    }
+    const out = transaction.value;
     if (!out.ok) {
       res.status(400).json({ error: out.error });
       return;
     }
-    res.status(201).json({ user: out.user });
+    res.status(201).json({ user: out.user, recoin_synced: transaction.synced });
   });
 
   app.patch('/api/owner/users/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
