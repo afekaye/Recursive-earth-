@@ -440,7 +440,7 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
   const setNewControl = (newControl: number) => patchDraft({ newControl });
   const setNewAngle = (newAngle: number) => patchDraft({ newAngle });
   const setProblemInput = (problemInput: string) => patchDraft({ problemInput });
-  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
 
   const [selectedExpId, setSelectedExpId] = useState<string | null>(experiments[0]?.id || null);
   const activeExp = useMemo(
