@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import { listOfflineMutations, loadOfflineSnapshot, readOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
@@ -15,6 +15,12 @@ test('offline snapshot persistence reports unavailable browser storage instead o
   try {
     const saved = await saveOfflineSnapshot('snapshot-storage-unavailable', { value: 'preserve' });
     assert.equal(saved, false, 'storage failure must be visible to the caller');
+
+    const detailedRead = await readOfflineSnapshot('snapshot-storage-unavailable');
+    assert.equal(detailedRead.status, 'unavailable');
+    if (detailedRead.status === 'unavailable') {
+      assert.match(detailedRead.message, /IndexedDB is not available/i);
+    }
 
     const loaded = await loadOfflineSnapshot('snapshot-storage-unavailable');
     assert.equal(loaded, null, 'unavailable storage must not fabricate a cached snapshot');

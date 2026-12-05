@@ -16,7 +16,7 @@ A request must be authorized at the server/API or database boundary. Client visi
 
 ## 2. Runtime sector inventory
 
-The current `server/store.ts` seed defines seven default sector records. A previously reported local persisted-state snapshot contained eight sectors. These counts describe different sources and must not be collapsed: the seven defaults are the code-defined baseline, while the eighth persisted record must be identified from the preserved state/backup before any migration or normalization. Do not silently rename, duplicate, drop, or replace any persisted sector.
+The current `server/store.ts` constructor seed defines seven default sector records. Its non-destructive state-hydration path also ensures `NEG-CORE` exists at stable ID `20000000-0000-4000-8000-000000000005` when absent. The prior local persisted-state snapshot reported eight sectors and included `NEG-CORE`, so the expected hydrated inventory is seven constructor defaults plus this hydration-added record. These sources must remain distinguishable: verify the preserved state and all relationships before any migration or normalization. Do not silently rename, duplicate, drop, or replace any persisted sector.
 
 | Code | Runtime sector | Primary responsibilities | Core relationships |
 |---|---|---|---|
@@ -27,10 +27,11 @@ The current `server/store.ts` seed defines seven default sector records. A previ
 | `GAME-SECTOR` | Interactive Game & Simulation Sector | contained game modules, simulations, sessions, verification | users, descendants, experiments, RECOIN reward evidence |
 | `RECOIN-SECTOR` | Universal RECOIN, LOVE & ULVEES Economy | wallets, ledger, login awards, contributions, exchange, generosity and limits | identities, verified outcomes, treasury/reserve, audit |
 | `ATOMIC-EARTH` | Atomic Earth, Scale Layer & Digital Twins | atomic-to-planetary models, CAD/BOM, digital twins and reinvestment | experiments, descendants, capabilities, budgets, business intelligence |
+| `NEG-CORE` | NEGATIVE Adversarial & Failure Lab | fault injection, adversarial stress, deconstruction and recovery validation | isolated sandboxes, descendants, security tests, audit and recovery evidence |
 
 ## 3. Sector-count reconciliation gate
 
-Before applying this contract to live state, inventory every persisted sector by stable ID, code, name, status, access policy, allowed users, descendants, app references, audit references and version history. Reconcile the eight-sector snapshot against the seven seed defaults. Preserve any eighth record and all relationships until its provenance and intended status are established. Do not treat absence from the seed as permission to delete a persisted sector.
+Before any live-state change, inventory every persisted sector by stable ID, code, name, status, access policy, allowed users, descendants, app references, audit references and version history. Confirm that the hydration-added `NEG-CORE` record uses the expected stable ID and is not duplicated. Preserve all records and relationships; absence from the constructor seed is not permission to delete a hydration-added or previously persisted sector.
 
 ## 4. Cross-cutting capabilities — not duplicate sectors
 
@@ -42,6 +43,11 @@ These capabilities are shared services and must not grow competing identity, pol
 - **OS Intelligence & Interoperability:** authorized discovery and contained execution; no bypass of host, licence, or Owner security controls.
 - **UCRE / Creation Registry:** creation provenance, ownership, capability and version references shared by descendants and sectors.
 - **Business Intelligence & Sustainability:** consolidates verified business activity and consolidated profit/loss while keeping liquidity, restricted funds, and obligations separately visible.
+- **Architecture & Systems Coordination:** function-first inventories, dependency/impact mapping, duplication detection, and justified redundancy review.
+- **Data Governance & Interoperability:** authoritative sources, stable identifiers, provenance, reconciliation, quality, retention and interoperability contracts.
+- **Owner Command & Oversight:** a unified oversight surface that does not replace server-side authority or existing sector controls.
+- **Dual Validation & Positive Values:** cross-sector evidence standards, independent external review where appropriate, and dignity/fairness/accountability principles.
+- **Verified Loved Ones Network and VOTE:** planned applications/capabilities that reuse shared identity, consent, audit, data-governance and offline contracts; neither creates a competing authority system.
 - **Offline-first sync:** durable local queue, idempotency, revision checks, conflict review, and explicit cloud acknowledgement.
 - **Backup, recovery and audit:** common append-only evidence, pre-operation checkpoints, verified restoration and protected history.
 - **Multilingual, accessibility and presentation services:** common user preferences and translation interfaces; never alter sector authorization.
@@ -86,7 +92,7 @@ Preferred engineering direction is shared-core and additive-domain:
 
 ## 8. Planned capabilities not represented in the seven current seed sectors
 
-The Master Blueprint includes additional domains and global capabilities, including a dedicated Medical/Hospital/Pharmaceutical and Organic Medicine sector, broader universal business ecosystem functions, and further global service catalogues. They are **approved architecture direction, not verified runtime sectors in this branch**. Their implementation must use the same identity, consent, validation, audit, resource, and interoperability contracts above; do not claim they are already operational.
+The Master Blueprint includes additional domains and cross-cutting capabilities: Medical and Healthcare delivery, Hospital, Medical Workforce, Pharmaceutical and Organic Medicine, Global Medical Translation, Global Business Intelligence, the Universal Business Ecosystem & Sustainability Sector, Architecture & Systems Coordination, Data Governance & Interoperability, Owner Command & Oversight, Dual Validation, the Verified Loved Ones Network, VOTE, and further global discovery domains. They are **approved architecture direction, not verified runtime sectors or applications in this branch**. Their implementation must use the same identity, consent, validation, audit, resource, and interoperability contracts above; do not claim they are operational.
 
 ## 9. Release acceptance gates
 

@@ -23,7 +23,7 @@ import {
   DESKTOP_THEMES,
   type DesktopAppDefinition,
 } from '../../lib/desktopRegistry';
-import { loadOfflineSnapshot, saveOfflineSnapshot } from '../../lib/offlineSync';
+import { readOfflineSnapshot, saveOfflineSnapshot } from '../../lib/offlineSync';
 import { restoreDesktopWindowSnapshot } from '../../lib/desktopWindowState';
 import {
   getUnsavedWindowIdsForAction,
@@ -349,7 +349,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
   // An unavailable or invalid snapshot must never be replaced by an empty snapshot.
   useEffect(() => {
     let mounted = true;
-    void loadOfflineSnapshot<{
+    void readOfflineSnapshot<{
       windows: DesktopWindowState[];
       activeInstanceId: string | null;
     }>(`window_state_${user.id}`)

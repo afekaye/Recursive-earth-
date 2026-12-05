@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -38,6 +39,7 @@ interface RecoinEconomyViewProps {
   intelligence: EconomicIntelligenceSnapshot | null;
   walletFocusKey?: number;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const LOVE_CATEGORIES: LoveCategory[] = [
@@ -63,6 +65,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   intelligence,
   walletFocusKey = 0,
   onRefresh,
+  onDirtyChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger'>('wallets');
 
@@ -87,6 +90,18 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const hasLoveDraft = Boolean(loveTitle.trim() || loveDesc.trim());
+  const hasAssetDraft =
+    Boolean(assetTitle.trim()) ||
+    assetKind !== 'creation' ||
+    assetUnits !== 5000 ||
+    assetMethod !== 'Internal Ecosystem Unit Reference Model';
+  const hasTransferDraft =
+    transferTo !== 'wallet-treasury' ||
+    transferAmount !== 5 ||
+    transferNote !== 'Ecosystem collaboration settlement';
+  useDirtySignal(hasLoveDraft || hasAssetDraft || hasTransferDraft, onDirtyChange);
 
   const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin === true;
   const userWallet = useMemo(
@@ -193,6 +208,9 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
         },
       });
       setAssetTitle('');
+      setAssetKind('creation');
+      setAssetUnits(5000);
+      setAssetMethod('Internal Ecosystem Unit Reference Model');
       setMsg(
         `Registered "${res.item.title}" (${res.item.valuation_units} internal units; external_market_claim=false).`
       );
@@ -214,6 +232,9 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
         method: 'POST',
         body: { to_wallet_id: transferTo, amount: transferAmount, note: transferNote },
       });
+      setTransferTo('wallet-treasury');
+      setTransferAmount(5);
+      setTransferNote('Ecosystem collaboration settlement');
       setMsg(`Transferred ${transferAmount} earned RECOIN to ${transferTo}.`);
       await onRefresh();
     } catch (error) {

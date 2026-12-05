@@ -223,11 +223,12 @@ These references support the proposed repair direction. They do not authorize ch
 ## 13. Sector inventory reconciliation gate
 
 A further comparison of the current `server/store.ts` seed and the earlier preserved local-state snapshot confirms a count discrepancy:
-- The current code-defined seed contains **7 default sectors**.
+- The current constructor seed contains **7 default sectors**.
 - The earlier preserved local-state report recorded **8 sectors**.
-- The eighth persisted sector has not yet been identified and reconciled against the seven code-defined defaults.
+- `server/store.ts` has a non-destructive hydration fallback that ensures `NEG-CORE` exists at stable ID `20000000-0000-4000-8000-000000000005`; the prior eight-sector snapshot also included `NEG-CORE`.
+- The expected hydrated inventory is therefore seven constructor defaults plus the `NEG-CORE` hydration-added record. Verify the preserved state and relationships before any migration or normalization.
 
-The seven code-defined sectors are:
+The seven constructor-seeded sectors are:
 1. `CORE-GOVERNANCE` — Core Platform & Governance.
 2. `DESCENDANT-FORGE` — Descendant Applications Forge.
 3. `QUANTUM-SOLVER` — Quantum Computation & Problem-Solving.
@@ -235,6 +236,8 @@ The seven code-defined sectors are:
 5. `GAME-SECTOR` — Interactive Game & Simulation.
 6. `RECOIN-SECTOR` — Universal RECOIN, LOVE & ULVEES Economy.
 7. `ATOMIC-EARTH` — Atomic Earth, Scale Layer & Digital Twins.
+
+The hydration-added eighth runtime record is `NEG-CORE` — NEGATIVE Adversarial & Failure Lab. It is added only when absent and must be reconciled by stable ID/code without destructive replacement.
 
 The desktop registry contains application entries and cross-cutting tools; an application count is not a sector count. Medical/Hospital/Pharmaceutical/Organic Medicine and the expanded Business Ecosystem remain architecture direction, not verified current runtime sectors.
 

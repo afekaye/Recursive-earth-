@@ -42,7 +42,16 @@ export async function saveOfflineSnapshot(key: string, data: unknown): Promise<b
   }
 }
 
-export async function loadOfflineSnapshot<T>(key: string): Promise<{ data: T; saved_at: string } | null> {
+export type OfflineSnapshotReadResult<T> =
+  | { status: 'loaded'; data: T; saved_at: string }
+  | { status: 'missing' }
+  | { status: 'unavailable'; message: string };
+
+export async function readOfflineSnapshot<T>(key: string): Promise<OfflineSnapshotReadResult<T>> {
+  if (typeof indexedDB === 'undefined') {
+    return { status: 'unavailable', message: 'IndexedDB is not available in this environment.' };
+  }
+
   try {
     const db = await openOfflineDb();
     return await new Promise((resolve, reject) => {
@@ -50,16 +59,34 @@ export async function loadOfflineSnapshot<T>(key: string): Promise<{ data: T; sa
       const req = tx.objectStore(STORE_SNAPSHOTS).get(key);
       req.onsuccess = () => {
         if (req.result) {
-          resolve({ data: req.result.data as T, saved_at: req.result.saved_at as string });
+          resolve({
+            status: 'loaded',
+            data: req.result.data as T,
+            saved_at: req.result.saved_at as string,
+          });
         } else {
-          resolve(null);
+          resolve({ status: 'missing' });
         }
       };
       req.onerror = () => reject(req.error);
+      tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    return null;
+  } catch (error) {
+    return {
+      status: 'unavailable',
+      message: error instanceof Error ? error.message : 'IndexedDB snapshot storage is unavailable.',
+    };
   }
+}
+
+// Backward-compatible nullable reader for existing callers. New recovery-sensitive
+// callers should use readOfflineSnapshot so missing data is distinguishable from
+// unavailable storage and cannot accidentally trigger an empty overwrite.
+export async function loadOfflineSnapshot<T>(key: string): Promise<{ data: T; saved_at: string } | null> {
+  const result = await readOfflineSnapshot<T>(key);
+  return result.status === 'loaded'
+    ? { data: result.data, saved_at: result.saved_at }
+    : null;
 }
 
 export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise<void> {
