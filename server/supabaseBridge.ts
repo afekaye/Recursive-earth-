@@ -145,7 +145,28 @@ export async function appendSyncEvent(
     occurred_at: input.occurredAt,
   });
 
-  return !error;
+  if (!error) return true;
+  // Retry-safe idempotency: a duplicate event ID is accepted only when the
+  // immutable stored event exactly matches the attempted event.
+  if (String((error as { code?: string }).code || '') !== '23505') return false;
+
+  const { data: existing, error: readError } = await sb
+    .from('recursive_earth_sync_events')
+    .select('actor_email,event_type,severity,resource_type,resource_id,outcome,details,occurred_at')
+    .eq('id', input.id)
+    .maybeSingle();
+
+  return !readError && Boolean(
+    existing &&
+    existing.actor_email === input.actorEmail &&
+    existing.event_type === input.eventType &&
+    existing.severity === input.severity &&
+    existing.resource_type === input.resourceType &&
+    existing.resource_id === input.resourceId &&
+    existing.outcome === input.outcome &&
+    existing.occurred_at === input.occurredAt &&
+    JSON.stringify(existing.details) === JSON.stringify(input.details)
+  );
 }
 
 export async function readSyncRecords(
