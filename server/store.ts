@@ -8320,7 +8320,7 @@ export class RecursiveEarthStore {
   ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
     if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     if (!otherUserId || otherUserId === actor.id) return { ok: false, error: 'Choose another active user; self-relationships are not permitted.' };
-    const other = this.getUserById(otherUserId);
+    const other = this.getUserById(otherUserId) || this.getUserByEmail(otherUserId.trim().toLowerCase());
     if (!other || other.role === 'restricted' || other.role === 'suspended') {
       return { ok: false, error: 'The other participant account is unavailable for verification.' };
     }
