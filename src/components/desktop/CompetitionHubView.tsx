@@ -80,7 +80,15 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
   const payout = (p:CompetitionProgram,eid:string) =>
     void run(async()=>{ await apiRequest(`/api/owner/competitions/${encodeURIComponent(p.id)}/entries/${encodeURIComponent(eid)}/payout`,{method:'POST'}); },'Owner-approved RECOIN prize issued and recorded.');
 
-  const totals = useMemo(()=>({count:programs.length,paid:programs.reduce((n,p)=>n+p.paid_total,0)}),[programs]);
+  const totals = useMemo(()=>{
+    const entries=programs.flatMap(p=>p.entries);
+    const scored=entries.filter(e=>typeof e.score==='number');
+    return {
+      count:programs.length, paid:programs.reduce((n,p)=>n+p.paid_total,0),
+      entries:entries.length, paidEntries:entries.filter(e=>e.status==='paid').length,
+      averageScore:scored.length ? Math.round(scored.reduce((n,e)=>n+(e.score||0),0)/scored.length) : 0,
+    };
+  },[programs]);
   return <section className="space-y-4 text-xs">
     <div className="rounded-xl border border-amber-500/30 bg-[#0D111A] p-5 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -88,6 +96,12 @@ export const CompetitionHubView: React.FC<Props> = ({ user, onRefresh, onDirtyCh
         <span className="font-mono text-slate-400">{totals.count} programmes · {totals.paid.toLocaleString()} RECOIN paid</span>
       </div>
       <p className="text-slate-400">Discover and enter curated competitions for currency artwork, advertising, video ambassadorship and farming. Entries are reviewed and ranked by the Owner. Prize-pool values are programme limits, not escrowed funds or guaranteed cash value. RECOIN is issued only after separate Owner approval and policy checks.</p>
+    </div>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
+      <div className="rounded-lg border border-slate-800 bg-[#0D111A] p-3"><p className="text-slate-500">Entries received</p><p className="mt-1 text-lg font-bold text-slate-100">{totals.entries}</p></div>
+      <div className="rounded-lg border border-slate-800 bg-[#0D111A] p-3"><p className="text-slate-500">Prizes paid</p><p className="mt-1 text-lg font-bold text-emerald-300">{totals.paidEntries}</p></div>
+      <div className="rounded-lg border border-slate-800 bg-[#0D111A] p-3"><p className="text-slate-500">Average judged score</p><p className="mt-1 text-lg font-bold text-cyan-300">{totals.averageScore}/100</p></div>
+      <div className="rounded-lg border border-slate-800 bg-[#0D111A] p-3"><p className="text-slate-500">Total RECOIN paid</p><p className="mt-1 text-lg font-bold text-amber-300">{totals.paid.toLocaleString()} RC</p></div>
     </div>
     {error && <div className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-rose-200">{error}</div>}
     {message && <div className="rounded-lg border border-emerald-800 bg-emerald-950/30 p-3 text-emerald-200">{message}</div>}
