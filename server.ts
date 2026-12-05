@@ -2520,7 +2520,15 @@ async function startServer() {
       if (remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
         store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision);
       }
-      res.status(200).json({ initialized: true, already_initialized: true, overwritten: false, revision: remote.revision });
+      res.status(200).json({
+        initialized: true, already_initialized: true, overwritten: false, revision: remote.revision,
+        counts: {
+          wallets: remote.snapshot?.wallets.length ?? 0,
+          ledger_entries: remote.snapshot?.ledger.length ?? 0,
+          relationships: remote.snapshot?.relationships.length ?? 0,
+          loans: remote.snapshot?.loans.length ?? 0,
+        },
+      });
       return;
     }
     const snapshot = store.getRecoinCloudSnapshot();
