@@ -1,0 +1,65 @@
+export type SectorCatalogueLifecycle =
+  | 'reported_runtime'
+  | 'approved_planned'
+  | 'discovery_domain';
+
+export interface SectorCatalogueEntry {
+  id: string;
+  name: string;
+  description: string;
+  group: 'Core ecosystem' | 'Medical & life sciences' | 'Global domains' | 'Business & economy';
+  lifecycle: SectorCatalogueLifecycle;
+}
+
+export const SECTOR_CATALOGUE: readonly SectorCatalogueEntry[] = [
+  { id: 'quantum', name: 'Quantum Sector', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Quantum simulation, hybrid/classical comparisons, reproducible experiments and error mitigation. Physical QPU access remains Owner-gated.' },
+  { id: 'game', name: 'GAME Sector', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Game creation, governed modules, sessions, quests and contained ecosystem simulations.' },
+  { id: 'atomic-earth', name: 'ATOMIC-EARTH', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Atomic creation projects, lifecycle management, reinvestment, digital twins and machine intelligence.' },
+  { id: 'recoin', name: 'RECOIN / Finance Runtime', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Ecosystem value accounting, wallets, ledger, contributions and approved economic workflows.' },
+  { id: 'social-hub', name: 'Social Intelligence & Connectivity Hub', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Internal community intelligence and separately governed external connectivity.' },
+  { id: 'universal-os', name: 'Universal OS Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Authorized, non-destructive interoperability across desktop, mobile, cloud, embedded, virtualized and hardware environments.' },
+  { id: 'medical', name: 'Medical Sector', group: 'Medical & life sciences', lifecycle: 'reported_runtime', description: 'Independent medical intelligence and healthcare architecture; operational clinical capability requires separate verification and qualified human oversight.' },
+  { id: 'creation-registry', name: 'Owner Creation Registry / Descendant Forge', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Creation lifecycle, identity, lineage, generation, access, versioning and protected export governance.' },
+  { id: 'reverse-engineering', name: 'Reverse Engineering Centre', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Authorized system analysis, comparative research, contained prototyping, interoperability and testing.' },
+  { id: 'afekaye', name: 'AFEKAYE Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Owner-exclusive cross-sector intelligence and analysis.' },
+  { id: 'will', name: 'WILL Intelligence', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Personal and collective intelligence with Novice, Amateur and Professional modes.' },
+  { id: 'sponsorship', name: 'Sponsorship & Launch Governance', group: 'Core ecosystem', lifecycle: 'reported_runtime', description: 'Governed launch and sponsorship records; external contact and commercialization remain Owner-authorized.' },
+
+  { id: 'medical-healthcare', name: 'Medical & Healthcare Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Independent healthcare research, knowledge, care pathways and sector intelligence.' },
+  { id: 'hospital', name: 'Hospital Sector / Flagship Hospital', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'A full hospital architecture spanning emergency, ICU, surgery, maternity, paediatrics, specialties, diagnostics, pharmacy, rehabilitation, patient rights and care coordination.' },
+  { id: 'medical-workforce', name: 'Universal Medical Workforce & Specialist Care Network', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Specialist and subspecialist coverage planning for common, rare, complex and unusual conditions without implying unavailable staff or expertise.' },
+  { id: 'pharmaceutical', name: 'Pharmaceutical Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Worldwide medicine discovery, research, development, quality, safety, supply coordination, traceability and pharmacovigilance.' },
+  { id: 'organic-medicine', name: 'Organic Medicine & Natural Solutions Sector', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Worldwide evidence-led research into natural products, organic medicine, local ingredients and traditional knowledge; natural origin is not proof of safety.' },
+  { id: 'medical-translation', name: 'Global Scientific & Medical Translation Unit', group: 'Medical & life sciences', lifecycle: 'approved_planned', description: 'Specialist multilingual scientific terminology and clinical communication with human review for high-consequence translations.' },
+
+  { id: 'education', name: 'Education Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Learning, teaching, curriculum, skills, assessment and educational technology.' },
+  { id: 'commerce', name: 'Commerce Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Commercial exchange, trade and business-to-business and consumer workflows.' },
+  { id: 'banking', name: 'Banking Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Banking-domain systems and integrations, distinct from RECOIN and broader Finance.' },
+  { id: 'agriculture', name: 'Agriculture Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Agricultural systems, production, inputs, food systems, technology and innovation.' },
+  { id: 'health-fitness', name: 'Health & Fitness Sector', group: 'Medical & life sciences', lifecycle: 'discovery_domain', description: 'Wellness, fitness, activity and preventive-health discovery, complementary to Medical.' },
+  { id: 'productivity', name: 'Productivity Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Personal, team and organizational productivity tools and workflows.' },
+  { id: 'business-enterprise', name: 'Business & Enterprise Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Enterprise operations, business formation, management, productivity and sustainability.' },
+  { id: 'creative', name: 'Creative Industries & Entertainment Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Creative production, media, arts, entertainment and related services.' },
+  { id: 'transport', name: 'Transport Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Mobility, transport systems, fleets and movement technologies.' },
+  { id: 'travel', name: 'Travel Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Travel planning, tourism, services and travel technologies, coordinated with Transport.' },
+  { id: 'security', name: 'Security Sector', group: 'Core ecosystem', lifecycle: 'discovery_domain', description: 'Defensive digital, physical, organizational and ecosystem security.' },
+  { id: 'ai-intelligence', name: 'AI Intelligence Sector', group: 'Core ecosystem', lifecycle: 'discovery_domain', description: 'AI systems, agents, model and tool intelligence, evaluation and responsible orchestration.' },
+  { id: 'identity', name: 'Identity Sector', group: 'Core ecosystem', lifecycle: 'discovery_domain', description: 'Identity, authentication, verification, credentials and identity lifecycle.' },
+  { id: 'communications', name: 'Communications Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Communication infrastructure, messaging, protocols and communication services.' },
+  { id: 'social-networking', name: 'Social Networking Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Social network systems and discovery, distinct from the Social Intelligence & Connectivity Hub.' },
+  { id: 'hardware', name: 'Hardware Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Devices, components, embedded systems, computing hardware and hardware innovation.' },
+  { id: 'environmental-tech', name: 'Environmental Technology Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Environmental monitoring, sustainability technologies, remediation and innovation.' },
+  { id: 'manufacturing', name: 'Manufacturing Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Production systems, industrial technologies, materials and process intelligence.' },
+  { id: 'real-estate', name: 'Real Estate Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Property, land and building systems, real-estate services and related technologies.' },
+  { id: 'marketplace', name: 'Marketplace Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Discovery and exchange of products, services and ecosystem offerings, distinct from Commerce.' },
+  { id: 'logistics', name: 'Logistics Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Supply chains, warehousing, fulfilment, distribution and logistics technology.' },
+  { id: 'research', name: 'Research Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Research methods, evidence, reproducibility and research systems; shared tools do not remove sector-level responsibility.' },
+  { id: 'analytics', name: 'Analytics Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Data analysis, metrics, forecasting and decision support with provenance and access controls.' },
+  { id: 'employment', name: 'Employment & Workforce Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Jobs, skills, recruitment, workforce development and employment systems.' },
+  { id: 'emergency-coordination', name: 'Emergency Coordination Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'Emergency preparedness, response coordination and recovery across relevant sectors.' },
+  { id: 'translation', name: 'Translation & Language Services Sector', group: 'Global domains', lifecycle: 'discovery_domain', description: 'General multilingual translation and language technology, distinct from specialist medical translation.' },
+  { id: 'finance', name: 'Finance Sector', group: 'Business & economy', lifecycle: 'discovery_domain', description: 'Broad financial systems and intelligence, distinct from Banking and the RECOIN runtime.' },
+
+  { id: 'global-business-intelligence', name: 'Global Business Intelligence & Ecosystem Engine', group: 'Business & economy', lifecycle: 'approved_planned', description: 'Cross-business intelligence, opportunity discovery, performance and sustainability intelligence, and ecosystem-wide business insight.' },
+  { id: 'business-sustainability', name: 'Business Ecosystem & Sustainability Sector', group: 'Business & economy', lifecycle: 'approved_planned', description: 'Generated business cycles, consolidated ecosystem profit/loss, separately monitored liquidity, self-management intelligence and quantum-assisted experiments.' },
+] as const;
