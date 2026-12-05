@@ -855,6 +855,8 @@ export type RecoinIssuanceCategory =
   | 'reinvestment'
   | 'earned_coin'
   | 'transfer'
+  | 'loan_disbursement'
+  | 'loan_repayment'
   | 'opening_balance';
 
 export interface RecoinLedgerEntry {
@@ -869,6 +871,7 @@ export interface RecoinLedgerEntry {
   direction?: 'credit' | 'debit' | 'opening';
   transaction_id?: string;
   counterparty_wallet_id?: string;
+  relationship_id?: string;
   source_wallet_id?: string;
   approved_by?: string;
   approved_at?: string;
@@ -1134,6 +1137,50 @@ export interface UlveesExchangeRecord {
   multiplier_note: string;
   status: 'settled' | 'blocked_policy' | 'pending_review' | 'rejected';
   created_at: string;
+}
+
+export type RecoinVerificationTier = 'Basic' | 'Standard' | 'Enhanced';
+
+export interface RecoinLovedOnesRelationship {
+  id: string;
+  participant_a_id: string;
+  participant_a_email: string;
+  participant_b_id: string;
+  participant_b_email: string;
+  status: 'pending_consent' | 'pending_owner_verification' | 'active' | 'rejected' | 'revoked';
+  verification_tier: RecoinVerificationTier | null;
+  verification_reference_hash: string | null;
+  verification_method: 'owner_reviewed_attestation' | null;
+  consent_a_at: string | null;
+  consent_b_at: string | null;
+  owner_authorized: boolean;
+  owner_authorized_by: string | null;
+  transfer_limit_per_transaction: number;
+  transfer_daily_limit: number;
+  loan_limit: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecoinLoanRecord {
+  id: string;
+  relationship_id: string;
+  lender_id: string;
+  lender_email: string;
+  borrower_id: string;
+  borrower_email: string;
+  principal: number;
+  outstanding_balance: number;
+  interest_rate_bps: 0;
+  purpose: string;
+  due_at: string | null;
+  status: 'requested' | 'pending_owner_approval' | 'active' | 'repaid' | 'rejected' | 'cancelled';
+  borrower_consent_at: string;
+  lender_consent_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface EconomicIntelligenceSnapshot {
