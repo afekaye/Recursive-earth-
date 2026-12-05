@@ -469,7 +469,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
             {(intelligence?.treasury_reserve ?? 0).toLocaleString()} RC
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Fraud Flags: {intelligence?.fraud_flags_count ?? 0} · Sustainability{' '}
+            Fraud Flags: {intelligence?.fraud_flags_count ?? 0} · Reserve Coverage Score{' '}
             {intelligence?.sustainability_index ?? 96}%
           </p>
         </div>
