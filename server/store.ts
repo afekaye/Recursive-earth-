@@ -2302,8 +2302,14 @@ export class RecursiveEarthStore {
             parsed.recoin_policy.generosity_allocation_per_user || 100000
           );
           if (!Array.isArray(parsed.recoin_wallets) || parsed.recoin_wallets.length === 0) {
-            parsed.recoin_wallets = seededWallets;
-            dirty = true;
+            if (parsed.recoin_ledger.length > 0) {
+              // Never manufacture replacement balances when ledger history exists.
+              parsed.recoin_wallets = [];
+              dirty = true;
+            } else {
+              parsed.recoin_wallets = seededWallets;
+              dirty = true;
+            }
           } else {
             const existingIds = new Set(parsed.recoin_wallets.map((w) => w.id));
             const reserve = parsed.recoin_wallets.find((wallet) => wallet.id === 'wallet-reserve');
@@ -2369,7 +2375,7 @@ export class RecursiveEarthStore {
               dirty = true;
             }
           }
-          if (!parsed.recoin_ledger_initialized_at) {
+          if (!parsed.recoin_ledger_initialized_at && parsed.recoin_wallets.length > 0) {
             const snapshotAt = now;
             for (const wallet of parsed.recoin_wallets) {
               if (!Number.isFinite(wallet.balance) || wallet.balance <= 0) continue;
