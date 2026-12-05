@@ -17,6 +17,26 @@ export interface EncryptedAppState {
 export const MAX_APP_STATE_PLAINTEXT_BYTES = 5 * 1024 * 1024;
 export const MAX_APP_STATE_ENVELOPE_BYTES = 8 * 1024 * 1024;
 
+export interface AppStateEncryptionConfig {
+  key: Buffer;
+  keyId: string;
+}
+
+export function loadAppStateEncryptionConfig(
+  env: NodeJS.ProcessEnv = process.env
+): AppStateEncryptionConfig {
+  const rawKey = env.APP_STATE_ENCRYPTION_KEY_HEX?.trim();
+  const keyId = env.APP_STATE_ENCRYPTION_KEY_ID?.trim();
+  if (!rawKey || !keyId) {
+    throw new Error('APP_STATE_ENCRYPTION_KEY_HEX and APP_STATE_ENCRYPTION_KEY_ID are required.');
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(rawKey)) {
+    throw new Error('APP_STATE_ENCRYPTION_KEY_HEX must contain exactly 64 hexadecimal characters.');
+  }
+  assertKeyId(keyId);
+  return { key: Buffer.from(rawKey, 'hex'), keyId };
+}
+
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/;
