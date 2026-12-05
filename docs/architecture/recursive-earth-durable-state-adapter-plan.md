@@ -17,7 +17,8 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
 
 1. Preserve local atomic persistence and its recovery path as a safety/fallback mechanism until cloud persistence has passed all acceptance tests.
 2. Introduce a separate application-state repository interface. Do not route RECOIN mutations through a second, overlapping full-state write path.
-3. Use a dedicated, non-exposed Supabase schema and a single-row-per-installation snapshot record with:
+3. Keep storage tables in the unexposed `recursive_earth_private` schema, but publish narrowly permissioned `SECURITY INVOKER` RPC entry points in `public` for the server's Supabase client. Revoke execution from `PUBLIC`, `anon`, and `authenticated`; grant only to `service_role`. This avoids requiring the private schema to be exposed through PostgREST.
+4. Use a dedicated, non-exposed Supabase schema and a single-row-per-installation snapshot record with:
    - stable installation identifier;
    - monotonically increasing revision;
    - schema version;
@@ -25,7 +26,7 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
    - SHA-256 digest of the stored envelope;
    - mutation UUID for idempotency;
    - actor/audit metadata and timestamps.
-4. Permit database access only to the server's service role through a narrowly scoped server adapter/RPC. No `anon` or `authenticated` table grants, no browser-side service key, and no public Data API exposure. Keep RLS enabled as defense in depth where supported by the private-schema design.
+5. Permit database access only to the server's service role through a narrowly scoped server adapter/RPC. No `anon` or `authenticated` table grants, no browser-side service key, and no public Data API exposure. Keep RLS enabled as defense in depth where supported by the private-schema design.
 5. Keep encryption keys and bridge credentials in server-side secret storage only. Missing keys, malformed envelopes, digest mismatch, or failed authorization must fail closed without replacing local state.
 6. Separate identity/session credentials from ordinary ecosystem state. Never assume that copying `password_hash`, passkey metadata, active sessions, or revocation data into a generic JSON snapshot is an acceptable cross-device authentication strategy. Define a dedicated identity migration/adapter before moving those fields. Preserve current authentication until that work is independently tested.
 7. Use compare-and-swap revision checks, unique mutation IDs, bounded payload size, schema validation, and immutable audit events. A stale writer must receive a conflict and must not overwrite a newer snapshot.
