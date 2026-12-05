@@ -2978,7 +2978,7 @@ async function startServer() {
     res.json({ records: store.listUcreRecords(req.authUser!) });
   });
 
-  app.post('/api/ucre', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ucre', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (user.role === 'restricted' || user.role === 'suspended') {
       res.status(403).json({ error: 'Restricted accounts cannot register UCRE records.' });
@@ -3005,8 +3005,7 @@ async function startServer() {
     const stage: CreationLifecycleStage = validStages.includes(body.lifecycle_stage)
       ? body.lifecycle_stage
       : 'concept';
-    const transaction = await runRecoinCloudMutation(req, user, 'ucre_creation_provenance',
-      () => store.createUcreRecord(
+    const record = store.createUcreRecord(
       {
         creation_title: body.creation_title,
         creation_type: typeof body.creation_type === 'string' ? body.creation_type : 'ecosystem_blueprint',
@@ -3033,14 +3032,8 @@ async function startServer() {
         physical_validation_required: body.physical_validation_required === true,
       },
       user
-    ));
-    if (!transaction.ok) {
-      if (transaction.value) {
-        res.status(201).json({ record: transaction.value, ucre_sync_pending: true, warning: transaction.error });
-      } else { res.status(transaction.status).json({ error: transaction.error }); }
-      return;
-    }
-    res.status(201).json({ record: transaction.value, recoin_synced: transaction.synced });
+    );
+    res.status(201).json({ record });
   });
 
   // ---------------------------------------------------------------------------
