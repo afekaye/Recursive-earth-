@@ -8263,6 +8263,13 @@ export class RecursiveEarthStore {
       .filter((w) => w.owner_type === 'treasury' || w.owner_type === 'reserve')
       .reduce((acc, w) => acc + w.balance, 0);
     const fraudFlags = ledgerForIntelligence.filter((e) => e.status === 'blocked_anti_gaming').length;
+    const totalRecoinSupply = totalCirculating + treasuryReserve;
+    const reserveCoveragePct = totalRecoinSupply > 0 ? (treasuryReserve / totalRecoinSupply) * 100 : 0;
+    const targetReservePct = policy.treasury_reserve_ratio_pct ?? 25;
+    const reserveCoverageScore = targetReservePct > 0
+      ? Math.min(100, (reserveCoveragePct / targetReservePct) * 100)
+      : 100;
+    const sustainabilityScore = Math.round(Math.max(0, reserveCoverageScore - Math.min(30, fraudFlags * 2)));
 
     const intelligence: EconomicIntelligenceSnapshot = {
       total_circulating: totalCirculating,
@@ -8275,11 +8282,12 @@ export class RecursiveEarthStore {
       love_earnings: sumCat('love_contribution'),
       launch_day_unit_reference: policy.launch_day_project_valuation_units ?? 10000000,
       billing_status: 'External billing disabled pending legal, payment-provider and Owner release gates',
-      sustainability_index: Math.max(70, Math.min(99, 96 - fraudFlags * 2)),
+      sustainability_index: sustainabilityScore,
       fraud_flags_count: fraudFlags,
       recommendations: [
         'Keep 15-Year Generosity allocations separated from earned activity RECOIN.',
         'Maintain anti-manufacturing & login cooldown guards across all issuance paths.',
+        `Internal reserve coverage ${reserveCoveragePct.toFixed(1)}% against Owner target ${targetReservePct.toFixed(1)}%; this is not solvency or external market valuation.`,
         'Require Owner sign-off and legal review before any external market valuation claim.',
       ],
     };
