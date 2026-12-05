@@ -509,10 +509,10 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     (instanceId: string) => {
       const win = windows.find((w) => w.instanceId === instanceId);
       if (!win) return;
-      // Route changes unmount the current app view. Keep dirty workspaces
-      // intact and minimize them instead of discarding an in-progress draft.
+      // Route changes and minimization unmount the current app view. Stay
+      // on the current route until its pending draft save has completed.
       if (win.isDirty) {
-        handleMinimizeWindow(instanceId);
+        handleFocusWindow(instanceId);
         return;
       }
       if (win.history.length > 1) {
