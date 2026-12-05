@@ -866,6 +866,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           intelligence={economicIntelligence}
           walletFocusKey={walletFocusKey}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
