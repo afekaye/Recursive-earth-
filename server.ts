@@ -46,6 +46,7 @@ import type {
   AuthorizationScope,
   BalanceEvaluationScope,
   ComputationParadigm,
+  CompetitionKind,
   CreationDomainKind,
   CreationLifecycleStage,
   EarthScaleLevel,
@@ -2615,6 +2616,105 @@ async function startServer() {
       return;
     }
     res.json({ contribution: result.contribution, economy: store.getEconomyOverview(req.authUser!) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Governed competition programmes; all writes use the RECOIN cloud transaction coordinator.
+  // ---------------------------------------------------------------------------
+  const runCompetitionMutation = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    action: string,
+    mutate: () => unknown,
+    successStatus = 200
+  ) => {
+    const transaction = await runRecoinCloudMutation(req, req.authUser!, action, mutate);
+    if (!transaction.ok) {
+      res.status(transaction.status || 503).json({ ok: false, error: transaction.error });
+      return;
+    }
+    const output = transaction.value as { ok?: boolean; error?: string };
+    res.status(output?.ok === false ? 400 : successStatus).json({
+      ...(output && typeof output === 'object' ? output : { result: output }),
+      synced: transaction.synced,
+      revision: transaction.revision,
+    });
+  };
+
+  app.get('/api/competitions', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (isRecoinCloudSyncEnabled()) {
+      const remote = await readRecoinCloudSnapshot();
+      if (!remote) return res.status(503).json({ error: 'RECOIN cloud snapshot service is unavailable.' });
+      if (!remote.exists || !remote.snapshot) return res.status(428).json({ error: 'RECOIN cloud state has not been initialized by the Owner.' });
+      const localRevision = store.getRecoinCloudRevision();
+      if (remote.revision > localRevision && !store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+        return res.status(503).json({ error: 'Could not durably hydrate the latest competition state.' });
+      }
+      if (remote.revision < localRevision) return res.status(409).json({ error: 'Local RECOIN revision is ahead of cloud state; Owner reconciliation is required.' });
+    }
+    res.json({ competitions: store.listCompetitions(req.authUser!) });
+  });
+
+  app.post('/api/owner/competitions', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    await runCompetitionMutation(req, res, 'competition_create', () => store.createCompetition({
+      kind: String(body.kind || '') as CompetitionKind,
+      title: String(body.title || ''), period_key: String(body.period_key || ''),
+      description: String(body.description || ''), start_at: String(body.start_at || ''),
+      end_at: String(body.end_at || ''), prize_pool: Number(body.prize_pool),
+    }, req.authUser!), 201);
+  });
+
+  app.post('/api/owner/competitions/calendar/:year/generate', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const year = Number(req.params.year);
+    await runCompetitionMutation(req, res, 'competition_calendar_generate', () =>
+      store.generateAnnualCompetitionCalendar(year, req.authUser!), 201);
+  });
+
+  app.patch('/api/owner/competitions/:id/status', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const allowed = ['draft', 'active', 'closed', 'archived'];
+    const status = String(req.body?.status || '');
+    if (!allowed.includes(status)) return res.status(400).json({ ok: false, error: 'Invalid competition status.' });
+    await runCompetitionMutation(req, res, 'competition_status', () =>
+      store.setCompetitionStatus(id, status as 'draft' | 'active' | 'closed' | 'archived', req.authUser!));
+  });
+
+  app.post('/api/competitions/:id/entries', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const body = req.body ?? {};
+    await runCompetitionMutation(req, res, 'competition_entry_submit', () => store.submitCompetitionEntry(id, {
+      title: String(body.title || ''), description: String(body.description || ''),
+      submission_url: String(body.submission_url || ''),
+      evidence_refs: Array.isArray(body.evidence_refs) ? body.evidence_refs : [],
+      performance_metrics: body.performance_metrics && typeof body.performance_metrics === 'object' && !Array.isArray(body.performance_metrics)
+        ? body.performance_metrics as Record<string, number> : {},
+      allow_public_promotion: body.allow_public_promotion === true,
+    }, req.authUser!), 201);
+  });
+
+  app.patch('/api/owner/competitions/:id/entries/:entryId/judge', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    const body = req.body ?? {};
+    await runCompetitionMutation(req, res, 'competition_entry_judge', () => store.judgeCompetitionEntry(id, entryId, {
+      score: Number(body.score), rank: Number(body.rank), prize: Number(body.prize),
+      approved: body.approved === true, metrics_verified: body.metrics_verified === true,
+    }, req.authUser!));
+  });
+
+  app.patch('/api/owner/competitions/:id/results', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (typeof req.body?.published !== 'boolean') return res.status(400).json({ ok: false, error: 'published must be a boolean.' });
+    await runCompetitionMutation(req, res, 'competition_results_publication', () =>
+      store.publishCompetitionResults(id, req.body.published, req.authUser!));
+  });
+
+  app.post('/api/owner/competitions/:id/entries/:entryId/payout', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const entryId = Array.isArray(req.params.entryId) ? req.params.entryId[0] : req.params.entryId;
+    await runCompetitionMutation(req, res, 'competition_prize', () =>
+      store.approveCompetitionPayout(id, entryId, req.authUser!));
   });
 
   // ---------------------------------------------------------------------------
