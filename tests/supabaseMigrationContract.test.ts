@@ -12,14 +12,27 @@ const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 
-test('Supabase readiness keeps required-table omissions distinct from verification errors', () => {
+test('Supabase readiness probes the canonical live schema, not absent legacy re_* tables', () => {
   assert.match(syncSource, /const REQUIRED_TABLES = \[/);
+  for (const table of [
+    'identities',
+    'app_owners',
+    'app_access',
+    'app_instances',
+    'app_versions',
+    'generation_lineage',
+    'recursive_earth_root_registry',
+    'experiments',
+    'reverse_engineering_operations',
+    'intelligence_sessions',
+  ]) assert.ok(syncSource.includes(`'${table}'`), table);
   assert.match(syncSource, /code === '42P01'/);
   assert.match(syncSource, /code === 'PGRST205'/);
   assert.match(syncSource, /verificationErrors: string\[\]/);
   assert.match(syncSource, /physicalContractReady =\s*connected && missingTables\.length === 0 && verificationErrors\.length === 0/);
   assert.match(syncSource, /const LIVE_SCHEMA_COMPATIBILITY_APPROVED = false/);
   assert.match(syncSource, /tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED/);
+  assert.match(syncSource, /typed compatibility bridge is not installed/);
 });
 
 test('the application sync adapter never creates or alters database schema', () => {

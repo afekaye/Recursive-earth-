@@ -20,14 +20,20 @@ export interface SupabaseStatusReport {
   lastError: string | null;
 }
 
+// These are the verified canonical relations in the live Supabase project.
+// The legacy re_* relations are not part of this database and must not be probed
+// as if they were the live contract.
 const REQUIRED_TABLES = [
-  're_profiles',
-  're_sectors',
-  're_reverse_engineering_cases',
-  're_quantum_experiments',
-  're_afekaye_sessions',
-  're_platform_policies',
-  're_audit_logs',
+  'identities',
+  'app_owners',
+  'app_access',
+  'app_instances',
+  'app_versions',
+  'generation_lineage',
+  'recursive_earth_root_registry',
+  'experiments',
+  'reverse_engineering_operations',
+  'intelligence_sessions',
 ] as const;
 
 let lastSyncAt: string | null = null;
@@ -112,7 +118,7 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     connected && missingTables.length === 0 && verificationErrors.length === 0;
   if (physicalContractReady && !LIVE_SCHEMA_COMPATIBILITY_APPROVED) {
     verificationErrors.push(
-      'Live-schema compatibility mapping is not approved; cloud synchronization and snapshot hydration remain disabled.'
+      'Canonical live-schema relations are present, but the typed compatibility bridge is not installed; domain cloud synchronization and snapshot hydration remain disabled.'
     );
   }
   const tablesReady = physicalContractReady && LIVE_SCHEMA_COMPATIBILITY_APPROVED;
