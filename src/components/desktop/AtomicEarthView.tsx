@@ -12,6 +12,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import type {
   AtomicCreationProject,
   CreationLifecycleStage,
@@ -28,6 +29,7 @@ interface AtomicEarthViewProps {
   reinvestments: ReinvestmentRecord[];
   capabilityNotice: string;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const LIFECYCLE_ORDER: CreationLifecycleStage[] = [
@@ -46,6 +48,7 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
   reinvestments,
   capabilityNotice,
   onRefresh,
+  onDirtyChange,
 }) => {
   const [title, setTitle] = useState('');
   const [scaleLevel, setScaleLevel] = useState<EarthScaleLevel>('atomic');
@@ -65,6 +68,20 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const projectDirty =
+    Boolean(title.trim() || modelSummary.trim() || machineName.trim()) ||
+    scaleLevel !== 'atomic' ||
+    epistemicStatus !== 'simulation' ||
+    materialsText !== 'Silicon Carbide Lattice (Simulated), Carbon Nanotube' ||
+    bomText !== 'Precision Cryo Chamber (Sim), Stepper Controller' ||
+    cncProgram !== 'G21 G90 ; Simulated machine toolpath\nG00 X0 Y0 Z5';
+  const reinvestmentDirty =
+    Boolean(reinvSource.trim()) ||
+    reinvUnits !== 1000 ||
+    reinvTarget !== 'Simulation Lab & Safety Validation' ||
+    reinvPct !== 60;
+  useDirtySignal(projectDirty || reinvestmentDirty, onDirtyChange);
+
 
   const hasAccess = user.role === 'owner' || user.permissions.can_access_atomic_earth !== false;
 
@@ -103,8 +120,13 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
         },
       });
       setTitle('');
+      setScaleLevel('atomic');
+      setEpistemicStatus('simulation');
       setModelSummary('');
       setMachineName('');
+      setMaterialsText('Silicon Carbide Lattice (Simulated), Carbon Nanotube');
+      setBomText('Precision Cryo Chamber (Sim), Stepper Controller');
+      setCncProgram('G21 G90 ; Simulated machine toolpath\nG00 X0 Y0 Z5');
       setMsg(
         `Created Atomic Earth project "${res.project.title}" at lifecycle stage "designed" with linked Digital Twin & UCRE DNA (simulation only).`
       );
@@ -154,6 +176,9 @@ export const AtomicEarthView: React.FC<AtomicEarthViewProps> = ({
         },
       });
       setReinvSource('');
+      setReinvUnits(1000);
+      setReinvTarget('Simulation Lab & Safety Validation');
+      setReinvPct(60);
       setMsg(
         `Recorded reinvestment allocation (${res.record.allocation_pct}% -> ${res.record.reinvestment_target}; Owner Approved: ${res.record.owner_approved}).`
       );
