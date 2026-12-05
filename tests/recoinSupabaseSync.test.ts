@@ -134,7 +134,7 @@ test('Owner UI requires explicit confirmation before the one-time RECOIN seed', 
 });
 
 test('CI executes the migration and CAS contract against disposable PostgreSQL', () => {
-  assert.match(workflow, /image: postgres:16/);
+  assert.match(workflow, /image: postgres:17/);
   assert.match(workflow, /Apply RECOIN migration to disposable PostgreSQL/);
   assert.match(workflow, /-f supabase\/migrations\/20261205200000_recursive_earth_recoin_transactional_sync\.sql/);
   assert.match(workflow, /-f tests\/recoinSupabaseSync\.pg\.sql/);
