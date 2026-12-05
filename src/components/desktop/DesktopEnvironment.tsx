@@ -1103,15 +1103,11 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
             // Reset only clean windows. Dirty windows remain open and visible so
             // a layout operation cannot silently discard an active draft.
             const protectedWindows = windowsRef.current
-              .filter((w) => w.isDirty)
-              .map((w) => ({ ...w, isMinimized: false }));
+              .filter((window) => window.isDirty)
+              .map((window) => ({ ...window, isMinimized: false }));
             setWindows(protectedWindows);
             const top = [...protectedWindows].sort((a, b) => b.zIndex - a.zIndex)[0];
             setActiveInstanceId(top?.instanceId || null);
-            void saveOfflineSnapshot(`window_state_${user.id}`, {
-              windows: protectedWindows,
-              activeInstanceId: top?.instanceId || null,
-            });
           }}
         />
       );
