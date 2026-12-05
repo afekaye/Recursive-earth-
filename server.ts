@@ -2395,16 +2395,33 @@ async function startServer() {
     '/api/owner/ecosystems/checkpoints/:id/restore',
     requireAuth,
     requireOwner,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const owner = req.authUser!;
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const force = req.body?.force === true;
       const confirmPhrase =
         typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : undefined;
-      const out = store.restoreEcosystemCheckpoint(id, owner, {
-        force,
-        confirm_phrase: confirmPhrase,
-      });
+      const transaction = await runRecoinCloudMutation(req, owner, 'checkpoint_restore_wallet_reconciliation',
+        () => store.restoreEcosystemCheckpoint(id, owner, {
+          force,
+          confirm_phrase: confirmPhrase,
+        }));
+      if (!transaction.ok) {
+        if (transaction.value?.ok) {
+          res.json({
+            checkpoint: transaction.value.checkpoint,
+            conflict_report: transaction.value.conflict_report || null,
+            displaced_archive: transaction.value.displaced_archive || null,
+            current_revision: store.getCurrentDescendantSyncRevision(),
+            recoin_sync_pending: true,
+            warning: transaction.error,
+          });
+        } else {
+          res.status(transaction.status).json({ error: transaction.error });
+        }
+        return;
+      }
+      const out = transaction.value;
       if (!out.ok) {
         res.status(out.status_code || 409).json({
           error: out.error,
@@ -2417,6 +2434,7 @@ async function startServer() {
         conflict_report: out.conflict_report || null,
         displaced_archive: out.displaced_archive || null,
         current_revision: store.getCurrentDescendantSyncRevision(),
+        recoin_synced: transaction.synced,
       });
     }
   );
