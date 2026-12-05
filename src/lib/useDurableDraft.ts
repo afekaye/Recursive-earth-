@@ -21,27 +21,36 @@ export function useDurableDraft<T>(
   const [value, setValueState] = useState<T>(initialValue);
   const [status, setStatus] = useState<DurableDraftStatus>('restoring');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
   const dirtyRevision = useRef(0);
   const hydrated = useRef(false);
 
   useEffect(() => {
     let active = true;
     hydrated.current = false;
+    setIsHydrated(false);
     dirtyRevision.current = 0;
     setStatus('restoring');
     void loadOfflineDraft<T>(storageKey).then((record) => {
       if (!active) return;
-      if (record) {
-        setValueState(record.data);
-        setLastSavedAt(record.saved_at);
+      if (dirtyRevision.current === 0) {
+        if (record) {
+          setValueState(record.data);
+          setLastSavedAt(record.saved_at);
+        } else {
+          setLastSavedAt(null);
+        }
+        setStatus('saved');
       } else {
-        setLastSavedAt(null);
+        // Preserve typing that began before IndexedDB hydration completed.
+        setStatus('saving');
       }
       hydrated.current = true;
-      setStatus('saved');
+      setIsHydrated(true);
     }).catch(() => {
       if (!active) return;
       hydrated.current = true;
+      setIsHydrated(true);
       setStatus('error');
     });
     return () => { active = false; };
@@ -70,7 +79,7 @@ export function useDurableDraft<T>(
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [storageKey, value]);
+  }, [storageKey, value, isHydrated]);
 
   const saveNow = useCallback(async () => {
     const revision = dirtyRevision.current;
