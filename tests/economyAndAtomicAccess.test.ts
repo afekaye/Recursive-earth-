@@ -686,6 +686,58 @@ test('RECOIN generosity is reserve-funded and Owner reserve coverage target bloc
   }
 });
 
+test('Loved Ones and RECOIN loan mutations roll back fully when durable persistence is blocked', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-persistence-rollback-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const internal = store as unknown as {
+      state: { recoin_loved_ones_relationships: unknown[]; recoin_loans: unknown[]; recoin_wallets: Array<{ id: string; balance: number; earned_balance: number }>; recoin_ledger: unknown[] };
+      persistenceBlockedOnCorruption: boolean;
+    };
+    const relationshipsBefore = structuredClone(internal.state.recoin_loved_ones_relationships || []);
+    internal.persistenceBlockedOnCorruption = true;
+    const failedRequest = store.createRecoinLovedOnesRelationship(steward.id, love);
+    assert.equal(failedRequest.ok, false);
+    assert.deepEqual(internal.state.recoin_loved_ones_relationships || [], relationshipsBefore,
+      'failed durable writes must not leave a phantom relationship or consent record');
+    internal.persistenceBlockedOnCorruption = false;
+
+    const relationship = store.createRecoinLovedOnesRelationship(steward.id, love).relationship!;
+    assert.equal(store.consentRecoinLovedOnesRelationship(relationship.id, true, steward).ok, true);
+    assert.equal(store.verifyRecoinLovedOnesRelationship(relationship.id, {
+      verification_tier: 'Basic', verification_reference_hash: 'c'.repeat(64),
+    }, owner).ok, true);
+    assert.equal(store.awardVerifiedRecoin({
+      recipient: steward, amount: 500, reason: 'Loan rollback test funding',
+      verified_source_type: 'test', verified_source_id: 'loan-rollback-funding',
+      dedupeKey: 'loan-rollback-funding',
+    }).awardedAmount, 500);
+    const request = store.requestRecoinLoan({
+      relationship_id: relationship.id, lender_id: steward.id, amount: 200,
+      purpose: 'Test persistence rollback for loan repayment',
+    }, love);
+    assert.equal(request.ok, true);
+    assert.equal(store.respondToRecoinLoan(request.loan!.id, true, steward).ok, true);
+    assert.equal(store.approveRecoinLoan(request.loan!.id, owner).ok, true);
+
+    const walletsBefore = structuredClone(internal.state.recoin_wallets);
+    const loansBefore = structuredClone(internal.state.recoin_loans);
+    const ledgerBefore = structuredClone(internal.state.recoin_ledger);
+    internal.persistenceBlockedOnCorruption = true;
+    const failedRepayment = store.repayRecoinLoan(request.loan!.id, 50, love);
+    assert.equal(failedRepayment.ok, false);
+    assert.deepEqual(internal.state.recoin_wallets, walletsBefore, 'wallet balances must roll back together');
+    assert.deepEqual(internal.state.recoin_loans, loansBefore, 'loan principal and status must roll back');
+    assert.deepEqual(internal.state.recoin_ledger, ledgerBefore, 'neither ledger leg may survive a failed commit');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('RECOIN transfers, Loved Ones relationship changes, and loan movements fail closed during offline replay', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-offline-finance-'));
   try {
