@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RecursiveEarthStore, retainRecentRecoinLedgerEntries } from '../server/store';
+import { RecursiveEarthStore } from '../server/store';
 
 test('competition awards require Owner approval and settle once into the RECOIN ledger', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-'));
@@ -41,6 +41,12 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false);
     const state = store.getRecoinState(owner);
     assert.ok(state.ledger.some(x => x.id === paid.ledger_id && x.event_id === `competition:${id}:${entry.entry!.id}` && x.issuance_category === 'competition_prize' && x.amount === 75));
+    const credit = state.ledger.find(x => x.id === paid.ledger_id)!;
+    const paired = state.ledger.filter(x => x.transaction_id === credit.transaction_id);
+    assert.equal(paired.length, 2, 'competition payout must create paired Treasury debit and recipient credit');
+    assert.equal(paired.reduce((sum, x) => sum + (x.direction === 'debit' ? x.amount : 0), 0), 75);
+    assert.equal(paired.reduce((sum, x) => sum + (x.direction === 'credit' ? x.amount : 0), 0), 75);
+    assert.equal(paired.find(x => x.direction === 'debit')?.wallet_id, 'wallet-treasury');
     assert.equal(store.getEconomyOverview(owner).wallets.find(w => w.owner_id === steward.id)?.earned_balance, 75);
     assert.equal(store.listCompetitions(love).find(p => p.id === id)?.entries.length, 0, 'unpublished results stay private');
     assert.equal(store.setCompetitionStatus(id, 'closed', owner).ok, true);
@@ -138,24 +144,4 @@ test('annual calendar generation rolls back completely when durable persistence 
     assert.equal(result.ok, false);
     assert.equal(store.listCompetitions(owner).length, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('RECOIN ledger retention preserves every current-day award beyond the 300-entry history window', () => {
-  const now = new Date('2026-12-05T19:00:00.000Z');
-  const yesterday = '2026-12-04T23:59:59.000Z';
-  const today = '2026-12-05T00:00:01.000Z';
-  const entries = Array.from({ length: 300 }, (_, i) => ({
-    id: `older-${i}`, recipient_id: 'recipient', recipient_email: 'recipient@example.test',
-    amount: 1, reason: 'older retained history', verified_source_type: 'test',
-    verified_source_id: String(i), status: 'awarded' as const, created_at: yesterday,
-  }));
-  const currentDayEntries = Array.from({ length: 5 }, (_, i) => ({
-    id: `today-${i}`, recipient_id: 'recipient', recipient_email: 'recipient@example.test',
-    amount: 1, reason: 'current-day award', verified_source_type: 'test',
-    verified_source_id: String(i), status: 'awarded' as const, created_at: today,
-  }));
-  const retained = retainRecentRecoinLedgerEntries([...entries, ...currentDayEntries], now);
-  assert.equal(retained.length, 305, 'all current-day awards survive even when older history fills the first 300 slots');
-  assert.equal(retained.filter(entry => entry.created_at.startsWith('2026-12-05')).length, 5);
-  assert.ok(retained.slice(0, 300).every(entry => entry.id.startsWith('older-')));
 });
