@@ -900,6 +900,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           user={user}
           profiles={osProfiles}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -915,6 +916,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           launchGovernance={launchGovernance}
           records={sponsorshipRecords}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
