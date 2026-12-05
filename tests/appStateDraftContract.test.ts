@@ -41,7 +41,14 @@ test('stored payload is an encrypted envelope with bounded size and integrity me
   assert.match(executableSql, /encrypted_envelope jsonb/i);
   assert.match(executableSql, /envelope_sha256 text/i);
   assert.match(executableSql, /p_envelope_sha256 is null/i);
-  assert.match(executableSql, /envelope_sha256 is not null/i);
+  assert.match(executableSql, /revision > 0 and encrypted_envelope is not null\s+and envelope_sha256 ~ '\^\[0-9a-f\]\{64\}\
+  assert.match(executableSql, /pg_column_size\(encrypted_envelope\) <= 8388608/i);
+  assert.match(executableSql, /p_envelope_sha256 !~ '\^\[0-9a-f\]\{64\}\$'/i);
+  assert.match(executableSql, /envelope_sha256 ~ '\^\[0-9a-f\]\{64\}\$'/i);
+  assert.equal((executableSql.match(/create table if not exists recursive_earth_private\.app_state_snapshots/gi) ?? []).length, 1);
+  assert.equal((executableSql.match(/create or replace function public\.commit_recursive_earth_app_state_snapshot/gi) ?? []).length, 1);
+});
+/i);
   assert.match(executableSql, /pg_column_size\(encrypted_envelope\) <= 8388608/i);
   assert.match(executableSql, /p_envelope_sha256 !~ '\^\[0-9a-f\]\{64\}\$'/i);
   assert.match(executableSql, /envelope_sha256 ~ '\^\[0-9a-f\]\{64\}\$'/i);
