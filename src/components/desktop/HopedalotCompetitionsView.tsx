@@ -38,6 +38,7 @@ export const HopedalotCompetitionsView: React.FC<{
   const [mediaRefs, setMediaRefs] = useState('');
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [sponsored, setSponsored] = useState(false);
+  const [reviewScores, setReviewScores] = useState<Record<string, string>>({});
   const [earningEntry, setEarningEntry] = useState('');
   const [earningAmount, setEarningAmount] = useState('');
   const [earningUnit, setEarningUnit] = useState<'RECOIN' | 'NGN' | 'USD'>('RECOIN');
@@ -105,7 +106,7 @@ export const HopedalotCompetitionsView: React.FC<{
   const reviewEntry = (entryId: string, status: 'under_review' | 'approved' | 'disqualified') => run(async () => {
     await apiRequest(`/api/owner/competitions/entries/${entryId}/review`, {
       method: 'PATCH',
-      body: { status, judge_notes: status === 'approved' ? 'Approved by Owner review.' : '' },
+      body: { status, score: reviewScores[entryId] === undefined || reviewScores[entryId] === '' ? null : Number(reviewScores[entryId]), judge_notes: status === 'approved' ? 'Scored and approved by Owner review.' : '' },
     });
   }, `Entry marked ${status.replace('_', ' ')}.`);
 
@@ -192,7 +193,7 @@ export const HopedalotCompetitionsView: React.FC<{
         {snapshot.entries.length === 0 ? <p className="text-sm text-slate-400">No entries submitted yet.</p> : snapshot.entries.map((entry) => (
           <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3">
             <div><p className="text-sm font-medium">{entry.submission_title}</p><p className="text-xs text-slate-500">{entry.participant_name} · {entry.status} · {entry.score == null ? 'Not scored' : `Score ${entry.score}/100`}</p><p className="text-xs text-slate-400">{entry.description}</p></div>
-            {owner && <div className="flex gap-2"><button disabled={busy} onClick={() => void reviewEntry(entry.id, 'under_review')} className="rounded border border-slate-600 px-2 py-1 text-xs">Review</button><button disabled={busy} onClick={() => void reviewEntry(entry.id, 'approved')} className="rounded border border-emerald-700 px-2 py-1 text-xs text-emerald-300">Approve</button><button disabled={busy} onClick={() => void reviewEntry(entry.id, 'disqualified')} className="rounded border border-rose-800 px-2 py-1 text-xs text-rose-300">Disqualify</button></div>}
+            {owner && <div className="flex flex-wrap items-center gap-2"><input aria-label="Judging score from 0 to 100" type="number" min="0" max="100" value={reviewScores[entry.id] ?? ''} onChange={(e) => setReviewScores((current) => ({ ...current, [entry.id]: e.target.value }))} placeholder="Score /100" className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs" /><button disabled={busy} onClick={() => void reviewEntry(entry.id, 'under_review')} className="rounded border border-slate-600 px-2 py-1 text-xs">Review</button><button disabled={busy || reviewScores[entry.id] === undefined || reviewScores[entry.id] === '' || Number(reviewScores[entry.id]) < 0 || Number(reviewScores[entry.id]) > 100} onClick={() => void reviewEntry(entry.id, 'approved')} className="rounded border border-emerald-700 px-2 py-1 text-xs text-emerald-300">Score & approve</button><button disabled={busy} onClick={() => void reviewEntry(entry.id, 'disqualified')} className="rounded border border-rose-800 px-2 py-1 text-xs text-rose-300">Disqualify</button></div>}
           </div>
         ))}
       </section>
