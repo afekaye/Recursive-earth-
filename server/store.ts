@@ -6224,6 +6224,13 @@ export class RecursiveEarthStore {
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    if (
+      mod.access_policy === 'owner_only' &&
+      actor.role !== 'owner' &&
+      mod.creator_id !== actor.id
+    ) {
+      return { ok: false, error: 'This game module is restricted to its creator and the Original Owner.' };
+    }
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
