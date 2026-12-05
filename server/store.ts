@@ -7915,6 +7915,10 @@ export class RecursiveEarthStore {
     const p = (this.state.competitions || []).find(x => x.id === id), e = p?.entries.find(x => x.id === entryId);
     if (!p || !e || e.status !== 'approved_for_payout' || e.payout_ledger_id)
       return { ok: false, error: 'Entry is not awaiting an unpaid Owner-authorized award.' };
+    const recipientRecord = this.state.users.find(user => user.id === e.participant_id);
+    if (!recipientRecord) return { ok: false, error: 'Competition recipient no longer exists; payout blocked.' };
+    const recipient = this.sanitizeUser(recipientRecord);
+    if (!this.hasRecoinAccess(recipient)) return { ok: false, error: 'Recipient RECOIN access is no longer authorized; payout blocked.' };
     const policy = this.getRecoinState().policy, amount = e.proposed_prize;
     if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is disabled.' };
     if (!Number.isSafeInteger(amount) || amount <= 0 || p.paid_total + amount > p.prize_pool)
