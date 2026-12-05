@@ -21,6 +21,9 @@ import type {
   RecoinLedgerEntry,
   RecoinPolicy,
   RecoinWallet,
+  RecoinLovedOnesRelationship,
+  RecoinLoanRecord,
+  RecoinVerificationTier,
   UlveesExchangeRecord,
   UniversalValueRegistryItem,
 } from '../../types/recursiveEarth';
@@ -67,17 +70,52 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   onRefresh,
   onDirtyChange,
 }) => {
-  const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger'>('wallets');
+  const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger' | 'loved_ones'>('wallets');
 
   useEffect(() => {
     if (walletFocusKey > 0) {
       setActiveTab('wallets');
     }
   }, [walletFocusKey]);
+
+  const refreshLovedOnes = async () => {
+    const data = await apiRequest<{ relationships: RecoinLovedOnesRelationship[]; loans: RecoinLoanRecord[] }>('/api/economy/loved-ones');
+    setRelationships(data.relationships || []);
+    setLoans(data.loans || []);
+    if (!loanRelationshipId && data.relationships?.some((item) => item.status === 'active')) {
+      setLoanRelationshipId(data.relationships.find((item) => item.status === 'active')!.id);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ relationships: RecoinLovedOnesRelationship[]; loans: RecoinLoanRecord[] }>('/api/economy/loved-ones')
+      .then((data) => {
+        if (!active) return;
+        setRelationships(data.relationships || []);
+        setLoans(data.loans || []);
+        const activeRelationship = data.relationships?.find((item) => item.status === 'active');
+        if (activeRelationship) setLoanRelationshipId(activeRelationship.id);
+      })
+      .catch(() => {
+        // The RECOIN workspace remains usable if the optional Loved Ones service is unavailable.
+      });
+    return () => { active = false; };
+  }, [user.id]);
   const [loveCategory, setLoveCategory] = useState<LoveCategory>('idea');
   const [loveTitle, setLoveTitle] = useState('');
   const [loveDesc, setLoveDesc] = useState('');
   const [loveReviewScore, setLoveReviewScore] = useState(75);
+  const [relationships, setRelationships] = useState<RecoinLovedOnesRelationship[]>([]);
+  const [loans, setLoans] = useState<RecoinLoanRecord[]>([]);
+  const [relationshipOtherUser, setRelationshipOtherUser] = useState('');
+  const [verificationTier, setVerificationTier] = useState<RecoinVerificationTier>('Basic');
+  const [verificationHash, setVerificationHash] = useState('');
+  const [loanRelationshipId, setLoanRelationshipId] = useState('');
+  const [loanAmount, setLoanAmount] = useState(100);
+  const [loanPurpose, setLoanPurpose] = useState('');
+  const [loanDueAt, setLoanDueAt] = useState('');
+  const [repaymentAmount, setRepaymentAmount] = useState(10);
 
   const [assetTitle, setAssetTitle] = useState('');
   const [assetKind, setAssetKind] = useState<UniversalValueRegistryItem['asset_kind']>('creation');
@@ -102,7 +140,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
     transferTo !== 'wallet-treasury' ||
     transferAmount !== 5 ||
     transferNote !== 'Ecosystem collaboration settlement';
-  useDirtySignal(hasLoveDraft || hasAssetDraft || hasTransferDraft, onDirtyChange);
+  useDirtySignal(hasLoveDraft || hasAssetDraft || hasTransferDraft || Boolean(relationshipOtherUser.trim()) || Boolean(loanPurpose.trim()), onDirtyChange);
 
   const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin === true;
   const userWallet = useMemo(
@@ -239,6 +277,71 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       setBusy(false);
     }
   };
+
+  const runLovedOnesAction = async (action: () => Promise<unknown>, success: string) => {
+    setBusy(true); setMsg(null); setErr(null);
+    try {
+      await action();
+      setMsg(success);
+      await refreshLovedOnes();
+      await onRefresh();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Verified Loved Ones action failed.');
+    } finally { setBusy(false); }
+  };
+
+  const createLovedOnesRequest = () => runLovedOnesAction(async () => {
+    await apiRequest('/api/economy/loved-ones/relationships', {
+      method: 'POST', body: { other_user_id: relationshipOtherUser.trim() },
+    });
+    setRelationshipOtherUser('');
+  }, 'Relationship request sent. It is inactive until the other participant consents and the Owner verifies it.');
+
+  const consentLovedOnes = (id: string, consent: boolean) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/economy/loved-ones/relationships/${id}/consent`, {
+      method: 'PATCH', body: { consent },
+    });
+  }, consent ? 'Consent recorded. Owner verification is still required.' : 'Relationship request declined.');
+
+  const verifyLovedOnes = (id: string) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/owner/economy/loved-ones/relationships/${id}/verify`, {
+      method: 'PATCH', body: { verification_tier: verificationTier, verification_reference_hash: verificationHash.trim() },
+    });
+    setVerificationHash('');
+  }, `Relationship verified at ${verificationTier} tier with capped internal RECOIN limits.`);
+
+  const revokeLovedOnes = (id: string) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/owner/economy/loved-ones/relationships/${id}/revoke`, {
+      method: 'PATCH', body: { reason: 'Owner governance review' },
+    });
+  }, 'Relationship revoked. Future transfers and new loans are blocked; existing loan repayment remains available.');
+
+  const requestLovedOnesLoan = () => runLovedOnesAction(async () => {
+    const relationship = relationships.find((item) => item.id === loanRelationshipId && item.status === 'active');
+    if (!relationship) throw new Error('Select an active verified Loved Ones relationship.');
+    const lenderId = relationship.participant_a_id === user.id ? relationship.participant_b_id : relationship.participant_a_id;
+    await apiRequest('/api/economy/loved-ones/loans', {
+      method: 'POST',
+      body: { relationship_id: relationship.id, lender_id: lenderId, amount: loanAmount, purpose: loanPurpose, due_at: loanDueAt || null },
+    });
+    setLoanPurpose('');
+  }, 'Loan request sent to the named lender. No RECOIN moves until lender consent and Owner approval.');
+
+  const respondLovedOnesLoan = (id: string, accept: boolean) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/economy/loved-ones/loans/${id}/consent`, {
+      method: 'PATCH', body: { accept },
+    });
+  }, accept ? 'Lender consent recorded. Loan awaits Owner funding approval.' : 'Loan request declined.');
+
+  const approveLovedOnesLoan = (id: string) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/owner/economy/loved-ones/loans/${id}/approve`, { method: 'PATCH', body: {} });
+  }, 'Zero-interest loan funded from the lender’s earned RECOIN balance.');
+
+  const repayLovedOnesLoan = (id: string) => runLovedOnesAction(async () => {
+    await apiRequest(`/api/economy/loved-ones/loans/${id}/repay`, {
+      method: 'POST', body: { amount: repaymentAmount },
+    });
+  }, 'Loan repayment transferred and recorded. No interest was charged.');
 
   const handleReviewLove = async (id: string, decision: 'approve' | 'reject') => {
     setBusy(true); setMsg(null); setErr(null);
@@ -380,6 +483,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
             ['love_ulvees', 'LOVE Economy & ULVEES'],
             ['value_registry', 'Universal Value Registry'],
             ['ledger', 'Ledger & Owner Economic Control'],
+            ['loved_ones', 'Verified Loved Ones & Loans'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -744,6 +848,117 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
                   </p>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'loved_ones' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-cyan-800/60 bg-[#0D111A] p-5 space-y-3">
+            <div className="font-semibold text-cyan-300">Verified Loved Ones Network</div>
+            <p className="text-slate-400">
+              Relationships require both participants’ consent and Owner verification. Only a SHA-256 attestation reference is stored here; do not upload identity documents. Basic, Standard and Enhanced tiers have different internal RECOIN limits. These are not external identity-provider certifications unless the Owner has separately validated the attestation.
+            </p>
+            {hasSectorWriteAccess && (
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex-1 min-w-56 text-slate-400">Other participant account email or user ID
+                  <input value={relationshipOtherUser} onChange={(event) => setRelationshipOtherUser(event.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" placeholder="Account email or user ID" />
+                </label>
+                <button type="button" disabled={busy || !relationshipOtherUser.trim()} onClick={() => void createLovedOnesRequest()} className="rounded-lg bg-cyan-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-40">Request relationship</button>
+              </div>
+            )}
+            <div className="space-y-3">
+              {relationships.map((relationship) => (
+                <div key={relationship.id} className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-mono text-slate-100">{relationship.participant_a_email} ↔ {relationship.participant_b_email}</div>
+                    <span className="text-cyan-300">{relationship.status.toUpperCase()}</span>
+                  </div>
+                  <p className="text-slate-400 text-[11px]">
+                    Tier: {relationship.verification_tier || 'not verified'} · Transfer: {relationship.transfer_limit_per_transaction.toLocaleString()} RC/transaction, {relationship.transfer_daily_limit.toLocaleString()} RC/day · Loan cap: {relationship.loan_limit.toLocaleString()} RC
+                  </p>
+                  {relationship.status === 'pending_consent' && user.id === relationship.participant_b_id && !relationship.consent_b_at && (
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy} onClick={() => void consentLovedOnes(relationship.id, true)} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950">Consent</button>
+                      <button type="button" disabled={busy} onClick={() => void consentLovedOnes(relationship.id, false)} className="rounded-lg border border-rose-700 px-3 py-2 text-xs text-rose-300">Decline</button>
+                    </div>
+                  )}
+                  {user.role === 'owner' && relationship.status === 'pending_owner_verification' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                      <label className="text-slate-400">Verification tier
+                        <select value={verificationTier} onChange={(event) => setVerificationTier(event.target.value as RecoinVerificationTier)} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100">
+                          <option value="Basic">Basic</option><option value="Standard">Standard</option><option value="Enhanced">Enhanced</option>
+                        </select>
+                      </label>
+                      <label className="text-slate-400 sm:col-span-2">64-character attestation SHA-256
+                        <input value={verificationHash} onChange={(event) => setVerificationHash(event.target.value)} maxLength={64} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 font-mono text-slate-100" placeholder="Hash only — no identity documents" />
+                      </label>
+                      <button type="button" disabled={busy || !/^[a-f0-9]{64}$/i.test(verificationHash)} onClick={() => void verifyLovedOnes(relationship.id)} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40">Verify &amp; authorize</button>
+                    </div>
+                  )}
+                  {user.role === 'owner' && relationship.status === 'active' && (
+                    <button type="button" disabled={busy} onClick={() => void revokeLovedOnes(relationship.id)} className="rounded-lg border border-rose-700 px-3 py-2 text-xs text-rose-300">Revoke relationship</button>
+                  )}
+                </div>
+              ))}
+              {relationships.length === 0 && <p className="text-slate-500 py-4 text-center">No Loved Ones relationship requests yet.</p>}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-[#0D111A] p-5 space-y-3">
+            <div className="font-semibold text-amber-300">Borrowing &amp; Lending — internal RECOIN only</div>
+            <p className="text-slate-400">Loans are zero-interest, funded from the lender’s earned balance, and require borrower request, lender consent and Owner funding approval. Repayments return earned RECOIN to the lender. No cash, external payment, or new RECOIN issuance occurs.</p>
+            {hasSectorWriteAccess && relationships.some((item) => item.status === 'active' && (item.participant_a_id === user.id || item.participant_b_id === user.id)) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
+                <label className="text-slate-400">Verified relationship
+                  <select value={loanRelationshipId} onChange={(event) => setLoanRelationshipId(event.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100">
+                    {relationships.filter((item) => item.status === 'active' && (item.participant_a_id === user.id || item.participant_b_id === user.id)).map((item) => (
+                      <option key={item.id} value={item.id}>{item.participant_a_email} ↔ {item.participant_b_email} · {item.verification_tier}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-slate-400">Amount (RC)
+                  <input type="number" min={1} step={1} value={loanAmount} onChange={(event) => setLoanAmount(Number(event.target.value))} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" />
+                </label>
+                <label className="text-slate-400">Purpose
+                  <input value={loanPurpose} onChange={(event) => setLoanPurpose(event.target.value)} maxLength={500} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" placeholder="Explain the purpose (8+ characters)" />
+                </label>
+                <label className="text-slate-400">Optional due date
+                  <input type="date" value={loanDueAt} onChange={(event) => setLoanDueAt(event.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" />
+                </label>
+                <button type="button" disabled={busy || !loanPurpose.trim() || !Number.isSafeInteger(loanAmount) || loanAmount <= 0} onClick={() => void requestLovedOnesLoan()} className="rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40">Request zero-interest loan</button>
+              </div>
+            )}
+            <div className="space-y-2">
+              {loans.map((loan) => (
+                <div key={loan.id} className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span className="text-slate-100">{loan.borrower_email} ← {loan.lender_email}</span>
+                    <span className="text-amber-300">{loan.status.toUpperCase()}</span>
+                  </div>
+                  <p className="text-slate-400 text-[11px]">{loan.principal.toLocaleString()} RC principal · {loan.outstanding_balance.toLocaleString()} RC outstanding · 0% interest · {loan.purpose}</p>
+                  {loan.due_at && <p className="text-[11px] text-slate-500">Due: {new Date(loan.due_at).toLocaleDateString()}</p>}
+                  {user.id === loan.lender_id && loan.status === 'requested' && (
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy} onClick={() => void respondLovedOnesLoan(loan.id, true)} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950">Accept</button>
+                      <button type="button" disabled={busy} onClick={() => void respondLovedOnesLoan(loan.id, false)} className="rounded-lg border border-rose-700 px-3 py-2 text-xs text-rose-300">Decline</button>
+                    </div>
+                  )}
+                  {user.role === 'owner' && loan.status === 'pending_owner_approval' && (
+                    <button type="button" disabled={busy} onClick={() => void approveLovedOnesLoan(loan.id)} className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950">Approve &amp; fund loan</button>
+                  )}
+                  {user.id === loan.borrower_id && loan.status === 'active' && (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="text-slate-400">Repayment amount (RC)
+                        <input type="number" min={1} max={loan.outstanding_balance} step={1} value={repaymentAmount} onChange={(event) => setRepaymentAmount(Number(event.target.value))} className="mt-1 w-28 rounded-lg bg-slate-950 border border-slate-700 p-2 text-slate-100" />
+                      </label>
+                      <button type="button" disabled={busy || repaymentAmount <= 0 || repaymentAmount > loan.outstanding_balance || !Number.isSafeInteger(repaymentAmount)} onClick={() => void repayLovedOnesLoan(loan.id)} className="rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950">Repay</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {loans.length === 0 && <p className="text-slate-500 py-4 text-center">No Loved Ones loans or requests recorded.</p>}
             </div>
           </div>
         </div>
