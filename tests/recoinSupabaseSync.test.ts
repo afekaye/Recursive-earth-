@@ -40,6 +40,8 @@ test('RECOIN cloud commit is atomic compare-and-swap with row locking', () => {
   assert.match(migration, /idempotency_key_reused/i);
   assert.match(migration, /create extension if not exists pgcrypto with schema extensions/i);
   assert.match(migration, /extensions\.digest\([\s\S]*'sha256'/i);
+  assert.match(migration, /grant usage on schema extensions to service_role/i);
+  assert.match(migration, /jsonb_build_array\(p_snapshot, p_actor_local_id, p_actor_email, p_action\)/i);
   assert.match(migration, /\{64\}/);
   assert.doesNotMatch(migration, /pg_catalog\.md5/i);
   assert.match(migration, /octet_length\(p_snapshot::text\) > 8388608/i);
