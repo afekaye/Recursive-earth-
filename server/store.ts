@@ -8368,8 +8368,8 @@ export class RecursiveEarthStore {
   public createRecoinLovedOnesRelationship(
     otherUserId: string,
     actor: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     if (!otherUserId || otherUserId === actor.id) return { ok: false, error: 'Choose another active user; self-relationships are not permitted.' };
     const other = this.getUserById(otherUserId) || this.getUserByEmail(otherUserId.trim().toLowerCase());
@@ -8425,8 +8425,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     consent: boolean,
     actor: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship) return { ok: false, error: 'Relationship request not found.' };
     if (actor.id !== relationship.participant_a_id && actor.id !== relationship.participant_b_id) {
@@ -8470,8 +8470,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     input: { verification_tier: RecoinVerificationTier; verification_reference_hash: string },
     owner: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to verify economic relationships.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship || relationship.status !== 'pending_owner_verification' ||
@@ -8521,8 +8521,8 @@ export class RecursiveEarthStore {
     relationshipId: string,
     reason: string,
     owner: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+  ): { ok: boolean; relationship?: RecoinLovedOnesRelationship; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) => item.id === relationshipId);
     if (!relationship || relationship.status !== 'active') return { ok: false, error: 'Active relationship not found.' };
@@ -8548,8 +8548,8 @@ export class RecursiveEarthStore {
   public requestRecoinLoan(
     input: { relationship_id: string; lender_id: string; amount: number; purpose: string; due_at?: string | null },
     borrower: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (!this.hasRecoinAccess(borrower)) return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     if (!Number.isSafeInteger(input.amount) || input.amount <= 0) return { ok: false, error: 'Loan amount must be a positive whole number of RECOIN.' };
     const relationship = (this.state.recoin_loved_ones_relationships || []).find((item) =>
@@ -8620,8 +8620,8 @@ export class RecursiveEarthStore {
     loanId: string,
     accept: boolean,
     lender: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId);
     if (!loan || loan.status !== 'requested') return { ok: false, error: 'Open loan request not found.' };
     if (loan.lender_id !== lender.id) return { ok: false, error: 'Only the named lender may accept or decline this request.' };
@@ -8647,8 +8647,8 @@ export class RecursiveEarthStore {
     return { ok: true, loan };
   }
 
-  public approveRecoinLoan(loanId: string, owner: EcosystemUser): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  public approveRecoinLoan(loanId: string, owner: EcosystemUser): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority is required to approve loan funding.' };
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'pending_owner_approval');
     if (!loan || !loan.lender_consent_at) return { ok: false, error: 'Loan is not awaiting Owner funding approval.' };
@@ -8721,8 +8721,8 @@ export class RecursiveEarthStore {
     loanId: string,
     amount: number,
     borrower: EcosystemUser
-  ): {
-    const snapshotBeforeJson = JSON.stringify(this.state); ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+  ): { ok: boolean; loan?: RecoinLoanRecord; error?: string } {
+    const snapshotBeforeJson = JSON.stringify(this.state);
     if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Repayment must be a positive whole number of RECOIN.' };
     const loan = (this.state.recoin_loans || []).find((item) => item.id === loanId && item.status === 'active');
     if (!loan || loan.borrower_id !== borrower.id) return { ok: false, error: 'Active loan for this borrower was not found.' };
