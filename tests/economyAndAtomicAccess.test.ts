@@ -372,3 +372,51 @@ test('RECOIN transfers reject fractional, unsafe, zero and negative amounts inst
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN verified rewards, login rewards and transfers roll back completely when durable persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-atomic-persist-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    store.getEconomyOverview(permitted);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+    };
+    const originalPersist = internal.persistToDisk;
+    const assertRollback = (run: () => unknown) => {
+      const before = JSON.stringify(internal.state);
+      internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+      run();
+      internal.persistToDisk = originalPersist;
+      internal.lastPersistError = null;
+      assert.equal(JSON.stringify(internal.state), before, 'failed RECOIN persistence must restore the exact prior in-memory state');
+    };
+
+    assertRollback(() => store.awardVerifiedRecoin({
+      recipient: permitted, amount: 10, reason: 'Atomic persistence test reward',
+      verified_source_type: 'test', verified_source_id: 'atomic-reward',
+      dedupeKey: 'atomic-reward',
+    }));
+    assertRollback(() => store.awardLoginCoin(permitted, 'atomic-login-session'));
+    const seed = store.awardVerifiedRecoin({
+      recipient: permitted, amount: 20, reason: 'Seed earned balance for transfer rollback',
+      verified_source_type: 'test', verified_source_id: 'atomic-transfer-seed',
+      dedupeKey: 'atomic-transfer-seed',
+    });
+    assert.equal(seed.awardedAmount, 20);
+    assertRollback(() => store.transferRecoin({
+      to_wallet_id: 'wallet-treasury', amount: 5, note: 'Atomic transfer persistence test',
+    }, permitted));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
