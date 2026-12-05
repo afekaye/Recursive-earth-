@@ -454,13 +454,13 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
           </p>
         </div>
         <div className="p-4 rounded-xl bg-[#0D111A] border border-slate-800">
-          <p className="text-slate-500">Intelligence Pool Totals</p>
+          <p className="text-slate-500">Verified Intelligence Rewards</p>
           <p className="text-base font-bold text-cyan-300 mt-1">
             +{intelligence?.positive_earnings ?? 0} POS / +{intelligence?.negative_earnings ?? 0} NEG / +
             {intelligence?.balance_earnings ?? 0} BAL
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Login Coins: {intelligence?.login_coins_issued ?? 0} · LOVE: {intelligence?.love_earnings ?? 0}
+            Login Coins: {intelligence?.login_coins_issued ?? 0} · LOVE: {intelligence?.love_earnings ?? 0} · Attribution totals; no duplicate pool minting
           </p>
         </div>
         <div className="p-4 rounded-xl bg-[#0D111A] border border-slate-800">
