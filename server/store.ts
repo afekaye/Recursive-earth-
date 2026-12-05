@@ -20,6 +20,8 @@ import type {
   ConnectionDirection,
   ConnectionEvaluationResult,
   ConnectionGovernanceChannel,
+  CompetitionKind,
+  CompetitionProgram,
   CreationDomainKind,
   CreationLifecycleStage,
   CreationRegistryEntry,
@@ -152,6 +154,7 @@ interface RecursiveEarthState {
   balance_reports?: BalanceComparisonReport[];
   ecosystem_checkpoints?: EcosystemCheckpoint[];
   recoin_policy?: RecoinPolicy;
+  competitions?: CompetitionProgram[];
   recoin_ledger?: RecoinLedgerEntry[];
   will_sessions?: WillSession[];
   game_modules?: GameSectorModule[];
@@ -7818,6 +7821,128 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Universal RECOIN Economy, LOVE Contributions, ULVEES & Value Registry
   // ---------------------------------------------------------------------------
+  // Owner-governed competitions; no prize is issued before a separate Owner payout action.
+  public listCompetitions(actor: EcosystemUser): CompetitionProgram[] {
+    if (!this.hasRecoinAccess(actor)) return [];
+    const all = this.state.competitions || [];
+    if (actor.role === 'owner') return all;
+    return all.filter(p => p.status === 'active' || p.status === 'closed')
+      .map(p => ({ ...p, entries: p.entries.filter(e => e.participant_id === actor.id) }));
+  }
+
+  public createCompetition(input: {
+    kind: CompetitionKind; title: string; period_key: string; description: string;
+    start_at: string; end_at: string; prize_pool: number;
+  }, owner: EcosystemUser): { ok: boolean; competition?: CompetitionProgram; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const kinds: CompetitionKind[] = ['currency_artwork','monthly_advertiser','video_ambassador','farmer_of_the_year'];
+    const start = Date.parse(input.start_at), end = Date.parse(input.end_at), pool = Number(input.prize_pool);
+    if (!kinds.includes(input.kind) || !input.title.trim() || !input.period_key.trim() ||
+        !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
+        !Number.isSafeInteger(pool) || pool < 0) return { ok: false, error: 'Invalid competition category, period, date range or prize pool.' };
+    if (!Array.isArray(this.state.competitions)) this.state.competitions = [];
+    if (this.state.competitions.some(p => p.kind === input.kind && p.period_key === input.period_key))
+      return { ok: false, error: 'A competition already exists for this category and period.' };
+    const now = new Date().toISOString();
+    const competition: CompetitionProgram = {
+      id: crypto.randomUUID(), kind: input.kind, title: input.title.trim(), period_key: input.period_key.trim(),
+      description: input.description.trim(), start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(),
+      prize_pool: pool, paid_total: 0, status: 'draft', entries: [], created_by: owner.id, created_at: now, updated_at: now
+    };
+    this.state.competitions.unshift(competition);
+    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_CREATED',
+      severity: 'info', resource_type: 'competition', resource_id: competition.id, outcome: 'recorded',
+      details: `Created ${competition.kind} competition ${competition.period_key}; prize pool ${pool} RECOIN reserved in programme only.` });
+    this.persistToDisk();
+    return { ok: true, competition };
+  }
+
+  public setCompetitionStatus(id: string, status: CompetitionProgram['status'], owner: EcosystemUser): { ok: boolean; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const p = (this.state.competitions || []).find(x => x.id === id);
+    if (!p) return { ok: false, error: 'Competition not found.' };
+    if (status === 'active' && p.end_at <= p.start_at) return { ok: false, error: 'Invalid competition window.' };
+    p.status = status; p.updated_at = new Date().toISOString();
+    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_STATUS_CHANGED',
+      severity: 'info', resource_type: 'competition', resource_id: id, outcome: 'allowed', details: `Status changed to ${status}.` });
+    this.persistToDisk(); return { ok: true };
+  }
+
+  public submitCompetitionEntry(id: string, input: { title: string; description: string; submission_url: string; evidence_refs?: string[] }, actor: EcosystemUser): { ok: boolean; entry?: CompetitionProgram['entries'][number]; error?: string } {
+    if (!this.hasRecoinAccess(actor)) return { ok: false, error: 'Explicit RECOIN/competition access is required.' };
+    const p = (this.state.competitions || []).find(x => x.id === id);
+    if (!p || p.status !== 'active' || Date.now() < Date.parse(p.start_at) || Date.now() > Date.parse(p.end_at))
+      return { ok: false, error: 'Competition is not accepting submissions.' };
+    const title = input.title.trim(), description = input.description.trim(), url = input.submission_url.trim();
+    if (!title || description.length < 20 || !/^https:\/\//i.test(url) || url.length > 2048)
+      return { ok: false, error: 'A title, substantive description, and HTTPS evidence URL are required.' };
+    if (p.entries.some(e => e.participant_id === actor.id && e.title.toLowerCase() === title.toLowerCase()))
+      return { ok: false, error: 'Duplicate entry.' };
+    const now = new Date().toISOString();
+    const entry = { id: crypto.randomUUID(), participant_id: actor.id, participant_email: actor.email,
+      participant_name: actor.display_name, title, description, submission_url: url,
+      evidence_refs: (input.evidence_refs || []).filter(x => typeof x === 'string').slice(0,10),
+      score: null, rank: null, proposed_prize: 0, status: 'submitted' as const,
+      payout_ledger_id: null, created_at: now, judged_at: null };
+    p.entries.unshift(entry); p.updated_at = now;
+    this.recordAudit({ actor_id: actor.id, actor_email: actor.email, event_type: 'COMPETITION_ENTRY_SUBMITTED',
+      severity: 'info', resource_type: 'competition_entry', resource_id: entry.id, outcome: 'recorded',
+      details: `Entry submitted to ${p.kind} / ${p.period_key}.` });
+    this.persistToDisk(); return { ok: true, entry };
+  }
+
+  public judgeCompetitionEntry(id: string, entryId: string, input: { score: number; rank: number; prize: number; approved: boolean }, owner: EcosystemUser): { ok: boolean; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const p = (this.state.competitions || []).find(x => x.id === id), e = p?.entries.find(x => x.id === entryId);
+    if (!p || !e) return { ok: false, error: 'Competition entry not found.' };
+    if (e.status === 'paid') return { ok: false, error: 'Paid entry cannot be changed.' };
+    const score = Number(input.score), rank = Number(input.rank), prize = Number(input.prize);
+    const committed = p.entries.filter(x => x.id !== entryId && (x.status === 'approved_for_payout' || x.status === 'paid')).reduce((n,x)=>n+x.proposed_prize,0);
+    if (!Number.isFinite(score) || score < 0 || score > 100 || !Number.isSafeInteger(rank) || rank < 1 ||
+        !Number.isSafeInteger(prize) || prize < 0 || committed + (input.approved ? prize : 0) > p.prize_pool)
+      return { ok: false, error: 'Invalid score/rank/prize or competition budget exceeded.' };
+    e.score = score; e.rank = rank; e.proposed_prize = input.approved ? prize : 0;
+    e.status = input.approved && prize > 0 ? 'approved_for_payout' : input.approved ? 'under_review' : 'rejected';
+    e.judged_at = new Date().toISOString(); p.updated_at = e.judged_at;
+    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_ENTRY_JUDGED',
+      severity: 'info', resource_type: 'competition_entry', resource_id: e.id, outcome: input.approved ? 'allowed':'denied',
+      details: `Judged entry: score ${score}, rank ${rank}, proposed prize ${e.proposed_prize}.` });
+    this.persistToDisk(); return { ok: true };
+  }
+
+  public approveCompetitionPayout(id: string, entryId: string, owner: EcosystemUser): { ok: boolean; ledger_id?: string; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const p = (this.state.competitions || []).find(x => x.id === id), e = p?.entries.find(x => x.id === entryId);
+    if (!p || !e || e.status !== 'approved_for_payout' || e.payout_ledger_id)
+      return { ok: false, error: 'Entry is not awaiting an unpaid Owner-authorized award.' };
+    const policy = this.getRecoinState().policy, amount = e.proposed_prize;
+    if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is disabled.' };
+    if (!Number.isSafeInteger(amount) || amount <= 0 || p.paid_total + amount > p.prize_pool)
+      return { ok: false, error: 'Award exceeds available programme funds.' };
+    const eventId = `competition:${p.id}:${e.id}`;
+    if ((this.state.recoin_ledger || []).some(x => x.event_id === eventId))
+      return { ok: false, error: 'Duplicate payout event blocked.' };
+    const today = new Date().toISOString().slice(0,10);
+    const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && x.created_at.startsWith(today)).reduce((n,x)=>n+x.amount,0);
+    if (daily + amount > policy.daily_user_cap) return { ok: false, error: 'Recipient daily RECOIN limit would be exceeded.' };
+    const wallet = this.ensureWallet(`wallet-user-${e.participant_id}`, 'user', e.participant_id, e.participant_name);
+    if (wallet.frozen) return { ok: false, error: 'Recipient wallet is frozen.' };
+    const now = new Date().toISOString();
+    wallet.balance += amount; wallet.earned_balance += amount; wallet.updated_at = now;
+    const ledger: RecoinLedgerEntry = { id: crypto.randomUUID(), wallet_id: wallet.id, event_id: eventId,
+      issuance_category: 'competition_prize', recipient_id: e.participant_id, recipient_email: e.participant_email,
+      amount, reason: `Owner-approved ${p.kind} competition prize ${p.period_key}, rank ${e.rank}`,
+      verified_source_type: 'competition_prize', verified_source_id: e.id, status: 'awarded', created_at: now };
+    if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
+    this.state.recoin_ledger.unshift(ledger);
+    this.state.recoin_ledger = this.state.recoin_ledger.slice(0, 300);
+    p.paid_total += amount; e.status = 'paid'; e.payout_ledger_id = ledger.id; p.updated_at = now;
+    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RECOIN_PAID',
+      severity: 'critical', resource_type: 'recoin_ledger', resource_id: ledger.id, outcome: 'allowed',
+      details: `Owner issued ${amount} RECOIN for ${eventId}.` });
+    this.persistToDisk(); return { ok: true, ledger_id: ledger.id };
+  }
+
   public getEconomyOverview(actor: EcosystemUser): {
     recoin_state: {
       policy: RecoinPolicy;
