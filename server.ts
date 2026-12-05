@@ -216,7 +216,7 @@ type RecoinCloudMutationResult<T> =
 async function refreshRecoinCloudState(): Promise<{ ok: boolean; enabled: boolean; initialized: boolean; revision: number; error?: string }> {
   if (!isRecoinCloudSyncEnabled()) return { ok: true, enabled: false, initialized: false, revision: store.getRecoinCloudRevision() };
   const remote = await readRecoinCloudSnapshot();
-  if (!remote) return { ok: false, enabled: true, initialized: false, revision: store.getRecoinCloudRevision(), error: 'Supabase RECOIN snapshot could not be read or validated.' };
+  if (!remote) return { ok: true, enabled: true, initialized: false, revision: store.getRecoinCloudRevision(), error: 'Supabase RECOIN snapshot RPC is unavailable; reads remain local and financial writes stay blocked.' };
   if (!remote.exists || !remote.snapshot) {
     return { ok: true, enabled: true, initialized: false, revision: 0 };
   }
@@ -744,7 +744,7 @@ async function startServer() {
           ? sponsorship.records
           : [],
       recoin_state: store.getRecoinState(user),
-      recoin_cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+      recoin_cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision, error: refreshed.error || null },
       ucre_records: store.listUcreRecords(user),
       negative_challenges: store.listNegativeChallenges(),
       economy_overview: store.getEconomyOverview(user),
@@ -2452,7 +2452,7 @@ async function startServer() {
     let local = store.getRecoinCloudSnapshot();
     if (!isRecoinCloudSyncEnabled()) {
       res.json({
-        enabled: false, initialized: false,
+        enabled: false, available: false, initialized: false,
         local_revision: store.getRecoinCloudRevision(),
         local_counts: { wallets: local.wallets.length, ledger_entries: local.ledger.length, relationships: local.relationships.length, loans: local.loans.length },
         note: 'Cloud sync remains disabled until the migration is installed and Owner go-live is authorized.',
@@ -2460,7 +2460,12 @@ async function startServer() {
       return;
     }
     const remote = await readRecoinCloudSnapshot();
-    if (!remote) { res.status(503).json({ error: 'Supabase RECOIN snapshot RPC is unavailable or invalid.' }); return; }
+    if (!remote) {
+      res.json({ enabled: true, available: false, initialized: false, local_revision: store.getRecoinCloudRevision(),
+        local_counts: { wallets: local.wallets.length, ledger_entries: local.ledger.length, relationships: local.relationships.length, loans: local.loans.length },
+        error: 'Supabase RECOIN snapshot RPC is unavailable; no financial writes are enabled.' });
+      return;
+    }
     if (remote.exists && remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
       if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
         res.status(503).json({ error: 'Latest cloud state could not be saved to the local cache.' });
@@ -2470,6 +2475,7 @@ async function startServer() {
     local = store.getRecoinCloudSnapshot();
     res.json({
       enabled: true,
+      available: true,
       initialized: remote.exists,
       cloud_revision: remote.revision,
       local_revision: store.getRecoinCloudRevision(),
