@@ -5,6 +5,7 @@ import {
   decryptAppState,
   encryptAppState,
   hashAppStateEnvelope,
+  loadAppStateEncryptionConfig,
   MAX_APP_STATE_PLAINTEXT_BYTES,
 } from '../server/appStateEnvelope.ts';
 
@@ -55,4 +56,29 @@ test('application-state envelope enforces plaintext and digest bounds', () => {
   );
   const encrypted = encryptAppState(Buffer.from('bounded'), key, 'key-v1');
   assert.throws(() => decryptAppState(encrypted.envelope, key, 'not-a-sha256'));
+});
+
+test('application-state key loader requires a private 256-bit key and explicit key ID', () => {
+  const hexKey = 'ab'.repeat(32);
+  const config = loadAppStateEncryptionConfig({
+    APP_STATE_ENCRYPTION_KEY_HEX: hexKey,
+    APP_STATE_ENCRYPTION_KEY_ID: 'primary-v1',
+  });
+  assert.equal(config.key.length, 32);
+  assert.equal(config.keyId, 'primary-v1');
+  assert.throws(() => loadAppStateEncryptionConfig({}), /are required/);
+  assert.throws(
+    () => loadAppStateEncryptionConfig({
+      APP_STATE_ENCRYPTION_KEY_HEX: 'ab'.repeat(31),
+      APP_STATE_ENCRYPTION_KEY_ID: 'primary-v1',
+    }),
+    /64 hexadecimal characters/
+  );
+  assert.throws(
+    () => loadAppStateEncryptionConfig({
+      APP_STATE_ENCRYPTION_KEY_HEX: hexKey,
+      APP_STATE_ENCRYPTION_KEY_ID: '../invalid',
+    }),
+    /key ID/
+  );
 });
