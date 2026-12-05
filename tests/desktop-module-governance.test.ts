@@ -181,3 +181,31 @@ test('Creation Registry lifecycle mutation remains Owner-only at the store bound
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('restricted accounts cannot list communities or post internal messages', () => {
+  const { dir, store, owner, love } = createFixture();
+  try {
+    const community = store.createSocialCommunity(
+      {
+        name: 'Restricted-access fixture',
+        description: 'Test-only community.',
+        visibility: 'internal_loves',
+      },
+      owner
+    );
+    assert.equal(community.ok, true);
+    const updated = store.updateUserGovernance(love.id, { role: 'restricted' }, owner);
+    assert.equal(updated.ok, true);
+    assert.deepEqual(store.listSocialCommunities(updated.user!), []);
+    const post = store.postSocialMessage(
+      community.community!.id,
+      'Restricted message must be denied.',
+      'internal_network',
+      updated.user!
+    );
+    assert.equal(post.ok, false);
+    assert.match(post.error || '', /restricted accounts cannot post/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
