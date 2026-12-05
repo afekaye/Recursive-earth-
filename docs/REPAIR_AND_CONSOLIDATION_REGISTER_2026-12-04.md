@@ -209,3 +209,74 @@ Release acceptance requires all of the following:
 9. The deployed artifact, if later Owner-authorized, is proven to correspond to the reviewed commit.
 
 **Current overall state:** documentation and selected hardening tests have advanced; the application is not release-ready. No deployment, SQL/Supabase mutation, merge, or protected-data change is claimed by this update.
+
+
+## 12. Cross-document consolidation map and conflict controls
+
+The audit branch contains related records that must be read as one evidence set, not merged blindly. The following exact documents were fetched and reviewed on `audit/supabase-application-reconciliation` on 2026-12-05:
+
+| Document | Role in the consolidated record | Handling |
+|---|---|---|
+| `docs/CONTINUATION_CONSOLIDATION_2026-12-04.md` | Owner sovereignty, delegation boundaries, current repository status and continuation findings | Governing authority statement; reconcile its older branch-head references against current GitHub state |
+| `docs/MASTER_BLUEPRINT_ADDITIONS.md` | Architecture-only additions: Systems Coordination Office and Data Governance/Interoperability Authority | Preserve as approved/proposed blueprint additions; not implementation authorization |
+| `docs/SECTOR_RELATIONSHIP_CONTRACT.md` | Shared identity/authorization/provenance/audit/sync relationship model and sector inventory | Use as the cross-sector contract; reconcile the seven code-seeded sectors with the eight-sector local snapshot before any normalization |
+| `docs/SOURCE_RECOVERY_LEDGER.md` | Exact desktop module recovery inventory and acceptance requirements | Use alongside the Library recovery evidence below; do not treat branch absence as proof that a user-supplied Library artifact never existed |
+| `docs/INTEGRATION_RECONCILIATION.md` | Read-only application-to-live-Supabase reconciliation | Design evidence only; no schema/data changes authorized |
+| `docs/SUPABASE_LIVE_SCHEMA_MAPPING.md` | Shared-core, additive-domain schema strategy | Reuse existing canonical data where semantics match; do not duplicate concepts wholesale |
+| `docs/SUPABASE_MIGRATION_CONTRACT_RISKS.md` | Unapplied `re_*` migration identity/RLS contract defects | Treat proposed migrations as blocked pending a separately reviewed identity mapping and policy redesign |
+| `docs/SUPABASE_PERFORMANCE_REVIEW.md` | Read-only index/advisor findings and workload-based priorities | No index changes until measured workload justifies them |
+
+### 12.1 Reconciled architecture principles
+
+All sectors, applications, descendants, AIs, experiments, transactions, integrations and resources belong to one governed ecosystem. They must use consistent identity, capability authorization, lineage, provenance, audit and synchronization contracts. Client-side visibility is not authorization; sensitive actions must be enforced server-side.
+
+The two universal coordination functions are complementary:
+- **Systems Coordination:** inventories capabilities, applications, services, dependencies, duplication, justified redundancy, lifecycle and impact.
+- **Data Governance/Interoperability:** defines authoritative data ownership, stable identifiers, provenance, lineage, versioning, reconciliation, access boundaries and interoperable contracts.
+
+Neither function outranks the Owner. Both reduce duplication and supervision burden while preserving specialist separation and resilience where justified.
+
+### 12.2 Live Supabase reconciliation — stop conditions
+
+The read-only mapping indicates the live database already has canonical identity, ownership, access, app-instance, version and lineage concepts. The proposed `re_*` migrations must not be applied wholesale.
+
+Specific contract risks recorded in the audit documents:
+- proposed `re_profiles.auth_user_id` is the Owner identity field used by the proposed `re_is_owner()`, but the current sync payload does not populate a trusted Auth-to-profile mapping;
+- some proposed UCRE/RECOIN policies compare generated profile IDs with `auth.uid()` even though the schema distinguishes `id` from `auth_user_id`;
+- the proposed Owner helper requires review of pinned `search_path`, active identity status and cross-migration helper dependencies;
+- migration 002 depends on the existing live `is_recursive_earth_owner()` helper, not the newly proposed `re_is_owner()` helper.
+
+These are proposed-migration contract defects, not a claim that the unapplied `re_*` tables are active in production. No SQL, RLS, index, Auth setting or data change is authorized by this register. Preserve all three root registry records and all lineage.
+
+The performance review recorded 61 of 74 foreign keys without a matching leading-column index at the observed schema snapshot, plus two unused-index warnings. Given the very small observed row counts, do not mass-create indexes. Prioritize with query plans and measured workload before changes.
+
+### 12.3 Desktop source inventory reconciliation
+
+Two evidence scopes must remain distinct:
+- The audit branch tree did not contain `DesktopEnvironment.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx` or `SystemApps.tsx`.
+- The user's Library/conversation supplied recoverable source for `DesktopEnvironment.tsx`, `AtomicEarthView.tsx`, and `DualEcosystemApps.tsx`; historical `EcosystemHubApps.tsx` source was also supplied in the conversation. These artifacts are recovered evidence, not yet integrated into the repository.
+- `SystemApps.tsx` remains genuinely unavailable in the reviewed sources.
+
+Therefore, do not state that all four files are absent from every source. The correct status is: several exact files are recovered outside the branch but not integrated; SystemApps remains unavailable; full dependency closure is not yet established.
+
+### 12.4 Unified lifecycle and acceptance vocabulary
+
+Use these statuses consistently across every register, sector and release:
+- **Discovered:** identified, not yet assessed.
+- **Researching:** evidence gathering underway.
+- **Proposed:** design documented; no execution authority implied.
+- **Owner-approved:** explicit approval for a defined scope only.
+- **In progress:** authorized work underway in its stated boundary.
+- **Implemented:** change exists in a named version/commit.
+- **Verified:** defined tests passed with recorded evidence.
+- **Accepted:** Owner accepts the verified result for its stated purpose.
+- **Released:** authorized deployment/release with artifact-to-commit traceability.
+- **Blocked:** a dependency, safety, authority or verification gate prevents progress.
+- **Deferred:** intentionally postponed with reason and review trigger.
+- **Retired:** superseded/disabled through an approved, non-destructive lifecycle process with history retained.
+
+Never collapse “implemented”, “verified”, “accepted” and “released” into one status.
+
+### 12.5 Single source-of-truth policy
+
+This register is the engineering closeout index for current blockers and release gates. The architecture additions, sector relationship contract, source recovery ledger and Supabase-specific analyses remain specialized supporting records. When evidence changes, update the specialized record and this index with the exact commit, test, owner decision and date. Do not create competing copies of root identity, lineage, permissions or authoritative records merely to simplify documentation.
