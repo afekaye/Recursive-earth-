@@ -6538,6 +6538,15 @@ export class RecursiveEarthStore {
     if (decision === 'reject') {
       entry.status = 'rejected_owner';
       entry.amount = 0;
+      if (entry.issuance_category === 'love_contribution') {
+        const contribution = (this.state.love_contributions || []).find((item) => item.id === entry.verified_source_id);
+        if (contribution) {
+          contribution.status = 'rejected_spam';
+          contribution.recoin_awarded = 0;
+          const ulvees = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+          if (ulvees) { ulvees.status = 'rejected'; ulvees.recoin_amount = 0; }
+        }
+      }
       entry.approved_by = owner.id;
       entry.approved_at = now;
       this.recordAudit({
@@ -6602,6 +6611,27 @@ export class RecursiveEarthStore {
     entry.source_wallet_id = treasury.id;
     entry.approved_by = owner.id;
     entry.approved_at = now;
+    if (entry.issuance_category === 'love_contribution') {
+      const contribution = (this.state.love_contributions || []).find((item) => item.id === entry.verified_source_id);
+      if (contribution) {
+        contribution.status = 'verified';
+        contribution.recoin_awarded = amount;
+        const ulvees = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+        if (ulvees) {
+          ulvees.status = 'settled';
+          ulvees.recoin_amount = amount;
+          ulvees.multiplier_note = `Owner-approved and Treasury-funded LOVE reward: ${amount} RC; evidence score=${contribution.verified_value_score}/100.`;
+        }
+        const value = ulvees
+          ? (this.state.value_registry || []).find((item) => item.id === ulvees.value_registry_id)
+          : undefined;
+        if (value) {
+          value.owner_approved = true;
+          value.valuation_units = contribution.verified_value_score;
+          value.valuation_method = `Owner-reviewed evidence score (${contribution.verified_value_score}/100); internal score units only, not a market price or RECOIN exchange rate.`;
+        }
+      }
+    }
     (this.state.recoin_ledger || []).unshift({
       id: crypto.randomUUID(),
       wallet_id: treasury.id,
@@ -8338,12 +8368,10 @@ export class RecursiveEarthStore {
     if (!contribution || contribution.status !== 'pending_review') {
       return { ok: false, error: 'Pending LOVE contribution was not found.' };
     }
-    const valueItem = (this.state.value_registry || []).find((item) =>
-      item.id && item.asset_kind === 'love_input' &&
-      item.attribution === contribution.contributor_email &&
-      item.title === `LOVE (${contribution.love_category}): ${contribution.title}`
-    );
     const ulveesRecord = (this.state.ulvees_exchanges || []).find((item) => item.id === contribution.ulvees_record_id);
+    const valueItem = ulveesRecord
+      ? (this.state.value_registry || []).find((item) => item.id === ulveesRecord.value_registry_id)
+      : undefined;
     if (!valueItem || !ulveesRecord) return { ok: false, error: 'LOVE value registry or ULVEES provenance record is missing.' };
     const now = new Date().toISOString();
 
@@ -8372,6 +8400,8 @@ export class RecursiveEarthStore {
     if (!Number.isSafeInteger(valueScore) || valueScore < 1 || valueScore > 100) {
       return { ok: false, error: 'Owner review score must be a whole number from 1 to 100.' };
     }
+    contribution.verified_value_score = valueScore;
+    valueItem.valuation_method = `Owner review score recorded (${valueScore}/100); settlement remains pending until funded.`;
     const policy = this.getRecoinState().policy;
     const requestedReward = Math.round((policy.love_contribution_base_reward ?? 18) * valueScore / 100);
     let awardedAmount = 0;
