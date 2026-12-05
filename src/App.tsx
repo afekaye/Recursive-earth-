@@ -352,9 +352,11 @@ export default function App() {
       }
     } catch (err) {
       const currentUser = userRef.current;
+      let localSnapshotStatus: 'found' | 'missing' | 'unavailable' = 'missing';
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
-        if (cached) {
+        localSnapshotStatus = cached.status;
+        if (cached.status === 'found') {
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
           setQuantumExperiments(cached.data.quantum_experiments);
@@ -389,11 +391,21 @@ export default function App() {
             setDesktopPreferences(cached.data.desktop_preferences);
           }
           setLastSyncedAt(cached.saved_at);
+        } else if (cached.status === 'unavailable') {
+          setSyncBanner('The local ecosystem snapshot could not be read. The original stored data was left untouched; no empty replacement was loaded.');
         }
       }
       if (!navigator.onLine) {
-        setSyncStatus('saved_locally');
-        setSyncBanner('Offline mode active: reading authorized local snapshot.');
+        if (localSnapshotStatus === 'found') {
+          setSyncStatus('saved_locally');
+          setSyncBanner('Offline mode active: loaded the last confirmed local snapshot.');
+        } else if (localSnapshotStatus === 'unavailable') {
+          setSyncStatus('retry_required');
+          setSyncBanner('Offline mode is active, but the local snapshot is unreadable. No empty state was substituted.');
+        } else {
+          setSyncStatus('offline');
+          setSyncBanner('Offline mode is active, but no saved local snapshot exists for this account yet.');
+        }
       } else if (err instanceof Error && err.message.includes('401')) {
         setSyncStatus('sign_in_required');
         setUser(null);
