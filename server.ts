@@ -213,12 +213,12 @@ type RecoinCloudMutationResult<T> =
   | { ok: true; value: T; synced: boolean; revision: number | null }
   | { ok: false; status: number; error: string; committed?: boolean; value?: T };
 
-async function refreshRecoinCloudState(): Promise<{ ok: boolean; error?: string }> {
-  if (!isRecoinCloudSyncEnabled()) return { ok: true };
+async function refreshRecoinCloudState(): Promise<{ ok: boolean; enabled: boolean; initialized: boolean; revision: number; error?: string }> {
+  if (!isRecoinCloudSyncEnabled()) return { ok: true, enabled: false, initialized: false, revision: store.getRecoinCloudRevision() };
   const remote = await readRecoinCloudSnapshot();
   if (!remote) return { ok: false, error: 'Supabase RECOIN snapshot could not be read or validated.' };
   if (!remote.exists || !remote.snapshot) {
-    return { ok: false, error: 'RECOIN cloud state is not initialized. The Original Owner must initialize it from the preserved local state.' };
+    return { ok: true, enabled: true, initialized: false, revision: 0 };
   }
   const localRevision = store.getRecoinCloudRevision();
   if (remote.revision > localRevision) {
@@ -228,7 +228,7 @@ async function refreshRecoinCloudState(): Promise<{ ok: boolean; error?: string 
   } else if (remote.revision < localRevision) {
     return { ok: false, error: 'Local RECOIN revision is ahead of Supabase. Automatic overwrite is blocked.' };
   }
-  return { ok: true };
+  return { ok: true, enabled: true, initialized: true, revision: remote.revision };
 }
 
 async function runRecoinCloudMutation<T>(
@@ -744,6 +744,7 @@ async function startServer() {
           ? sponsorship.records
           : [],
       recoin_state: store.getRecoinState(user),
+      recoin_cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
       ucre_records: store.listUcreRecords(user),
       negative_challenges: store.listNegativeChallenges(),
       economy_overview: store.getEconomyOverview(user),
@@ -2438,13 +2439,24 @@ async function startServer() {
   // RECOIN Internal Economic Intelligence
   // ---------------------------------------------------------------------------
   app.get('/api/owner/recoin/sync/status', requireAuth, requireOwner, async (_req: AuthenticatedRequest, res) => {
+    const local = store.getRecoinCloudSnapshot();
     if (!isRecoinCloudSyncEnabled()) {
-      res.status(503).json({ enabled: false, error: 'Set RECURSIVE_EARTH_RECOIN_CLOUD_SYNC=true only after the additive migration is applied and reviewed.' });
+      res.json({
+        enabled: false, initialized: false,
+        local_revision: store.getRecoinCloudRevision(),
+        local_counts: { wallets: local.wallets.length, ledger_entries: local.ledger.length, relationships: local.relationships.length, loans: local.loans.length },
+        note: 'Cloud sync remains disabled until the migration is installed and Owner go-live is authorized.',
+      });
       return;
     }
     const remote = await readRecoinCloudSnapshot();
     if (!remote) { res.status(503).json({ error: 'Supabase RECOIN snapshot RPC is unavailable or invalid.' }); return; }
-    const local = store.getRecoinCloudSnapshot();
+    if (remote.exists && remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
+      if (!store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision)) {
+        res.status(503).json({ error: 'Latest cloud state could not be saved to the local cache.' });
+        return;
+      }
+    }
     res.json({
       enabled: true,
       initialized: remote.exists,
@@ -2507,7 +2519,10 @@ async function startServer() {
     }
     const refreshed = await refreshRecoinCloudState();
     if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
-    res.json(store.getRecoinState(user));
+    res.json({
+      ...store.getRecoinState(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+    });
   });
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
@@ -3047,7 +3062,10 @@ async function startServer() {
     }
     const refreshed = await refreshRecoinCloudState();
     if (!refreshed.ok) { res.status(428).json({ error: refreshed.error }); return; }
-    res.json(store.getEconomyOverview(user));
+    res.json({
+      ...store.getEconomyOverview(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
+    });
   });
 
   app.post('/api/economy/love-contributions', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -3166,6 +3184,7 @@ async function startServer() {
     res.json({
       relationships: store.listRecoinLovedOnes(user),
       loans: store.listRecoinLoans(user),
+      cloud_sync: { enabled: refreshed.enabled, initialized: refreshed.initialized, revision: refreshed.revision },
     });
   });
 
