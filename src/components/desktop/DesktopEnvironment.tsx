@@ -747,6 +747,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           challenges={negativeChallenges}
           onRefresh={onRefresh}
           onOpenApp={(targetId: string) => openOrFocusApp(targetId)}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -757,6 +758,8 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           negativeConfig={ecosystemConfigs.negative}
           sandboxRuns={sandboxSimulations}
           onRefresh={onRefresh}
+          draftScope={user.id}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
@@ -771,6 +774,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           channels={connectionChannels}
           recoinState={recoinState}
           onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
     }
