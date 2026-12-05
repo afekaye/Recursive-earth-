@@ -107,7 +107,7 @@ test('anonymous RLS verifier is read-only and states that writes are untested', 
 
 test('mapping document distinguishes the original 39-table dump from live 40-table schema', () => {
   assert.match(mappingDoc, /39 `public` application tables/);
-  assert.match(mappingDoc, /does \\*\\*not\\*\\* contain `recursive_earth_root_registry`/);
+  assert.match(mappingDoc, /does \*\*not\*\* contain `recursive_earth_root_registry`/);
   assert.match(mappingDoc, /40 public tables/);
   assert.match(mappingDoc, /3560a25703a04729f200d65d04a4554b9c08ee8e96171cb313e3ee6473b31cfe/);
 });
