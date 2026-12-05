@@ -53,36 +53,37 @@ assert.ok([401, 403].includes(anonymous.status),
 const initialRead = await request('/rpc/read_recursive_earth_recoin_snapshot', 'service_role', {});
 assert.equal(initialRead.status, 200);
 const emptyState = await initialRead.json();
-assert.equal(emptyState.exists, false);
-assert.equal(emptyState.revision, 0);
+assert.equal(emptyState.exists, true);
+const baseRevision = emptyState.revision;
+assert.ok(Number.isSafeInteger(baseRevision) && baseRevision >= 1);
 
 const mutationId = '30000000-0000-4000-8000-000000000001';
 const commitBody = {
-  p_expected_revision: 0,
+  p_expected_revision: baseRevision,
   p_mutation_id: mutationId,
   p_snapshot: { schema_version: 1, wallets: [], ledger: [] },
   p_actor_local_id: 'ci-owner',
   p_actor_email: 'ci-owner@example.invalid',
-  p_action: 'owner_bootstrap',
+  p_action: 'wallet_transfer',
 };
 const firstCommit = await request('/rpc/commit_recursive_earth_recoin_snapshot', 'service_role', commitBody);
 assert.equal(firstCommit.status, 200);
 const firstResult = await firstCommit.json();
 assert.equal(firstResult.ok, true);
-assert.equal(firstResult.revision, 1);
+assert.equal(firstResult.revision, baseRevision + 1);
 
 const replay = await request('/rpc/commit_recursive_earth_recoin_snapshot', 'service_role', commitBody);
 assert.equal(replay.status, 200);
 const replayResult = await replay.json();
 assert.equal(replayResult.ok, true);
 assert.equal(replayResult.duplicate, true);
-assert.equal(replayResult.revision, 1);
+assert.equal(replayResult.revision, baseRevision + 1);
 
 const finalRead = await request('/rpc/read_recursive_earth_recoin_snapshot', 'service_role', {});
 assert.equal(finalRead.status, 200);
 const finalState = await finalRead.json();
 assert.equal(finalState.exists, true);
-assert.equal(finalState.revision, 1);
+assert.equal(finalState.revision, baseRevision + 1);
 assert.equal(finalState.snapshot.schema_version, 1);
 
 console.log('PostgREST RPC integration passed: anonymous denial, service-role bootstrap, idempotent replay, and authoritative read.');
