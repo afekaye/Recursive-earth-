@@ -999,7 +999,7 @@ export interface CompetitionEntry {
 }
 
 export interface CompetitionProgram {
-  id: string; kind: CompetitionKind; title: string; period_key: string; description: string;
+  id: string; kind: CompetitionKind; title: string; period_key: string; artwork_sequence?: number | null; description: string;
   start_at: string; end_at: string; prize_pool: number; paid_total: number;
   status: 'draft' | 'active' | 'closed' | 'archived'; results_published?: boolean; entries: CompetitionEntry[];
   created_by: string; created_at: string; updated_at: string;
