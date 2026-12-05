@@ -57,6 +57,103 @@ alter table public.recursive_earth_sync_events enable row level security;
 revoke all on table public.recursive_earth_sync_events from public, anon, authenticated;
 grant select, insert on public.recursive_earth_sync_events to service_role;
 
+-- Resolve only the verified Auth UUID to its active internal identity UUID.
+-- The function returns no profile fields and does not grant direct identities access.
+create or replace function public.resolve_recursive_earth_sync_identity(
+  p_external_auth_id uuid
+)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $function$
+  select i.id
+  from public.identities as i
+  where i.external_auth_id = p_external_auth_id
+    and i.status = 'active'
+$function$;
+
+revoke all on function public.resolve_recursive_earth_sync_identity(uuid)
+  from public, anon, authenticated;
+grant execute on function public.resolve_recursive_earth_sync_identity(uuid)
+  to service_role;
+
+-- Schema readiness is evaluated by a narrowly scoped RPC because service_role
+-- has no direct SELECT privilege on the existing canonical application tables.
+-- It returns only the names of missing tables/columns, not row data.
+create or replace function public.recursive_earth_sync_schema_status()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  contract record;
+  missing_objects text[] := array[]::text[];
+  missing_columns text[];
+begin
+  for contract in
+    select *
+    from (values
+      ('identities', array['id','external_auth_id','status']::text[]),
+      ('app_owners', array['app_id','identity_id','ownership_level']::text[]),
+      ('app_access', array['id','app_id','identity_id','access_level','permissions','status']::text[]),
+      ('app_instances', array['id','parent_id','root_id','name','generation','status']::text[]),
+      ('app_versions', array['id','app_id','version_number','generation','architecture','capabilities','behavior']::text[]),
+      ('generation_lineage', array['id','parent_app_id','child_app_id','generation','creation_request_id','creation_method']::text[]),
+      ('recursive_earth_root_registry', array['id','root_id','canonical_root_id','record_role','approved_by_identity_id']::text[]),
+      ('experiments', array['id','app_id','experiment_type','configuration','observations','result','success']::text[]),
+      ('reverse_engineering_operations', array['id','source_app_id','analyst_app_id','objective','discovered_structure','discovered_behavior','status']::text[]),
+      ('intelligence_sessions', array['id','app_id','input_id','objective','analysis','status']::text[]),
+      ('recursive_earth_sync_records', array['record_type','record_id','identity_id','payload','schema_version','record_version','source_updated_at']::text[]),
+      ('recursive_earth_sync_events', array['id','actor_identity_id','actor_email','event_type','severity','resource_type','resource_id','outcome','details','occurred_at']::text[])
+    ) as required(table_name, required_columns)
+  loop
+    if pg_catalog.to_regclass('public.' || contract.table_name) is null then
+      missing_objects := pg_catalog.array_append(missing_objects, contract.table_name);
+    else
+      select pg_catalog.array_agg(required.col)
+        into missing_columns
+      from pg_catalog.unnest(contract.required_columns) as required(col)
+      where not exists (
+        select 1
+        from information_schema.columns as c
+        where c.table_schema = 'public'
+          and c.table_name = contract.table_name
+          and c.column_name = required.col
+      );
+
+      if missing_columns is not null then
+        missing_objects := pg_catalog.array_append(
+          missing_objects,
+          contract.table_name || '.' || pg_catalog.array_to_string(missing_columns, ',')
+        );
+      end if;
+      missing_columns := null;
+    end if;
+  end loop;
+
+  if pg_catalog.to_regprocedure('public.resolve_recursive_earth_sync_identity(uuid)') is null then
+    missing_objects := pg_catalog.array_append(
+      missing_objects,
+      'resolve_recursive_earth_sync_identity(uuid)'
+    );
+  end if;
+
+  return pg_catalog.jsonb_build_object(
+    'ready', pg_catalog.cardinality(missing_objects) = 0,
+    'missing', pg_catalog.to_jsonb(missing_objects)
+  );
+end
+$function$;
+
+revoke all on function public.recursive_earth_sync_schema_status()
+  from public, anon, authenticated;
+grant execute on function public.recursive_earth_sync_schema_status()
+  to service_role;
+
 -- Intentionally no UPDATE or DELETE grants/policies for audit events.
 -- Intentionally no grants to anon.
 -- The server adapter must resolve identity_id from verified Auth UUID via
