@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDirtySignal } from '../../lib/useDirtySignal';
 import type {
   EconomicIntelligenceSnapshot,
   EcosystemUser,
@@ -38,6 +39,7 @@ interface RecoinEconomyViewProps {
   intelligence: EconomicIntelligenceSnapshot | null;
   walletFocusKey?: number;
   onRefresh: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const LOVE_CATEGORIES: LoveCategory[] = [
@@ -63,6 +65,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   intelligence,
   walletFocusKey = 0,
   onRefresh,
+  onDirtyChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'wallets' | 'love_ulvees' | 'value_registry' | 'ledger'>('wallets');
 
@@ -87,6 +90,19 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  useDirtySignal(
+    loveCategory !== 'idea' ||
+      loveTitle.trim().length > 0 ||
+      loveDesc.trim().length > 0 ||
+      assetTitle.trim().length > 0 ||
+      assetKind !== 'creation' ||
+      assetUnits !== 5000 ||
+      assetMethod !== 'Internal Ecosystem Unit Reference Model' ||
+      transferTo !== 'wallet-treasury' ||
+      transferAmount !== 5 ||
+      transferNote !== 'Ecosystem collaboration settlement',
+    onDirtyChange
+  );
 
   const hasSectorWriteAccess = user.role === 'owner' || user.permissions.can_access_recoin !== false;
   const userWallet = useMemo(
@@ -165,6 +181,7 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
       });
       setLoveTitle('');
       setLoveDesc('');
+      setLoveCategory('idea');
       setMsg(
         `ULVEES settled LOVE (${loveCategory}) input: +${res.contribution?.recoin_awarded || 0} earned RECOIN recorded.`
       );
@@ -193,6 +210,9 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
         },
       });
       setAssetTitle('');
+      setAssetKind('creation');
+      setAssetUnits(5000);
+      setAssetMethod('Internal Ecosystem Unit Reference Model');
       setMsg(
         `Registered "${res.item.title}" (${res.item.valuation_units} internal units; external_market_claim=false).`
       );
@@ -215,6 +235,9 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
         body: { to_wallet_id: transferTo, amount: transferAmount, note: transferNote },
       });
       setMsg(`Transferred ${transferAmount} earned RECOIN to ${transferTo}.`);
+      setTransferTo('wallet-treasury');
+      setTransferAmount(5);
+      setTransferNote('Ecosystem collaboration settlement');
       await onRefresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Transfer failed.');
