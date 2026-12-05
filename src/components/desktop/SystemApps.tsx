@@ -98,7 +98,7 @@ export const FilesManagerApp: React.FC<{
       try{window.localStorage.removeItem(storageKey);legacyScratchpad.current=null;}catch{/* Keep the legacy copy if cleanup is blocked. */}
     }
   },[durable.status,durable.lastSavedAt,draft,storageKey]);
-  useEffect(()=>{onDirtyChange(durable.hasUnsavedChanges);},[durable.status,onDirtyChange]);
+  useEffect(()=>{onDirtyChange(durable.hasUnsavedChanges);},[durable.hasUnsavedChanges,onDirtyChange]);
   const artifacts=useMemo(()=>[
     ...descendants.map(d=>({id:d.id,title:d.name,kind:'Descendant application',detail:`v${d.version} · Gen ${d.generation_number}`,search:[d.name,d.slug,d.purpose,d.owner_name].join(' '),target:'app:descendants'})),
     ...quantumExperiments.map(q=>({id:q.id,title:q.title,kind:'Quantum experiment',detail:`${q.paradigm} · ${q.qubit_count} qubits`,search:[q.title,q.paradigm,q.created_by].join(' '),target:'app:quantum'})),
