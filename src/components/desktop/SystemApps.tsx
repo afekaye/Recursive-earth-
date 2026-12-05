@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, AlertTriangle, AppWindow, Bell, Check, ChevronRight, CircleHelp,
   Clock3, CloudOff, Database, FileCode2, FileText, Folder, HardDrive,
@@ -80,7 +80,24 @@ export const FilesManagerApp: React.FC<{
   const [saved,setSaved]=useState('');
   const [query,setQuery]=useState('');
   const [error,setError]=useState<string|null>(null);
-  useEffect(()=>{if(durable.status==='saved')setSaved(draft);},[durable.status,draft]);
+  const legacyScratchpad = useRef<string | null>(null);
+  const legacyMigrationStarted = useRef(false);
+  useEffect(()=>{
+    if(durable.status!=='saved'||durable.lastSavedAt!==null||legacyMigrationStarted.current)return;
+    legacyMigrationStarted.current=true;
+    try {
+      const legacy=window.localStorage.getItem(storageKey);
+      if(legacy!==null&&legacy.length>0){legacyScratchpad.current=legacy;setDraft(legacy);}
+    } catch {
+      setError('Legacy browser scratchpad could not be read. The previous local storage may be unavailable.');
+    }
+  },[durable.status,durable.lastSavedAt,storageKey]);
+  useEffect(()=>{
+    if(durable.status==='saved')setSaved(draft);
+    if(durable.status==='saved'&&durable.lastSavedAt&&legacyScratchpad.current===draft){
+      try{window.localStorage.removeItem(storageKey);legacyScratchpad.current=null;}catch{/* Keep the legacy copy if cleanup is blocked. */}
+    }
+  },[durable.status,durable.lastSavedAt,draft,storageKey]);
   useEffect(()=>{onDirtyChange(durable.status==='saving'||durable.status==='error');},[durable.status,onDirtyChange]);
   const artifacts=useMemo(()=>[
     ...descendants.map(d=>({id:d.id,title:d.name,kind:'Descendant application',detail:`v${d.version} · Gen ${d.generation_number}`,search:[d.name,d.slug,d.purpose,d.owner_name].join(' '),target:'app:descendants'})),
