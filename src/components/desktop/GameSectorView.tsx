@@ -47,7 +47,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   const { selectedId, showCreator, name, genre, description, playingModuleId, grid, turns, score } = durable.value;
   const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
   const setSelectedId = (selectedId: string) => patchDraft({ selectedId });
-  const setShowCreator = (showCreator: boolean) => patchDraft({ showCreator });
+  const setShowCreator = (next: boolean | ((current: boolean) => boolean)) => patchDraft({ showCreator: typeof next === 'function' ? next(showCreator) : next });
   const setName = (name: string) => patchDraft({ name });
   const setGenre = (genre: GameSectorModule['genre']) => patchDraft({ genre });
   const setDescription = (description: string) => patchDraft({ description });
