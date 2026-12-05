@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RecursiveEarthStore } from '../server/store';
+
+test('competition awards require Owner approval and settle once into the RECOIN ledger', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find(u => u.role === 'owner')!;
+    const steward = users.find(u => u.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const start_at = new Date(Date.now() - 60_000).toISOString();
+    const end_at = new Date(Date.now() + 86_400_000).toISOString();
+    const created = store.createCompetition({ kind: 'currency_artwork', title: 'Currency artwork', period_key: '2026-12', description: 'Original artwork competition', start_at, end_at, prize_pool: 100 }, owner);
+    assert.equal(created.ok, true);
+    const id = created.competition!.id;
+    assert.equal(store.setCompetitionStatus(id, 'active', owner).ok, true);
+    const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork' }, steward);
+    assert.equal(entry.ok, true);
+    assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate' }, steward).ok, false);
+    assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, steward).ok, false);
+    assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, steward).ok, false);
+    assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, owner).ok, true);
+    const paid = store.approveCompetitionPayout(id, entry.entry!.id, owner);
+    assert.equal(paid.ok, true);
+    assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false);
+    const state = store.getRecoinState(owner);
+    assert.ok(state.ledger.some(x => x.id === paid.ledger_id && x.event_id === `competition:${id}:${entry.entry!.id}` && x.issuance_category === 'competition_prize' && x.amount === 75));
+    assert.equal(store.getEconomyOverview(owner).wallets.find(w => w.owner_id === steward.id)?.earned_balance, 75);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('competition prize commitments cannot exceed the Owner-defined pool', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-budget-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find(u => u.role === 'owner')!;
+    const steward = users.find(u => u.role === 'steward')!;
+    const start_at = new Date(Date.now() - 60_000).toISOString();
+    const end_at = new Date(Date.now() + 86_400_000).toISOString();
+    const p = store.createCompetition({ kind: 'farmer_of_the_year', title: 'Farmer of the Year', period_key: '2026', description: '', start_at, end_at, prize_pool: 10 }, owner).competition!;
+    store.setCompetitionStatus(p.id, 'active', owner);
+    const e = store.submitCompetitionEntry(p.id, { title: 'Farm records', description: 'Verified production records and supporting farm evidence.', submission_url: 'https://example.test/farm' }, steward).entry!;
+    assert.equal(store.judgeCompetitionEntry(p.id, e.id, { score: 90, rank: 1, prize: 11, approved: true }, owner).ok, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
