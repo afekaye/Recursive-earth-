@@ -20,6 +20,9 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     const id = created.competition!.id;
     assert.equal(store.setCompetitionStatus(id, 'active', owner).ok, true);
     assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: false } }, owner).ok, true);
+    assert.equal(store.listCompetitions(steward).length, 1, 'eligible Love can browse without RECOIN capability');
+    assert.equal(store.submitCompetitionEntry(id, { title: 'Missing metrics', description: 'A valid description but no performance metrics.', submission_url: 'https://example.test/no-metrics' }, steward).ok, false);
+    assert.equal(store.submitCompetitionEntry(id, { title: 'Invalid metrics', description: 'Farmer score exceeds the allowed score range.', submission_url: 'https://example.test/bad-metrics', performance_metrics: { views: 1 } }, steward).ok, false);
     const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork', performance_metrics: { views: 100, votes: 10 } }, steward);
     assert.equal(entry.ok, true);
     assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate', performance_metrics: { views: 100, votes: 10 } }, steward).ok, false);
