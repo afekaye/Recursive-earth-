@@ -992,7 +992,7 @@ export type CompetitionKind = 'currency_artwork' | 'monthly_advertiser' | 'video
 export interface CompetitionEntry {
   id: string; participant_id: string; participant_email: string; participant_name: string;
   title: string; description: string; submission_url: string; evidence_refs: string[];
-  performance_metrics?: Record<string, number>; metrics_verified?: boolean;
+  performance_metrics?: Record<string, number>; metrics_verified?: boolean; allow_public_promotion?: boolean;
   score: number | null; rank: number | null; proposed_prize: number;
   status: 'submitted' | 'under_review' | 'approved_for_payout' | 'paid' | 'rejected';
   payout_ledger_id: string | null; created_at: string; judged_at: string | null;
@@ -1001,7 +1001,7 @@ export interface CompetitionEntry {
 export interface CompetitionProgram {
   id: string; kind: CompetitionKind; title: string; period_key: string; description: string;
   start_at: string; end_at: string; prize_pool: number; paid_total: number;
-  status: 'draft' | 'active' | 'closed' | 'archived'; entries: CompetitionEntry[];
+  status: 'draft' | 'active' | 'closed' | 'archived'; results_published?: boolean; entries: CompetitionEntry[];
   created_by: string; created_at: string; updated_at: string;
 }
 
