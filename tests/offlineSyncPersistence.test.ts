@@ -17,7 +17,7 @@ test('offline snapshot persistence reports unavailable browser storage instead o
     assert.equal(saved, false, 'storage failure must be visible to the caller');
 
     const loaded = await loadOfflineSnapshot('snapshot-storage-unavailable');
-    assert.equal(loaded, null, 'unavailable storage must not fabricate a cached snapshot');
+    assert.equal(loaded.status, 'unavailable', 'unavailable storage must be distinguishable from a missing snapshot');
 
     const queued = await listOfflineMutations();
     assert.equal(queued, null, 'an unreadable queue must not be mistaken for a genuinely empty queue');

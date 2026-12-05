@@ -357,7 +357,7 @@ export default function App() {
       let cachedSnapshotLoaded = false;
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
-        if (cached) {
+        if (cached.status === 'found') {
           cachedSnapshotLoaded = true;
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
@@ -393,6 +393,10 @@ export default function App() {
             setDesktopPreferences(cached.data.desktop_preferences);
           }
           setLastSyncedAt(cached.saved_at);
+        } else if (cached.status === 'unavailable') {
+          setSyncBanner(
+            `Offline snapshot could not be read; stored data was left untouched. ${cached.message}`
+          );
         }
       }
       if (!navigator.onLine) {

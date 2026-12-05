@@ -25,6 +25,7 @@ import type {
 } from '../../types/recursiveEarth';
 
 interface RecoinEconomyViewProps {
+  onDirtyChange?: (dirty: boolean) => void;
   user: EcosystemUser;
   recoinState: {
     policy: RecoinPolicy;
