@@ -113,7 +113,7 @@ begin
   snapshot_hash := pg_catalog.encode(
     extensions.digest(
       pg_catalog.convert_to(
-        p_snapshot::text || E'\\n' || p_actor_local_id || E'\\n' || p_actor_email || E'\\n' || p_action,
+        pg_catalog.jsonb_build_array(p_snapshot, p_actor_local_id, p_actor_email, p_action)::text,
         'UTF8'
       ),
       'sha256'
