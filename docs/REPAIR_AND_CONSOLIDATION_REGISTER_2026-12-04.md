@@ -391,11 +391,14 @@ These requirements are consolidated as architecture direction and Owner requirem
 - Branch comparison at inspection: 2 commits ahead of `main`, 0 behind; changed files are `server.ts` and `server/store.ts`.
 - Exact route source was re-fetched and inspected. No push workflow run was returned for the latest commit. Runtime tests, full typecheck and production build remain outstanding. Do not merge or call this verified complete.
 
-### 14.2 GAME-SECTOR play authorization review
-- PR #4 remains isolated, draft and unmerged: `repair/game-module-owner-only-access`.
+### 14.2 GAME-SECTOR authorization and capability hardening
+- PR #4 remains isolated, draft and unmerged: `repair/game-module-owner-only-access-2026-12-05`.
 - The store-level `recordGamePlay` guard checks module existence and denies a non-Owner when `access_policy === 'owner_only'` unless that actor is the module creator. Owner remains permitted.
-- The API route calls this store method after authentication, so the check is applied at the mutation boundary rather than relying on client-side visibility.
-- Static source review supports the intended access rule. No runtime authorization tests, typecheck or build have been established. Keep the PR draft pending tests for Owner, creator, unrelated authenticated user, inactive/paused module and missing module cases.
+- Further review found a separate fail-open condition in `hasGameAccess`: a missing/undefined `can_access_game_sector` permission previously passed because the code checked only `!== false`. The PR now requires the literal boolean `true` for non-Owner users.
+- The PR also requires the user to see the GAME-SECTOR through `listSectorsForUser`, and filters `sector_scoped` modules against the user's accessible sectors. Owner remains permitted to see all modules.
+- The API route calls the store methods after authentication, so authorization is enforced server-side rather than relying on client-side visibility.
+- Latest PR #4 commit: `91c0ed94f801bc0581fbc8e356c4f6f818b33e5c`; branch comparison: 2 commits ahead of `main`, 0 behind; one changed file (`server/store.ts`).
+- Static source was re-fetched and inspected. No runtime authorization tests, typecheck or build have been established. Keep the PR draft pending tests for Owner, creator, unrelated authorized user, missing/false/string capability, inaccessible sector, sector-scoped module visibility, inactive/paused module and missing module cases.
 
 ### 14.3 Encrypted restore rollback — still blocked
 - Reinspection of `main` confirms the restore sequence writes the candidate primary, checks its hash/structure/counts, and then promotes it to `.last-good`.
