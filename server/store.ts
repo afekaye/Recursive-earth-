@@ -6883,10 +6883,21 @@ export class RecursiveEarthStore {
     let statusChanged = false;
     const now = Date.now();
     for (const competition of this.state.hopedalot_competitions || []) {
-      if (competition.status === 'scheduled' && now >= Date.parse(competition.starts_at) && now <= Date.parse(competition.ends_at)) {
-        competition.status = 'open'; competition.updated_at = new Date(now).toISOString(); statusChanged = true;
-      } else if (competition.status === 'open' && now > Date.parse(competition.ends_at)) {
-        competition.status = 'submission_closed'; competition.updated_at = new Date(now).toISOString(); statusChanged = true;
+      const startsAt = Date.parse(competition.starts_at);
+      const endsAt = Date.parse(competition.ends_at);
+      if (competition.status === 'scheduled' && now > endsAt) {
+        // A scheduled competition never queried during its window must still close.
+        competition.status = 'submission_closed';
+        competition.updated_at = new Date(now).toISOString();
+        statusChanged = true;
+      } else if (competition.status === 'scheduled' && now >= startsAt && now <= endsAt) {
+        competition.status = 'open';
+        competition.updated_at = new Date(now).toISOString();
+        statusChanged = true;
+      } else if (competition.status === 'open' && now > endsAt) {
+        competition.status = 'submission_closed';
+        competition.updated_at = new Date(now).toISOString();
+        statusChanged = true;
       }
     }
     if (statusChanged) this.persistToDisk();
