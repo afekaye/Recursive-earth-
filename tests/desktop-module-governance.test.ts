@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { RecursiveEarthStore } from '../server/store';
+import { RecursiveEarthStore } from '../server/store.ts';
 
 function createFixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-desktop-governance-'));
@@ -33,6 +33,7 @@ function createFixture() {
   const love = provisioned.user!;
   store.updatePolicies(
     {
+      allow_will_assistant: true,
       allow_os_interoperability: true,
       allow_sponsorship_intelligence: true,
       allow_social_external_bridges: false,
