@@ -526,3 +526,10 @@ This review is static source inspection only. No application code, tests, main b
 - A targeted follow-up retrieval for the beginning of that message returned no matching conversation/source text. The historical locator is therefore useful for locating the original chat message in the user's chat history, but it is not a source recovery.
 - The earlier `DesktopEnvironment.tsx` paste is separately located at approximately 07:19 UTC; its imports establish the expected `./EcosystemHubApps` and `./SystemApps` dependency names, not the implementation of either module.
 - No `SystemApps.tsx` source message or attachment is evidenced by the retrieved history.
+
+
+### 18.7 Atomic-write primitive inspection
+- Audit-branch `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` implements `atomicWriteFile` by writing a same-directory temporary file, looping until all bytes are written, calling `fsyncSync` on the file, closing it, and renaming it over the target.
+- It then attempts to fsync the containing directory, but catches and suppresses any directory-open/fsync error as unsupported. Therefore file-content flush is explicit; directory-entry durability is best-effort and cannot be reported as a verified guarantee on every host/filesystem.
+- Neither inspected `server/store.ts` nor `server/backupManager.ts` contains a restore journal or startup transaction-reconciliation marker.
+- This narrows the storage review: preserve the existing atomic-write primitive, but expose/report directory-fsync capability or platform limitation in the recovery protocol and test on supported deployment filesystems. Do not claim universal power-loss durability from read-back hashes alone.
