@@ -748,6 +748,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     if (activeFace !== 'balance') {
       addIfVisible(appById.get('app:balance'));
     }
+    addIfVisible(appById.get('app:sector_catalogue'));
     addIfVisible(appById.get('app:game_sector'));
     addIfVisible(appById.get('app:recoin_economy'));
     addIfVisible(appById.get('app:atomic_earth'));
