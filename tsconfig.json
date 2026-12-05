@@ -24,6 +24,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["dist", "backups", "node_modules"]
+  "exclude": ["dist", "backups"]
 }
