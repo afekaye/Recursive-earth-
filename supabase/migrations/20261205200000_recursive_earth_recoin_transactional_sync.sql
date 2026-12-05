@@ -5,6 +5,7 @@
 create schema if not exists recursive_earth_private;
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
+grant usage on schema extensions to service_role;
 revoke all on schema recursive_earth_private from public, anon, authenticated;
 grant usage on schema recursive_earth_private to service_role;
 
