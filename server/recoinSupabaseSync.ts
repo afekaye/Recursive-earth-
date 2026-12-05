@@ -11,6 +11,7 @@ import type {
   ReinvestmentRecord,
   UlveesExchangeRecord,
   UniversalValueRegistryItem,
+  UcreCreationDna,
 } from '../src/types/recursiveEarth.ts';
 
 export interface RecoinCloudSnapshot {
@@ -23,6 +24,7 @@ export interface RecoinCloudSnapshot {
   loans: RecoinLoanRecord[];
   love_contributions: LoveContributionRecord[];
   value_registry: UniversalValueRegistryItem[];
+  ucre_records: UcreCreationDna[];
   ulvees_exchanges: UlveesExchangeRecord[];
   negative_challenges: NegativeChallengeRecord[];
   reinvestments: ReinvestmentRecord[];
@@ -57,7 +59,7 @@ export function validateRecoinCloudSnapshot(value: unknown): RecoinCloudSnapshot
   if (!isObject(value) || value.schema_version !== 1 || !isObject(value.policy)) return null;
   const arrays = [
     'wallets', 'ledger', 'relationships', 'loans', 'love_contributions',
-    'value_registry', 'ulvees_exchanges', 'negative_challenges', 'reinvestments',
+    'value_registry', 'ucre_records', 'ulvees_exchanges', 'negative_challenges', 'reinvestments',
   ] as const;
   if (!arrays.every((key) => isObjectArray(value[key]))) return null;
   if (!isObject(value.login_award_timestamps) ||
