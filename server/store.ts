@@ -2294,6 +2294,14 @@ export class RecursiveEarthStore {
               parsed.recoin_policy.launch_day_valuation_basis = defRp.launch_day_valuation_basis;
               dirty = true;
             }
+            if (parsed.recoin_policy.billing_enabled !== false) {
+              parsed.recoin_policy.billing_enabled = false;
+              dirty = true;
+            }
+            if (typeof parsed.recoin_policy.treasury_reserve_ratio_pct !== 'number') {
+              parsed.recoin_policy.treasury_reserve_ratio_pct = defRp.treasury_reserve_ratio_pct;
+              dirty = true;
+            }
           }
           if (!Array.isArray(parsed.recoin_ledger)) {
             parsed.recoin_ledger = [];
