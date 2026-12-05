@@ -49,7 +49,7 @@ The feature gate is off by default. If it is off, existing local behavior remain
 
 ## Remaining validation and limits
 
-- CI verifies TypeScript, application build, and static synchronization/security contracts. It does not execute the SQL against a PostgreSQL instance.
+- CI applies the migration to an ephemeral PostgreSQL 16 service, exercises Owner-only bootstrap, revision compare-and-swap, idempotent replay, stale-write rejection and role/RLS grants, then runs the TypeScript and application test/build suites. This is not a live Supabase project test.
 - No Supabase development branch was created. Creating one can incur additional compute charges and needs separate cost approval.
 - The first version stores a bounded JSON snapshot (8 MiB maximum). For long-term high-volume ledger growth, move ledger history to normalized append-only event rows with paginated hydration before approaching that cap.
 - Offline RECOIN financial mutations remain blocked; they are not queued for later replay. This is intentional until an offline reservation/escrow protocol can guarantee no double-spend.
