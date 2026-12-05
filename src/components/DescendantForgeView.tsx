@@ -75,7 +75,7 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
         evolveNotes.trim()
     );
     onDirtyChangeRef.current(dirty);
-  }, [showCreateForm, name, purpose, evolveVersion, evolveNotes, durable.status]);
+  }, [showCreateForm, name, purpose, evolveVersion, evolveNotes, durable.hasUnsavedChanges]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
