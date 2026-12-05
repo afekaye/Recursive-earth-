@@ -6992,6 +6992,117 @@ export class RecursiveEarthStore {
     return { ok: true, competition };
   }
 
+  public generateHopedalotAnnualCalendar(
+    year: number,
+    owner: EcosystemUser
+  ): { ok: boolean; created?: number; competitions?: HopedalotCompetition[]; error?: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Verified Original Owner authority is required.' };
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+      return { ok: false, error: 'Calendar year must be a whole year between 2000 and 2200.' };
+    }
+    if (!this.state.hopedalot_competitions) this.state.hopedalot_competitions = [];
+    const yearLabel = String(year);
+    const planned: Array<{
+      stream: HopedalotCompetitionStream;
+      title: string;
+      cycle_label: string;
+      sequence_number: number | null;
+      starts_at: string;
+      ends_at: string;
+      rules_summary: string;
+    }> = [];
+    const yearStart = Date.UTC(year, 0, 1);
+    const nextYearStart = Date.UTC(year + 1, 0, 1);
+    for (let sequence = 1; sequence <= 10; sequence += 1) {
+      const start = yearStart + Math.floor((nextYearStart - yearStart) * (sequence - 1) / 10);
+      const end = yearStart + Math.floor((nextYearStart - yearStart) * sequence / 10);
+      planned.push({
+        stream: 'currency_artwork',
+        title: `RECOIN Currency Artwork Competition ${String(sequence).padStart(2, '0')} · ${yearLabel}`,
+        cycle_label: yearLabel,
+        sequence_number: sequence,
+        starts_at: new Date(start).toISOString(),
+        ends_at: new Date(end).toISOString(),
+        rules_summary: 'Submit original currency artwork. Stable RECOIN denominations and monetary identity are preserved; artwork editions are governed separately.',
+      });
+    }
+    for (let month = 0; month < 12; month += 1) {
+      const cycle = `${yearLabel}-${String(month + 1).padStart(2, '0')}`;
+      const start = Date.UTC(year, month, 1);
+      const end = Date.UTC(year, month + 1, 1);
+      planned.push({
+        stream: 'monthly_advertiser',
+        title: `Advertiser & Brand Ambassador Competition · ${cycle}`,
+        cycle_label: cycle,
+        sequence_number: null,
+        starts_at: new Date(start).toISOString(),
+        ends_at: new Date(end).toISOString(),
+        rules_summary: 'Monthly advertiser and brand ambassador performance competition. Sponsorship and paid promotion must be disclosed.',
+      });
+      planned.push({
+        stream: 'monthly_video_ambassador',
+        title: `Video Ambassador Competition · ${cycle}`,
+        cycle_label: cycle,
+        sequence_number: null,
+        starts_at: new Date(start).toISOString(),
+        ends_at: new Date(end).toISOString(),
+        rules_summary: 'Monthly video ambassador competition. Participants must hold or obtain rights to all submitted media.',
+      });
+    }
+    planned.push({
+      stream: 'farmers_of_the_year',
+      title: `Farmers of the Year Awards · ${yearLabel}`,
+      cycle_label: yearLabel,
+      sequence_number: null,
+      starts_at: new Date(yearStart).toISOString(),
+      ends_at: new Date(nextYearStart).toISOString(),
+      rules_summary: 'Annual agricultural recognition based on documented farm achievements and submitted photo/video evidence.',
+    });
+
+    const existing = this.state.hopedalot_competitions;
+    for (const item of planned) {
+      const duplicate = existing.some((current) =>
+        current.stream === item.stream &&
+        current.cycle_label.toLowerCase() === item.cycle_label.toLowerCase() &&
+        (item.stream !== 'currency_artwork' || current.sequence_number === item.sequence_number)
+      );
+      if (duplicate) return { ok: false, error: `Calendar generation stopped: ${item.stream} cycle ${item.cycle_label} already exists. No new competitions were created.` };
+    }
+
+    const now = new Date().toISOString();
+    const created = planned.map((item): HopedalotCompetition => ({
+      id: crypto.randomUUID(),
+      stream: item.stream,
+      title: item.title,
+      cycle_label: item.cycle_label,
+      sequence_number: item.sequence_number,
+      status: Date.parse(item.starts_at) > Date.now() ? 'scheduled' : Date.parse(item.ends_at) > Date.now() ? 'open' : 'submission_closed',
+      starts_at: item.starts_at,
+      ends_at: item.ends_at,
+      rules_version: 1,
+      rules_summary: item.rules_summary,
+      entry_fee_enabled: false,
+      prize_pool_amount: 0,
+      prize_unit: 'unfunded',
+      created_by: owner.id,
+      created_at: now,
+      updated_at: now,
+    }));
+    this.state.hopedalot_competitions.unshift(...created);
+    this.recordAudit({
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'HOPEDALOT_ANNUAL_CALENDAR_GENERATED',
+      severity: 'info',
+      resource_type: 'hopedalot_competition_calendar',
+      resource_id: yearLabel,
+      outcome: 'allowed',
+      details: `Owner generated ${created.length} free-entry competition cycles for ${yearLabel}; no prize funding or RECOIN issuance occurred.`,
+    });
+    this.persistToDisk();
+    return { ok: true, created: created.length, competitions: created };
+  }
+
   public submitHopedalotEntry(
     competitionId: string,
     input: { submission_title: string; description: string; media_references?: string[]; rights_confirmed: boolean; sponsorship_disclosed?: boolean },
