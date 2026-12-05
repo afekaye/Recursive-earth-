@@ -69,3 +69,9 @@ The migration is now installed in the existing live Supabase project. The privat
 - The repository's durable-state plan remains design-only. General app state is file-backed, `SESSION_SECRET` has an ephemeral development fallback, and production requires a stable server-side session secret. A durable shared-state adapter, encryption/decryption, and identity/session persistence boundary are not implemented.
 - Cloud sync remains feature-gated OFF; no cloud snapshot has been initialized. Initial seeding must remain an explicit Owner-confirmed operation after verifying the exact local source counts and backup digest.
 - No production deployment, merge, cloud seed, wallet/ledger mutation, paid Supabase branch, or modification to `re_descendants` or the three protected root records occurred during this verification.
+
+
+### Production session-signing hardening — 2026-12-05
+- `server/security.ts` now rejects production session signing when `SESSION_SECRET` is missing or shorter than 32 characters. A random in-memory fallback remains development-only.
+- This is fail-closed: production authentication will not silently issue restart-unstable sessions. Configure a stable high-entropy value in the hosting provider's private secret store before deployment.
+- CI is running for this change; production deployment remains blocked until durable shared application-state storage and the private runtime secrets are configured.
