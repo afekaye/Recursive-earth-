@@ -8379,8 +8379,16 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
-    const amount = Math.round(Number(input.amount) || 0);
-    if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
+    const amount = Number(input.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return { ok: false, error: 'Transfer amount must be a positive whole number of RECOIN.' };
+    }
+    if (typeof input.to_wallet_id !== 'string' || !input.to_wallet_id.trim()) {
+      return { ok: false, error: 'A destination wallet is required.' };
+    }
+    if (typeof input.note !== 'string' || input.note.trim().length > 500) {
+      return { ok: false, error: 'Transfer note must be 500 characters or fewer.' };
+    }
 
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
@@ -8389,13 +8397,13 @@ export class RecursiveEarthStore {
       `${actor.display_name} (${actor.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
+    const toWallet = (this.state.recoin_wallets || []).find((wallet) => wallet.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
     if (toWallet.owner_type === 'user') {
       return {
         ok: false,
-        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
+        error: 'Peer-to-peer RECOIN transfers remain paused until Verified Loved Ones verification, recipient consent, and Owner authorization are recorded.',
       };
     }
     if (toWallet.owner_type === 'treasury') {
@@ -8403,22 +8411,18 @@ export class RecursiveEarthStore {
         return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
       }
     } else if (actor.role !== 'owner') {
-      return {
-        ok: false,
-        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
-      };
+      return { ok: false, error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.' };
     }
     if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
-
-    // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
-    if (fromWallet.earned_balance < amount) {
+    if (fromWallet.earned_balance < amount || fromWallet.balance < amount) {
       return {
         ok: false,
-        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`,
+        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, total=${fromWallet.balance}; generosity is ring-fenced).`,
       };
     }
 
     const now = new Date().toISOString();
+    const transactionId = crypto.randomUUID();
     fromWallet.earned_balance -= amount;
     fromWallet.balance -= amount;
     fromWallet.updated_at = now;
@@ -8427,33 +8431,54 @@ export class RecursiveEarthStore {
     toWallet.updated_at = now;
 
     if (!Array.isArray(this.state.recoin_ledger)) this.state.recoin_ledger = [];
-    this.state.recoin_ledger.unshift({
-      id: crypto.randomUUID(),
-      wallet_id: toWallet.id,
-      event_id: `xfer:${crypto.randomUUID()}`,
-      issuance_category: 'transfer',
-      recipient_id: toWallet.owner_id,
-      recipient_email: toWallet.owner_label,
+    const note = input.note.trim() || 'Ecosystem collaboration';
+    const common = {
+      transaction_id: transactionId,
+      issuance_category: 'transfer' as const,
       amount,
-      reason: `Earned RECOIN transfer from ${actor.email}: ${input.note.trim() || 'Ecosystem collaboration'}`,
+      requested_amount: amount,
+      reason: `Earned RECOIN transfer: ${note}`,
       verified_source_type: 'wallet_transfer',
-      verified_source_id: fromWallet.id,
-      status: 'awarded',
+      verified_source_id: transactionId,
+      status: 'awarded' as const,
       created_at: now,
-    });
+    };
+    this.state.recoin_ledger.unshift(
+      {
+        ...common,
+        id: crypto.randomUUID(),
+        wallet_id: fromWallet.id,
+        event_id: `xfer-debit:${transactionId}`,
+        counterparty_wallet_id: toWallet.id,
+        recipient_id: actor.id,
+        recipient_email: actor.email,
+        direction: 'debit',
+      },
+      {
+        ...common,
+        id: crypto.randomUUID(),
+        wallet_id: toWallet.id,
+        event_id: `xfer-credit:${transactionId}`,
+        counterparty_wallet_id: fromWallet.id,
+        recipient_id: toWallet.owner_id,
+        recipient_email: toWallet.owner_label,
+        direction: 'credit',
+      }
+    );
     this.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'RECOIN_WALLET_TRANSFER',
       severity: 'info',
       resource_type: 'recoin',
-      resource_id: toWallet.id,
+      resource_id: transactionId,
       outcome: 'allowed',
-      details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}.`,
+      details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}; both wallet legs recorded.`,
     });
     this.persistToDisk();
     return { ok: true };
   }
+
 
   // ---------------------------------------------------------------------------
   // Atomic Earth, Universal Scale Layer, Machine Generation & Digital Twins
