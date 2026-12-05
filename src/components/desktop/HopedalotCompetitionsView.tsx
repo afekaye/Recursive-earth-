@@ -26,6 +26,7 @@ export const HopedalotCompetitionsView: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [stream, setStream] = useState<HopedalotCompetitionStream>('currency_artwork');
+  const [calendarYear, setCalendarYear] = useState(String(new Date().getFullYear()));
   const [title, setTitle] = useState('');
   const [cycle, setCycle] = useState('');
   const [sequence, setSequence] = useState('');
@@ -88,6 +89,13 @@ export const HopedalotCompetitionsView: React.FC<{
     });
     setTitle(''); setCycle(''); setSequence(''); setStartsAt(''); setEndsAt(''); setRules('');
   }, 'Competition created. Entry fees remain disabled and no prize funds were issued.');
+
+  const generateCalendar = () => run(async () => {
+    const year = Number(calendarYear);
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) throw new Error('Enter a calendar year between 2000 and 2200.');
+    const result = await apiRequest<{ created: number }>(`/api/owner/competitions/calendar/${year}/generate`, { method: 'POST' });
+    setNotice(`Generated ${result.created} competition cycles for ${year}. All entries remain free and prizes remain unfunded.`);
+  }, 'Annual competition calendar generated.');
 
   const submitEntry = () => run(async () => {
     await apiRequest(`/api/competitions/${selectedCompetition}/entries`, {
@@ -165,6 +173,12 @@ export const HopedalotCompetitionsView: React.FC<{
           <label className="text-xs text-slate-400">Ends at<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-sm" /></label>
         </div>
         <label className="block text-xs text-slate-400">Published rules summary<textarea value={rules} onChange={(e) => setRules(e.target.value)} rows={3} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-sm" /></label>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
+          <label className="text-xs text-slate-400">Generate full annual calendar
+            <input type="number" min="2000" max="2200" value={calendarYear} onChange={(e) => setCalendarYear(e.target.value)} className="ml-2 w-24 rounded-lg bg-slate-950 border border-slate-700 p-2 text-sm text-slate-100" />
+          </label>
+          <button disabled={busy || !calendarYear} onClick={() => void generateCalendar()} className="rounded-lg border border-amber-500 px-3 py-2 text-sm text-amber-200 disabled:opacity-40">Generate 35-cycle calendar</button>
+        </div>
         <button disabled={busy || !title.trim() || !cycle.trim() || !startsAt || !endsAt || !rules.trim()} onClick={() => void createCompetition()} className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-40">Create competition</button>
       </section>}
 
