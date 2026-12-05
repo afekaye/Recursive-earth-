@@ -66,3 +66,8 @@ test('layout reset requires confirmation for every dirty window', () => {
     'second',
   ]);
 });
+
+test('sign out requires confirmation while any window has unsaved work', () => {
+  const windows = [makeWindow('dirty'), makeWindow('clean', { isDirty: false })];
+  assert.deepEqual(getUnsavedWindowIdsForAction(windows, { type: 'sign_out' }), ['dirty']);
+});
