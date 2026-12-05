@@ -90,6 +90,7 @@ set search_path = ''
 as $function$
 declare
   current_revision bigint;
+  current_mutation_id uuid;
   next_revision bigint;
   existing_hash text;
   existing_revision bigint;
@@ -134,7 +135,7 @@ begin
     on conflict (scope_id) do nothing;
   end if;
 
-  select s.revision into current_revision
+  select s.revision, s.last_mutation_id into current_revision, current_mutation_id
   from recursive_earth_private.recoin_sync_state as s
   where s.scope_id = 'global'
   for update;
@@ -146,7 +147,7 @@ begin
   end if;
 
   -- The first insert above is already the committed revision 1.
-  if p_expected_revision = 0 and current_revision = 1 then
+  if p_expected_revision = 0 and current_revision = 1 and current_mutation_id = p_mutation_id then
     insert into recursive_earth_private.recoin_sync_mutations
       (mutation_id, actor_local_id, actor_email, action, snapshot_hash, committed_revision)
     values (p_mutation_id, p_actor_local_id, p_actor_email, p_action, snapshot_hash, 1)
@@ -154,6 +155,13 @@ begin
 
     return pg_catalog.jsonb_build_object(
       'ok', true, 'duplicate', false, 'revision', 1
+    );
+  end if;
+
+  if p_expected_revision = 0 and current_revision = 1 then
+    return pg_catalog.jsonb_build_object(
+      'ok', false, 'conflict', true, 'reason', 'snapshot_already_initialized',
+      'current_revision', current_revision
     );
   end if;
 
