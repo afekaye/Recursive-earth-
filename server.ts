@@ -211,7 +211,7 @@ let recoinCloudMutationTail: Promise<void> = Promise.resolve();
 
 type RecoinCloudMutationResult<T> =
   | { ok: true; value: T; synced: boolean; revision: number | null }
-  | { ok: false; status: number; error: string; committed?: boolean };
+  | { ok: false; status: number; error: string; committed?: boolean; value?: T };
 
 async function refreshRecoinCloudState(): Promise<{ ok: boolean; error?: string }> {
   if (!isRecoinCloudSyncEnabled()) return { ok: true };
@@ -284,7 +284,7 @@ async function runRecoinCloudMutation<T>(
     // Restore the durable pre-mutation snapshot before attempting the cloud
     // transaction. The cloud compare-and-swap is the commit point.
     if (!store.applyRecoinCloudSnapshot(before, remote.revision)) {
-      return { ok: false, status: 503, error: 'Could not restore the pre-commit RECOIN snapshot; cloud mutation was not attempted.' };
+      return { ok: false, status: 503, error: 'Could not restore the pre-commit RECOIN snapshot; cloud mutation was not attempted.', value: result };
     }
 
     const committed = await commitRecoinCloudSnapshot({
@@ -301,9 +301,9 @@ async function runRecoinCloudMutation<T>(
         if (latest?.exists && latest.snapshot) {
           store.applyRecoinCloudSnapshot(latest.snapshot, latest.revision);
         }
-        return { ok: false, status: 409, error: 'Another device committed RECOIN changes first. Latest state was refreshed; review and retry this action.' };
+        return { ok: false, status: 409, error: 'Another device committed RECOIN changes first. Latest state was refreshed; review and retry this action.', value: result };
       }
-      return { ok: false, status: 503, error: 'Supabase rejected the RECOIN transaction: ' + committed.reason };
+      return { ok: false, status: 503, error: 'Supabase rejected the RECOIN transaction: ' + committed.reason, value: result };
     }
 
     if (!store.applyRecoinCloudSnapshot(candidate, committed.revision)) {
@@ -312,6 +312,7 @@ async function runRecoinCloudMutation<T>(
         status: 503,
         committed: true,
         error: 'Supabase committed this RECOIN mutation, but the local cache could not be updated. Refresh RECOIN state before retrying with the same Idempotency-Key.',
+        value: result,
       };
     }
     return { ok: true, value: result, synced: true, revision: committed.revision };
