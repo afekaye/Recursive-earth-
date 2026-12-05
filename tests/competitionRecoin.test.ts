@@ -96,3 +96,45 @@ test('competition payout restores the exact in-memory state when durable persist
     assert.notEqual(store.getEconomyOverview(owner).wallets.find(w => w.owner_id === steward.id)?.earned_balance, 75);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+
+test('Owner annual calendar creates 10 sequential artwork, 12 advertiser, 12 video and one farmer draft without funding', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-calendar-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find(u => u.role === 'owner')!;
+    const steward = users.find(u => u.role === 'steward')!;
+    assert.equal(store.generateAnnualCompetitionCalendar(2027, steward).ok, false, 'only Owner may generate the calendar');
+    const result = store.generateAnnualCompetitionCalendar(2027, owner);
+    assert.equal(result.ok, true);
+    assert.equal(result.created, 35);
+    const programmes = store.listCompetitions(owner).filter(p => p.period_key.startsWith('2027') || p.period_key === '2027');
+    assert.equal(programmes.length, 35);
+    assert.equal(programmes.filter(p => p.kind === 'currency_artwork').length, 10);
+    assert.deepEqual(programmes.filter(p => p.kind === 'currency_artwork').map(p => p.artwork_sequence).sort((a,b)=>(a||0)-(b||0)), [1,2,3,4,5,6,7,8,9,10]);
+    assert.equal(programmes.filter(p => p.kind === 'monthly_advertiser').length, 12);
+    assert.equal(programmes.filter(p => p.kind === 'video_ambassador').length, 12);
+    assert.equal(programmes.filter(p => p.kind === 'farmer_of_the_year').length, 1);
+    assert.ok(programmes.every(p => p.status === 'draft' && p.prize_pool === 0 && p.paid_total === 0 && p.entries.length === 0));
+    const duplicate = store.generateAnnualCompetitionCalendar(2027, owner);
+    assert.equal(duplicate.ok, false);
+    assert.equal(store.listCompetitions(owner).length, 35, 'duplicate generation must not create a partial second calendar');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('annual calendar generation rolls back completely when durable persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-competition-calendar-persist-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const owner = store.listUsersForOwner().find(u => u.role === 'owner')!;
+    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null };
+    const originalPersist = internal.persistToDisk;
+    internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+    const result = store.generateAnnualCompetitionCalendar(2028, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(result.ok, false);
+    assert.equal(store.listCompetitions(owner).length, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
