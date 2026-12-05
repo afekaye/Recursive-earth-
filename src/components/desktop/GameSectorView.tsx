@@ -58,7 +58,7 @@ export const GameSectorView: React.FC<GameSectorViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  useEffect(() => { onDirtyChange?.(durable.status === 'saving' || durable.status === 'error'); }, [durable.status, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(durable.hasUnsavedChanges); }, [durable.status, onDirtyChange]);
 
   const selected =
     modules.find((m) => m.id === selectedId) ||
