@@ -69,7 +69,7 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
 
   useEffect(() => {
     if (!onDirtyChangeRef.current) return;
-    const dirty = durable.status === 'saving' || durable.status === 'error' || Boolean(
+    const dirty = durable.hasUnsavedChanges || Boolean(
       (showCreateForm && (name.trim() || purpose.trim())) ||
         evolveVersion.trim() ||
         evolveNotes.trim()
