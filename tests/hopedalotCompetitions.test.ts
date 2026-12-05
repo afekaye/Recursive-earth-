@@ -39,6 +39,16 @@ test('HOPEDALOT competitions enforce Owner controls, private entries and idempot
     assert.equal(created.ok, true);
     assert.equal(created.competition?.entry_fee_enabled, false);
     const competitionId = created.competition!.id;
+    const duplicateSequence = store.createHopedalotCompetition({
+      stream: 'currency_artwork',
+      title: 'Duplicate artwork slot',
+      cycle_label: 'Test cycle',
+      sequence_number: 1,
+      starts_at: new Date(Date.now() + 120_000).toISOString(),
+      ends_at: new Date(Date.now() + 180_000).toISOString(),
+      rules_summary: 'Duplicate slot must be rejected.',
+    }, owner);
+    assert.equal(duplicateSequence.ok, false);
 
     const submitted = store.submitHopedalotEntry(competitionId, {
       submission_title: 'My currency artwork',
@@ -50,6 +60,7 @@ test('HOPEDALOT competitions enforce Owner controls, private entries and idempot
     const entryId = submitted.entry!.id;
 
     assert.equal(store.getHopedalotCompetitionSnapshot(participant).entries.length, 1);
+    assert.equal(store.reviewHopedalotEntry(entryId, { status: 'approved' }, owner).ok, false);
     assert.equal(store.reviewHopedalotEntry(entryId, { status: 'approved', score: 90 }, owner).ok, true);
     const earningInput = {
       competition_id: competitionId,
