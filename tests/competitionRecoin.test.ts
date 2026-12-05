@@ -19,14 +19,14 @@ test('competition awards require Owner approval and settle once into the RECOIN 
     assert.equal(created.ok, true);
     const id = created.competition!.id;
     assert.equal(store.setCompetitionStatus(id, 'active', owner).ok, true);
+    assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: false } }, owner).ok, true);
     const entry = store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Original design with authorship evidence and creation notes.', submission_url: 'https://example.test/artwork' }, steward);
     assert.equal(entry.ok, true);
     assert.equal(store.submitCompetitionEntry(id, { title: 'First artwork', description: 'Duplicate title and evidence should be rejected.', submission_url: 'https://example.test/duplicate' }, steward).ok, false);
     assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, steward).ok, false);
     assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, steward).ok, false);
     assert.equal(store.judgeCompetitionEntry(id, entry.entry!.id, { score: 95, rank: 1, prize: 75, approved: true }, owner).ok, true);
-    assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: false } }, owner).ok, true);
-    assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false, 'revoked RECOIN permission must block payout');
+    assert.equal(store.approveCompetitionPayout(id, entry.entry!.id, owner).ok, false, 'RECOIN permission must be revalidated at payout');
     assert.equal(store.updateUserGovernance(steward.id, { permissions: { can_access_recoin: true } }, owner).ok, true);
     const paid = store.approveCompetitionPayout(id, entry.entry!.id, owner);
     assert.equal(paid.ok, true);
