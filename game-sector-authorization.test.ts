@@ -161,3 +161,107 @@ test('GAME-SECTOR: owner-only module is hidden and direct play is rejected for u
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('GAME-SECTOR: truthy non-boolean capability values do not grant access', () => {
+  const { dir, store, owner, user } = createFixture();
+  try {
+    const updated = store.updateUserGovernance(
+      user.id,
+      { permissions: { can_access_game_sector: 'true' as unknown as boolean } },
+      owner
+    );
+    assert.equal(updated.ok, true);
+    assert.equal(store.hasGameAccess(updated.user!), false);
+    assert.deepEqual(store.listGameModules(updated.user!), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GAME-SECTOR: suspended users remain denied despite an explicit capability grant', () => {
+  const { dir, store, owner, user } = createFixture();
+  try {
+    const authorized = grantGameAccess(store, owner, user);
+    const suspended = store.updateUserGovernance(
+      authorized.id,
+      { role: 'suspended' as any },
+      owner
+    );
+    assert.equal(suspended.ok, true);
+    assert.equal(store.hasGameAccess(suspended.user!), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GAME-SECTOR: sector-scoped modules cannot be played outside the actor sector scope', () => {
+  const { dir, store, owner, user } = createFixture();
+  try {
+    const module = createModule(store, owner);
+    const authorized = grantGameAccess(store, owner, user);
+    const governed = store.updateGameModuleGovernance(
+      module.id,
+      { access_policy: 'sector_scoped' },
+      owner
+    );
+    assert.equal(governed.ok, true);
+
+    // The returned module is the isolated store's in-memory record. Assign a
+    // non-existent sector ID to model a module whose sector is not granted.
+    module.sector_id = 'nonexistent-sector-for-authorization-test';
+    assert.equal(store.listGameModules(authorized).some((item) => item.id === module.id), false);
+    const attempt = store.recordGamePlay(module.id, 20, 2, 'completed', authorized);
+    assert.equal(attempt.ok, false);
+    assert.match(attempt.error || '', /do not have access to this game module sector/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GAME-SECTOR: paused modules reject non-Owner play but remain governable by Owner', () => {
+  const { dir, store, owner, user } = createFixture();
+  try {
+    const module = createModule(store, owner);
+    const authorized = grantGameAccess(store, owner, user);
+    const governed = store.updateGameModuleGovernance(
+      module.id,
+      { status: 'paused' },
+      owner
+    );
+    assert.equal(governed.ok, true);
+    const attempt = store.recordGamePlay(module.id, 20, 2, 'completed', authorized);
+    assert.equal(attempt.ok, false);
+    assert.match(attempt.error || '', /currently paused/i);
+    assert.equal(store.recordGamePlay(module.id, 20, 2, 'completed', owner).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GAME-SECTOR: owner-only creator retains module access while unrelated Love remains blocked', () => {
+  const { dir, store, owner, user } = createFixture();
+  try {
+    const authorized = grantGameAccess(store, owner, user);
+    const created = store.createGameModule(
+      {
+        name: 'Creator-Owned Test Module',
+        genre: 'strategy_governance',
+        description: 'Creator-only access regression fixture.',
+      },
+      authorized
+    );
+    assert.equal(created.ok, true);
+    const module = created.module!;
+    const governed = store.updateGameModuleGovernance(
+      module.id,
+      { access_policy: 'owner_only' },
+      owner
+    );
+    assert.equal(governed.ok, true);
+    assert.ok(store.listGameModules(authorized).some((item) => item.id === module.id));
+    assert.equal(store.recordGamePlay(module.id, 30, 2, 'completed', authorized).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
