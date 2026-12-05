@@ -2520,7 +2520,7 @@ async function startServer() {
       if (remote.snapshot && remote.revision > store.getRecoinCloudRevision()) {
         store.applyRecoinCloudSnapshot(remote.snapshot, remote.revision);
       }
-      res.status(409).json({ error: 'A RECOIN cloud snapshot already exists; it was not overwritten.', revision: remote.revision });
+      res.status(200).json({ initialized: true, already_initialized: true, overwritten: false, revision: remote.revision });
       return;
     }
     const snapshot = store.getRecoinCloudSnapshot();
