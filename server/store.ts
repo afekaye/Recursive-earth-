@@ -8281,10 +8281,11 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const kinds: CompetitionKind[] = ['currency_artwork','monthly_advertiser','video_ambassador','farmer_of_the_year'];
     const start = Date.parse(input.start_at), end = Date.parse(input.end_at), pool = Number(input.prize_pool);
-    if (!kinds.includes(input.kind) || !input.title.trim() || !input.period_key.trim() ||
+    if (!kinds.includes(input.kind) || !input.title.trim() || input.title.trim().length > 120 || !input.period_key.trim() || input.period_key.trim().length > 64 || input.description.trim().length > 2000 ||
         !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
         !Number.isSafeInteger(pool) || pool < 0) return { ok: false, error: 'Invalid competition category, period, date range or prize pool.' };
     if (!Array.isArray(this.state.competitions)) this.state.competitions = [];
+    if (this.state.competitions.length >= 600) return { ok: false, error: 'Competition archive capacity reached; archive or export older programmes before creating more.' };
     if (this.state.competitions.some(p => p.kind === input.kind && p.period_key === input.period_key))
       return { ok: false, error: 'A competition already exists for this category and period.' };
     const now = new Date().toISOString();
@@ -8349,6 +8350,7 @@ export class RecursiveEarthStore {
       description: 'Annual agricultural recognition based on documented farm achievements and submitted photo/video evidence.',
     });
     const existing = this.state.competitions;
+    if (existing.length + planned.length > 600) return { ok: false, error: 'Competition archive capacity would be exceeded; no programmes were created.' };
     for (const item of planned) {
       if (existing.some(current => current.kind === item.kind && current.period_key.toLowerCase() === item.period_key.toLowerCase())) {
         return { ok: false, error: `Calendar generation stopped: ${item.kind} period ${item.period_key} already exists. No new programmes were created.` };
@@ -8419,7 +8421,7 @@ export class RecursiveEarthStore {
     if (!p || p.status !== 'active' || Date.now() < Date.parse(p.start_at) || Date.now() > Date.parse(p.end_at))
       return { ok: false, error: 'Competition is not accepting submissions.' };
     const title = input.title.trim(), description = input.description.trim(), url = input.submission_url.trim();
-    if (!title || description.length < 20 || !/^https:\/\//i.test(url) || url.length > 2048)
+    if (!title || title.length > 120 || description.length < 20 || description.length > 2000 || !/^https:\/\//i.test(url) || url.length > 2048)
       return { ok: false, error: 'A title, substantive description, and HTTPS evidence URL are required.' };
     if (p.entries.some(e => e.participant_id === actor.id && e.title.toLowerCase() === title.toLowerCase()))
       return { ok: false, error: 'Duplicate entry title.' };
@@ -8431,6 +8433,13 @@ export class RecursiveEarthStore {
       video_ambassador: ['views', 'likes', 'comments', 'shares', 'watch_minutes'],
       farmer_of_the_year: ['production_kg', 'quality_score', 'sustainability_score', 'on_time_deliveries'],
     };
+    const totalEntries = (this.state.competitions || []).reduce((count, programme) => count + programme.entries.length, 0);
+    if (totalEntries >= 1000) return { ok: false, error: 'Competition entry capacity reached; export or archive older entries before accepting more.' };
+    const evidenceRefs = input.evidence_refs || [];
+    if (!Array.isArray(evidenceRefs) || evidenceRefs.length > 5 ||
+        evidenceRefs.some((ref) => typeof ref !== 'string' || ref.length > 512 || !/^https:\/\//i.test(ref))) {
+      return { ok: false, error: 'Evidence references must be up to five HTTPS links of at most 512 characters each.' };
+    }
     const rawMetrics = input.performance_metrics || {};
     const metricEntries = Object.entries(rawMetrics);
     const countMetrics = new Set(['views','votes','downloads','impressions','clicks','conversions','likes','comments','shares','on_time_deliveries']);
@@ -8444,7 +8453,7 @@ export class RecursiveEarthStore {
     const now = new Date().toISOString();
     const entry = { id: crypto.randomUUID(), participant_id: actor.id, participant_email: actor.email,
       participant_name: actor.display_name, title, description, submission_url: url,
-      evidence_refs: (input.evidence_refs || []).filter(x => typeof x === 'string').slice(0,10),
+      evidence_refs: evidenceRefs,
       performance_metrics: performanceMetrics, metrics_verified: false,
       allow_public_promotion: input.allow_public_promotion === true,
       score: null, rank: null, proposed_prize: 0, status: 'submitted' as const,
