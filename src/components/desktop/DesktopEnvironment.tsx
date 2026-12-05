@@ -536,51 +536,111 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     setActiveInstanceId(instanceId);
   }, []);
 
-  const handleCloseWindow = useCallback((instanceId: string, force = false) => {
-    const target = windowsRef.current.find((w) => w.instanceId === instanceId);
-    // Enforce unsaved-work protection centrally, including closes initiated by
-    // App Manager or other system tools. Only the window's explicit discard
-    // confirmation may pass force=true.
-    if (target?.isDirty && !force) {
-      handleFocusWindow(instanceId);
-      return;
-    }
-    const remaining = windowsRef.current.filter((w) => w.instanceId !== instanceId);
+  const closeWindowImmediately = useCallback((instanceId: string) => {
+    const remaining = windowsRef.current.filter((window) => window.instanceId !== instanceId);
     const top = remaining
-      .filter((w) => !w.isMinimized)
+      .filter((window) => !window.isMinimized)
       .sort((a, b) => b.zIndex - a.zIndex)[0];
-    setWindows((prev) => prev.filter((w) => w.instanceId !== instanceId));
+    setWindows((prev) => prev.filter((window) => window.instanceId !== instanceId));
     setActiveInstanceId(top?.instanceId || null);
-  }, [handleFocusWindow]);
+  }, []);
 
-  const handleBackWindow = useCallback(
+  const handleCloseWindow = useCallback(
+    (instanceId: string, force = false) => {
+      const action: PendingWindowAction = { type: 'close', instanceId };
+      if (!force && getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+        setPendingWindowAction(action);
+        return;
+      }
+      closeWindowImmediately(instanceId);
+    },
+    [closeWindowImmediately]
+  );
+
+  const backWindowImmediately = useCallback(
     (instanceId: string) => {
-      const win = windows.find((w) => w.instanceId === instanceId);
+      const win = windowsRef.current.find((window) => window.instanceId === instanceId);
       if (!win) return;
       if (win.history.length > 1) {
         const previousAppId = win.history[win.history.length - 2];
-        const prevApp = appById.get(previousAppId);
-        if (prevApp) {
+        const previousApp = appById.get(previousAppId);
+        if (previousApp) {
           setWindows((prev) =>
-            prev.map((w) =>
-              w.instanceId === instanceId
+            prev.map((window) =>
+              window.instanceId === instanceId
                 ? {
-                    ...w,
-                    appId: prevApp.id,
-                    title: prevApp.title,
-                    history: w.history.slice(0, -1),
+                    ...window,
+                    appId: previousApp.id,
+                    title: previousApp.title,
+                    history: window.history.slice(0, -1),
                   }
-                : w
+                : window
             )
           );
           return;
         }
       }
-      // If no previous sub-route in window history, reveal desktop cleanly by minimizing (preserving unsaved work)
+      // Back with no previous route minimizes and preserves the current window.
       handleMinimizeWindow(instanceId);
     },
-    [windows, appById, handleMinimizeWindow]
+    [appById, handleMinimizeWindow]
   );
+
+  const handleBackWindow = useCallback(
+    (instanceId: string) => {
+      const action: PendingWindowAction = { type: 'back', instanceId };
+      if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+        setPendingWindowAction(action);
+        return;
+      }
+      backWindowImmediately(instanceId);
+    },
+    [backWindowImmediately]
+  );
+
+  const resetWindowLayoutImmediately = useCallback(() => {
+    setWindows([]);
+    setActiveInstanceId(null);
+  }, []);
+
+  const handleResetWindowLayout = useCallback(() => {
+    const action: PendingWindowAction = { type: 'reset' };
+    if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+      setPendingWindowAction(action);
+      return;
+    }
+    resetWindowLayoutImmediately();
+  }, [resetWindowLayoutImmediately]);
+
+  const handleSignOutRequest = useCallback(() => {
+    const action: PendingWindowAction = { type: 'sign_out' };
+    if (getUnsavedWindowIdsForAction(windowsRef.current, action).length > 0) {
+      setPendingWindowAction(action);
+      return;
+    }
+    onSignOut();
+  }, [onSignOut]);
+
+  const confirmPendingWindowAction = useCallback(() => {
+    const action = pendingWindowAction;
+    if (!action) return;
+    setPendingWindowAction(null);
+    if (action.type === 'close') {
+      closeWindowImmediately(action.instanceId);
+    } else if (action.type === 'back') {
+      backWindowImmediately(action.instanceId);
+    } else if (action.type === 'reset') {
+      resetWindowLayoutImmediately();
+    } else {
+      onSignOut();
+    }
+  }, [
+    pendingWindowAction,
+    closeWindowImmediately,
+    backWindowImmediately,
+    resetWindowLayoutImmediately,
+    onSignOut,
+  ]);
 
   const handleUpdateBounds = useCallback((instanceId: string, bounds: WindowBounds) => {
     setWindows((prev) =>
