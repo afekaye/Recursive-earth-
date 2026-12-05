@@ -6,6 +6,7 @@ import {
   Workflow, XCircle
 } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { useDurableDraft } from '../../lib/useDurableDraft';
 import type {
   CreationRegistryEntry, EcosystemUser, LaunchGovernanceState, OsInteroperabilityProfile,
   PlatformPolicies, SocialCommunity, SocialMessage, SponsorshipRecord, WillSession
@@ -152,10 +153,19 @@ export const CreationRegistryView: React.FC<{ onRefresh: RefreshHandler }> = ({ 
   </div>;
 };
 
-export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler }> = ({ user, sessions, onRefresh }) => {
-  const [query, setQuery] = useState('');
-  const [scope, setScope] = useState('Personal learning and ecosystem guidance');
-  const [mode, setMode] = useState<'novice' | 'amateur' | 'professional'>('professional');
+export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: WillSession[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, sessions, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:will`, {
+    query: '',
+    scope: 'Personal learning and ecosystem guidance',
+    mode: 'professional' as 'novice' | 'amateur' | 'professional',
+  });
+  const { query, scope, mode } = durable.value;
+  const setQuery = (query: string) => durable.setValue((prev) => ({ ...prev, query }));
+  const setScope = (scope: string) => durable.setValue((prev) => ({ ...prev, scope }));
+  const setMode = (mode: 'novice' | 'amateur' | 'professional') => durable.setValue((prev) => ({ ...prev, mode }));
+  useEffect(() => {
+    onDirtyChange?.(durable.status === 'saving' || durable.status === 'error');
+  }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latest, setLatest] = useState<WillSession | null>(null);
@@ -190,13 +200,26 @@ export const WillIntelligenceView: React.FC<{ user: EcosystemUser; sessions: Wil
   </div>;
 };
 
-export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler }> = ({ user, policies, communities, messages, onRefresh }) => {
-  const [selected, setSelected] = useState('');
-  const [draft, setDraft] = useState('');
-  const [communityName, setCommunityName] = useState('');
-  const [communityDescription, setCommunityDescription] = useState('');
-  const [visibility, setVisibility] = useState<SocialCommunity['visibility']>('internal_loves');
-  const [showCreate, setShowCreate] = useState(false);
+export const SocialConnectivityHubView: React.FC<{ user: EcosystemUser; policies: PlatformPolicies; communities: SocialCommunity[]; messages: SocialMessage[]; onRefresh: RefreshHandler; onDirtyChange?: (dirty: boolean) => void }> = ({ user, policies, communities, messages, onRefresh, onDirtyChange }) => {
+  const durable = useDurableDraft(`re:draft:${user.id}:social-hub`, {
+    selected: '',
+    draft: '',
+    communityName: '',
+    communityDescription: '',
+    visibility: 'internal_loves' as SocialCommunity['visibility'],
+    showCreate: false,
+  });
+  const { selected, draft, communityName, communityDescription, visibility, showCreate } = durable.value;
+  const patchDraft = (patch: Partial<typeof durable.value>) => durable.setValue((prev) => ({ ...prev, ...patch }));
+  const setSelected = (selected: string) => patchDraft({ selected });
+  const setDraft = (draft: string) => patchDraft({ draft });
+  const setCommunityName = (communityName: string) => patchDraft({ communityName });
+  const setCommunityDescription = (communityDescription: string) => patchDraft({ communityDescription });
+  const setVisibility = (visibility: SocialCommunity['visibility']) => patchDraft({ visibility });
+  const setShowCreate = (value: boolean | ((current: boolean) => boolean)) => patchDraft({ showCreate: typeof value === 'function' ? value(showCreate) : value });
+  useEffect(() => {
+    onDirtyChange?.(durable.status === 'saving' || durable.status === 'error');
+  }, [durable.status, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
