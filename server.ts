@@ -2301,8 +2301,9 @@ async function startServer() {
   app.patch('/api/owner/competitions/:id/status', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const allowed = ['draft', 'active', 'closed', 'archived'];
-    const status = allowed.includes(req.body?.status) ? req.body.status : 'draft';
-    const out = store.setCompetitionStatus(id, status, req.authUser!);
+    const status = String(req.body?.status || '');
+    if (!allowed.includes(status)) return res.status(400).json({ ok: false, error: 'Invalid competition status.' });
+    const out = store.setCompetitionStatus(id, status as 'draft' | 'active' | 'closed' | 'archived', req.authUser!);
     res.status(out.ok ? 200 : 400).json(out);
   });
 
