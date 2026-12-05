@@ -317,3 +317,197 @@ test('RECOIN does not reseed empty wallets when ledger history exists', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN awards are Treasury-funded, double-entry, idempotent, and never inflate intelligence pools', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-funded-awards-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    const before = store.getEconomyOverview(owner);
+    const treasuryBefore = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!;
+    const recipientBefore = before.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!;
+    const poolBefore = before.wallets.find((wallet) => wallet.id === 'wallet-intel-positive')!;
+    const awarded = store.awardVerifiedRecoin({
+      recipient: permitted,
+      amount: 17,
+      reason: 'Verified Treasury-funded POSITIVE reward',
+      verified_source_type: 'test_verified_event',
+      verified_source_id: 'recoin-funded-test',
+      dedupeKey: 'recoin-funded-test',
+      issuance_category: 'positive_intelligence',
+      intelligence_pool_id: 'wallet-intel-positive',
+    });
+    assert.equal(awarded.awardedAmount, 17);
+    const after = store.getEconomyOverview(owner);
+    const treasuryAfter = after.wallets.find((wallet) => wallet.id === 'wallet-treasury')!;
+    const recipientAfter = after.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!;
+    const poolAfter = after.wallets.find((wallet) => wallet.id === 'wallet-intel-positive')!;
+    assert.equal(treasuryBefore.balance - treasuryAfter.balance, 17);
+    assert.equal(treasuryBefore.earned_balance - treasuryAfter.earned_balance, 17);
+    assert.equal(recipientAfter.balance - recipientBefore.balance, 17);
+    assert.equal(recipientAfter.earned_balance - recipientBefore.earned_balance, 17);
+    assert.equal(poolAfter.balance, poolBefore.balance, 'intelligence attribution must not mint a second copy');
+    assert.equal(awarded.entry?.direction, 'credit');
+    const internal = store as unknown as { state: { recoin_ledger: Array<{ transaction_id?: string; direction?: string; event_id?: string }> } };
+    const legs = internal.state.recoin_ledger.filter((entry) => entry.transaction_id === awarded.entry?.transaction_id);
+    assert.deepEqual(legs.map((entry) => entry.direction).sort(), ['credit', 'debit']);
+    assert.equal(store.awardVerifiedRecoin({
+      recipient: permitted,
+      amount: 17,
+      reason: 'Verified Treasury-funded POSITIVE reward',
+      verified_source_type: 'test_verified_event',
+      verified_source_id: 'recoin-funded-test',
+      dedupeKey: 'recoin-funded-test',
+      issuance_category: 'positive_intelligence',
+    }).awardedAmount, 17, 'same event is idempotent and returns the original award');
+    assert.equal(store.getEconomyOverview(owner).wallets.find((wallet) => wallet.id === 'wallet-user-' + steward.id)!.balance, recipientAfter.balance);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN rejects non-finite and fractional amounts and enforces Owner policy bounds', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-invalid-amounts-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    for (const amount of [Number.NaN, Number.POSITIVE_INFINITY, -5, 1.5]) {
+      assert.equal(store.awardVerifiedRecoin({
+        recipient: permitted, amount, reason: 'Invalid award attempt',
+        verified_source_type: 'test', verified_source_id: String(amount),
+        dedupeKey: `invalid-${String(amount)}`,
+      }).entry, null);
+    }
+    assert.throws(() => store.updateRecoinPolicy({ billing_enabled: true }, owner), /billing is locked/i);
+    assert.throws(() => store.updateRecoinPolicy({ daily_user_cap: Number.NaN }, owner), /whole number/i);
+    assert.throws(() => store.updateRecoinPolicy({ treasury_reserve_ratio_pct: 101 }, owner), /reserve ratio/i);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN login rewards use the same Treasury, daily-cap, cooldown and idempotency controls', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-login-funding-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ login_coin_reward: 5, login_cooldown_minutes: 15 }, owner);
+    const before = store.getEconomyOverview(owner);
+    const treasuryBefore = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance;
+    const reward = store.awardLoginCoin(permitted, 'verified-session-0001');
+    assert.equal(reward.awarded, true);
+    assert.equal(reward.amount, 5);
+    const after = store.getEconomyOverview(owner);
+    assert.equal(after.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore - 5);
+    assert.equal(after.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.login_rewards_balance >= 5, true);
+    assert.equal(store.awardLoginCoin(permitted, 'verified-session-0001').awarded, false);
+    assert.equal(store.awardLoginCoin(permitted, 'verified-session-0002').awarded, false, 'cooldown applies across authenticated sessions');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN high-value awards wait for Owner approval and are funded only on approval', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-owner-approval-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    store.updateRecoinPolicy({ require_owner_approval_above: 5 }, owner);
+    const before = store.getEconomyOverview(owner);
+    const treasuryBefore = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance;
+    const walletBefore = before.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.balance;
+    const held = store.awardVerifiedRecoin({
+      recipient: permitted, amount: 10, reason: 'High-value verified award',
+      verified_source_type: 'test', verified_source_id: 'high-value',
+      dedupeKey: 'high-value-award',
+    });
+    assert.equal(held.awardedAmount, 0);
+    assert.equal(held.entry?.status, 'pending_owner_approval');
+    assert.equal(store.getEconomyOverview(owner).wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore);
+    assert.equal(store.getEconomyOverview(owner).wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.balance, walletBefore);
+    const reviewed = store.reviewPendingRecoin(held.entry!.id, 'approve', owner);
+    assert.equal(reviewed.ok, true);
+    assert.equal(reviewed.entry?.amount, 10);
+    const after = store.getEconomyOverview(owner);
+    assert.equal(after.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore - 10);
+    assert.equal(after.wallets.find((wallet) => wallet.id === `wallet-user-${steward.id}`)!.balance, walletBefore + 10);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('LOVE contributions remain unvalued until Owner evidence review and ULVEES settlement', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-ulvees-owner-review-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const love = users.find((user) => user.role === 'love')!;
+    const permitted = { ...love, permissions: { ...love.permissions, can_access_recoin: true } } as EcosystemUser;
+    const before = store.getEconomyOverview(owner);
+    const treasuryBefore = before.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance;
+    const submitted = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Evidence-backed water conservation design',
+      description: 'A detailed contribution describing measurable water conservation improvements and a reproducible validation method.',
+    }, permitted);
+    assert.equal(submitted.ok, true);
+    assert.equal(submitted.contribution?.status, 'pending_review');
+    assert.equal(submitted.contribution?.recoin_awarded, 0);
+    assert.equal(submitted.value_item?.valuation_units, 0);
+    assert.equal(submitted.value_item?.owner_approved, false);
+    assert.equal(submitted.ulvees_record?.status, 'pending_review');
+    assert.equal(store.getEconomyOverview(owner).wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore);
+
+    const reviewed = store.reviewLoveContribution(submitted.contribution!.id, 'approve', 80, owner);
+    assert.equal(reviewed.ok, true);
+    assert.equal(reviewed.contribution?.status, 'verified');
+    assert.equal(reviewed.contribution?.verified_value_score, 80);
+    assert.equal(reviewed.contribution?.recoin_awarded, 14);
+    const after = store.getEconomyOverview(owner);
+    assert.equal(after.wallets.find((wallet) => wallet.id === 'wallet-treasury')!.balance, treasuryBefore - 14);
+    assert.equal(after.ulvees_exchanges.find((item) => item.id === submitted.ulvees_record?.id)?.status, 'settled');
+    assert.equal(after.value_registry.find((item) => item.id === submitted.value_item?.id)?.owner_approved, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transaction ledger retains more than 300 events for audit and duplicate controls', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-unbounded-ledger-'));
+  try {
+    const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const permitted = { ...steward, permissions: { ...steward.permissions, can_access_recoin: true } } as EcosystemUser;
+    for (let index = 0; index < 160; index += 1) {
+      const out = store.awardVerifiedRecoin({
+        recipient: permitted,
+        amount: 1,
+        reason: `Distinct verified micro-award ${index}`,
+        verified_source_type: 'ledger_retention_test',
+        verified_source_id: `retention-${index}`,
+        dedupeKey: `retention-${index}`,
+      });
+      assert.equal(out.awardedAmount, 1);
+    }
+    const internal = store as unknown as { state: { recoin_ledger: unknown[] } };
+    assert.ok(internal.state.recoin_ledger.length > 300, 'ledger history must not be truncated at 300 records');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
