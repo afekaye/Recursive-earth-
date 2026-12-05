@@ -19,12 +19,14 @@ export function useDurableDraft<T>(
   setValue: (next: T | ((current: T) => T)) => void;
   status: DurableDraftStatus;
   lastSavedAt: string | null;
+  hasUnsavedChanges: boolean;
   clear: () => Promise<void>;
   saveNow: () => Promise<boolean>;
 } {
   const [value, setValueState] = useState<T>(initialValue);
   const [status, setStatus] = useState<DurableDraftStatus>('restoring');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const dirtyRevision = useRef(0);
   const hydrated = useRef(false);
@@ -42,6 +44,7 @@ export function useDurableDraft<T>(
 
         if (result.status === 'unavailable') {
           setStatus('error');
+          setHasUnsavedChanges(dirtyRevision.current > 0);
           return;
         }
 
@@ -53,6 +56,7 @@ export function useDurableDraft<T>(
             setLastSavedAt(null);
           }
           setStatus('saved');
+          setHasUnsavedChanges(false);
           hydrated.current = true;
           setIsHydrated(true);
           return;
@@ -62,6 +66,7 @@ export function useDurableDraft<T>(
           // User input started before an existing saved draft could be read.
           // Keep both safe: do not overwrite the stored draft automatically.
           setStatus('error');
+          setHasUnsavedChanges(true);
           return;
         }
 
@@ -69,10 +74,12 @@ export function useDurableDraft<T>(
         hydrated.current = true;
         setIsHydrated(true);
         setStatus('saving');
+        setHasUnsavedChanges(true);
       })
       .catch(() => {
         if (!active) return;
         setStatus('error');
+        setHasUnsavedChanges(dirtyRevision.current > 0);
       });
 
     return () => {
@@ -82,6 +89,7 @@ export function useDurableDraft<T>(
 
   const setValue = useCallback((next: T | ((current: T) => T)) => {
     dirtyRevision.current += 1;
+    setHasUnsavedChanges(true);
     setValueState((current) =>
       typeof next === 'function' ? (next as (current: T) => T)(current) : next
     );
@@ -97,8 +105,10 @@ export function useDurableDraft<T>(
         if (result.ok) {
           setLastSavedAt(result.saved_at);
           setStatus('saved');
+          setHasUnsavedChanges(false);
         } else {
           setStatus('error');
+          setHasUnsavedChanges(true);
         }
       });
     }, 450);
@@ -118,6 +128,7 @@ export function useDurableDraft<T>(
         hydrated.current = true;
         setIsHydrated(true);
         setStatus('saved');
+        setHasUnsavedChanges(false);
         return true;
       }
       // Explicit Save Now is the user's choice to replace the current stored
@@ -133,8 +144,10 @@ export function useDurableDraft<T>(
       if (result.ok) {
         setLastSavedAt(result.saved_at);
         setStatus('saved');
+        setHasUnsavedChanges(false);
       } else {
         setStatus('error');
+        setHasUnsavedChanges(true);
       }
     }
     return result.ok;
@@ -150,10 +163,12 @@ export function useDurableDraft<T>(
       hydrated.current = true;
       setIsHydrated(true);
       setStatus('saved');
+      setHasUnsavedChanges(false);
     } catch {
       setStatus('error');
+      setHasUnsavedChanges(dirtyRevision.current > 0);
     }
   }, [storageKey, initialValue]);
 
-  return { value, setValue, status, lastSavedAt, clear, saveNow };
+  return { value, setValue, status, lastSavedAt, hasUnsavedChanges, clear, saveNow };
 }
