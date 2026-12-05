@@ -7877,7 +7877,9 @@ export class RecursiveEarthStore {
     if (!title || description.length < 20 || !/^https:\/\//i.test(url) || url.length > 2048)
       return { ok: false, error: 'A title, substantive description, and HTTPS evidence URL are required.' };
     if (p.entries.some(e => e.participant_id === actor.id && e.title.toLowerCase() === title.toLowerCase()))
-      return { ok: false, error: 'Duplicate entry.' };
+      return { ok: false, error: 'Duplicate entry title.' };
+    if (p.entries.some(e => e.submission_url.toLowerCase() === url.toLowerCase()))
+      return { ok: false, error: 'This evidence URL has already been submitted to the programme.' };
     const now = new Date().toISOString();
     const entry = { id: crypto.randomUUID(), participant_id: actor.id, participant_email: actor.email,
       participant_name: actor.display_name, title, description, submission_url: url,
