@@ -172,7 +172,9 @@ export const RecoinEconomyView: React.FC<RecoinEconomyViewProps> = ({
   useDirtySignal(
     hasLoveDraft || hasAssetDraft || hasTransferDraft ||
     Boolean(relationshipOtherUser.trim()) || Boolean(loanPurpose.trim()) ||
-    Boolean(verificationHash.trim()) || hasPolicyDraft,
+    Boolean(verificationHash.trim()) || Boolean(loanDueAt.trim()) ||
+    loanAmount !== 100 || verificationTier !== 'Basic' ||
+    loveReviewScore !== 75 || repaymentAmount !== 10 || hasPolicyDraft,
     onDirtyChange
   );
 
