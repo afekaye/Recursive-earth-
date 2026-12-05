@@ -992,6 +992,7 @@ export type CompetitionKind = 'currency_artwork' | 'monthly_advertiser' | 'video
 export interface CompetitionEntry {
   id: string; participant_id: string; participant_email: string; participant_name: string;
   title: string; description: string; submission_url: string; evidence_refs: string[];
+  performance_metrics?: Record<string, number>; metrics_verified?: boolean;
   score: number | null; rank: number | null; proposed_prize: number;
   status: 'submitted' | 'under_review' | 'approved_for_payout' | 'paid' | 'rejected';
   payout_ledger_id: string | null; created_at: string; judged_at: string | null;
