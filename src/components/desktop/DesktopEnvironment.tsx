@@ -509,6 +509,12 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
     (instanceId: string) => {
       const win = windows.find((w) => w.instanceId === instanceId);
       if (!win) return;
+      // Route changes unmount the current app view. Keep dirty workspaces
+      // intact and minimize them instead of discarding an in-progress draft.
+      if (win.isDirty) {
+        handleMinimizeWindow(instanceId);
+        return;
+      }
       if (win.history.length > 1) {
         const previousAppId = win.history[win.history.length - 2];
         const prevApp = appById.get(previousAppId);
@@ -1307,7 +1313,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
                     const hasUnsavedWork = windowsRef.current.some((win) => win.isDirty);
                     if (
                       hasUnsavedWork &&
-                      !window.confirm('One or more windows contain unsaved work. Sign out and discard those drafts?')
+                      !window.confirm('One or more windows have drafts still saving or failed to save. Sign out anyway? Recent edits may not be recoverable.')
                     ) return;
                     onSignOut();
                   }}
