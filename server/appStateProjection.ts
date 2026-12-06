@@ -116,7 +116,9 @@ export function buildAppStateProjection(state: unknown): AppStateProjection {
 }
 
 export function validateAppStateProjection(value: unknown): AppStateProjection | null {
-  if (!isPlainObject(value) || value.schema_version !== APP_STATE_PROJECTION_SCHEMA_VERSION ||
+  if (!isPlainObject(value) || Object.keys(value).some((key) =>
+        key !== 'schema_version' && key !== 'domains' && key !== 'source_sha256') ||
+      value.schema_version !== APP_STATE_PROJECTION_SCHEMA_VERSION ||
       !isPlainObject(value.domains) || typeof value.source_sha256 !== 'string' ||
       !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   const domains = value.domains;
