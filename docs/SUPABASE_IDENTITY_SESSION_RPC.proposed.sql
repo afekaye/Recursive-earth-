@@ -231,15 +231,15 @@ grant execute on function public.re_recursive_earth_session_revoke_auth_session(
 -- nullable for new records; the revoke-by-Auth-session RPC remains for legacy rows.
 -- No raw bearer/refresh tokens, passwords, cookies, or JWTs are stored.
 -- No DELETE function or DELETE privilege is provided.
--- This RPC revokes Recursive Earth app sessions bound to one Auth session_id;
--- it does NOT revoke the underlying Supabase refresh-token family. The server
--- must also call Supabase Auth signOut({ scope: 'local' }) with the verified
--- user access JWT when upstream Auth logout is required. Supabase access JWTs
--- can remain valid until exp.
+-- The revoke-by-Auth-session RPC is retained for legacy session-linked rows;
+-- it does not itself revoke an upstream Supabase refresh-token family. New
+-- password-login flow revokes the temporary upstream session before issuing
+-- a Recursive Earth app session. Supabase access JWTs can remain valid until exp.
 --
 -- Deployment order, only after separate Owner approval:
 --   1. Apply IDENTITY_SESSION_PERSISTENCE.proposed.sql.
 --   2. Apply this file.
 --   3. Verify function grants, definitions, and table RLS.
---   4. Implement the Supabase RPC repository adapter and run integration tests.
+--   4. Run disposable-project integration tests for RPC grants, session lifecycle,
+--      and the upstream Auth password-login revocation flow.
 -- Do not apply the general compatibility bridge as part of this narrow step.
