@@ -5,7 +5,6 @@
 -- generation_lineage, recursive_earth_root_registry, or re_descendants.
 
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
 grant usage on schema private to service_role;
 
 create table if not exists private.recursive_earth_auth_sessions (
