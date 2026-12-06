@@ -9,6 +9,7 @@ const syncSource = read('server/supabaseSync.ts');
 const bridgeSource = read('server/supabaseBridge.ts');
 const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
+const quantumEngine = read('server/quantumEngine.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 
@@ -97,6 +98,19 @@ test('Owner schema diagnostic uses only the restricted RPC and never direct cano
   assert.match(fn, /cleanupOk: false/);
   assert.match(fn, /schema readiness only/);
   assert.match(serverSource, /tablesReady: status\.tablesReady,/);
+});
+
+test('physical QPU requests fail closed until a verified provider adapter exists', () => {
+  assert.doesNotMatch(quantumEngine, /authorized_adapter_ready/);
+  assert.match(quantumEngine, /disabled_no_verified_connector/);
+  const start = serverSource.indexOf("app.post('/api/quantum/simulate'");
+  const end = serverSource.indexOf("const nQubits", start);
+  const routeGate = serverSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(routeGate, /paradigm === 'quantum_hardware'/);
+  assert.match(routeGate, /res\.status\(503\)/);
+  assert.match(routeGate, /no verified provider-specific execution adapter/);
+  assert.doesNotMatch(routeGate, /executeComputationExperiment\(/);
 });
 
 test('anonymous RLS verifier is read-only and states that writes are untested', () => {
