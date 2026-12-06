@@ -184,6 +184,9 @@ export function validateAppStateProjectionV2(value: unknown): AppStateProjection
     if (Object.prototype.hasOwnProperty.call(value.domains, 'sectors')) {
       const sectors = value.domains.sectors;
       if (!Array.isArray(sectors) || sectors.length > APP_STATE_V2_MAX_SECTORS) return null;
+      // A serialized projection is stricter than source input: do not normalize
+      // an escalated policy back to owner_only, because that would hide tampering.
+      if (sectors.some((sector) => !isRecord(sector) || sector.access_policy !== 'owner_only')) return null;
       const projected = sectors.map(projectSector);
       const ids = new Set<string>();
       for (const sector of projected) { if (ids.has(sector.id)) return null; ids.add(sector.id); }
