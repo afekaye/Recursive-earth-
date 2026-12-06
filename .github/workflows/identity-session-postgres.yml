@@ -30,29 +30,38 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-    env:
-      PGHOST: localhost
-      PGPORT: 5432
-      PGDATABASE: recursive_earth_test
-      PGUSER: postgres
-      PGPASSWORD: postgres
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install PostgreSQL client
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client
-
       - name: Bootstrap disposable Auth and identity fixtures
-        run: psql -v ON_ERROR_STOP=1 -f tests/sql/identity-session-bootstrap.sql
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-bootstrap.sql
+        env:
+          PGPASSWORD: postgres
 
       - name: Apply proposed session persistence SQL to disposable database
-        run: psql -v ON_ERROR_STOP=1 -f docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql
+        env:
+          PGPASSWORD: postgres
 
       - name: Apply proposed identity/session RPC SQL to disposable database
-        run: psql -v ON_ERROR_STOP=1 -f docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql
+        env:
+          PGPASSWORD: postgres
 
       - name: Verify grants, RLS, identity mapping and session lifecycle
-        run: psql -v ON_ERROR_STOP=1 -f tests/sql/identity-session-assertions.sql
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-assertions.sql
+        env:
+          PGPASSWORD: postgres
