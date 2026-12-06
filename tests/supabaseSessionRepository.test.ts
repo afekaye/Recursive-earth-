@@ -99,3 +99,22 @@ test('adapter fails closed on RPC errors, malformed data, and invalid session in
   assert.equal(await repo.issue({ ...session, externalAuthUserId: null }), false);
   assert.equal(await repo.issue({ ...session, authProvider: 'local', externalAuthUserId: null, externalAuthSessionId: null }), false);
 });
+
+
+test('provider outage fails closed and a later healthy RPC can recover without process restart', async () => {
+  const session = input();
+  let unavailable = true;
+  const { client, calls } = mockClient(() => {
+    if (unavailable) throw new Error('temporary provider outage');
+    return { data: true, error: null };
+  });
+  const repo = new SupabaseSessionRepository(client);
+
+  assert.equal(await repo.issue(session), false, 'outage must not report a session as persisted');
+  assert.equal(await repo.authorize(session), false, 'outage must not authorize a session');
+  unavailable = false;
+  assert.equal(await repo.issue(session), true, 'a later healthy provider response should recover');
+  assert.equal(await repo.authorize(session), true, 'authorization should resume after provider recovery');
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((call) => call.name === 're_recursive_earth_session_issue' || call.name === 're_recursive_earth_session_authorize'));
+});
