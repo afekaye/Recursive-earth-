@@ -37,8 +37,8 @@ test('readiness contract respects app_owners composite key and exact column shap
 });
 
 test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
-  assert.match(bridgeSource, /resolve_recursive_earth_sync_identity/);
-  assert.match(proposedSql, /i\.external_auth_id = p_external_auth_id/);
+  assert.match(bridgeSource, /re_recursive_earth_resolve_identity/);
+  assert.match(authSessionRpcSql, /i\.external_auth_id = p_external_auth_user_id/);
   assert.match(proposedSql, /i\.status = 'active'/);
   assert.match(bridgeSource, /resolveInternalIdentityId/);
   assert.match(bridgeSource, /if \(!isUuid\(verifiedAuthUserId\)\) return null/);
