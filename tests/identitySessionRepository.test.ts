@@ -138,6 +138,16 @@ test('corrupt identity primary recovers only from a validated last-good generati
     assert.equal(recovered.getCredential(ownerId)?.password_hash, passwordHash);
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /corrupt-primary/);
 
+    fs.writeFileSync(`${file}.last-good`, '{corrupt-mirror');
+    const repairedMirror = new IdentitySessionRepository({ filePath: file });
+    assert.equal(repairedMirror.getCredential(ownerId)?.password_hash, passwordHash);
+    assert.equal(JSON.parse(fs.readFileSync(`${file}.last-good`, 'utf8')).accounts.length, 1);
+
+    const divergent = JSON.parse(fs.readFileSync(file, 'utf8'));
+    divergent.owner_claimed = false;
+    fs.writeFileSync(`${file}.last-good`, JSON.stringify(divergent));
+    assert.throws(() => new IdentitySessionRepository({ filePath: file }), /generations do not match/);
+
     fs.writeFileSync(file, '{corrupt-primary-again');
     fs.writeFileSync(`${file}.last-good`, '{corrupt-last-good');
     assert.throws(() => new IdentitySessionRepository({ filePath: file, legacy }));
