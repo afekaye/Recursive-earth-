@@ -12,6 +12,7 @@ export interface IdentityAccountCredential {
   user_id: string;
   email: string;
   password_hash: string | null;
+  supabase_auth_user_id?: string | null;
 }
 
 export interface PersistedAuthSession {
@@ -26,7 +27,7 @@ interface IdentitySessionDocument {
   schema_version: 1;
   owner_email: string;
   owner_claimed: boolean;
-  accounts: IdentityAccountCredential[];
+  accounts: Array<IdentityAccountCredential & { supabase_auth_user_id: string | null }>;
   sessions: PersistedAuthSession[];
 }
 
@@ -58,22 +59,30 @@ function validateDocument(value: unknown): IdentitySessionDocument {
   }
   const accountIds = new Set<string>();
   const emails = new Set<string>();
+  const supabaseAuthIds = new Set<string>();
   const accounts = value.accounts.map((item): IdentityAccountCredential => {
     if (!isRecord(item) || Object.keys(item).some((key) =>
-      !['user_id', 'email', 'password_hash'].includes(key)) ||
+      !['user_id', 'email', 'password_hash', 'supabase_auth_user_id'].includes(key)) ||
       typeof item.user_id !== 'string' || !UUID.test(item.user_id) ||
       typeof item.email !== 'string' || !EMAIL.test(item.email) ||
       !(item.password_hash === null || (typeof item.password_hash === 'string' &&
-        /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(item.password_hash)))) {
+        /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(item.password_hash))) ||
+      !(item.supabase_auth_user_id === undefined || item.supabase_auth_user_id === null ||
+        (typeof item.supabase_auth_user_id === 'string' && UUID.test(item.supabase_auth_user_id)))) {
       throw new Error('Identity account record is invalid; authentication startup is blocked.');
     }
     const email = item.email.trim().toLowerCase();
-    if (accountIds.has(item.user_id) || emails.has(email)) {
+    if (accountIds.has(item.user_id) || emails.has(email) ||
+        (typeof item.supabase_auth_user_id === 'string' && supabaseAuthIds.has(item.supabase_auth_user_id))) {
       throw new Error('Duplicate identity account; authentication startup is blocked.');
     }
     accountIds.add(item.user_id);
     emails.add(email);
-    return { user_id: item.user_id, email, password_hash: item.password_hash };
+    if (typeof item.supabase_auth_user_id === 'string') supabaseAuthIds.add(item.supabase_auth_user_id);
+    return {
+      user_id: item.user_id, email, password_hash: item.password_hash,
+      supabase_auth_user_id: item.supabase_auth_user_id ?? null,
+    };
   });
   const sessionIds = new Set<string>();
   const sessions = value.sessions.map((item): PersistedAuthSession => {
@@ -142,6 +151,7 @@ export class IdentitySessionRepository {
           user_id: user.id,
           email: user.email,
           password_hash: user.password_hash ?? null,
+          supabase_auth_user_id: null,
         })),
         sessions: [],
       });
@@ -185,7 +195,9 @@ export class IdentitySessionRepository {
       ...this.document,
       accounts: [
         ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
-        { ...account, email: normalizedEmail },
+        { ...account, email: normalizedEmail,
+          supabase_auth_user_id: account.supabase_auth_user_id ??
+            this.document.accounts.find((item) => item.user_id === account.user_id)?.supabase_auth_user_id ?? null },
       ],
     });
     this.persist(candidate);
@@ -231,6 +243,37 @@ export class IdentitySessionRepository {
       sessions: this.document.sessions.map((session) =>
         session.user_id === account.user_id && session.revoked_at === null
           ? { ...session, revoked_at: now } : session),
+    });
+    this.persist(candidate);
+    this.document = candidate;
+  }
+
+  linkSupabaseAuthIdentity(userId: string, email: string, authUserId: string): void {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!UUID.test(userId) || !UUID.test(authUserId) || !EMAIL.test(normalizedEmail)) {
+      throw new Error('Verified Supabase identity mapping contains an invalid identifier.');
+    }
+    const current = this.document.accounts.find((item) => item.user_id === userId);
+    if (current && current.email !== normalizedEmail) {
+      throw new Error('Verified Supabase email does not match the local identity record.');
+    }
+    if (current?.supabase_auth_user_id && current.supabase_auth_user_id !== authUserId) {
+      throw new Error('Local identity is already linked to a different Supabase Auth identity.');
+    }
+    if (this.document.accounts.some((item) =>
+      item.supabase_auth_user_id === authUserId && item.user_id !== userId)) {
+      throw new Error('Supabase Auth identity is already linked to a different local identity.');
+    }
+    const candidate = validateDocument({
+      ...this.document,
+      accounts: [
+        ...this.document.accounts.filter((item) => item.user_id !== userId),
+        {
+          user_id: userId, email: normalizedEmail,
+          password_hash: current?.password_hash ?? null,
+          supabase_auth_user_id: authUserId,
+        },
+      ],
     });
     this.persist(candidate);
     this.document = candidate;
