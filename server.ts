@@ -73,7 +73,8 @@ const identityRepository = new IdentityRepository(
 
 function issueApplicationSession(
   user: EcosystemUser,
-  authProvider: 'local' | 'supabase' = 'local'
+  authProvider: 'local' | 'supabase' = 'local',
+  externalAuthUserId: string | null = null
 ): { sid: string; token: string } {
   const sid = crypto.randomUUID();
   const token = signSessionToken({
@@ -89,6 +90,7 @@ function issueApplicationSession(
     token,
     expiresAt: payload.exp,
     authProvider,
+    externalAuthUserId,
   })) {
     throw new Error('Unable to persist the authentication session safely.');
   }
@@ -238,6 +240,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       token,
       expiresAt: sbIdentity.expiresAt,
       authProvider: 'supabase',
+      externalAuthUserId: sbIdentity.authUserId,
     })) {
       res.status(401).json({ error: 'Supabase session expired or revoked. Please sign in again.' });
       return;
@@ -566,7 +569,7 @@ async function startServer() {
             res.status(403).json({ error: 'Supabase identity does not resolve to the expected canonical Recursive Earth identity.' });
             return;
           }
-          const { sid, token } = issueApplicationSession(resolvedIdentity.internalIdentity, 'supabase');
+          const { sid, token } = issueApplicationSession(resolvedIdentity.internalIdentity, 'supabase', data.user.id);
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
             actor_id: profile.id,
