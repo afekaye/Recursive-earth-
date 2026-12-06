@@ -170,3 +170,75 @@ test('repository times out rather than stealing a lock held by a live process', 
     box.cleanup();
   }
 });
+
+test('repository recovers after a separate process is killed during a locked session write', async () => {
+  const { spawn } = await import('node:child_process');
+  const box = fixture();
+  const marker = path.join(box.dir, 'write-started');
+  const childSession = {
+    sid: crypto.randomUUID(),
+    userId: crypto.randomUUID(),
+    token: 'killed-writer-token-' + crypto.randomUUID(),
+    expiresAt: Date.now() + 60_000,
+    authProvider: 'local' as const,
+  };
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    const modulePath = path.resolve(process.cwd(), 'server/sessionRepository.ts');
+    const script = `
+      import fs from 'node:fs';
+      import { SessionRepository } from ${JSON.stringify(modulePath)};
+      const original = fs.writeFileSync;
+      fs.writeFileSync = (file, ...args) => {
+        if (typeof file === 'number') {
+          original(${JSON.stringify(marker)}, 'entered');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+        }
+        return original(file, ...args);
+      };
+      const repo = new SessionRepository(${JSON.stringify(box.file)});
+      repo.issue(${JSON.stringify(childSession)});
+    `;
+    child = spawn(process.execPath, ['--import=tsx', '--input-type=module', '-e', script], {
+      cwd: process.cwd(), stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
+      child!.on('close', (code, signal) => resolve({ code, signal }));
+    });
+
+    const deadline = Date.now() + 10_000;
+    while (!fs.existsSync(marker) && Date.now() < deadline) {
+      if (child.exitCode !== null) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(fs.existsSync(marker), 'child must reach the session data write while holding the repository lock');
+    child.kill('SIGKILL');
+    const outcome = await closed;
+    assert.equal(outcome.signal, 'SIGKILL', stderr);
+
+    const lock = box.file + '.lock';
+    const ownerPath = path.join(lock, 'owner.json');
+    const owner = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as { pid: number; createdAt: number };
+    owner.createdAt = Date.now() - 120_000;
+    fs.writeFileSync(ownerPath, JSON.stringify(owner));
+    const old = new Date(Date.now() - 120_000);
+    fs.utimesSync(lock, old, old);
+
+    const recovered = new SessionRepository(box.file);
+    const replacement = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'post-crash-recovery-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    assert.equal(recovered.issue(replacement), true, 'a later process must recover the abandoned lock and accept a fresh session');
+    assert.equal(new SessionRepository(box.file).authorize(replacement), true);
+    assert.equal(new SessionRepository(box.file).authorize(childSession), false, 'the interrupted, uncommitted session must not be revived');
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    box.cleanup();
+  }
+});
