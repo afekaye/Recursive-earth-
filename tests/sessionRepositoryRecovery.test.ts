@@ -270,3 +270,63 @@ test('failed file fsync does not commit a session or damage the prior repository
     box.cleanup();
   }
 });
+
+
+test('explicitly unsupported directory fsync is tolerated without weakening file fsync', () => {
+  const box = fixture();
+  const originalFsync = fs.fsyncSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const input = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'unsupported-dir-fsync-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) {
+        const error = new Error('directory fsync is unsupported') as NodeJS.ErrnoException;
+        error.code = 'EINVAL';
+        throw error;
+      }
+      return originalFsync(fd);
+    };
+
+    assert.equal(repo.issue(input), true, 'only an explicit unsupported-operation error may be tolerated');
+    assert.equal(new SessionRepository(box.file).authorize(input), true);
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
+
+test('directory fsync I/O failure blocks the repository after an uncertain commit', () => {
+  const box = fixture();
+  const originalFsync = fs.fsyncSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const input = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'directory-eio-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) {
+        const error = new Error('simulated directory storage I/O failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalFsync(fd);
+    };
+
+    assert.equal(repo.issue(input), false, 'an uncertain directory commit must not report successful issuance');
+    assert.throws(() => repo.getStatus(), /blocked after an integrity failure/i,
+      'the same repository instance must remain blocked after uncertain commit durability');
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
