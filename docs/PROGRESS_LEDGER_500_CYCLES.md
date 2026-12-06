@@ -55,8 +55,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 37 | Traced Owner backup API and startup recovery. Confirmed malformed/orphaned artifacts are hidden from the Owner status snapshot; startup migration continues even if its pre-migration backup fails; missing-primary/no-valid-backup path initializes fresh state; and recovery writes are not checked before returning recovered state. | Startup recovery fail-closed gaps documented; no startup, backup, or restore operation executed |
 | 38 | Compared main persistence with PR #32. Main still writes primary and .last-good sequentially without a transaction journal. PR #32 adds a journal but is an open Draft; its recovery lacks prior-image digests, strict base64 validation, and read-back verification before journal deletion, and depends on best-effort directory fsync. | Integration status and journal gaps documented; no source change or merge |
 | 39 | Audited local/Supabase authentication, Owner claim, logout, session revocation, and backup preconditions. Confirmed local revoke persistence is unchecked, direct Supabase-token fallback bypasses the local revocation list, logout does not revoke Supabase sessions, and Owner claim ignores pre-operation backup/persistence failure. | Authentication/Owner protection gaps documented; no credentials or sessions changed |
+| 40 | Designed the authentication remediation contract: one authoritative token model, durable revocation receipts, fail-closed Owner claim with verified backup, stable production signing key, privacy-preserving bootstrap status, and restart/expiry/role-change tests. | Auth remediation design documented; no credentials, sessions, or permissions changed |
 
-**Meaningful cycles completed:** 39  
+**Meaningful cycles completed:** 40  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -120,7 +121,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 40: design the authentication remediation contract for durable logout/revocation, Supabase session invalidation, Owner claim backup gating, and stable production signing-key configuration. Do not change credentials or sessions. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 41: audit role/permission enforcement across Owner-only, RECOIN, descendant, reverse-engineering, quantum, and desktop endpoints for stale-role access, client-trusted permissions, and missing server checks. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -922,3 +923,59 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 
 ### Additional authentication configuration note
 security.ts uses a random in-memory signing key when SESSION_SECRET is absent. This avoids a hardcoded signing secret, but every server restart invalidates all locally signed sessions. Production should require a stable, high-entropy SESSION_SECRET or explicitly report that only ephemeral sessions are available. No secret value was inspected or exposed.
+
+
+## Cycle 40 — Authentication remediation contract
+
+Design only; no credential, session, permission, or environment-secret change was made.
+
+### Authoritative session model
+
+Preferred approach: application APIs accept only the app-issued HMAC session token. The existing Supabase login fallback may still authenticate the user, but it should exchange that verified login for the local app token (as the current login route already does). Direct Supabase bearer-token acceptance should be disabled unless there is a documented integration requirement.
+
+If direct Supabase tokens must remain supported, the server must bind them to a unique verified Supabase session identifier and check a durable local revocation record on every request. A user ID alone is not a unique session identifier. Logout must revoke the provider session as well as the local mapping.
+
+### Durable local session revocation
+
+- Store revocation as a typed, append-only record containing a session identifier/hash, actor ID, issued/expiry time, revocation time, and reason. Do not store raw bearer tokens.
+- Persist the revocation through the strict state transaction/journal path.
+- Return logout success only after the revocation record is durably committed and read-back verified.
+- If persistence is uncertain, return an explicit pending/failed result and block further privileged writes until recovery; never claim durable logout.
+- Prune expired revocation records only through a verified retention policy; retain enough evidence for the maximum token lifetime and clock skew.
+- Re-check current user role/permissions on every request, as requireAuth currently does for locally signed sessions.
+
+### Owner claim and signing key
+
+- Require a verified pre-operation backup before changing Owner credentials.
+- Stage password_hash and owner_claimed changes on a candidate state; commit through the strict transaction journal; verify primary and .last-good before issuing the session token or returning success.
+- If backup or persistence fails, preserve exact original credentials and return a structured failure.
+- Require a stable high-entropy SESSION_SECRET in production. Keep ephemeral signing only for explicit development mode with a visible warning; never silently use an ephemeral key in production.
+- If key rotation is supported, use a versioned key ID and a bounded overlap window; never accept unsigned or unknown keys.
+
+### Privacy-preserving bootstrap status
+
+The public bootstrap-status endpoint should not disclose the full Owner email address. Return only the minimum claim-state information needed by the first-run UI (for example, configured/claimed and a masked identifier if the Owner approves).
+
+### Authentication acceptance matrix
+
+- Local token valid, tampered, expired, and revoked.
+- Role changed after token issuance; old token must not preserve old privileges.
+- Suspended/restricted users and Owner-only routes.
+- Supabase login exchange to local token; direct Supabase bearer token rejected or uniquely revocable.
+- Logout persists across restart; injected write/fsync/read-back failure never returns durable success.
+- Owner claim rejected for missing/failed backup and for failed credential commit.
+- Stable SESSION_SECRET survives restart; missing production secret blocks startup or explicit production readiness.
+- Claim secret comparison, rate limiting, password hash format, and token rotation.
+- Bootstrap status exposes no full Owner email or secret metadata.
+
+**Approval:** Owner approval required before any authentication/session/Owner-claim implementation.  
+**Next action:** audit server-side permission enforcement and identify endpoints that rely on client-supplied capability state.
+
+### RE-031 — Public bootstrap status discloses the full Owner email
+- **Evidence:** GET /api/auth/bootstrap-status is unauthenticated and returns store.isOwnerAuthConfigured(), which includes ownerEmail in clear text alongside ownerClaimed and claimSecretConfigured.
+- **Root cause:** first-run UI convenience exposes the full Owner identifier through a public status endpoint.
+- **Security implications:** reveals a privileged account identifier to unauthenticated callers and makes targeted credential attacks easier.
+- **Solution:** return only the minimum bootstrap state; remove ownerEmail or return an Owner-approved masked hint. Do not expose claim secrets or secret values.
+- **Verification:** unauthenticated bootstrap-status response contains no full email, secret, password hash, or internal identity ID; first-run UI remains usable.
+- **Approval:** Owner approval required before changing the public bootstrap contract.
+- **Next action:** include this in the auth API privacy review; do not change the endpoint yet.
