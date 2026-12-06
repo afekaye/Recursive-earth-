@@ -195,3 +195,29 @@ The first rollout deliberately excludes: all identity records/credentials/sessio
 **Not yet implemented or verified:** a production serializer/allowlist validator; identity directory or credential-vault adapter; session-revocation service; generic application-state repository; encryption-key provisioning/rotation; shadow-mode comparison; generic app-state SQL; initial snapshot import; multi-instance and recovery tests; and general application-state activation. The current envelope helper remains standalone. No production data is copied or seeded by this document.
 
 **Next safe engineering sequence:** implement pure projection/validation tests against the current `RecursiveEarthState` shape; add negative tests proving excluded fields cannot cross; review nested type schemas and privacy-sensitive content; then implement the identity/session plane independently. Only after these pass should the generic repository adapter and shadow mode be built. General-state migration, initial import, and activation remain separate Owner approval gates.
+
+
+## Executable projection guard — implementation update (2026-12-06)
+
+The branch now contains `server/appStateProjection.ts` and `tests/appStateProjection.test.ts`, and the new test file is included in `npm test`.
+
+### Implemented guard
+
+- Builds a version-1 projection from an explicit top-level allowlist; it does not serialize the raw store object.
+- Rejects unknown top-level state keys so a future store-field addition cannot silently enter the cloud payload.
+- Ignores known excluded domains, including users/password hashes, Owner claim data, sessions, revocations, passkeys, descendants, RECOIN/economy records, social message bodies, runtime sessions, sync metadata, and recovery archives.
+- Recursively rejects credential/runtime-shaped property names, including snake_case and camelCase password, secret, token, credential, passkey, authenticator, bearer, session, signing-key, API-key and access-key fields.
+- Rejects non-plain objects, non-finite numbers, excessive nesting and excessive node counts; clones the selected values and produces a deterministic SHA-256 digest.
+- Provides a validator that checks the schema version, domain allowlist, nested JSON constraints and digest.
+
+### Current projection allowlist
+
+The initial executable allowlist is deliberately narrower than the complete architecture catalogue: `sectors`, `reverse_engineering_cases`, `quantum_experiments`, `hardware_profiles`, `connection_channels`, `desktop_preferences`, `anti_re_policy`, `security_incidents`, `actor_isolations`, `ip_exceptions`, `ecosystem_configs`, `sandbox_simulations`, `balance_reports`, `ecosystem_checkpoints`, `game_modules`, `os_profiles`, `social_communities`, `launch_governance`, `sponsorship_records`, `creation_overrides`, `ucre_records`, `atomic_projects`, and `digital_twins`.
+
+The general `policies` object is deliberately excluded from this first executable allowlist because it carries platform-wide authority and requires its own restrictive merge/approval contract. `descendants` remain excluded. No RECOIN-owned domain is included.
+
+### Limits — do not overstate readiness
+
+This guard is **not yet wired** to `server/appStateEnvelope.ts`, a repository adapter, Supabase RPCs, or application hydration. It is a pure projection utility only. It does not yet provide complete domain-specific nested TypeScript validators, semantic authorization checks for each record type, an identity/session migration, or cloud activation. Recursive secret-key detection is defense-in-depth, not proof that arbitrary free-text fields contain no secrets.
+
+The next gate is to add domain-specific validators and authorization invariants for every included domain, then tests against representative real store fixtures. Only after those pass should the projection be connected to encryption and a server-only repository in shadow mode. The existing local persistence path remains unchanged.
