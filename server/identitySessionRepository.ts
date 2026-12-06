@@ -116,7 +116,7 @@ export class IdentitySessionRepository {
 
   constructor(options: { filePath: string; legacy?: LegacyIdentityState }) {
     this.filePath = path.resolve(options.filePath);
-    this.lastGoodPath = \`\${this.filePath}.last-good\`;
+    this.lastGoodPath = `${this.filePath}.last-good`;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     recoverStateCommit(this.filePath, this.lastGoodPath);
     if (fs.existsSync(this.filePath)) {
