@@ -1,12 +1,22 @@
 import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Ephemeral in-memory fallback signing secret when SESSION_SECRET isn't configured in env.
-// Never hardcoded; regenerated securely on boot if unset.
+// Development may use an ephemeral key, but production must provide a stable
+// secret so restarts never silently invalidate or re-sign existing sessions.
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
 function getSigningKey(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SIGNING_KEY;
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) {
+    if (configured.length < 32) {
+      throw new Error('SESSION_SECRET must contain at least 32 characters.');
+    }
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET is required in production; refusing an ephemeral signing key.');
+  }
+  return EPHEMERAL_SIGNING_KEY;
 }
 
 export function hashSecret(plain: string): string {
@@ -51,26 +61,33 @@ export function signSessionToken(payload: Omit<SessionTokenPayload, 'exp'>): str
 }
 
 export function verifySessionToken(token: string): SessionTokenPayload | null {
+  if (typeof token !== 'string' || token.length > 8192) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', getSigningKey())
-    .update(encoded)
-    .digest('base64url');
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return null;
 
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  let expectedSig: string;
+  try {
+    expectedSig = crypto.createHmac('sha256', getSigningKey()).update(encoded).digest('base64url');
+  } catch {
     return null;
   }
+  const sigBuf = Buffer.from(sig, 'base64url');
+  const expectedBuf = Buffer.from(expectedSig, 'base64url');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
 
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionTokenPayload;
-    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SessionTokenPayload>;
+    const allowedRoles = new Set(['owner', 'steward', 'love', 'restricted', 'suspended']);
+    if (
+      typeof parsed.uid !== 'string' || !parsed.uid.trim() ||
+      typeof parsed.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parsed.email) ||
+      typeof parsed.role !== 'string' || !allowedRoles.has(parsed.role) ||
+      typeof parsed.sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(parsed.sid) ||
+      !Number.isSafeInteger(parsed.exp) || (parsed.exp as number) <= Date.now()
+    ) return null;
+    return parsed as SessionTokenPayload;
   } catch {
     return null;
   }
