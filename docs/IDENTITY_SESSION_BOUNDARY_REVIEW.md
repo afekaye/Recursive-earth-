@@ -648,3 +648,5 @@ New regression coverage includes:
 - File-write/fsync/rename failures before rename preserve the prior repository when marker cleanup is durably completed.
 
 The local adapter remains Linux/Ubuntu-tested only. Its filesystem durability guarantees must still be validated on the intended production host and filesystem. This work does not enable multi-host locking, alter Supabase, deploy, merge PR #33, modify canonical roots, or write to `re_descendants`. The PR remains Draft and unmerged until the full CI suite for this exact head passes and the operator recovery procedure is reviewed.
+
+A final conservative refinement treats any thrown atomic-rename call as an ambiguous commit boundary: once rename has been attempted, the marker is retained and restart remains quarantined even if an injected local test shows the old file bytes unchanged. This avoids assuming that an error from an underlying filesystem proves the rename did not take effect. The regression test now asserts unchanged prior bytes for the injected case while also asserting that the marker prevents automatic restart authorization.
