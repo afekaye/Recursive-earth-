@@ -61,8 +61,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 43 | Completed a current-main route/store audit. Corrected the offline replay finding: batch sync does send transaction_id/base_revision, but the queue is global with no actor_id, sign-out leaves it intact, server applies all items as the current actor, and processed_tx_ids stores only global IDs without payload hashes. | Cross-account queue replay and idempotency-binding risks confirmed; no queue entries or permissions changed |
 | 44 | Designed actor-partitioned offline queue and durable operation receipts, including safe handling of legacy unscoped entries, server-side actor/payload binding, replay states, and cross-tab/restart tests. | Offline identity/isolation design documented; no existing queue entries changed |
 | 45 | Audited high-impact Owner routes for backup gates, durable commit checks, session invalidation, and audit records. Found Supabase hydration sync proceeds after unchecked backup/local-persist results, hydration conflict resolution overwrites local state without pre-backup/commit verification, user password/role changes do not revoke existing sessions, and generic governance permits Owner-role promotion. | Owner mutation and session lifecycle gaps documented; no credentials, policies, Supabase, or user records changed |
+| 46 | Designed a unified Owner mutation transaction boundary: verified pre-operation backup, candidate-state validation, strict journaled primary/last-good commit, atomic audit receipt, session invalidation, action-bound step-up, and separately approved outbox-based external sync. | Transaction architecture and failure matrix documented; no code or external systems changed |
 
-**Meaningful cycles completed:** 45  
+**Meaningful cycles completed:** 46  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -126,7 +127,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 46: design a single Owner mutation transaction boundary covering verified pre-operation backup, candidate staging, durable primary/last-good commit, audit receipt, external sync gating, session invalidation, and rollback. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 47: inspect RECOIN accounting and mutation paths in current main for ledger authority, balance derivation, transaction atomicity, replay protection, and user/recipient authorization. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -1195,3 +1196,45 @@ Other outcomes:
 - **Next action:** design a diff-and-commit workflow; do not resolve existing conflicts.
 
 **Status:** sampled Owner routes are role-gated, but high-impact mutation transaction guarantees remain incomplete. No live Owner data, credentials, user permissions, Supabase records, or conflicts were changed.
+
+
+## Cycle 46 — Unified Owner mutation transaction design
+
+Design only; no code, credentials, user records, backups, Supabase data, or production settings were changed.
+
+### Required transaction sequence
+
+1. **Authenticate and authorize:** verify current Owner role and a fresh, action-bound step-up grant for high-impact operations. Derive actor identity server-side; never trust client-supplied actor/owner IDs.
+2. **Validate request:** strict schema, size, enum, and state-transition validation. Reject unsupported fields and protected-record targets.
+3. **Create pre-operation backup:** create an additive backup without pruning older backups; read back and verify archive, manifest, hashes, and restorability. If any stage fails, abort before mutation.
+4. **Stage candidate:** clone current authoritative state and apply a pure mutation function to the candidate, not the live in-memory state.
+5. **Validate invariants:** validate schema, Owner identity, roles, sector permissions, protected descendants, RECOIN invariants, and all cross-record references.
+6. **Prepare journal and audit:** record transaction ID, actor, operation, before/after hashes and lengths, target file paths, and recovery images. Include the audit event in the same candidate transaction. Strictly validate journal encoding.
+7. **Durable commit:** fsync journal file and directory; atomically write primary and .last-good; fsync each parent directory; read back and verify both hashes and schema. Keep journal until all durable checks pass.
+8. **Publish state:** replace in-memory state only after the durable commit is verified. Return a typed result with operation ID, revision, backup ID, primary/last-good verification, and durability status.
+9. **External side effects:** never perform remote writes, Supabase sync, integrations, financial transfers, or hardware operations before local commit. Record approved external work in a durable outbox and execute only after separate explicit Owner authorization; use idempotent receipts and retry safely.
+10. **Failure handling:** on any uncertain write, retain journal and backup, restore exact prior state where possible, set global persistence-blocked state, and refuse further state-changing operations until verified recovery. Do not return success for partial commit.
+11. **Startup recovery:** recover/verify any journal before loading normal state; verify before removing journal; block fresh initialization if prior artifacts exist but cannot be verified.
+
+### First implementation targets after approval
+- Owner credential claim and password/role changes.
+- User permission and sector policy changes.
+- Encrypted backup restore and local backup recovery.
+- Hydration conflict resolution.
+- Supabase sync/hydration.
+- RECOIN financial mutations and offline replay.
+
+### Acceptance matrix
+- Pre-operation backup failure prevents mutation.
+- Candidate validation failure prevents mutation.
+- Journal write/fsync failure prevents mutation.
+- Primary write, last-good write, directory-fsync, read-back, and hash failures never report durable success.
+- Process termination at every transaction boundary recovers either the verified prior state or verified new state, never a mixed state.
+- Audit event is committed with the mutation or clearly recorded as a failed attempt in a separate durable security log.
+- Session invalidation occurs only after the credential/role commit is durable.
+- External sync is not attempted until local commit and explicit Owner authorization; partial remote outcomes remain in an idempotent outbox.
+- Restart, multi-process contention, and concurrent Owner actions do not corrupt journal ordering.
+- No automatic backup deletion occurs.
+
+**Approval:** Owner approval required before implementation of the transaction wrapper, strict writer, journal, or Owner step-up.  
+**Next action:** audit RECOIN ledger and transaction authority to ensure the same transaction boundary protects financial state.
