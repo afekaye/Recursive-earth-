@@ -847,3 +847,21 @@ test('session revocation fails closed when persistence is blocked', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('session revocations from two store instances sharing one state file are not lost', async () => {
+  const { dir, dataFile, backupRoot, store: firstStore } = createIsolatedStore('re-session-multi-store-');
+  try {
+    const secondStore = new RecursiveEarthStore({ dataFile, backupRoot });
+    const outcomes = await Promise.all([
+      Promise.resolve().then(() => firstStore.revokeSession('session-from-first-store')),
+      Promise.resolve().then(() => secondStore.revokeSession('session-from-second-store')),
+    ]);
+    assert.equal(outcomes.every(Boolean), true, 'both store instances should durably accept their revocation');
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(reloaded.isSessionRevoked('session-from-first-store'), true);
+    assert.equal(reloaded.isSessionRevoked('session-from-second-store'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
