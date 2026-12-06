@@ -41,6 +41,21 @@ test('projection rejects credential-like fields nested inside an otherwise inclu
   }), /prohibited/);
 });
 
+test('projection rejects nested personal contact data and permission-bearing identity lists', () => {
+  const prohibited = [
+    { security_incidents: [{ actor_email: 'person@example.invalid', source_ip: '192.0.2.1' }] },
+    { actor_isolations: { actor1: { actor_email: 'person@example.invalid' } } },
+    { ip_exceptions: [{ user_email: 'person@example.invalid' }] },
+    { social_communities: [{ id: 'c1', member_ids: ['user-1'] }] },
+    { sectors: [{ id: 's1', allowed_user_ids: ['user-1'] }] },
+    { reverse_engineering_cases: [{ id: 'r1', created_by_name: 'Person' }] },
+    { ucre_records: [{ id: 'u1', creator_name: 'Person' }] },
+  ];
+  for (const source of prohibited) {
+    assert.throws(() => buildAppStateProjection(source), /prohibited/);
+  }
+});
+
 test('projection rejects unclassified future top-level state fields', () => {
   assert.throws(() => buildAppStateProjection({
     sectors: [],
