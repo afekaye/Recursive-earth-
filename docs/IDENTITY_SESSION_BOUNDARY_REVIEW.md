@@ -531,7 +531,7 @@ The direct bearer-JWT fallback is materially different from the password flow: i
 
 ## Expanded live domain-schema review (read-only, 2026-12-06)
 
-A fresh catalog inspection of project `nekhagvhliunivnqyeje` confirmed 40 public tables, all with RLS enabled and one policy each. Thirty-eight? Correction: 39 tables use the Owner-gated `ALL` policy; `recursive_earth_root_registry` is Owner-only `SELECT`; `resource_loans` uses the dedicated `is_recursive_network_loan_owner(allocation_id)` predicate. No policy was changed.
+A fresh catalog inspection of project `nekhagvhliunivnqyeje` confirmed 40 public tables, all with RLS enabled and one policy each. Thirty-eight tables use the Owner-gated `ALL` policy; `recursive_earth_root_registry` is Owner-only `SELECT`; `resource_loans` uses the dedicated `is_recursive_network_loan_owner(allocation_id)` predicate. No policy was changed.
 
 ### Identity and authority domains
 - `identities.external_auth_id` is unique; internal identity UUID remains distinct from Supabase Auth UUID. `identities.status` and `identity_type` are unconstrained text.
