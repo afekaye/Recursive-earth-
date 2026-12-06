@@ -30,8 +30,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 12 | Completed a read-only Supabase security/performance/health assessment and verified function/table privileges. Leaked Password Protection is disabled and unavailable on the current Free plan; four SECURITY DEFINER functions deny anon and use an empty search path; private RECOIN tables deny browser schema access and are service-role-only; 51 FK index candidates and 13 unused indexes require workload review. | Findings classified; no database or Auth settings changed; plan/cost and any application mitigation require Owner decision |
 | 13 | Updated the existing Recursive Earth Daily Continuation automation to read the durable ledger branch, resume from its latest checkpoint, append truthful additive updates, preserve Owner approval boundaries, and avoid duplicate jobs. The update succeeded; the next scheduled run is 7 December at approximately 08:00 Africa/Lagos; no run has completed yet. | Automation configuration updated and confirmed; unattended execution not yet verified |
 | 14 | Inspected PR #33's isolated child-creation lock fixture and workflow. The exact-head PostgreSQL lock-contract run passed, but the fixture uses a simplified test schema/function and does not exercise the complete live create_child_app function, service-role branch, canonical-root checks, generation limits, or all five inserts. The PR review document's statement that CI is pending is stale. | Test scope and documentation gap identified; full disposable function integration remains outstanding |
+| 15 | Designed a full disposable PostgreSQL 17 integration matrix for the complete create_child_app function, including Owner/delegated/service-role paths, canonical-root and autonomy checks, five-table atomicity, grant/identity races, parent-row concurrency, and exact function ACLs. | Test plan documented; not executed; no live database changes |
 
-**Meaningful cycles completed:** 14  
+**Meaningful cycles completed:** 15  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -95,7 +96,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 15: design the complete disposable child-creation function integration fixture, preserving the live function contract and all authorization paths. Continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 16: build a ranked foreign-key index review from live catalog metadata and query-plan evidence; distinguish genuine high-value gaps from low-traffic advisory noise. Then continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -176,3 +177,45 @@ The latest PR #33 head has a successful isolated PostgreSQL lock-contract workfl
 The fixture deliberately uses a simplified schema and a reduced test function. It does not execute the complete live public.create_child_app definition and therefore does not verify the service-role bypass, parent-row lock ordering, canonical-root registry checks, parent active status, autonomy profile/generation ceilings, active-child limits, or the complete five-table insert transaction. The PR #33 review document still says the new workflow is pending, but the exact-head Actions run is now successful; that documentation status is stale.
 
 **Conclusion:** the lock primitive and four concurrency scenarios have isolated CI evidence. The production function correction is not installed, and complete function-level validation is still required. No live database changes were made.
+
+
+## Cycle 15 — Full child-creation function integration test plan
+
+This is a proposed disposable-test design only. It does not replace or modify the live function and has not been executed.
+
+### Fixture requirements
+- Use a disposable PostgreSQL 17 database with synthetic UUIDs and a minimal but structurally faithful copy of the relevant live tables, constraints, indexes, roles, and function grants.
+- Include app_instances, recursive_earth_root_registry, autonomy_profiles, identities, app_owners, app_access, generation_lineage, descendant_creation_events, and evolution_events.
+- Install the exact current live function first as the baseline, then the reviewed candidate with the authorization-row FOR SHARE locks. Keep the function SECURITY DEFINER, schema-qualified, and configured with an empty search_path.
+- Simulate Supabase JWT claims on independent connections; never use production identities or records.
+
+### Authorization and policy matrix
+1. Active canonical Owner with active identity: permitted.
+2. Active delegated Owner/admin or explicit create_descendants permission with unexpired grant and active identity: permitted.
+3. Missing/revoked/expired delegated grant, insufficient permission, inactive identity, or unrelated authenticated identity: denied.
+4. Service-role path: bypass only the Owner/delegated identity test; canonical-root, parent-active, autonomy, generation, and child-count protections remain enforced.
+5. Wrong/noncanonical root, inactive parent, missing/disabled autonomy profile, ordinary generation limit, hard generation ceiling, ordinary active-child limit, and hard active-child ceiling: denied without partial rows.
+6. Anonymous role and PUBLIC: no function execution. Authenticated and service_role: only the reviewed explicit grants.
+
+### Concurrency matrix
+- Revocation-first: grant revocation commits before creation; creation must deny and write no rows.
+- Creation-first: creation holds the qualifying delegated grant and identity locks; revocation/deactivation must wait until the creation transaction commits or rolls back.
+- Owner-grant deletion: deletion waits while the Owner-authorized creation transaction holds its row lock.
+- Parent concurrency: two simultaneous child creations against a parent at its active-child limit must not exceed that limit; verify the parent FOR UPDATE serialization.
+- Lock ordering: document and test a consistent order across parent, grant, and identity rows; test for deadlocks and bounded retry behavior.
+
+### Atomicity and integrity matrix
+- Inject failure at each of the five insert stages: app_instances, autonomy_profiles, generation_lineage, descendant_creation_events, and evolution_events.
+- After each forced error, assert the transaction leaves zero partial rows across all five tables.
+- Verify one successful call creates exactly one consistent child/lineage/event set.
+- Verify repeated requests do not create unintended duplicate children if an idempotency layer is part of the final API contract.
+
+### Security and schema verification
+- Assert exact function signature, owner, SECURITY DEFINER flag, empty search_path, and ACLs; anon and PUBLIC must not execute.
+- Verify the Owner/delegated authorization checks lock both the grant row and active identity row.
+- Verify the service-role branch does not bypass canonical-root or autonomy safeguards.
+- Compare the candidate function's five inserts, column lists, constraints, and grants with the current live definition before any migration proposal.
+- Capture EXPLAIN plans for authorization lookups and ensure any required indexes are justified by measured plans, not advisory count alone.
+
+### Exit criteria and approval
+All authorization, concurrency, atomicity, ACL, and rollback tests must pass on the exact candidate commit in disposable PostgreSQL 17. The complete function must be independently reviewed against the live definition and current migration inventory. A successful isolated lock primitive test is not sufficient. Only after that evidence exists may an additive migration and rollback plan be submitted for Owner approval. No live migration, root change, child creation, or deployment is authorized by this test plan.
