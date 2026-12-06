@@ -121,7 +121,9 @@ export function buildAppStateDesktopProjectionV1(state: unknown): AppStateDeskto
 }
 
 export function validateAppStateDesktopProjectionV1(value: unknown): AppStateDesktopProjectionV1 | null {
-  if (!isRecord(value) || value.schema_version !== 1 || !isRecord(value.domains) ||
+  if (!isRecord(value) || Object.keys(value).some((key) =>
+        key !== 'schema_version' && key !== 'domains' && key !== 'source_sha256') ||
+      value.schema_version !== 1 || !isRecord(value.domains) ||
       Object.keys(value.domains).some((key) => key !== 'desktop_preferences') ||
       typeof value.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   try {
