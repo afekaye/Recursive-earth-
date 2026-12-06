@@ -28,6 +28,48 @@
 
 The three dedicated V1 validators are isolated validation components, not a unified or activated repository. Their current safe projection contracts do not authorize synchronization by themselves.
 
+## Additional top-level state inventory
+
+The following review accounts for the remaining `RecursiveEarthState` fields rather than assuming that a field is safe because it is a JSON object or array.
+
+| State fields / domain | Data characteristics | Decision |
+|---|---|---|
+| `owner_email`, `owner_claimed`, `users` | Identity, account email, role and capability grants | Identity/profile authority. Credentials and claim state moved to the identity repository; profile/role/permissions remain excluded from generic hydration until separately authorized. |
+| `afekaye_sessions` | Owner AI prompts, language, analysis and session content | Private AI-session history; excluded. |
+| `audit_logs` | Actor IDs/emails, resource references, event details and security outcomes | Separate append-only audit domain; never generic last-write-wins state. |
+| `revoked_session_ids` | Authentication revocation authority | Retired from app-state persistence; now held by the identity/session repository. |
+| `ecosystem_configs` | Resource quotas, autonomous experiment and destructive-sandbox switches, free-text policy notes | Governance and execution authority; excluded pending a dedicated restrictive schema. |
+| `sandbox_simulations` | Adversarial scenarios, findings, recovery instructions and rollback attestations | Security-test evidence; excluded until simulation-only and resource-bound invariants are validated. |
+| `balance_reports` | Comparative evidence, recommendations and optional RECOIN award values | Excluded; award decisions must use the RECOIN transactional path. |
+| `recoin_policy`, `recoin_cloud_revision`, `recoin_ledger_initialized_at` | Monetary policy, cloud revision and initialization authority | Transactional financial control-plane; excluded from generic sync. |
+| `recoin_ledger`, `recoin_wallets` | Recipient IDs/emails, balances, transfers, approvals and immutable transaction history | Dedicated RECOIN transactional adapter only; no generic snapshot merge. |
+| `recoin_loved_ones_relationships` | Participant identities, consent timestamps, verification references, Owner authorization and transfer limits | Private identity/consent domain; separate schema and server authorization required. |
+| `recoin_loans` | Lender/borrower identities, balances, consent, due dates and approvals | Financial transaction domain; separate atomic state transitions only. |
+| `competitions` | Participant emails, submission URLs/evidence, scores, prizes and payout ledger references | Dedicated competition + RECOIN settlement domain; excluded from general app-state sync. |
+| `will_sessions` | User identity, private queries, response summaries and guidance steps | Private user-session content; excluded. |
+| `game_modules`, `game_sessions` | Module configuration and player identity, performance and outcomes | Separate game domain; identity and lineage checks required before any projection. |
+| `os_profiles` | OS interoperability capabilities and execution/sandbox declarations | Excluded until capability non-escalation and Owner authorization are validated. |
+| `social_communities`, `social_messages` | Member rosters, personal data, user content and bridge controls | Private social domain; excluded. |
+| `launch_governance` | Declaring actor, timestamps, sunset state and free-text notes | Monotonic governance state; excluded pending a dedicated transition validator. |
+| `sponsorship_records` | Sponsor identity, offers, publication and commercial terms | Separate commercial-consent domain; excluded. |
+| `sync_revisions`, `processed_tx_ids` | Per-domain revision counters and idempotency keys | Internal synchronization integrity metadata; never merged as ordinary user state. |
+| `creation_overrides` | Creation status/lifecycle decisions and actor timestamps | Owner-governed lifecycle authority; excluded pending signed, monotonic transition rules. |
+| `ucre_records` | Creator identity, parent/lineage paths, dependencies, permissions and provenance | Creation lineage/provenance domain; protected from generic hydration. |
+| `negative_challenges` | Challenge thesis, vulnerabilities, alternative proposals and RECOIN award amount | Separate security-review and award domain; excluded. |
+| `love_contributions` | Contributor identity/email, evidence, value scores and RECOIN awards | Attribution and reward domain; separate verification and settlement required. |
+| `value_registry` | Attribution, evidence, valuation method, provenance and legal-review status | Internal valuation/provenance registry; excluded pending dedicated validation and Owner controls. |
+| `ulvees_exchanges` | Source records, wallet IDs, amounts and settlement status | Transactional exchange domain; excluded from generic synchronization. |
+| `atomic_projects` | Materials, machine/CAD/BOM instructions, physical hazards, lifecycle and Owner validation | Physical-safety-sensitive project domain; excluded; simulation-only and external validation boundaries remain mandatory. |
+| `digital_twins` | Telemetry, specifications, maintenance and hardware-connection state | Separate simulation/telemetry domain; physical hardware remains disconnected by default. |
+| `reinvestments` | Income units, allocation percentages, targets and approval identity | Business/financial allocation domain; excluded from generic sync. |
+| `owner_passkeys` | WebAuthn credential metadata and relying-party identity (not biometric material) | Authentication security metadata; separate identity repository/adapter only. |
+| `login_award_timestamps`, `awarded_login_session_ids` | User-keyed reward timestamps and session-level anti-replay records | RECOIN reward/idempotency state; exclude from identity-independent app-state snapshots. |
+| `sync_conflicts` | Local/remote summaries and snapshots that may embed full users, policies or descendants | Conflict-review evidence; separate protected review store, never a generic nested JSON blob. |
+| `displaced_checkpoint_archives` | Archive filenames, hashes, actor email and descendant/UCRE preservation counts | Protected checkpoint archive metadata; keep with the checkpoint/archive subsystem. |
+
+This completes the top-level inventory pass. It does **not** approve the excluded domains for synchronization. Several domains contain mixed data (for example, balance reports and challenges can carry award values); those fields must remain with their transactional owner even if other descriptive fields later receive a separate validator.
+
+
 ## Identity/session persistence — integrated local boundary
 
 Added and integrated:
