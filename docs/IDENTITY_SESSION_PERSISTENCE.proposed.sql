@@ -27,7 +27,7 @@ create table if not exists private.recursive_earth_auth_sessions (
     check (
       (auth_provider = 'local' and external_auth_user_id is null and external_auth_session_id is null)
       or
-      (auth_provider = 'supabase' and external_auth_user_id is not null and external_auth_session_id is not null)
+      (auth_provider = 'supabase' and external_auth_user_id is not null)
     )
 );
 
@@ -50,6 +50,10 @@ revoke all on table private.recursive_earth_auth_sessions
 grant select, insert, update on table private.recursive_earth_auth_sessions
   to service_role;
 
+-- Supabase Auth is a credential-verification provider only: the temporary Auth
+-- session is revoked before a Recursive Earth app session is issued. Therefore
+-- external_auth_session_id is nullable for new Supabase-origin app sessions;
+-- it remains available for legacy/session-linked records during migration.
 -- No raw access tokens, refresh tokens, passwords, or session cookies are stored.
 -- Token hashes are fingerprints for matching the exact bearer token; all access
 -- decisions still require verified signature/Auth token, canonical identity,
