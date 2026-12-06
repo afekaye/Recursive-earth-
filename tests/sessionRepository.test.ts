@@ -17,6 +17,7 @@ function sessionInput(token = 'opaque-bearer-token') {
     userId: crypto.randomUUID(),
     token,
     expiresAt: Date.now() + 60_000,
+    authProvider: 'local' as const,
   };
 }
 
@@ -83,6 +84,18 @@ test('session ID collisions are rejected', () => {
       tokenSha256: crypto.createHash('sha256').update('x').digest('hex'),
       expiresAt: Date.now() + 60_000,
       authProvider: 'local',
+      externalAuthUserId: null,
     }), /already exists/);
+  } finally { box.cleanup(); }
+});
+
+test('Supabase sessions retain the verified external Auth UUID binding', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const session = { ...sessionInput(), authProvider: 'supabase' as const, externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' };
+    assert.equal(repo.authorize(session), true);
+    assert.equal(repo.authorize({ ...session, externalAuthUserId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), false);
+    assert.equal(repo.authorize({ ...session, authProvider: 'local', externalAuthUserId: null }), false);
   } finally { box.cleanup(); }
 });
