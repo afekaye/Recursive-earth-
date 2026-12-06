@@ -77,7 +77,7 @@ Added and integrated:
 - `tests/identitySessionRepository.test.ts`
 - `tests/identitySessionStoreIntegration.test.ts`
 
-The repository is stored separately at `<application-state-file>.identity.json`, with its own last-good mirror and commit journal. It stores Owner claim state, local account IDs, normalized emails, scrypt password hashes, verified Supabase Auth UUID mappings, and issued session records. Password hashes, Owner claim authority and revoked-session state are scrubbed from ordinary application-state writes; compatibility-shaped fields remain null/false/empty for legacy readers.
+The repository is stored separately at `<application-state-file>.identity.json`, with its own last-good mirror and commit journal. It stores Owner claim state, local account IDs, normalized emails, scrypt password hashes, verified Supabase Auth UUID mappings, and issued session records. Password hashes, Owner claim authority and revoked-session state are scrubbed from ordinary application-state writes; compatibility-shaped fields remain null/false/empty for legacy readers. The identity repository is canonical for Owner/login email and credential checks; the profile email retained in app state is descriptive metadata and must match the identity record for local authentication. Runtime identity files, mirrors and journals are ignored by Git and excluded from project ZIP archives.
 
 Integration now:
 1. Migrates existing local credentials once into the separate repository before scrubbing the in-memory application state.
