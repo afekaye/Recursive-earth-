@@ -109,3 +109,13 @@ test('v2 rejects empty governance identifiers', () => {
     policies: { ...policies, id: '' },
   }), /governance id/);
 });
+
+test('v2 rejects contact details in sector display text without rejecting timestamps', () => {
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, description: 'Contact owner@example.test for access' }],
+  }), /personal contact data/);
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, name: 'Call +1 415 555 0199' }],
+  }), /personal contact data/);
+  assert.doesNotThrow(() => buildAppStateProjectionV2({ sectors: [sector], policies }));
+});
