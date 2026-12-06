@@ -17,6 +17,7 @@ import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supab
 import { SessionRepository } from './server/sessionRepository.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
+import { revokeTemporarySupabaseLoginSession } from './server/supabaseAuthLogout.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -593,6 +594,18 @@ async function startServer() {
             res.status(403).json({ error: 'Supabase identity is not linked to the expected active Recursive Earth identity.' });
             return;
           }
+          // Supabase Auth is used only as the credential verifier. End the
+          // temporary upstream session before issuing an independent Recursive Earth session.
+          // The access/refresh tokens are never returned or persisted.
+          const upstreamRevoked = await revokeTemporarySupabaseLoginSession(
+            getSupabaseAdmin(),
+            data.session.access_token
+          );
+          if (!upstreamRevoked) {
+            res.status(503).json({ error: 'Supabase Auth could not close the temporary sign-in session. No Recursive Earth session was issued; please retry.' });
+            return;
+          }
+
           const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
           if (!profileSyncOk) {
             console.warn('[Supabase Auth] optional profile projection is unavailable; canonical identity resolution remains authoritative for this login.');
@@ -601,7 +614,7 @@ async function startServer() {
             resolvedIdentity.internalIdentity,
             'supabase',
             data.user.id,
-            verifiedSupabaseSession.authSessionId
+            null
           );
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
@@ -612,7 +625,7 @@ async function startServer() {
             resource_type: 'auth',
             resource_id: profile.id,
             outcome: 'allowed',
-            details: `Authenticated via existing Supabase Auth (${profile.role}).`,
+            details: `Supabase credentials verified; temporary upstream Auth session revoked before issuing the Recursive Earth session (${profile.role}).`,
           });
           if (profile.role === 'owner') {
             setArchiveSessionCookie(req, res, token);
