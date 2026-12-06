@@ -56,7 +56,7 @@ create or replace function public.re_recursive_earth_session_issue(
 )
 returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 declare
@@ -114,7 +114,7 @@ create or replace function public.re_recursive_earth_session_authorize(
 )
 returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -152,7 +152,7 @@ create or replace function public.re_recursive_earth_session_revoke(
 )
 returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -179,7 +179,7 @@ create or replace function public.re_recursive_earth_session_revoke_auth_session
 )
 returns integer
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 declare
