@@ -35,8 +35,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 17 | Inspected PostgreSQL index-usage statistics. The statistics reset dates to 13 November 2026; 13 advisory-listed secondary indexes show zero scans, but most associated tables are empty or contain only a few rows. Some are important future authorization/lineage indexes. | Low-usage status verified; no index deletion or DDL justified |
 | 18 | Audited PR #32 RECOIN transaction flow, client idempotency, local/cloud rollback, snapshot validation, and mutation journal. Found retry-key lifecycle, local rollback failure, weak financial bounds, and cloud ledger immutability gaps. | Pre-activation blockers documented; feature gate remains off; no financial or database changes |
 | 19 | Audited local RECOIN mutation persistence across rewards, pending-award review, login rewards, LOVE approval, wallet transfers, policy updates, and value/contribution registration. Several paths ignore persistToDisk failure and still return success; newer loan/relationship paths use rollback-aware persistence. | Cross-path durability inconsistency confirmed; no code or financial state changed |
+| 20 | Designed a unified RECOIN mutation transaction boundary that stages a candidate, validates financial invariants, commits once, preserves stable idempotency, and fails closed on local/cloud reconciliation errors. Mapped nested LOVE/reward/login operations to one atomic unit. | Architecture and failure-injection matrix documented; no implementation or financial activity |
 
-**Meaningful cycles completed:** 19  
+**Meaningful cycles completed:** 20  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -100,7 +101,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 20: prepare the unified RECOIN mutation transaction design, including one commit boundary for nested rewards/LOVE approvals/login awards and a full persistence-failure matrix. Then continue the append-only ledger and cloud idempotency remediation design. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 21: inspect and reconcile RECOIN accounting invariants across all local transaction methods and existing tests, then produce the append-only event-ledger migration design and safe legacy reconciliation plan. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -292,3 +293,59 @@ The unused secondary indexes include access/Owner identity lookup, parent/status
 - **Verification:** inject durable-write failure into policy update, award issuance, pending award approve/reject, login reward, LOVE submission/review, transfer, value registration, loan funding/repayment, and competition payout. Assert exact pre-state restoration, no debit/credit legs, no false success, no missing replay guard, and safe retry with the same logical operation ID. Test nested LOVE approval so contribution, value registry, ULVEES, wallet, and ledger all commit or all roll back.
 - **Approval:** Owner approval required before changing production code or financial behavior.
 - **Next action:** prepare a transaction-boundary refactor proposal and a parameterized failure-injection test suite; do not implement until approved.
+
+
+## Cycle 20 — Unified RECOIN transaction boundary design
+
+This design is a proposal only; it is not implemented and no financial state was changed.
+
+### Proposed mutation lifecycle
+
+1. **Authenticate and authorize:** verify the current actor, Owner/delegated permissions, operation type, and stable idempotency key before creating a candidate.
+2. **Deduplicate:** look up the logical operation key. Same key plus same canonical payload returns the prior committed result; same key plus different payload is rejected.
+3. **Stage without publishing:** clone the current complete state into a candidate. Run all nested business logic against the candidate only. Do not mutate or persist the live store during staging.
+4. **Validate:** run the full RECOIN invariant catalogue over wallets, ledger legs, loans, Loved Ones relationships, contribution/value/ULVEES links, policy limits, and replay guards.
+5. **Commit once locally:** in offline/local mode, write the candidate through the strict durable state-commit protocol. Publish it as the live in-memory state only after durable success. On failure, retain the original state and return a structured non-committed result.
+6. **Commit through cloud CAS:** when cloud mode is explicitly enabled, use the same stable mutation key and expected revision. A cloud conflict must fetch and durably apply the latest snapshot before another action is allowed.
+7. **Reconcile after remote commit:** if the cloud commits but local persistence fails, mark the local cache stale, freeze subsequent financial writes, return committed=true with mutation ID/revision, and reconcile by re-reading the same mutation result. Never submit a new key for the same logical action.
+8. **Audit atomically:** the mutation event, audit record, balance changes, loan/contribution status changes, and replay guard must commit or roll back together.
+
+### Nested operations to convert
+
+- awardVerifiedRecoin and reviewPendingRecoin should become transaction-aware internal mutation helpers, not independent persistence boundaries.
+- awardLoginCoin must commit the reward, Treasury debit, recipient credit, session replay ID, and cooldown timestamp as one operation.
+- reviewLoveContribution must commit the contribution decision, value-registry approval, ULVEES settlement, reward, and both ledger legs atomically.
+- transferRecoin must commit sender/recipient balances and debit/credit entries together, with stable operation idempotency.
+- loan request, lender consent, Owner funding, and repayment must preserve their existing permission and consent rules under the same transaction boundary.
+- policy changes and value-registry operations must report success only after durable persistence.
+
+### Failure-injection and acceptance matrix
+
+| Failure point | Required result |
+|---|---|
+| Validation or authorization fails | No candidate published, no financial entry, no balance change |
+| Local durable write fails before commit | Exact original state retained; result is non-committed |
+| Journal/primary/mirror write or rollback is uncertain | Persistence blocked; recovery evidence retained; no financial success reported |
+| Cloud CAS returns revision conflict | No candidate committed; latest state must be durably refreshed before retry |
+| Cloud commit succeeds but response is lost | Retry with the same idempotency key returns the same committed result; no second financial event |
+| Cloud commit succeeds but local write fails | Remote result remains committed; local writes freeze until exact revision is rehydrated |
+| LOVE approval fails after reward calculation | Contribution, value registry, ULVEES, wallet, and ledger all remain at the original state |
+| Login reward persistence fails | Neither reward nor session replay guard is committed; safe same-session retry is possible |
+| Transfer/loan funding/repayment persistence fails | Both balance legs, loan status, and all ledger entries roll back together |
+| Same key with altered payload | Reject; do not treat as a duplicate success |
+| Concurrent same-key requests | Exactly one logical operation and one committed result |
+| Concurrent different-key requests at same revision | At most one CAS succeeds; loser refreshes and returns conflict without applying stale state |
+
+### Result contract
+
+Use explicit outcomes that distinguish:
+- not committed,
+- committed and locally durable,
+- committed remotely but local reconciliation required,
+- conflict and refreshed,
+- conflict but refresh failed and financial writes are frozen.
+
+Do not infer success from an HTTP status alone. Preserve mutation ID, idempotency key, committed flag, and revision in structured client errors.
+
+**Approval:** Owner approval is required before implementing the transaction refactor, changing financial behavior, or enabling cloud sync.  
+**Next action:** complete the invariant catalogue and append-only ledger design before any code changes.
