@@ -73,6 +73,7 @@ test('serialized hardware envelope rejects authorization escalation and tamperin
     ...result,
     source_sha256: '0'.repeat(64),
   }), null);
+  assert.equal(validateAppStateHardwareProjectionV1({ ...result, unexpected: 'ignored-field' }), null);
 });
 
 test('hardware projection never enables provider connections', () => {
