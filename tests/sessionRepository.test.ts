@@ -85,6 +85,7 @@ test('session ID collisions are rejected', () => {
       expiresAt: Date.now() + 60_000,
       authProvider: 'local',
       externalAuthUserId: null,
+      externalAuthSessionId: null,
     }), /already exists/);
   } finally { box.cleanup(); }
 });
