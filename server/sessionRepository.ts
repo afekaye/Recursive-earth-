@@ -46,14 +46,29 @@ export class SessionRepository {
   }
 
   private load(): SessionRecord[] {
-    if (!fs.existsSync(this.filePath)) return [];
+    let fd: number;
     try {
+      // Open without following symlinks, then validate, chmod and read through
+      // the same descriptor. This closes the lstat/chmod/read path-replacement
+      // window present when each operation independently resolves the pathname.
+      const noFollow = fs.constants.O_NOFOLLOW;
+      if (typeof noFollow !== 'number') {
+        throw new Error('This platform cannot safely open the session repository without following symlinks.');
+      }
+      fd = fs.openSync(this.filePath, fs.constants.O_RDONLY | noFollow);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      this.blocked = true;
+      throw new Error('Session repository is unreadable; authentication is blocked to protect session integrity.', { cause: error });
+    }
+
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('Session repository must be a regular file.');
       // Session metadata is sensitive even though raw bearer tokens are never
-      // stored. Tighten permissions on pre-existing files before reading them.
-      const stat = fs.lstatSync(this.filePath);
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Session repository must be a regular, non-symlink file.');
-      fs.chmodSync(this.filePath, 0o600);
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as SessionFile;
+      // stored. Apply owner-only permissions to the opened file, not its path.
+      fs.fchmodSync(fd, 0o600);
+      const parsed = JSON.parse(fs.readFileSync(fd, 'utf8')) as SessionFile;
       if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.sessions) || !parsed.sessions.every(validRecord)) {
         throw new Error('Session repository schema validation failed.');
       }
@@ -61,6 +76,8 @@ export class SessionRepository {
     } catch (error) {
       this.blocked = true;
       throw new Error('Session repository is unreadable; authentication is blocked to protect session integrity.', { cause: error });
+    } finally {
+      fs.closeSync(fd);
     }
   }
 
