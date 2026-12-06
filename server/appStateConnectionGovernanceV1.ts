@@ -74,7 +74,7 @@ function opaque(value: unknown, field: string): string {
 }
 function timestamp(value: unknown): string {
   if (typeof value !== 'string' || value.length > 40 || CONTROL.test(value) ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
       !Number.isFinite(Date.parse(value))) throw new Error('Invalid connection timestamp.');
   return value;
 }
