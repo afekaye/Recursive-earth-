@@ -12,6 +12,7 @@ const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 const authSessionSql = read('docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql');
+const authSessionRpcSql = read('docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql');
 
 test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
   assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
@@ -149,4 +150,29 @@ test('auth-session schema proposal is private and server-only', () => {
   assert.match(authSessionSql, /grant select, insert, update on table private\.recursive_earth_auth_sessions\s+to service_role/i);
   assert.match(authSessionSql, /external_auth_session_id uuid/i);
   assert.doesNotMatch(authSessionSql, /(?:access_token|refresh_token|raw_token)\s+text/i);
+});
+
+
+test('identity/session RPC proposal is narrow, service-role gated, and token-minimal', () => {
+  for (const fn of [
+    're_recursive_earth_resolve_identity',
+    're_recursive_earth_session_issue',
+    're_recursive_earth_session_authorize',
+    're_recursive_earth_session_revoke',
+    're_recursive_earth_session_revoke_auth_session'
+  ]) {
+    assert.match(authSessionRpcSql, new RegExp('create or replace function public\\\\.' + fn));
+    assert.match(authSessionRpcSql, new RegExp('revoke all on function public\\\\.' + fn));
+    assert.match(authSessionRpcSql, new RegExp('grant execute on function public\\\\.' + fn + '[\\\\s\\\\S]*?to service_role', 'i'));
+  }
+  assert.equal((authSessionRpcSql.match(/coalesce\\(auth\\.jwt\\(\\) ->> 'role', ''\\) <> 'service_role'/g) ?? []).length, 5);
+  assert.match(authSessionRpcSql, /set search_path = ''/);
+  assert.match(authSessionRpcSql, /s\\.token_sha256 = p_token_sha256/);
+  assert.match(authSessionRpcSql, /s\\.expires_at > pg_catalog\\.clock_timestamp\\(\\)/);
+  assert.match(authSessionRpcSql, /s\\.revoked_at is null/);
+  assert.match(authSessionRpcSql, /i\\.status = 'active'/);
+  assert.match(authSessionRpcSql, /revoke_auth_session/);
+  assert.doesNotMatch(authSessionRpcSql, /(?:access_token|refresh_token|raw_token|password|cookie)\\s+text/i);
+  assert.doesNotMatch(authSessionRpcSql, /grant execute on function[\\s\\S]*?to (?:public|anon|authenticated)/i);
+  assert.doesNotMatch(authSessionRpcSql, /\\b(?:insert|update|delete)\\s+(?:into )?public\\.(?:identities|app_instances|generation_lineage|recursive_earth_root_registry)/i);
 });
