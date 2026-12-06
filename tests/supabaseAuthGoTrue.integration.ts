@@ -24,9 +24,10 @@ function apiKey(role: 'anon' | 'service_role'): string {
 function client(key: string) {
   // GoTrueClient is the Auth client itself (unlike SupabaseClient.auth).
   // The standalone GoTrue container serves Auth routes at its root.
+  // GoTrue's admin endpoints require the role JWT as both apikey and bearer auth.
   return new GoTrueClient({
     url,
-    headers: { apikey: key },
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
     persistSession: false,
     autoRefreshToken: false,
     detectSessionInUrl: false,
