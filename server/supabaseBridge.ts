@@ -39,8 +39,8 @@ export async function resolveInternalIdentityId(
   // The live service_role intentionally has no direct SELECT on identities.
   // Resolve through a SECURITY DEFINER RPC with EXECUTE granted only to
   // service_role; the RPC returns only the active internal identity UUID.
-  const { data, error } = await sb.rpc('resolve_recursive_earth_sync_identity', {
-    p_external_auth_id: verifiedAuthUserId,
+  const { data, error } = await sb.rpc('re_recursive_earth_resolve_identity', {
+    p_external_auth_user_id: verifiedAuthUserId,
   });
 
   if (error || typeof data !== 'string' || !isUuid(data)) return null;
