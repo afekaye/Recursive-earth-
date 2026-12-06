@@ -12,8 +12,6 @@ create table if not exists recursive_earth_private.app_state_snapshots (
   encrypted_envelope jsonb,
   envelope_sha256 text,
   last_mutation_id uuid,
-  actor_local_id text,
-  actor_email text,
   action text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -34,8 +32,6 @@ create table if not exists recursive_earth_private.app_state_mutations (
   mutation_id uuid not null,
   resulting_revision bigint not null check (resulting_revision > 0),
   envelope_sha256 text not null check (envelope_sha256 ~ '^[0-9a-f]{64}$'),
-  actor_local_id text not null,
-  actor_email text not null,
   action text not null,
   committed_at timestamptz not null default now(),
   primary key (installation_id, mutation_id)
@@ -92,8 +88,6 @@ create or replace function public.commit_recursive_earth_app_state_snapshot(
   p_mutation_id uuid,
   p_envelope jsonb,
   p_envelope_sha256 text,
-  p_actor_local_id text,
-  p_actor_email text,
   p_action text
 ) returns jsonb
 language plpgsql
@@ -114,11 +108,7 @@ begin
      or pg_column_size(p_envelope) > 8388608
      or p_envelope_sha256 is null
      or p_envelope_sha256 !~ '^[0-9a-f]{64}$'
-     or coalesce(length(trim(p_actor_local_id)), 0) = 0
-     or coalesce(length(trim(p_actor_email)), 0) = 0
      or coalesce(length(trim(p_action)), 0) = 0
-     or length(p_actor_local_id) > 128
-     or length(p_actor_email) > 320
      or length(p_action) > 120 then
     raise exception 'invalid_app_state_commit' using errcode = '22023';
   end if;
@@ -167,18 +157,16 @@ begin
       encrypted_envelope = p_envelope,
       envelope_sha256 = p_envelope_sha256,
       last_mutation_id = p_mutation_id,
-      actor_local_id = p_actor_local_id,
-      actor_email = p_actor_email,
       action = p_action,
       updated_at = now()
   where installation_id = p_installation_id;
 
   insert into recursive_earth_private.app_state_mutations (
     installation_id, mutation_id, resulting_revision,
-    envelope_sha256, actor_local_id, actor_email, action
+    envelope_sha256, action
   ) values (
     p_installation_id, p_mutation_id, v_next_revision,
-    p_envelope_sha256, p_actor_local_id, p_actor_email, p_action
+    p_envelope_sha256, p_action
   );
 
   return jsonb_build_object(
