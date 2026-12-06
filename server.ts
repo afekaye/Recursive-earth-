@@ -553,7 +553,7 @@ async function startServer() {
     }
     const result = store.authenticateUser(email, password);
     if (result.ok && result.user) {
-      const { sid, token } = issueApplicationSession(result.user);
+      const { sid, token } = await issueApplicationSession(result.user);
       const login_coin = store.awardLoginCoin(result.user, sid);
       if (result.user.role === 'owner') {
         setArchiveSessionCookie(req, res, token);
