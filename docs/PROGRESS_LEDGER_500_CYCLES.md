@@ -42,8 +42,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 24 | Traced all in-place RECOIN ledger mutations and startup wallet initialization on `main` and PR #32. Confirmed reviewPendingRecoin rewrites pending ledger entries; initialization can override a zero generosity policy with 100,000, seeds all users including restricted users, and the PR #32 opening-balance migration labels current balances as awarded without independent provenance. | Initialization/immutability defects documented; no local wallet, ledger, or live database state changed |
 | 25 | Designed a fail-closed RECOIN wallet bootstrap policy: startup must not issue value; eligible wallets are created with zero confirmed balance; allocations require explicit Owner-authorized reserve debit/credit events; restricted/suspended recipients are blocked by default; zero allocation remains zero. | Bootstrap policy and regression matrix documented; no wallet creation or funding performed |
 | 26 | Audited the PR #32 database commit/read RPC, grants, RLS, compare-and-swap, and PostgREST/PostgreSQL concurrency tests. Confirmed service-role-only RPC access and different-key CAS, but found no same-key concurrency test, an idempotency recheck gap after row locking, broad direct service_role table DML, and no database-level RECOIN domain validation. | RPC protections and remaining defense-in-depth gaps documented; no database changes |
+| 27 | Traced the RECOIN client/server ambiguous-commit response path. The client creates a fresh UUID per non-GET request unless explicitly given a key, RECOIN UI calls do not supply/retain a key, ApiError drops structured committed metadata, and the server does not return the generated key. | Retry-key lifecycle defect confirmed; no client/server code changed |
 
-**Meaningful cycles completed:** 26  
+**Meaningful cycles completed:** 27  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -107,7 +108,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 27: trace the complete RECOIN client/server error contract for ambiguous commits, verify how idempotency keys survive browser retries and restarts, and design the exact same-key retry response flow. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 28: define the pending-mutation record and client/server response contract for stable idempotency across browser reloads, network loss, and local/cloud reconciliation. Keep cloud sync disabled. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -553,3 +554,17 @@ Proposed policy, not implementation:
 - No database change is made to the live project without Owner approval.
 
 **Status:** read-only audit complete; current PR #32 tests provide useful evidence but do not close the identified gaps. Cloud sync remains disabled and live RECOIN tables remain empty.
+
+
+## Cycle 27 — RECOIN client/server retry-key lifecycle
+
+The client/server trace confirms the retry problem in RE-010:
+- apiRequest generates a new UUID for each non-GET request unless the caller supplies options.idempotencyKey.
+- The inspected RECOIN UI mutation call sites do not pass an explicit key or retain a key per logical financial action.
+- ApiError stores only HTTP status and message; it discards structured response data such as committed=true, mutation ID, and remote revision.
+- The server's ambiguous-commit response can say the cloud mutation committed but local cache application failed, and instructs the caller to reuse the same Idempotency-Key. The generated key is not returned to the client, so the client cannot reliably comply.
+- The local transfer method generates a new transaction ID for each invocation, so a second user action can become a second transfer after a first remote commit with an ambiguous response.
+
+**Required contract:** create the idempotency key once when the user initiates a financial action; persist it with the pending operation until resolved; send the same key on every retry; return and preserve the mutation ID, committed flag, and revision in structured success/error responses; reconcile status by key before creating a new action. After a browser restart, the pending operation must still retain the same key. A changed payload under the same key must be rejected.
+
+**Verification:** simulate remote commit followed by dropped response, remote commit followed by local cache failure, browser reload, same-key retry, concurrent same-key requests, and changed-payload reuse. Exactly one financial transaction must exist and the client must display the authoritative committed result. No source changes were made.
