@@ -218,7 +218,9 @@ export class IdentitySessionRepository {
       owner_claimed: true,
       accounts: [
         ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
-        { ...account, email: normalizedEmail },
+        { ...account, email: normalizedEmail,
+          supabase_auth_user_id: account.supabase_auth_user_id ??
+            this.document.accounts.find((item) => item.user_id === account.user_id)?.supabase_auth_user_id ?? null },
       ],
     });
     this.persist(candidate);
@@ -238,7 +240,9 @@ export class IdentitySessionRepository {
       ...this.document,
       accounts: [
         ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
-        { ...account, email: normalizedEmail },
+        { ...account, email: normalizedEmail,
+          supabase_auth_user_id: account.supabase_auth_user_id ??
+            this.document.accounts.find((item) => item.user_id === account.user_id)?.supabase_auth_user_id ?? null },
       ],
       sessions: this.document.sessions.map((session) =>
         session.user_id === account.user_id && session.revoked_at === null
