@@ -1,0 +1,42 @@
+# Identity/session boundary and domain-schema review
+
+Status: implementation isolated on `hardening/identity-session-boundary`; draft PR only. No live database changes or deployment.
+
+## Domain-by-domain schema review
+
+| Domain | Existing contract evidence | Boundary / review finding |
+|---|---|---|
+| Canonical identities | Compatibility bridge requires `identities(id, external_auth_id, status)`; resolver maps verified Supabase Auth UUID through `external_auth_id` and requires active status | Keep internal identity UUID distinct from Supabase Auth UUID. The resolver is the only mapping path used by the new adapter. Actual uniqueness/index and RLS DDL still needs inspection from the authoritative migration. |
+| Ownership | Contract requires `app_owners(app_id, identity_id, ownership_level)` | Ownership is a separate domain from identity authentication. Do not infer Owner from Supabase Auth identity alone. Existing server-side Owner policy remains authoritative. |
+| Access/permissions | Contract requires `app_access(id, app_id, identity_id, access_level, permissions, status)` | Authorization must continue to evaluate current application access/policy; signed role claims are not a permission source. Detailed policy FK, constraints and RLS remain to be reviewed. |
+| App instances | Contract requires `app_instances(id, parent_id, root_id, name, generation, status)` | Instance/lineage state is application data, not identity/session data. Preserve root IDs and existing lineage. |
+| Versions | Contract requires `app_versions(id, app_id, version_number, generation, architecture, capabilities, behavior)` | Version history remains separate and append/version-aware. No version table changes in this stage. |
+| Generation lineage | Contract requires `generation_lineage(id, parent_app_id, child_app_id, generation, creation_request_id, creation_method)` | Lineage is not an authentication session. No changes to descendants or root lineage. |
+| Root registry | Contract requires `recursive_earth_root_registry(id, root_id, canonical_root_id, record_role, approved_by_identity_id)` | Canonical and historical roots remain immutable in this work. Approval provenance must remain internal-identity based. |
+| Experiments | Contract requires `experiments(id, app_id, experiment_type, configuration, observations, result, success)` | Quantum/other experiment records remain application-domain data; not session state. |
+| Reverse engineering | Contract requires `reverse_engineering_operations(id, source_app_id, analyst_app_id, objective, discovered_structure, discovered_behavior, status)` | Authorized case/operation data remains separate; session authentication cannot grant RE clearance. |
+| Intelligence sessions | Contract requires `intelligence_sessions(id, app_id, input_id, objective, analysis, status)` | These are domain/AI work sessions, not login sessions. Keep distinct from the new auth-session repository. |
+| Sync projections/events | Existing bridge has `recursive_earth_sync_records` and `recursive_earth_sync_events` with service-role-only access | Projections/events are not the canonical identity or auth-session store. Keep the auth-session domain out of generic application-state sync. |
+| Descendants | Explicitly excluded from the compatibility bridge contract | No changes to `re_descendants` or descendant records in this stage. |
+
+### Evidence limitation
+
+The checked-in compatibility SQL is a proposal and supplies a required-column readiness contract, not the authoritative DDL for every existing domain table. Therefore this review does **not** claim that all existing constraints, unique indexes, foreign keys, triggers, grants, and RLS policies have been verified. Those require the authoritative applied migration/schema inventory before any live migration.
+
+## Separate persistence boundary
+
+- `IdentityRepository`: resolves a verified external Auth UUID to the canonical internal identity; it does not substitute one UUID for the other.
+- `SessionRepository`: persists individual app sessions independently of `RecursiveEarthStore`; stores SHA-256 token fingerprints, canonical identity, provider, expiry and revocation; never stores raw bearer tokens.
+- General application-state repository: deliberately not started. It must not own credentials, identity mappings, login sessions, or revocation state.
+
+## Additive cloud schema proposal
+
+`IDENTITY_SESSION_PERSISTENCE.proposed.sql` defines a private `recursive_earth_auth_sessions` table. It is proposal-only. No SQL was executed. The table is distinct from `afekaye_session_projection` and `intelligence_sessions`, and grants no access to `anon` or `authenticated`.
+
+## Verification still outstanding
+
+- Execute unit/integration tests in a real checkout; GitHub currently reports no workflow runs/status checks for the draft branch.
+- Review actual applied schema DDL for all domains above, including constraints, indexes, grants, and RLS.
+- Decide the authoritative multi-instance session persistence strategy before production activation. The current file-backed repository is a local durable boundary, not a distributed lock/transaction service.
+- Define backup/restore and key-rotation procedures; never restore session records without coordinating signing-key state.
+- Only after identity/session verification passes should general application-state repository design begin.
