@@ -4,6 +4,7 @@
 DO $privileges$
 DECLARE
   fn text;
+  has_public_execute boolean;
 BEGIN
   IF NOT (SELECT c.relrowsecurity FROM pg_class c
           WHERE c.oid = 'private.recursive_earth_auth_sessions'::regclass) THEN
@@ -32,9 +33,19 @@ BEGIN
     'public.re_recursive_earth_session_revoke_auth_session(uuid,uuid)'
   ] LOOP
     IF has_function_privilege('anon', fn, 'EXECUTE')
-       OR has_function_privilege('authenticated', fn, 'EXECUTE')
-       OR has_function_privilege('public', fn, 'EXECUTE') THEN
-      RAISE EXCEPTION 'RPC % is executable by a browser or PUBLIC role', fn;
+       OR has_function_privilege('authenticated', fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'RPC % is executable by a browser role', fn;
+    END IF;
+    SELECT EXISTS (
+      SELECT 1
+      FROM pg_proc p
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.oid = fn::regprocedure
+        AND a.grantee = 0
+        AND a.privilege_type = 'EXECUTE'
+    ) INTO has_public_execute;
+    IF has_public_execute THEN
+      RAISE EXCEPTION 'RPC % is executable by PUBLIC', fn;
     END IF;
     IF NOT has_function_privilege('service_role', fn, 'EXECUTE') THEN
       RAISE EXCEPTION 'service_role cannot execute RPC %', fn;
@@ -118,7 +129,8 @@ BEGIN
     RAISE EXCEPTION 'local session issue failed';
   END IF;
   UPDATE private.recursive_earth_auth_sessions
-     SET expires_at = clock_timestamp() - interval '1 second'
+     SET issued_at = clock_timestamp() - interval '2 hours',
+         expires_at = clock_timestamp() - interval '1 hour'
    WHERE id = expired_session_id;
   IF public.re_recursive_earth_session_authorize(
     expired_session_id, identity_id, 'local', NULL, NULL, expired_token_hash
