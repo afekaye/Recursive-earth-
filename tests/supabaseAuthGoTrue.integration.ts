@@ -22,9 +22,8 @@ function apiKey(role: 'anon' | 'service_role'): string {
 }
 
 function client(key: string) {
-  // The standalone GoTrue container serves Auth routes at its root. The
-  // Supabase project client adds /auth/v1 for the Kong gateway, so use the
-  // underlying Auth client directly for this isolated service test.
+  // GoTrueClient is the Auth client itself (unlike SupabaseClient.auth).
+  // The standalone GoTrue container serves Auth routes at its root.
   return new GoTrueClient({
     url,
     headers: { apikey: key },
@@ -45,33 +44,33 @@ async function main() {
   let userId: string | null = null;
 
   try {
-    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    const created = await admin.admin.createUser({ email, password, email_confirm: true });
     assert.equal(created.error, null, `GoTrue user creation failed: ${created.error?.message ?? 'unknown'}`);
     assert.ok(created.data.user?.id, 'GoTrue must return a user UUID');
     userId = created.data.user.id;
 
-    const first = await user.auth.signInWithPassword({ email, password });
+    const first = await user.signInWithPassword({ email, password });
     assert.equal(first.error, null, `first password login failed: ${first.error?.message ?? 'unknown'}`);
     assert.ok(first.data.session?.access_token && first.data.session.refresh_token, 'first login must issue access and refresh tokens');
 
-    const second = await secondDevice.auth.signInWithPassword({ email, password });
+    const second = await secondDevice.signInWithPassword({ email, password });
     assert.equal(second.error, null, `second password login failed: ${second.error?.message ?? 'unknown'}`);
     assert.ok(second.data.session?.access_token && second.data.session.refresh_token, 'second login must issue an independent session');
 
-    const signedOut = await admin.auth.admin.signOut(first.data.session.access_token, 'local');
+    const signedOut = await admin.admin.signOut(first.data.session.access_token, 'local');
     assert.equal(signedOut.error, null, `local-scope sign-out failed: ${signedOut.error?.message ?? 'unknown'}`);
 
-    const revokedRefresh = await user.auth.refreshSession({ refresh_token: first.data.session.refresh_token });
+    const revokedRefresh = await user.refreshSession({ refresh_token: first.data.session.refresh_token });
     assert.ok(revokedRefresh.error, 'refresh token from the signed-out session must be rejected');
 
-    const unaffectedRefresh = await secondDevice.auth.refreshSession({ refresh_token: second.data.session.refresh_token });
+    const unaffectedRefresh = await secondDevice.refreshSession({ refresh_token: second.data.session.refresh_token });
     assert.equal(unaffectedRefresh.error, null, `local sign-out must preserve the other session: ${unaffectedRefresh.error?.message ?? 'unknown'}`);
     assert.ok(unaffectedRefresh.data.session?.access_token, 'unaffected session must successfully refresh');
 
     process.stdout.write('PASS: GoTrue password login, two independent sessions, local-scope sign-out, revoked refresh-token rejection, and other-session preservation.\\n');
   } finally {
     if (userId) {
-      const deleted = await admin.auth.admin.deleteUser(userId);
+      const deleted = await admin.admin.deleteUser(userId);
       if (deleted.error) throw new Error(`GoTrue fixture cleanup failed: ${deleted.error.message}`);
     }
   }
