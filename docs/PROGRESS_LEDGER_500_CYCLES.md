@@ -52,8 +52,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 34 | Audited encrypted backup export/import, manifest integrity, AES-GCM AAD, scrypt limits, decompression bounds, staging, and restore verification. Found KDF validation/runtime mismatch: Node v22.16.0 rejects malformed parameters that pass current range checks, while CI runs the test suite under Bun and the Node server path does not catch the scrypt exception. | Backup import reliability/security gap documented; no backup was imported or restored |
 | 35 | Audited encrypted-backup metadata authentication and post-restore verification. Found byte-count fields are not compared to actual lengths, exact salt/IV/tag sizes are not enforced, aad_bound is optional, and the successful restore path does not read back/hash-verify the new .last-good file. | Manifest and fallback-verification gaps documented; no backup or live state changed |
 | 36 | Audited local backup retention, inventory, quarantine listing, and recovery verification. Confirmed automatic retention pruning deletes older archives/manifests, malformed manifests are silently skipped, and local gzip verification has no decompression output ceiling. | Backup preservation and recovery gaps documented; no backup was created, deleted, or restored |
+| 37 | Traced Owner backup API and startup recovery. Confirmed malformed/orphaned artifacts are hidden from the Owner status snapshot; startup migration continues even if its pre-migration backup fails; missing-primary/no-valid-backup path initializes fresh state; and recovery writes are not checked before returning recovered state. | Startup recovery fail-closed gaps documented; no startup, backup, or restore operation executed |
 
-**Meaningful cycles completed:** 36  
+**Meaningful cycles completed:** 37  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -117,7 +118,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 37: audit the Owner backup API and startup recovery integration for visibility of orphaned archives, corrupt quarantine records, retention behavior, and false success reporting. Do not create, delete, or restore backups. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 38: inspect the main versus PR #32 state-persistence transaction implementation and exact failure boundaries; identify what is implemented, what remains proposed, and the safest non-destructive integration path. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -830,3 +831,31 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 - **Verification:** create archive-without-manifest, manifest-without-archive, malformed manifest, corrupt quarantine metadata, and orphaned quarantine data in a disposable directory. Assert every artifact appears in Owner inventory with an explicit status and none is deleted.
 - **Approval:** Owner approval required before changing backup inventory/recovery APIs or restoring an orphaned artifact.
 - **Next action:** prepare an additive preservation-first inventory report; do not alter existing artifacts.
+
+
+### RE-025 — Startup migration proceeds when its pre-migration backup fails
+- **Evidence:** in server/store.ts loadFromDisk(), when dirty startup backfill is detected, createBackupBundle() is attempted. If it throws, the code records BACKUP_CREATE_FAILED in memory but continues to this.persistToDisk(parsed), applying and persisting the migrated state without a verified pre-migration backup.
+- **Root cause:** backup creation failure is treated as an audit warning rather than a hard precondition for a state-changing startup migration.
+- **Security/data implications:** a disk-full, permission, manifest-write, or archive-write failure can leave the original state without a verified pre-operation backup while the migration still overwrites the primary state.
+- **Solution:** do not apply a state-changing startup migration unless the pre-migration backup has been created, read back, hash-verified, and listed. On backup failure, retain the original state, block the migration, report the exact failure, and allow normal read-only operation only if safe.
+- **Verification:** inject archive-write, manifest-write, directory-fsync, and read-back failures during pre-migration backup creation. Assert the migration is not persisted, original bytes remain exact, and startup reports a blocked migration.
+- **Approval:** Owner approval required before changing startup migration behavior.
+- **Next action:** propose a pre-migration backup gate; do not run startup migration against user data.
+
+### RE-026 — Missing primary state can trigger fresh initialization despite unverified backup artifacts
+- **Evidence:** when the primary state file is absent, loadFromDisk() calls recoverStateFromBackups(). If no verified .last-good or manifest-listed archive is returned, it unconditionally creates createInitialState() and calls persistToDisk(fresh). listBackupManifests() silently skips malformed sidecars, and recovery only enumerates listed manifests. Therefore an orphan archive or corrupt manifest can be present but invisible while the application initializes a new state.
+- **Root cause:** the missing-primary path does not distinguish a genuinely new installation from a missing/corrupt state with residual backup/quarantine artifacts.
+- **Security/data implications:** existing user data can be obscured by a newly initialized state, contrary to the no-reset/no-overwrite directive.
+- **Solution:** before fresh initialization, inventory the primary, .last-good, backup archives, manifests, quarantine data, and metadata independently. If any prior-state or recovery artifact exists but cannot be verified, block initialization and require Owner inspection. Only initialize when an explicit first-run marker proves this is a genuinely new installation and no prior data artifacts exist.
+- **Verification:** test absent primary with valid .last-good, valid archive, malformed manifest, orphan archive, corrupt quarantine metadata, missing archive, and truly empty first-run directory. Only the truly empty first-run case may initialize automatically.
+- **Approval:** Owner approval required before changing initialization/recovery behavior.
+- **Next action:** prepare an artifact-inventory gate and no-reset startup state machine; do not initialize or reset any live project.
+
+### RE-027 — Recovery and ordinary persistence failures are not consistently fail-closed
+- **Evidence:** persistToDisk() returns void and catches errors by setting lastPersistError/logging. Startup recovery calls persistToDisk(recState) and returns the recovered state without verifying the write result or setting persistenceBlockedOnCorruption on failure. The missing-primary recovery path behaves the same. The dirty migration path also does not verify persistToDisk(parsed). Other older mutation methods can therefore proceed despite lastPersistError.
+- **Root cause:** persistence failure is observable through a mutable error field but is not represented as a typed commit result or a universal write-blocking state.
+- **Security/data implications:** the application may serve or mutate in-memory state that was not durably written, and may report recovery success without a verified primary/last-good commit.
+- **Solution:** make critical persistence return a structured result with primary, last-good, journal, and durability status. On uncertain state persistence, freeze state-changing operations globally until recovery succeeds. Recovery must verify primary and .last-good hashes before returning success; otherwise remain blocked and preserve all recovery sources.
+- **Verification:** inject primary write failure, last-good failure, journal failure, directory-fsync failure, and read-back mismatch during normal writes and startup recovery. Assert no successful mutation/recovery response and no subsequent write until the failure is resolved.
+- **Approval:** Owner approval required before changing the persistence API or global write behavior.
+- **Next action:** prepare a typed persistence result and write-block policy; do not modify the live store.
