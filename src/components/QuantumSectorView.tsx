@@ -1433,7 +1433,9 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
                       env_secret_name: 'SERVER_PROVIDER_SECRET',
                       credential_configured: false,
                       owner_policy_enabled: hw.status !== 'policy_blocked',
-                      execution_state: 'disabled_no_verified_connector' as const,
+                      execution_state: hw.status === 'policy_blocked'
+                        ? ('disabled_policy' as const)
+                        : ('disabled_no_verified_connector' as const),
                       max_qubits: hw.qubit_capacity,
                       max_shots_ceiling: 2048,
                       qiskit_target: hw.connectivity,
