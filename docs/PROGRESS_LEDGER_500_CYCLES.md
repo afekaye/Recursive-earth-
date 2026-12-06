@@ -53,8 +53,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 35 | Audited encrypted-backup metadata authentication and post-restore verification. Found byte-count fields are not compared to actual lengths, exact salt/IV/tag sizes are not enforced, aad_bound is optional, and the successful restore path does not read back/hash-verify the new .last-good file. | Manifest and fallback-verification gaps documented; no backup or live state changed |
 | 36 | Audited local backup retention, inventory, quarantine listing, and recovery verification. Confirmed automatic retention pruning deletes older archives/manifests, malformed manifests are silently skipped, and local gzip verification has no decompression output ceiling. | Backup preservation and recovery gaps documented; no backup was created, deleted, or restored |
 | 37 | Traced Owner backup API and startup recovery. Confirmed malformed/orphaned artifacts are hidden from the Owner status snapshot; startup migration continues even if its pre-migration backup fails; missing-primary/no-valid-backup path initializes fresh state; and recovery writes are not checked before returning recovered state. | Startup recovery fail-closed gaps documented; no startup, backup, or restore operation executed |
+| 38 | Compared main persistence with PR #32. Main still writes primary and .last-good sequentially without a transaction journal. PR #32 adds a journal but is an open Draft; its recovery lacks prior-image digests, strict base64 validation, and read-back verification before journal deletion, and depends on best-effort directory fsync. | Integration status and journal gaps documented; no source change or merge |
 
-**Meaningful cycles completed:** 37  
+**Meaningful cycles completed:** 38  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -118,7 +119,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 38: inspect the main versus PR #32 state-persistence transaction implementation and exact failure boundaries; identify what is implemented, what remains proposed, and the safest non-destructive integration path. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 39: audit Owner authentication, session revocation, permission checks, and persistence of identity/session records across main and PR #32; verify that the proposed transaction changes do not weaken Owner protection. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -859,3 +860,33 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 - **Verification:** inject primary write failure, last-good failure, journal failure, directory-fsync failure, and read-back mismatch during normal writes and startup recovery. Assert no successful mutation/recovery response and no subsequent write until the failure is resolved.
 - **Approval:** Owner approval required before changing the persistence API or global write behavior.
 - **Next action:** prepare a typed persistence result and write-block policy; do not modify the live store.
+
+
+## Cycle 38 — Main versus PR #32 state-persistence transaction review
+
+### Main branch
+- main server/store.ts (SHA 030aee399229c5a0a5975eac80343fec101173f3) still uses a void persistToDisk() that writes the primary state and then .last-good independently through atomicWriteFile. A failure after the primary write can leave the two files on different generations, and callers cannot receive a typed commit result.
+- Main has no stateCommitJournal integration at this checkpoint.
+
+### PR #32 draft
+- PR #32 is open, Draft, and unmerged (head 8848c1ac35c0d0b7c18801f23924088513a378d6; base main b26e12c1ec15377759ac540bac60be9c15c77473).
+- Its server/store.ts changes persistToDisk to return boolean and use commitStateFiles for the primary + .last-good pair.
+- It adds server/stateCommitJournal.ts and two focused tests: successful matching two-file commit, and rollback after an injected interrupted two-file commit.
+
+### Remaining journal failure boundaries
+1. Journal images store base64 content but no SHA-256 or byte-length digest for each previous file.
+2. readJournal validates only that contentBase64 is a string; it does not validate canonical base64 or verify decoded bytes against a stored digest.
+3. recoverStateCommit restores previous images and removes the journal without reading back and verifying both restored files.
+4. commitStateFiles treats successful return from atomicWriteFile as durable, but that helper suppresses all parent-directory fsync errors. The journal may not be durably committed before target writes, and rollback may be declared complete despite uncertain rename durability.
+5. The single journal path has no explicit cross-process lock. If multiple server processes can share the same data directory, concurrent commits/recovery need serialization or a verified single-writer guard.
+6. The two tests do not inject journal corruption, invalid base64, rollback read-back mismatch, directory-fsync failure, process termination at every commit boundary, or concurrent writers.
+
+### Safe integration path
+- Do not merge PR #32 as-is; it is still Draft and contains unrelated RECOIN/cloud work.
+- First obtain explicit approval for a focused persistence-only hardening change.
+- Implement the strict writer and journal v2 in an isolated branch, preserving main and all backup/history files.
+- Add per-image SHA-256 and byte length; strict base64 validation; read-back/hash verification before journal deletion; strict durability status; and a single-writer lock if multi-process use is supported.
+- Run the full failure-injection matrix under Node, not only Bun, and independently inspect the diff and exact test results.
+- Keep RECOIN cloud sync and Stage 1B disabled. Submit the focused change for Owner review; do not merge without approval.
+
+**Status:** main remains unchanged; PR #32 remains Draft/unmerged. No project data, backup, database, or deployment was modified.
