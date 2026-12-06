@@ -865,3 +865,22 @@ test('session revocations from two store instances sharing one state file are no
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('session revocation fails closed on cross-process lock contention and refreshes revocation reads', () => {
+  const { dir, dataFile, backupRoot, store } = createIsolatedStore('re-session-lock-');
+  const lockPath = `${dataFile}.session-revocation.lock`;
+  try {
+    fs.writeFileSync(lockPath, 'held-by-another-process', { flag: 'wx', mode: 0o600 });
+    assert.equal(store.revokeSession('contended-session'), false, 'a contended lock must not permit an unlocked write');
+    fs.rmSync(lockPath, { force: true });
+
+    assert.equal(store.revokeSession('revoked-by-first-store'), true);
+    const secondStore = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(secondStore.isSessionRevoked('revoked-by-first-store'), true,
+      'session checks must observe revocations written by another store instance');
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
