@@ -1,61 +1,57 @@
-# Application-state v2 domain schema and privacy review
+# Recursive Earth — Domain Schema Review and Identity/Session Boundary
 
-Status: **reviewed inventory; serializer implementation remains blocked pending domain-specific, privacy-minimized schemas.**
-Target: `integrate/competition-recoin-cloud-2026-12-05`
-Reviewed source: `src/types/recursiveEarth.ts`, `server/store.ts`, and `server/appStateProjection.ts`.
+**Status:** Domain inventory extended; isolated identity/session persistence module and unit tests added. The module is not yet wired into RecursiveEarthStore or authentication routes. No app-state repository wiring, live SQL, cloud writes, merge, deployment or feature-gate activation is included.
 
-This document is a safety gate, not permission to serialize these records. The current v1 serializer validates JSON shape and rejects many sensitive key names, but it does not validate each domain's nested TypeScript schema. It also rejects several legitimate stable-reference fields because their current names overlap with identity fields. Neither problem may be solved by broadly weakening the forbidden-key expression.
+## Domain-by-domain review (2026-12-06)
 
-## Findings from current TypeScript interfaces
+| Domain | Existing contract | Decision / remaining gate |
+|---|---|---|
+| sectors | App State Projection V2 | Restricted descriptive catalogue only. Access is forced to owner_only; user allowlists and governance notes are omitted. |
+| policies | App State Projection V2 | Descriptive release-channel metadata only. Authority-bearing switches and policy IDs are omitted. |
+| desktop_preferences | Dedicated V1 validator | Conditional approval. Dynamic keys must resolve through a separately authenticated opaque identity mapping before hydration. |
+| connection_channels | Dedicated V1 validator | Metadata-only. Connector credentials, active permissions and route state are excluded; hydrated channels are blocked and isolated. |
+| hardware_profiles | Dedicated V1 validator | Descriptive metadata only. Hardware is forced disconnected and Owner approval required. |
+| reverse_engineering_cases | No approved nested projection | Excluded: identity and clearance provenance require separate authorization checks. |
+| quantum_experiments | No approved nested projection | Excluded pending nested gate/result validation and simulation/hardware separation. |
+| anti_re_policy | No approved monotonic projection | Excluded until restrictive merge semantics are proven. |
+| security_incidents, actor_isolations, ip_exceptions | No safe projection | Excluded due to PII, network identifiers and security authority. |
+| ecosystem_configs, sandbox_simulations | No approved nested projection | Excluded pending resource bounds and safe execution-state constraints. |
+| balance_reports | No approved projection | Excluded; RECOIN award fields belong to the transactional RECOIN adapter. |
+| ecosystem_checkpoints | No approved projection | Excluded because nested snapshots contain DescendantApp records. |
+| game_modules, game_sessions | No approved projection | Excluded pending identity/lineage references and contained-execution invariants. |
+| os_profiles | No approved projection | Excluded pending capability non-escalation and Owner approval provenance. |
+| social_communities, social_messages | No approved projection | Excluded due to member rosters, personal data, content and external-bridge authority. |
+| launch_governance, sponsorship_records | No approved projection | Excluded pending monotonic state transitions, consent and publication controls. |
+| creation_overrides, ucre_records, atomic_projects, digital_twins | No approved projection | Excluded pending lineage, identity, physical-safety and simulation-only constraints. |
+| RECOIN wallets, ledger, loans, rewards and competition payouts | Dedicated transactional adapter | Never part of generic app-state snapshots. Preserve idempotency, CAS, complete ledger history and server-side authorization. |
+| Descendants, roots and lineage | Dedicated protected persistence | Never included in generic app-state synchronization. |
 
-| Domain | Current type / shape | Sensitive or authority-bearing fields requiring a projection decision | v2 gate |
-|---|---|---|---|
-| `sectors` | `EcosystemSector[]` | `allowed_user_ids`, access policy, governance notes | Block until stable-reference and restrictive-merge schema exists |
-| `reverse_engineering_cases` | `ReverseEngineeringCase[]` | `created_by`, `created_by_name`, authorization reference, Owner verification | Block pending identity-reference and authorization provenance rules |
-| `quantum_experiments` | `QuantumExperimentRecord[]` | `created_by`, hardware verification, simulation result and gate structures | Block pending nested gate/result schema and hardware non-escalation checks |
-| `hardware_profiles` | `QuantumHardwareProfile[]` | Provider/backend configuration and status | Block pending provider metadata allowlist and forced-disabled hydration |
-| `connection_channels` | `ConnectionGovernanceChannel[]` | Connector/auth mechanism, endpoints, allowed user/sector/descendant IDs, read/write flags, status, Owner approval | Block; must never hydrate external access or credentials |
-| `desktop_preferences` | `Record<user-key, DesktopUserPreferences>` | Dynamic per-user object keys | Block pending opaque identity-reference key validation and preference schema |
-| `anti_re_policy` | `AntiReverseEngineeringPolicy` | Security controls and thresholds | Block pending monotonic restrictive-merge rules |
-| `security_incidents` | `SecurityIncidentRecord[]` | Actor ID/email, source IP, endpoint and details | Block; require sanitized incident projection, no raw network identifiers |
-| `actor_isolations` | `Record<actor-key, ActorIsolationState>` | Dynamic actor key, actor email, isolation decision | Block pending opaque-key mapping and monotonic isolation merge |
-| `ip_exceptions` | `IpResearchException[]` | User ID/email, grantor, target descendant, exception scope and expiry | Block; requires independently authenticated Owner approval and privacy minimization |
-| `ecosystem_configs` | `Record<positive|negative, EcosystemFaceConfig>` | CPU/memory/storage quotas, autonomous and destructive sandbox flags | Block pending bounded numeric and safe-production policy checks |
-| `sandbox_simulations` | `SandboxSimulationRun[]` | `created_by`, findings and recovery steps | Block pending bounded result schema and no-runtime-handle rule |
-| `balance_reports` | `BalanceComparisonReport[]` | `created_by`, recommendation, optional RECOIN award | Block; RECOIN value/award data belongs to its dedicated adapter |
-| `ecosystem_checkpoints` | `EcosystemCheckpoint[]` | `created_by`, nested descendant snapshots | Block; nested descendants are explicitly outside this rollout |
-| `game_modules` | `GameSectorModule[]` | Creator ID/name, lineage, access policy, sector ID, rules manifest | Block pending creator-reference mapping and strict contained-only checks |
-| `os_profiles` | `OsInteroperabilityProfile[]` | Creator ID, capabilities, approval and authorization status | Block pending capability non-escalation and approval provenance |
-| `social_communities` | `SocialCommunity[]` | Member IDs, creator ID, external bridge flag and visibility | Block; member roster and external bridge are not generic snapshot content |
-| `launch_governance` | `LaunchGovernanceState` | Declaring actor and launch/sunset transitions | Block pending monotonic governance state machine |
-| `sponsorship_records` | `SponsorshipRecord[]` | Creator ID, sponsor name and outbound status | Block pending consent, publication and external-action restrictions |
-| `creation_overrides` | Record keyed by creation ID | Dynamic keys and lifecycle override authority | Block pending key and lifecycle validation |
-| `ucre_records` | `UcreCreationDna[]` | Creator ID/name, parent and lineage references, permission summary | Block pending identity and lineage-reference schema |
-| `atomic_projects` | `AtomicCreationProject[]` | Creator ID, validation status, materials and machine instructions | Block pending physical-safety and Owner-validation invariants |
-| `digital_twins` | `DigitalTwinRecord[]` | Telemetry and hardware-related claims | Block pending strict simulation-only and sensor-connection constraints |
+The three dedicated V1 validators are isolated validation components, not a unified or activated repository. Their current safe projection contracts do not authorize synchronization by themselves.
 
-## Required v2 implementation rules
+## Identity/session persistence module added
 
-1. Every included domain must have a dedicated validator for its root shape, nested object shapes, required keys, optional keys, enums, numeric ranges, string bounds, array bounds and cross-field invariants.
-2. Unknown nested keys are rejected. A generic recursive JSON validator is not a substitute for a schema.
-3. Identity references are not identity authority. If a domain needs a stable user reference, its schema must explicitly name that field, require the opaque stable-ID format, and resolve it through the separately authenticated identity plane. Never serialize email, display name, credential, role, clearance, permission grants, session IDs or passkey data.
-4. Dynamic map keys must be validated as opaque IDs. Arbitrary keys cannot be presumed safe.
-5. Policy and capability domains require restrictive merge functions. A remote value cannot widen access, lower isolation, enable external bridges, enable hardware, approve exceptions, publish content, or trigger release/deployment.
-6. RECOIN/economy domains, descendant lineage, social message bodies, live sessions, identity/session state and audit authority remain outside this generic projection.
-7. Schema v2 must use a new schema version and explicit migration tests. v1 payloads are not silently reinterpreted.
-8. Until each domain's validator and negative tests exist, that domain remains excluded. Do not weaken the global sensitive-field checks to make current records pass.
-9. The serializer and hydration adapter remain disabled until real-state fixture tests prove safe inclusion, lossless handling of allowed fields, and rejection of forbidden fields.
-10. No SQL migration, database write, seed, merge, deployment, or feature-gate activation is part of this review.
+Added server/identitySessionRepository.ts and tests/identitySessionRepository.test.ts.
 
-## Current implementation blockers
+The module provides a separate versioned authentication persistence document containing:
+- Owner email and claim status.
+- Stable local user ID, normalized email and scrypt password hash.
+- Issued authentication session ID, bound user ID, issue/expiry timestamps and revocation timestamp.
 
-- Existing types expose identity, privacy, and authority fields in many proposed domains.
-- Some records contain PII that cannot be made safe by merely permitting stable user IDs.
-- `ecosystem_checkpoints` nests `DescendantApp[]`, which is explicitly excluded.
-- `balance_reports` may contain RECOIN award values, which belong to the dedicated economy adapter.
-- `policies` is excluded by the current projection although the architecture decision allows a future restricted governance projection. That projection must be a separate restrictive representation, not the raw `PlatformPolicies` object.
-- The current v1 projection therefore must not be treated as a complete production-ready serializer.
+It does not store application sectors, descendants, RECOIN state, preferences, audit history, connector credentials, passkeys or application payloads. It uses the existing two-file durable commit journal, validates exact record shapes, rejects duplicate/orphaned records and fails closed on corrupt identity data. Its one-time migration constructor can seed the separate file from a verified legacy local identity source.
 
-## Acceptance gate
+The adapter is a local persistent-single-host implementation. It is not suitable as a production shared store on ephemeral or multi-instance hosting.
 
-For each domain, add a versioned schema, positive fixture, malformed nested-object fixture, unknown-key fixture, sensitive-field fixture, and authority-escalation fixture. Add a representative sanitized fixture derived from the actual state shape. Run the complete project test, typecheck, lint and production-build workflows. Keep PR #32 draft and all cloud synchronization gates OFF until every included domain passes.
+## Required integration gates — not yet complete
+
+1. Wire the repository into RecursiveEarthStore; remove credential hashes, Owner claim state and session revocation data from application-state serialization while preserving read compatibility for one-time migration.
+2. Make Owner claim, user creation and password changes persist identity records first and fail closed if that write fails.
+3. Persist each locally issued session before returning its token; require active, user-bound, unexpired and non-revoked session state on every local-token request; persist logout/revocation before returning success.
+4. Keep Supabase Auth sessions managed by Supabase. Do not mirror or mutate auth.sessions; map verified Supabase Auth UUIDs to local opaque IDs explicitly.
+5. Resolve the legacy stateless-token transition. Existing tokens have no server-side active-session row, so strict enforcement requires reauthentication unless a bounded compatibility window is separately designed and tested.
+6. Provide a durable shared production adapter before deployment. The local journaled file adapter is not sufficient for ephemeral/multi-instance runtime.
+7. Add process-restart, multi-process, write-failure, crash-recovery, concurrent-login, logout, revocation, account-suspension and identity-mapping tests.
+8. Only after those gates pass, design the general application-state repository. Keep domain allowlists independently gated.
+
+## Non-actions
+
+No live Supabase migration or data mutation, no identity/account edits, no root/descendant changes, no RECOIN seed or feature-gate activation, no PR merge and no deployment.
