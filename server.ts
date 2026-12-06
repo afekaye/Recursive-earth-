@@ -145,8 +145,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   const payload = verifySessionToken(token);
   if (payload) {
-    if (store.isSessionRevoked(payload.sid)) {
-      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+    // Local signed tokens are accepted only when their durable, user-bound session
+    // was committed before issuance and remains active. Legacy stateless tokens
+    // have no repository row and must reauthenticate once after this boundary ships.
+    if (!store.isSessionActive(payload.sid, payload.uid)) {
+      res.status(401).json({ error: 'Session expired, revoked, or not registered. Please sign in again.' });
       return;
     }
     const user = store.getUserById(payload.uid);
@@ -570,6 +573,8 @@ async function startServer() {
       return;
     }
     const sid = crypto.randomUUID();
+    try { store.createSession(result.user.id, sid); }
+    catch (err) { res.status(503).json({ error: 'Secure session persistence is unavailable; sign-in was not completed.' }); return; }
     const token = signSessionToken({
       uid: result.user.id,
       email: result.user.email,
@@ -596,6 +601,8 @@ async function startServer() {
     const result = store.authenticateUser(email, password);
     if (result.ok && result.user) {
       const sid = crypto.randomUUID();
+      try { store.createSession(result.user.id, sid); }
+      catch (err) { res.status(503).json({ error: 'Secure session persistence is unavailable; sign-in was not completed.' }); return; }
       const token = signSessionToken({
         uid: result.user.id,
         email: result.user.email,
@@ -641,6 +648,8 @@ async function startServer() {
             console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
           }
           const sid = crypto.randomUUID();
+          try { store.createSession(profile.id, sid); }
+          catch (err) { res.status(503).json({ error: 'Secure session persistence is unavailable; sign-in was not completed.' }); return; }
           const token = signSessionToken({
             uid: profile.id,
             email: profile.email,
