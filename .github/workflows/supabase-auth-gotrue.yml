@@ -62,6 +62,7 @@ jobs:
             supabase/gotrue:v2.199.0 auth migrate
 
           PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c "ALTER DATABASE gotrue_test SET search_path TO auth, public;" \
             -c "SELECT to_regclass('auth.users') AS users_table, to_regclass('auth.identities') AS identities_table;"
 
       - name: Start disposable Supabase GoTrue Auth service
