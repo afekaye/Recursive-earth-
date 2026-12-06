@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { GoTrueClient } from '@supabase/auth-js';
 
 const url = process.env.RE_AUTH_URL ?? 'http://127.0.0.1:9999';
 const jwtSecret = process.env.RE_AUTH_JWT_SECRET;
@@ -22,8 +22,15 @@ function apiKey(role: 'anon' | 'service_role'): string {
 }
 
 function client(key: string) {
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  // The standalone GoTrue container serves Auth routes at its root. The
+  // Supabase project client adds /auth/v1 for the Kong gateway, so use the
+  // underlying Auth client directly for this isolated service test.
+  return new GoTrueClient({
+    url,
+    headers: { apikey: key },
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
   });
 }
 
