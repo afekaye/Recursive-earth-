@@ -145,6 +145,7 @@ test('auth-session schema proposal is private and server-only', () => {
   assert.match(authSessionSql, /create table if not exists private\.recursive_earth_auth_sessions/i);
   assert.match(authSessionSql, /enable row level security/i);
   assert.match(authSessionSql, /revoke all on table private\.recursive_earth_auth_sessions\s+from public, anon, authenticated/i);
+  assert.doesNotMatch(authSessionSql, /revoke all on schema private/i);
   assert.match(authSessionSql, /grant select, insert, update on table private\.recursive_earth_auth_sessions\s+to service_role/i);
   assert.match(authSessionSql, /external_auth_session_id uuid/i);
   assert.doesNotMatch(authSessionSql, /(?:access_token|refresh_token|raw_token)\s+text/i);
