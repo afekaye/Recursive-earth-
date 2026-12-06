@@ -141,8 +141,8 @@ export class IdentitySessionRepository {
     }
   }
 
-  private persist(): void {
-    commitStateFiles(this.filePath, this.lastGoodPath, JSON.stringify(this.document, null, 2));
+  private persist(candidate: IdentitySessionDocument = this.document): void {
+    commitStateFiles(this.filePath, this.lastGoodPath, JSON.stringify(candidate, null, 2));
   }
 
   getOwnerIdentity(): { email: string; claimed: boolean } {
@@ -150,8 +150,9 @@ export class IdentitySessionRepository {
   }
 
   setOwnerClaimed(claimed: boolean): void {
-    this.document.owner_claimed = claimed;
-    this.persist();
+    const candidate = validateDocument({ ...this.document, owner_claimed: claimed });
+    this.persist(candidate);
+    this.document = candidate;
   }
 
   getCredential(userId: string): IdentityAccountCredential | null {
@@ -166,7 +167,7 @@ export class IdentitySessionRepository {
   }
 
   upsertCredential(account: IdentityAccountCredential): void {
-    this.document = validateDocument({
+    const candidate = validateDocument({
       ...this.document,
       accounts: [
         ...this.document.accounts.filter((item) => item.user_id !== account.user_id &&
@@ -174,7 +175,8 @@ export class IdentitySessionRepository {
         { ...account, email: account.email.trim().toLowerCase() },
       ],
     });
-    this.persist();
+    this.persist(candidate);
+    this.document = candidate;
   }
 
   createSession(userId: string, sessionId: string, issuedAt: string, expiresAt: string): void {
@@ -186,18 +188,20 @@ export class IdentitySessionRepository {
     if (this.document.sessions.some((session) => session.id === sessionId)) {
       throw new Error('Authentication session ID already exists.');
     }
-    if (this.document.sessions.length >= MAX_SESSIONS) {
-      this.document.sessions = this.document.sessions.filter((session) =>
-        session.revoked_at === null && Date.parse(session.expires_at) > Date.now());
-      if (this.document.sessions.length >= MAX_SESSIONS) {
-        throw new Error('Authentication session capacity reached; refusing to discard active sessions.');
-      }
+    const retained = this.document.sessions.filter((session) =>
+      session.revoked_at === null && Date.parse(session.expires_at) > Date.now());
+    if (retained.length >= MAX_SESSIONS) {
+      throw new Error('Authentication session capacity reached; refusing to discard active sessions.');
     }
-    this.document.sessions.push({
-      id: sessionId, user_id: userId, issued_at: issuedAt,
-      expires_at: expiresAt, revoked_at: null,
+    const candidate = validateDocument({
+      ...this.document,
+      sessions: [...retained, {
+        id: sessionId, user_id: userId, issued_at: issuedAt,
+        expires_at: expiresAt, revoked_at: null,
+      }],
     });
-    this.persist();
+    this.persist(candidate);
+    this.document = candidate;
   }
 
   isSessionActive(sessionId: string, userId: string, now = Date.now()): boolean {
@@ -214,19 +218,27 @@ export class IdentitySessionRepository {
   revokeSession(sessionId: string, now = new Date().toISOString()): void {
     const session = this.document.sessions.find((item) => item.id === sessionId);
     if (!session || session.revoked_at !== null) return;
-    session.revoked_at = now;
-    this.persist();
+    const candidate = validateDocument({
+      ...this.document,
+      sessions: this.document.sessions.map((item) => item.id === sessionId
+        ? { ...item, revoked_at: now } : item),
+    });
+    this.persist(candidate);
+    this.document = candidate;
   }
 
   revokeAllSessions(userId: string, now = new Date().toISOString()): void {
-    let changed = false;
-    for (const session of this.document.sessions) {
-      if (session.user_id === userId && session.revoked_at === null) {
-        session.revoked_at = now;
-        changed = true;
-      }
-    }
-    if (changed) this.persist();
+    const changed = this.document.sessions.some((session) =>
+      session.user_id === userId && session.revoked_at === null);
+    if (!changed) return;
+    const candidate = validateDocument({
+      ...this.document,
+      sessions: this.document.sessions.map((session) =>
+        session.user_id === userId && session.revoked_at === null
+          ? { ...session, revoked_at: now } : session),
+    });
+    this.persist(candidate);
+    this.document = candidate;
   }
 
   getStatus(): { accounts: number; active_sessions: number; revoked_sessions: number } {
