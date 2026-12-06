@@ -206,3 +206,25 @@ A second independent workflow run (#860) for the same PR revision was still in p
 ### Final verification note for this continuation
 
 The second independent Actions run (#860) was ultimately marked cancelled after its regression tests, TypeScript validation, focused server/registry validation, and production build steps had all completed successfully; because GitHub marked the job cancelled, it is not counted as a successful workflow. The earlier complete run #427 remains the successful full-suite result for the adapter revision. The subsequent SQL-only future-expiry guard and its matching test assertion were added after those runs. A fresh workflow result for that last SQL/test-only commit has not been returned. Current read-only static contract review passes 29/29 checks. Do not equate these static checks with executing the SQL against PostgreSQL.
+
+
+## Final verification correction (2026-12-06)
+
+This section supersedes earlier statements in this document that the latest adapter/expiry-guard CI result was still outstanding or that the adapter tests had not yet been executed.
+
+The final proposal/test revision at commit `a855fb43780fa602655139b8537d4f98f9feb1d9` has two completed successful GitHub Actions verification workflows:
+- Run #431 — `success`.
+- Run #864 — `success`.
+
+The adapter implementation revision at commit `aad5cd1561d1e27b7a7f0defca8d2019d3d7f518` also has two completed successful workflows (#430 and #863). The final revision includes the database-side future-expiry guard and its schema-contract assertion; the successful #431 and #864 runs close the CI gap recorded in the preceding note.
+
+These CI results verify the configured repository workflows, including the relevant test/build/type-check steps as defined by those workflows. They do **not** constitute execution of the proposed SQL against PostgreSQL, live migration approval, multi-instance session validation, production configuration verification, or successful upstream Supabase Auth sign-out.
+
+Current status remains:
+- Supabase auth-session table and five narrow RPCs are proposal-only and absent from the live project.
+- The Supabase session repository adapter remains intentionally unwired from Express middleware.
+- File-backed session persistence remains the active local path; it is single-instance and not a distributed session store.
+- Upstream Supabase Auth session/refresh-token revocation remains unresolved; Recursive Earth app-session revocation is a separate boundary.
+- PR #33 remains open and Draft.
+- No live migration, deployment, canonical-root change, or `re_descendants` write was performed.
+- General application-state repository work remains paused until the identity/session cloud boundary and logout strategy are independently completed.
