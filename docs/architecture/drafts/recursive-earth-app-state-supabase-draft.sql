@@ -178,10 +178,10 @@ $function$;
 revoke all on function public.read_recursive_earth_app_state_snapshot(uuid)
   from public, anon, authenticated;
 revoke all on function public.commit_recursive_earth_app_state_snapshot(
-  uuid, bigint, uuid, jsonb, text, text, text, text
+  uuid, bigint, uuid, jsonb, text, text
 ) from public, anon, authenticated;
 grant execute on function public.read_recursive_earth_app_state_snapshot(uuid)
   to service_role;
 grant execute on function public.commit_recursive_earth_app_state_snapshot(
-  uuid, bigint, uuid, jsonb, text, text, text, text
+  uuid, bigint, uuid, jsonb, text, text
 ) to service_role;
