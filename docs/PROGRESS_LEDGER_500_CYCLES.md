@@ -26,8 +26,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 8 | Audited QPU and Supabase diagnostic hardening on PR #35. The current head fails closed for physical QPU execution until a verified adapter exists and uses the restricted schema-status RPC for Owner diagnostics. Runs `47657707715` and `47657707807` succeeded on the exact head. | CI verified; Draft/unmerged; no hardware activation |
 | 9 | Audited session revocation hardening on PR #36. The current head adds durable/idempotent local revocation and fail-closed persistence semantics, with bearer-token revocation handling. Run `47660787040` passed all four jobs on the exact head. PR #36 is stacked on PR #35 and remains Draft. | CI verified; Draft/unmerged; integration review remains |
 | 10 | Completed a focused failure-boundary review of PR #32's state-commit journal and produced a deterministic test/acceptance matrix for directory-fsync errors, tampered prior images, crash points, recovery idempotency, and single-writer assumptions. | Remediation and verification plan documented; no source/tests changed; implementation awaits Owner approval |
+| 11 | Reconciled the seven live Supabase migration-history entries against `main`, PR #32, PR #33, and four Supabase-related repair branches. No matching migration source files were found for six entries; the RECOIN file in PR #32 has a different version prefix from the live history. | Migration provenance gap confirmed by read-only source and database inventory; no migration was reapplied |
 
-**Meaningful cycles completed:** 10  
+**Meaningful cycles completed:** 11  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -54,12 +55,13 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 - **Next action:** complete full disposable function-level validation, then submit the exact migration and rollback plan for review.
 
 ### RE-003 — Live migration/source-control reconciliation
-- **Evidence:** live migration history contains seven versions, including RECOIN and four 6 December child-creation-related migrations. The inspected `main` tree has no `supabase/migrations` directory. PR #32's RECOIN migration filename prefix `20261205200000` differs from live version `20261205200740`. PR #33 contains proposed SQL documentation but no matching source migration files for the four 6 December entries. Some PR #33 documentation still says no live migration occurred, which conflicts with the current read-only migration inventory.
+- **Evidence:** live migration history contains seven versions. Source inventory covered `main`, PR #32, PR #33, and four Supabase-related repair branches (`repair/supabase-live-schema-readiness-2026-12-05`, `repair/supabase-live-schema-bridge-proposal-2026-12-05`, `repair/supabase-canonical-schema-probe-2026-12-05`, and `repair/supabase-field-mapping-adapter-2026-12-05`). None contains a matching migration file for six of the seven live versions. PR #32 contains `supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql`, while live history records version `20261205200740`. PR #33 contains proposed SQL documentation, not the matching source migrations. Some PR #33 documentation still says no live migration occurred, which conflicts with the current read-only migration inventory.
+- **Live version inventory:** `20261205091402` owner auth/RPC hardening — source file not located; `20261205091437` child-creation Owner scope — source file not located; `20261205200740` RECOIN transactional sync — PR #32 file exists with a different version prefix; `20261206130613` delegated-access expiry — source file not located; `20261206130935` child-creation/audit FK indexes — source file not located; `20261206131037` JWT role-claim modernization — source file not located; `20261206131355` child-creation FK indexes — source file not located.
 - **Root cause:** applied migration history, source-control artifacts, and continuation documentation are not reconciled to one authoritative version map.
 - **Solution:** recover the exact applied SQL and version identifiers; compare current live definitions and constraints; record immutable migration files/checksums matching the already-applied versions; correct stale documentation. Do not reapply existing DDL or alter live data during reconciliation.
 - **Tests:** verify local/remote migration lists reconcile on a disposable database; compare function definitions, table/index/constraint state, grants, and RLS; confirm no duplicate migration is pending.
 - **Approval:** Owner approval required for any new DDL; source recovery/documentation can be prepared separately.
-- **Next action:** produce a migration-by-migration provenance table with exact source file, live version, checksum, and verification status.
+- **Next action:** recover the exact applied SQL for each missing version from approved source artifacts or live catalog definitions; calculate and record checksums; reconcile local/remote version identifiers without reapplying existing DDL.
 
 ### RE-004 — Main branch governance
 - **Evidence:** GitHub reports `main` unprotected and no repository rulesets.
@@ -90,7 +92,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 11: prepare the migration-provenance matrix for all seven live versions and reconcile exact source/version identifiers. Then continue with full disposable child-creation function testing and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 12: run a read-only Supabase security/performance/health issue inventory and reconcile its findings against the current migration and authorization state. Then continue with full disposable child-creation function testing and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
