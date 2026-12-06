@@ -1239,7 +1239,7 @@ export interface HardwareProviderAdapterStatus {
   env_secret_name: string;
   credential_configured: boolean;
   owner_policy_enabled: boolean;
-  execution_state: 'disabled_policy' | 'disabled_missing_credentials' | 'disabled_no_verified_connector';
+  execution_state: 'disabled_policy' | 'disabled_no_verified_connector';
   max_qubits: number;
   max_shots_ceiling: number;
   qiskit_target: string;
@@ -1284,11 +1284,9 @@ export function getHardwareProviderAdapters(
 
   return specs.map((spec) => {
     const credentialConfigured = Boolean(process.env[spec.env_secret_name]?.trim());
-    const executionState: HardwareProviderAdapterStatus['execution_state'] = !ownerPolicyEnabled
-      ? 'disabled_policy'
-      : !credentialConfigured
-        ? 'disabled_missing_credentials'
-        : 'disabled_no_verified_connector';
+    const executionState: HardwareProviderAdapterStatus['execution_state'] = ownerPolicyEnabled
+      ? 'disabled_no_verified_connector'
+      : 'disabled_policy';
 
     return {
       ...spec,
