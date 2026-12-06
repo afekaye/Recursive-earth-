@@ -308,3 +308,16 @@ This remains an identity/session-only change. The general application-state repo
 - Added `tests/expressAsyncHandler.test.ts` for rejected-promise and synchronous-throw forwarding, and included it in the standard test command.
 - This is a code change after CI run #465. New CI results are not yet available; do not mark this correction verified until both TypeScript jobs, the complete test suite and production build pass on the new head.
 - No Supabase migration, live database change, deployment, root/descendant change or general application-state repository was introduced.
+
+
+## Express 4 async error-propagation verification closure (2026-12-06)
+
+This section supersedes the earlier note above that the async-handler correction was awaiting CI.
+
+- Code commit `78ff00b775551c5422ca247631b38b1191e1c87c` introduced the wrapper and regression tests.
+- Final branch head `e2ef33b8c32221dc3b952ee5a854ed024ed7e48a` includes the documentation reconciliation.
+- GitHub Actions run #467 passed all four jobs: canonical application/server TypeScript validation, server/test TypeScript validation, complete persistence/authorization tests (including the new Express async-handler tests), and production build.
+- Independent verification run #900 also completed successfully.
+- Read-only reinspection confirmed all 11 asynchronous routes use the wrapper and asynchronous `requireAuth` is wrapped.
+
+The async error-propagation correction is verified at repository CI level. This does not substitute for live runtime/deployment verification. The local session repository remains single-instance; no multi-process locking or shared-store guarantee is claimed. Supabase SQL remains proposal-only and unexecuted. The Supabase adapter remains unwired. No live database, deployment, root or descendant changes occurred.
