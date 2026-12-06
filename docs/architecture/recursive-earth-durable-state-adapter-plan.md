@@ -221,3 +221,14 @@ The general `policies` object is deliberately excluded from this first executabl
 This guard is **not yet wired** to `server/appStateEnvelope.ts`, a repository adapter, Supabase RPCs, or application hydration. It is a pure projection utility only. It does not yet provide complete domain-specific nested TypeScript validators, semantic authorization checks for each record type, an identity/session migration, or cloud activation. Recursive secret-key detection is defense-in-depth, not proof that arbitrary free-text fields contain no secrets.
 
 The next gate is to add domain-specific validators and authorization invariants for every included domain, then tests against representative real store fixtures. Only after those pass should the projection be connected to encryption and a server-only repository in shadow mode. The existing local persistence path remains unchanged.
+
+
+## Verification and deployment checkpoint — 2026-12-06
+
+- Latest Recursive Earth verification on commit `18657faea767738baf5f1bc8807f5bffaad54e51` passed all four jobs: production build, canonical application/server lint, server/test TypeScript validation, and persistence/authorization tests. Workflow run: https://github.com/afekaye/Recursive-earth-/actions/runs/47601584793.
+- Latest RECOIN economy validation on the same commit passed. Workflow run: https://github.com/afekaye/Recursive-earth-/actions/runs/47601584776.
+- The serialization projection and its structural guard are committed, but they are not a complete set of domain-specific nested validators and are not wired into encryption, the local store, Supabase, or application hydration. General application-state cloud synchronization therefore remains disabled and unseeded.
+- Netlify project discovery identified the intended site as `recursive-earth-app` (site ID `539b7356-3083-46fc-aae7-3b4dfac42310`). Its current published deploy is empty/no active application deploy, and its site environment-variable list is empty. No deployment was triggered.
+- Before a RECOIN application deployment can safely run, the private runtime values `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and a stable `SESSION_SECRET` (at least 32 characters) must be provisioned through a secure secret-entry flow. The application-state encryption key and key ID are additionally required only for the later general-state adapter. Secret values must never be committed or pasted into source files.
+- PR #32 remains open and draft; no merge, public access change, anonymous grant, deployment, feature-gate activation, or data seed was performed. RECOIN's live snapshot and mutation journal remain empty pending secure runtime configuration and a controlled Owner bootstrap.
+
