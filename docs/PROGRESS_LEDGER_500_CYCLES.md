@@ -28,8 +28,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 10 | Completed a focused failure-boundary review of PR #32's state-commit journal and produced a deterministic test/acceptance matrix for directory-fsync errors, tampered prior images, crash points, recovery idempotency, and single-writer assumptions. | Remediation and verification plan documented; no source/tests changed; implementation awaits Owner approval |
 | 11 | Reconciled the seven live Supabase migration-history entries against `main`, PR #32, PR #33, and four Supabase-related repair branches. No matching migration source files were found for six entries; the RECOIN file in PR #32 has a different version prefix from the live history. | Migration provenance gap confirmed by read-only source and database inventory; no migration was reapplied |
 | 12 | Completed a read-only Supabase security/performance/health assessment and verified function/table privileges. Leaked Password Protection is disabled and unavailable on the current Free plan; four SECURITY DEFINER functions deny anon and use an empty search path; private RECOIN tables deny browser schema access and are service-role-only; 51 FK index candidates and 13 unused indexes require workload review. | Findings classified; no database or Auth settings changed; plan/cost and any application mitigation require Owner decision |
+| 13 | Updated the existing Recursive Earth Daily Continuation automation to read the durable ledger branch, resume from its latest checkpoint, append truthful additive updates, preserve Owner approval boundaries, and avoid duplicate jobs. The update succeeded; the next scheduled run is 7 December at approximately 08:00 Africa/Lagos; no run has completed yet. | Automation configuration updated and confirmed; unattended execution not yet verified |
 
-**Meaningful cycles completed:** 12  
+**Meaningful cycles completed:** 13  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -88,12 +89,12 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 - `main`: `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - Relevant Draft heads: PR #32 `8848c1ac35c0d0b7c18801f23924088513a378d6`; PR #33 `10257a9be088905968bbc89062aea0d87f4677ce`; PR #34 `a7dd09dfeca1713c085ea87e15ad017cd032687f`; PR #35 `f985eb9999a0fe1b57b234d062d1e02e984617e5`; PR #36 `fddf85ac5fe2c1071e1e627d05f82366486a97b9`.
-- Existing automation **Recursive Earth Daily Continuation** is enabled in Africa/Lagos time, with the next scheduled run 7 December 2026 at approximately 08:00. No completed background run was recorded at this checkpoint. Do not create a duplicate automation or claim continuous execution.
+- Existing automation **Recursive Earth Daily Continuation** is enabled in Africa/Lagos time. Its prompt now points to this ledger branch and instructs future runs to resume/update it without merging into main or making unauthorized changes. Next scheduled run: 7 December 2026 at approximately 08:00. No completed background run was recorded at this checkpoint; this is daily scheduled execution, not continuous always-on work. Do not create a duplicate automation or claim continuous execution.
 - No PR was opened for this ledger. It is an additive file on a separate documentation branch; `main` remains unchanged.
 
 ## Next resumable task
 
-Cycle 13: inspect the full live migration/function/privilege changes against the recovered source provenance, then prepare the complete disposable child-creation function test. Continue with branch protection and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 14: inspect the full live migration/function/privilege changes against the recovered source provenance, then prepare the complete disposable child-creation function test. Continue with branch protection and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
