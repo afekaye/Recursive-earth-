@@ -92,3 +92,106 @@ This plan does not apply SQL, deploy code, change SSO, expose anonymous access, 
 - Verification for the SQL-contract and encryption-helper commits: Recursive Earth verification #263 passed all four jobs (persistence/authorization tests, server/test TypeScript, production build, canonical TypeScript); verification #696 passed typecheck/build; RECOIN economy validation #212 passed.
 - Latest helper commit: `3f107a4a2902715fe11fa1260b46192a4e92e69b`. These are helper-level tests only; they do not establish end-to-end cloud persistence or authorize activation.
 - Remaining gates: define the exhaustive non-credential state serialization allowlist; decide how identity/session state is preserved separately; provision a stable private encryption key and key ID; integrate authenticated server-side repository operations; test shadow mode, recovery, CAS and multi-instance behavior.
+
+
+## Serialization and identity boundary — finalized contract (2026-12-06)
+
+This section closes the Stage A design decision at the **top-level state-property boundary**. It does not claim that a production serializer, identity adapter, migration, or cloud activation has been implemented. Nested object schemas must still be pinned to versioned validators before any payload is accepted.
+
+### 1. Serialization rule
+
+The cloud application-state snapshot is a **versioned projection**, never a raw serialization of `RecursiveEarthState`. It must be built from an explicit allowlist. Unknown keys, newly added store properties, credential-shaped keys, and unrecognized schema versions are rejected (not silently copied). The local atomic JSON store and its recovery/backup files remain intact and authoritative until the new path passes rollout acceptance.
+
+| Current `RecursiveEarthState` property | Destination | Serialization decision / invariant |
+|---|---|---|
+| `owner_email` | Identity / Owner authority plane | Do not copy as an authority source into generic state. Resolve the authoritative Owner from the separately protected identity/Owner registry; a display/reference value may be derived after authentication. |
+| `owner_claimed` | Identity / Owner authority plane | Exclude from generic snapshots. Never allow remote hydration to claim, unclaim, or replace the Owner. |
+| `users` | Identity directory + app references | Exclude whole stored-user records from the generic snapshot. Identity service owns stable user IDs, normalized email, display name, role, clearance, and permissions. Generic records may retain stable user-ID references only. |
+| `users[].password_hash` | Identity credential vault | Never serialize to generic state, browser payloads, logs, or ordinary backups exported for sync. Preserve locally under existing protected backup controls until a dedicated credential migration is independently designed and approved. |
+| `policies` | Protected governance state | Eligible only in encrypted, validated governance projection. Hydration is restrictive: it cannot enable sharing, commercialization, external integrations, protected exports, hardware connectors, or bypass Owner approval. |
+| `sectors` | Generic application state | Include through schema-validated projection; preserve IDs, ownership/access constraints, and Owner locks. Reject remote attempts to widen access. |
+| `descendants` | Existing protected lineage domain | Do not include in the first general-state rollout. Existing dedicated lineage/Supabase handling remains separate. Never write `re_descendants` or alter the three protected root records as part of this work. |
+| `reverse_engineering_cases` | Generic application state | Include only authorized case metadata and validated reports; preserve authorization references and Owner verification. |
+| `quantum_experiments` | Generic application state | Include validated experiment definitions/results. Physical hardware execution remains disabled unless independently Owner-authorized. |
+| `hardware_profiles` | Generic application state, restricted | Include configuration metadata only; no provider credentials, private keys, tokens, or capability escalation. Hardware connectors remain disabled by default. |
+| `afekaye_sessions` | Runtime / identity session plane | Exclude. Do not replicate active sessions across devices or installations. Require fresh authentication on each device. |
+| `audit_logs` | Audit domain | Include only through a bounded, append-only audit projection with actor references and integrity metadata; never treat client-provided audit rows as authoritative proof. |
+| `revoked_session_ids` | Identity revocation plane | Exclude from generic state. Maintain revocation centrally in the identity/session authority; session identifiers and revocation markers are not app content. |
+| `connection_channels` | Generic application state, restricted | Include validated governance metadata; external routes remain blocked unless separate Owner authorization exists. |
+| `desktop_preferences` | Generic application state | Include validated per-user preferences keyed by stable user ID; exclude tokens, local paths containing secrets, and device-specific credentials. |
+| `anti_re_policy` | Protected governance state | Include only as a versioned policy object; hydration cannot weaken protection or bypass clearance. |
+| `security_incidents` | Security/audit domain | Include through restricted append-only incident records; sanitize secrets, tokens, credentials, and sensitive request bodies. |
+| `actor_isolations` | Protected governance state | Include validated isolation decisions; remote state cannot relax isolation. |
+| `ip_exceptions` | Protected governance state | Include only with provenance, expiry, scope, and Owner approval; reject unapproved exceptions. |
+| `ecosystem_configs` | Generic application state, restricted | Include validated POSITIVE/NEGATIVE configuration; enforce resource ceilings and prohibit unsafe/destructive production behavior. |
+| `sandbox_simulations` | Generic application state | Include bounded simulation metadata/results; exclude live process handles, machine paths, runtime secrets, and executable session state. |
+| `balance_reports` | Generic application state | Include validated reports with provenance and timestamps; reports are not authority to mutate balances. |
+| `ecosystem_checkpoints` | Recovery/checkpoint domain | Include only after checkpoint schema, provenance, digest, and conflict rules are versioned. Never allow a checkpoint to replace a newer or protected state without reconciliation. |
+| `recoin_policy` | RECOIN adapter only | Exclude from generic snapshot; handled by the dedicated RECOIN snapshot contract. |
+| `competitions` | RECOIN/economy adapter only | Exclude from generic snapshot because competition awards and payouts affect the economy; keep with the dedicated RECOIN/economy projection and its validation. |
+| `recoin_cloud_revision` | RECOIN adapter metadata | Exclude from generic snapshot; revision belongs to the dedicated RECOIN compare-and-swap protocol. |
+| `recoin_ledger` | RECOIN adapter only | Exclude from generic snapshot. No second write path or duplicated ledger copy. |
+| `recoin_ledger_initialized_at` | RECOIN adapter only | Exclude from generic snapshot; preserve with the dedicated ledger snapshot. |
+| `recoin_loved_ones_relationships` | RECOIN adapter only | Exclude from generic snapshot; preserve consent, verification, Owner authorization, and revocation states in the RECOIN contract. |
+| `recoin_loans` | RECOIN adapter only | Exclude from generic snapshot; preserve loan accounting and authorization in the RECOIN contract. |
+| `will_sessions` | Runtime/session domain | Exclude active session/runtime state. Persist durable user preferences or approved conversation artifacts only through their own explicit schemas, not session objects. |
+| `game_modules` | Generic application state | Include validated module definitions and governance metadata; no executable secrets or live runtime handles. |
+| `game_sessions` | Runtime/session domain | Exclude live session state; durable game results may be separately projected after schema and privacy review. |
+| `os_profiles` | Generic application state, restricted | Include declarative interoperability profiles only. Exclude OS credentials, device secrets, privileged handles, and executable payloads. |
+| `social_communities` | Generic application state, privacy-restricted | Include validated community metadata subject to access policy and privacy minimization. |
+| `social_messages` | Separate social-content domain | Exclude from the first general-state snapshot. Requires dedicated retention, consent, deletion, access-control, and privacy rules. |
+| `launch_governance` | Protected governance state | Include only as a versioned Owner-governed control object; remote hydration cannot authorize a release or bypass approval. |
+| `sponsorship_records` | Generic application state, privacy-restricted | Include only validated campaign/contract metadata with access control; exclude payment credentials and private advertiser data not required by the app. |
+| `sync_revisions` | Sync protocol metadata | Exclude from business payload. Keep repository revisions and cursors in the adapter's own metadata tables. |
+| `processed_tx_ids` | Transaction idempotency domain | Exclude from generic snapshot; retain only in the owning transaction/economy adapter with bounded retention and replay protection. |
+| `creation_overrides` | Protected creation-governance state | Include only with actor, decision, timestamp, provenance, and Owner authorization; hydration cannot silently approve a creation or change lifecycle rights. |
+| `ucre_records` | Generic application state | Include validated registry metadata and provenance; preserve lineage references and immutable IDs. |
+| `negative_challenges` | RECOIN/economy adapter only | Exclude from generic snapshot; its rewards/settlement consequences belong to the RECOIN projection. |
+| `recoin_wallets` | RECOIN adapter only | Exclude from generic snapshot; never duplicate balances or create a second balance authority. |
+| `love_contributions` | RECOIN adapter only | Exclude from generic snapshot; reward and accounting consequences remain in RECOIN. |
+| `value_registry` | RECOIN/economy adapter only | Exclude from generic snapshot while it participates in RECOIN value/reward accounting. |
+| `ulvees_exchanges` | RECOIN adapter only | Exclude from generic snapshot; exchange records remain in RECOIN's dedicated projection. |
+| `atomic_projects` | Generic application state | Include validated project specifications and epistemic/physical-validation status; never imply physical capability from simulation data. |
+| `digital_twins` | Generic application state | Include validated model metadata and provenance; exclude live credentials, device-control secrets, and privileged runtime handles. |
+| `reinvestments` | RECOIN/economy adapter only | Exclude from generic snapshot; retain under the dedicated economy contract. |
+| `owner_passkeys` | Identity credential vault | Exclude entirely from generic snapshots and ordinary application exports. Credential public keys/credential IDs and authenticator metadata remain in a dedicated WebAuthn identity store with strict access controls; private authenticator secrets are never exported. |
+| `login_award_timestamps` | RECOIN adapter only | Exclude from generic snapshot; preserve in RECOIN's anti-replay/reward accounting contract. |
+| `awarded_login_session_ids` | RECOIN idempotency domain | Exclude from generic snapshot. These are reward-deduplication markers, not portable login sessions; retain only in the RECOIN adapter with bounded retention. |
+| `sync_conflicts` | Sync/reconciliation domain | Exclude from ordinary business payload; store conflict metadata in a dedicated reconciliation log with source revisions and resolution provenance. |
+| `displaced_checkpoint_archives` | Recovery/archive domain | Exclude from first general-state snapshot. Keep in the existing protected backup/archive system until retention, restore, and integrity semantics are explicitly versioned. |
+
+### 2. Identity separation and cross-device authentication
+
+The identity authority is a separate control plane, not a subset of the generic app-state blob:
+
+- **Identity directory:** stable user ID, normalized login identifier, display profile, account lifecycle, role, clearance, and permission grants. These records require authenticated server-side APIs and an independently audited authorization policy.
+- **Credential vault:** scrypt password hashes and WebAuthn credential metadata are stored only in the dedicated identity store. They are never included in the generic application-state snapshot, browser bundle, client response, or general cloud-state export.
+- **Owner authority:** Owner claim state and the authoritative Owner identity are established by the protected Owner registry/identity control plane, not by a downloaded snapshot or client-supplied `owner_claimed` flag. Environment-held Owner claim secrets remain server-only.
+- **Sessions:** bearer/session tokens are device/session scoped and are not synchronized. Each device must authenticate independently. `SESSION_SECRET` remains a private server secret with at least 32 characters; it must not be generated ephemerally in production.
+- **Revocation:** session revocation is checked against a central server-side revocation authority or versioned session epoch. Do not copy local `revoked_session_ids` into app content or let an old snapshot restore revoked access.
+- **Passkeys:** WebAuthn credential registration, challenge, counter/backup-state handling, and revocation stay in the identity service. Never copy an active challenge or authenticator secret between devices.
+- **Migration safety:** keep current local authentication operational until a separate identity migration is implemented, backed up, tested, and reconciled. No password reset, credential rewrite, passkey re-enrollment, Owner re-claim, or session invalidation is part of this application-state project.
+
+### 3. Snapshot shape and validation requirements
+
+The future generic snapshot must be a versioned envelope around a typed projection, not `JSON.stringify(this.state)`. Required top-level envelope metadata: `schema_version`, stable installation ID, monotonic revision, mutation UUID, source digest, creation/update timestamps, and the existing AES-256-GCM envelope plus SHA-256 digest. The plaintext projection must contain only the allowlisted generic domains above and must be validated before encryption and after authenticated decryption.
+
+The first rollout deliberately excludes: all identity records/credentials/sessions/revocations; the complete descendants/lineage collection; all RECOIN/economy properties already owned by `server/recoinSupabaseSync.ts`; social message bodies; live game/WILL sessions; sync cursors/conflict queues; and displaced checkpoint archives. These exclusions are intentional boundaries, not data deletion. The existing local store and domain-specific repositories continue to own them.
+
+### 4. Hydration and authority invariants
+
+- Hydration is a merge proposal, not a replacement of local state. Verify envelope digest, AEAD authentication, schema version, installation identity, revision, source provenance, and all nested validators before considering any record.
+- Unknown fields, malformed values, stale revisions, invalid references, and disallowed state transitions fail closed and are recorded as sanitized diagnostics.
+- Never hydrate Owner identity/claim state, user roles, clearance, permission grants, credentials, passkeys, sessions, or revocation state from the generic snapshot.
+- A generic snapshot cannot enable external sharing, commercialization, external integrations, protected exports, quantum hardware, public access, or release/deployment.
+- RECOIN balances, ledger, loans, rewards, competitions, and loved-ones relationships are reconciled only by the dedicated RECOIN adapter. No double-write or fallback copy in general app-state storage.
+- Never mutate `re_descendants` or the three protected root records. Descendant lineage stays under its existing dedicated controls.
+- Any schema expansion requires a reviewed allowlist change, schema-version increment, migration test, and Owner approval before production rollout.
+
+### 5. Decision and implementation status
+
+**Stage A contract decision: documented and closed at the top-level property boundary on 2026-12-06.** This closes the previously unresolved design question about what may cross the generic serialization boundary and how identity is separated.
+
+**Not yet implemented or verified:** a production serializer/allowlist validator; identity directory or credential-vault adapter; session-revocation service; generic application-state repository; encryption-key provisioning/rotation; shadow-mode comparison; generic app-state SQL; initial snapshot import; multi-instance and recovery tests; and general application-state activation. The current envelope helper remains standalone. No production data is copied or seeded by this document.
+
+**Next safe engineering sequence:** implement pure projection/validation tests against the current `RecursiveEarthState` shape; add negative tests proving excluded fields cannot cross; review nested type schemas and privacy-sensitive content; then implement the identity/session plane independently. Only after these pass should the generic repository adapter and shadow mode be built. General-state migration, initial import, and activation remain separate Owner approval gates.
