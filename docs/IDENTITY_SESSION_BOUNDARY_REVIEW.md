@@ -569,3 +569,20 @@ A fresh catalog inspection of project `nekhagvhliunivnqyeje` confirmed 40 public
 - Review all provider paths and direct Supabase JWT fallback separately before selecting the production auth mode.
 - Complete applied DDL, trigger, index, grant, and policy inventory for each domain before authorizing a general application-state repository.
 - Keep PR #33 Draft. No live migration, deployment, merge, Supabase adapter activation, root-record modification, or `re_descendants` write is part of this review.
+
+
+## Session repository recovery and filesystem hardening (2026-12-06)
+
+A follow-on hardening change now:
+- Rejects a session repository path that resolves to a symlink or non-regular file.
+- Tightens an existing session file to owner-only mode (0600) before reading it; newly created session files already use 0600.
+- Adds regression coverage for reclaiming a lock left by a dead process, reclaiming a stale lock directory created before owner metadata was written, permission tightening, and symlink rejection.
+
+Commits:
+- `961b48e6579230b8f2725ceb25b495b49902493a`: permission and symlink hardening.
+- `3a8a76ff16996baf3c7f068a762437ce8bb5c790`: recovery tests.
+- `2ea55f4b2ae5a87cb8e3f742426a13d9949558ab`: include recovery tests in the configured suite.
+
+**Verification status:** these new tests have been added to the branch but no GitHub Actions run is currently associated with head `2ea55f4b2ae5a87cb8e3f742426a13d9949558ab`. The earlier passing CI evidence applies to `cf4fcfb8b38f0464c49d688e7a71bdddceced788), before these recovery changes. Therefore this follow-on change is **not yet verified** and must not be treated as production-ready. The GitHub integration did not expose a workflow-dispatch action; no successful execution is claimed.
+
+Remaining filesystem failure tests include active-lock timeout, process termination during the critical section, write/rename failure, disk-full/read-only behavior, and supported production filesystem semantics. Cross-host locking remains unsupported. Backup/restore and signing-key rotation also remain separate mandatory gates.
