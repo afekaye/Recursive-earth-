@@ -56,8 +56,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 38 | Compared main persistence with PR #32. Main still writes primary and .last-good sequentially without a transaction journal. PR #32 adds a journal but is an open Draft; its recovery lacks prior-image digests, strict base64 validation, and read-back verification before journal deletion, and depends on best-effort directory fsync. | Integration status and journal gaps documented; no source change or merge |
 | 39 | Audited local/Supabase authentication, Owner claim, logout, session revocation, and backup preconditions. Confirmed local revoke persistence is unchecked, direct Supabase-token fallback bypasses the local revocation list, logout does not revoke Supabase sessions, and Owner claim ignores pre-operation backup/persistence failure. | Authentication/Owner protection gaps documented; no credentials or sessions changed |
 | 40 | Designed the authentication remediation contract: one authoritative token model, durable revocation receipts, fail-closed Owner claim with verified backup, stable production signing key, privacy-preserving bootstrap status, and restart/expiry/role-change tests. | Auth remediation design documented; no credentials, sessions, or permissions changed |
+| 41 | Audited representative Owner, descendant, quantum, reverse-engineering, RECOIN, UCRE, NEGATIVE, and desktop endpoints. Confirmed several server-side gates work, but UCRE child creation does not validate parent visibility, restricted users can read the full NEGATIVE challenge feed including submitter emails, and Owner passkey records are metadata rather than WebAuthn authentication/step-up. | Permission and Owner assurance gaps documented; no permissions or access rules changed |
 
-**Meaningful cycles completed:** 40  
+**Meaningful cycles completed:** 41  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -121,7 +122,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 41: audit role/permission enforcement across Owner-only, RECOIN, descendant, reverse-engineering, quantum, and desktop endpoints for stale-role access, client-trusted permissions, and missing server checks. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 42: design the remediation and regression matrix for UCRE parent visibility, restricted-user challenge-feed privacy, and Owner step-up authentication; confirm the intended access policy before any change. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -979,3 +980,42 @@ The public bootstrap-status endpoint should not disclose the full Owner email ad
 - **Verification:** unauthenticated bootstrap-status response contains no full email, secret, password hash, or internal identity ID; first-run UI remains usable.
 - **Approval:** Owner approval required before changing the public bootstrap contract.
 - **Next action:** include this in the auth API privacy review; do not change the endpoint yet.
+
+
+## Cycle 41 — Role and permission enforcement audit
+
+### Controls verified in sampled routes
+- Owner-only governance, user, policy, sector, backup, restore, IP protection, ecosystem checkpoint, creation registry, and passkey metadata endpoints use requireAuth + requireOwner.
+- Quantum simulation and advice check can_run_quantum_sim; physical hardware additionally requires the global Owner hardware policy, per-user hardware permission, and server-side provider credentials.
+- Reverse-engineering analysis checks the per-user can_use_reverse_engineering permission and Owner policy.
+- RECOIN status and economy routes check hasRecoinAccess.
+- WILL routes check hasWillAccess.
+- Descendant create/evolve/export/policy methods enforce role, creator, sector visibility, and descendant policy in the store layer.
+
+### RE-032 — UCRE child creation can attach to a hidden parent
+- **Evidence:** POST /api/ucre passes parent_ucre_id to createUcreRecord(). The store method looks up the parent directly in state.ucre_records and copies its lineage_path without checking whether the actor can see or create under that parent. listUcreRecords() hides descendant_app records unless the actor owns or can access the corresponding descendant, but createUcreRecord() does not apply the same visibility rule.
+- **Root cause:** parent resolution is based on direct ID existence rather than the same authorization policy used for listing.
+- **Security implications:** a non-Owner may create a UCRE child under a hidden descendant_app UCRE record and receive the parent's lineage path in the new record, bypassing parent visibility and potentially revealing protected lineage metadata.
+- **Solution:** before accepting parent_ucre_id, resolve the parent through an authorization-aware lookup. Require Owner authority or explicit visibility/lineage permission for that parent; otherwise reject without creating a record. Keep the no-parent creation path unchanged.
+- **Verification:** create a hidden descendant_app UCRE parent owned by another user; attempt child creation as Owner, authorized owner, unrelated Love, restricted user, and suspended user. Assert only permitted actors can link; no hidden lineage path leaks.
+- **Approval:** Owner approval required before changing UCRE lineage permissions.
+- **Next action:** document intended parent-child sharing semantics and add isolated authorization tests; do not change UCRE records.
+
+### RE-033 — Restricted users can read the full NEGATIVE challenge feed
+- **Evidence:** GET /api/negative/challenges uses requireAuth and calls listNegativeChallenges() without passing the actor. requireAuth denies suspended users but allows restricted users. listNegativeChallenges() returns the latest 60 full records, including challenged_by email addresses.
+- **Root cause:** the read route does not enforce the same role restriction used by executeNegativeChallenge(), and the store listing method has no actor-aware filter.
+- **Security implications:** restricted users can read other users' challenge theses and submitter email addresses despite being denied the ability to submit NEGATIVE challenges.
+- **Solution:** default-deny restricted users on this feed, or define an Owner-approved public-read policy with explicit field minimization (for example, mask submitter identity). Apply authorization in both route and store, not only UI.
+- **Verification:** test owner, steward, love, restricted, and suspended users; assert restricted/suspended receive no feed under default policy and that any approved public feed omits private identifiers.
+- **Approval:** Owner approval required before changing NEGATIVE sector visibility.
+- **Next action:** confirm the intended read policy for restricted users; do not modify challenge history.
+
+### RE-034 — Owner passkey feature is metadata-only; high-impact routes have no step-up authentication
+- **Evidence:** owner_passkeys records contain label, rp_id, timestamps, and biometric_storage metadata only. registerOwnerPasskeyMeta() creates metadata; no WebAuthn challenge, authenticator signature, credential public key, counter, or assertion verification is performed. requireOwner() checks only the current user role. High-impact Owner routes therefore rely on the ordinary 12-hour bearer session plus role check.
+- **Root cause:** passkey inventory metadata is implemented, but the cryptographic WebAuthn authentication and recent-authentication/step-up policy are not.
+- **Security implications:** the UI or project status must not treat a registered metadata record as an active passkey. A stolen valid Owner session can access sensitive Owner operations until expiry/revocation without a second factor or recent reauthentication.
+- **Solution:** clearly label current records as metadata-only. Design a real WebAuthn ceremony with challenge binding, origin/RP ID validation, credential public-key verification, signature counter/replay handling, and durable credential lifecycle. Require recent step-up authentication for backup restore, user/permission changes, secret rotation, external integrations, and other high-impact Owner actions.
+- **Alternative:** until real WebAuthn is implemented, require fresh Owner password/passcode confirmation for high-impact actions and use a short-lived step-up grant bound to the action.
+- **Verification:** test invalid origin/RP ID, challenge replay, wrong credential, signature failure, counter rollback, revoked credential, session theft without step-up, and successful step-up bound to one action only.
+- **Approval:** Owner approval required before implementing WebAuthn or changing Owner step-up policy.
+- **Next action:** produce a WebAuthn/step-up architecture proposal; do not register, delete, or modify passkey metadata.
