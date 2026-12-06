@@ -53,7 +53,6 @@ export async function verifySupabaseReadWrite(
   const supabaseUrl = normalizeSupabaseProjectUrl(process.env.SUPABASE_URL);
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   const anonKeyConfigured = Boolean(process.env.SUPABASE_ANON_KEY?.trim());
-
   const base = {
     configured: Boolean(supabaseUrl && serviceRoleKey),
     anonKeyConfigured,
@@ -75,46 +74,50 @@ export async function verifySupabaseReadWrite(
     };
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  // Read-only checks use the real canonical live schema. The previous probe
-  // wrote to re_* tables that do not exist in the connected project.
-  const liveChecks = [
-    { table: 'identities', column: 'id' },
-    { table: 'app_instances', column: 'id' },
-    { table: 'app_owners', column: 'app_id' },
-    { table: 'app_access', column: 'app_id' },
-    { table: 'recursive_earth_root_registry', column: 'id' },
-  ] as const;
-
   try {
-    for (const check of liveChecks) {
-      const { error } = await supabase.from(check.table).select(check.column).limit(1);
-      if (error) {
-        return {
-          ...base,
-          ok: false,
-          latencyMs: Date.now() - startedAt,
-          details: `Read-only live-schema check failed on ${check.table}: ${sanitizeError(error.message)}`,
-        };
-      }
+    // The canonical live schema deliberately denies direct table access to
+    // service_role. Use only the restricted SECURITY DEFINER status RPC.
+    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await supabase.rpc('recursive_earth_sync_schema_status');
+    if (error) {
+      return {
+        ...base,
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        details: `Restricted schema-status RPC failed: ${sanitizeError(error.message)}`,
+      };
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return {
+        ...base,
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        details: 'Restricted schema-status RPC returned an invalid contract payload.',
+      };
     }
 
+    const status = data as { ready?: unknown; missing?: unknown };
+    const missing = Array.isArray(status.missing)
+      ? status.missing.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      : [];
+    const ready = status.ready === true && missing.length === 0;
     return {
       ...base,
       ok: false,
-      readOk: true,
+      readOk: ready,
       latencyMs: Date.now() - startedAt,
-      details: 'Read-only checks against the canonical live schema succeeded. Write/read-back/cleanup were not attempted because the typed compatibility bridge is not installed; cloud synchronization remains disabled.',
+      details: ready
+        ? 'Restricted schema-status RPC succeeded. This verifies schema readiness only; direct table reads, writes, read-back, and cleanup were not attempted.'
+        : `Restricted schema-status RPC reports an incomplete schema contract${missing.length ? `: ${missing.join(', ')}` : '.'}`,
     };
   } catch (err) {
     return {
       ...base,
       ok: false,
       latencyMs: Date.now() - startedAt,
-      details: `Supabase read-only compatibility check exception: ${sanitizeError(err)}`,
+      details: `Supabase restricted schema-status check exception: ${sanitizeError(err)}`,
     };
   }
 }
