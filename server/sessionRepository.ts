@@ -105,6 +105,40 @@ export class SessionRepository {
   }
 
   /** Adopt a previously issued signed session once, preserving existing users during staged migration. */
+  /** Persist a newly issued application session. This is the only normal creation path. */
+  issue(input: {
+    sid: string;
+    userId: string;
+    token: string;
+    expiresAt: number;
+    authProvider?: 'local' | 'supabase';
+    externalAuthUserId?: string | null;
+    externalAuthSessionId?: string | null;
+  }): boolean {
+    if (!input.sid || !input.userId || !input.token || !Number.isSafeInteger(input.expiresAt) ||
+        input.expiresAt <= Date.now()) return false;
+    const authProvider = input.authProvider ?? 'local';
+    const externalAuthUserId = input.externalAuthUserId ?? null;
+    const externalAuthSessionId = input.externalAuthSessionId ?? null;
+    if (authProvider === 'supabase' && (!externalAuthUserId || !externalAuthSessionId || this.isExternalAuthSessionRevoked(externalAuthSessionId))) return false;
+    const tokenSha256 = crypto.createHash('sha256').update(input.token).digest('hex');
+    try {
+      this.create({
+        sid: input.sid,
+        userId: input.userId,
+        tokenSha256,
+        expiresAt: input.expiresAt,
+        authProvider,
+        externalAuthUserId,
+        externalAuthSessionId,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Verify an existing session. Legacy adoption is explicitly opt-in and temporary. */
   authorize(input: {
     sid: string;
     userId: string;
@@ -131,20 +165,8 @@ export class SessionRepository {
         existing.externalAuthSessionId === externalAuthSessionId &&
         existing.expiresAt > Date.now();
     }
-    try {
-      this.create({
-        sid: input.sid,
-        userId: input.userId,
-        tokenSha256: fingerprint,
-        expiresAt: input.expiresAt,
-        authProvider,
-        externalAuthUserId,
-        externalAuthSessionId,
-      });
-      return true;
-    } catch {
-      return false;
-    }
+    if (process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION !== 'true') return false;
+    return this.issue(input);
   }
 
   revoke(sid: string): boolean {
