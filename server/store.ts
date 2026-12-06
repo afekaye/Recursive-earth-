@@ -10347,17 +10347,27 @@ export class RecursiveEarthStore {
       const candidateExpectedCounts = hasValidBackupStructure(restoredCandidate).counts!;
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
 
-      // Phase 1: Write primary state file ONLY; leave .last-good and this.state untouched until verified
-      this.persistToDisk(restoredCandidate, { skipLastGood: true, allowRestoreCommit: true });
-      if (this.lastPersistError || !fs.existsSync(this.dataFile)) {
-        throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
+      // Phase 1: Commit primary and .last-good through the durable two-file journal.
+      // The journal is persisted before either file changes and startup can deterministically
+      // roll back an interrupted commit to the exact previous byte images.
+      this.persistToDisk(restoredCandidate, { allowRestoreCommit: true });
+      if (
+        this.lastPersistError ||
+        !fs.existsSync(this.dataFile) ||
+        !fs.existsSync(this.lastGoodFile)
+      ) {
+        throw new Error(this.lastPersistError || 'Primary or .last-good state file missing after restoration commit.');
       }
 
-      // Phase 2: Independent post-restore disk verification from primary state file BEFORE updating .last-good
+      // Phase 2: Independently verify both committed files before changing in-memory state.
       const diskRaw = fs.readFileSync(this.dataFile, 'utf-8');
+      const lastGoodRaw = fs.readFileSync(this.lastGoodFile, 'utf-8');
       const actualDiskSha256 = sha256Hex(diskRaw);
-      if (actualDiskSha256 !== expectedDiskSha256) {
-        throw new Error('Post-restore disk SHA-256 verification failed.');
+      if (
+        actualDiskSha256 !== expectedDiskSha256 ||
+        sha256Hex(lastGoodRaw) !== expectedDiskSha256
+      ) {
+        throw new Error('Post-restore primary/.last-good SHA-256 verification failed.');
       }
       const diskParsed = JSON.parse(diskRaw) as unknown;
       const postStruct = hasValidBackupStructure(diskParsed);
