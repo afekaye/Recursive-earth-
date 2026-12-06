@@ -93,9 +93,29 @@ test('Supabase sessions retain the verified external Auth UUID binding', () => {
   const box = sandbox();
   try {
     const repo = new SessionRepository(box.file);
-    const session = { ...sessionInput(), authProvider: 'supabase' as const, externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' };
+    const session = { ...sessionInput(), authProvider: 'supabase' as const, externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', externalAuthSessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
     assert.equal(repo.authorize(session), true);
     assert.equal(repo.authorize({ ...session, externalAuthUserId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), false);
-    assert.equal(repo.authorize({ ...session, authProvider: 'local', externalAuthUserId: null }), false);
+    assert.equal(repo.authorize({ ...session, authProvider: 'local', externalAuthUserId: null, externalAuthSessionId: null }), false);
+  } finally { box.cleanup(); }
+});
+
+test('Supabase logout revokes every access token for the same Auth session', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const common = {
+      userId: crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'supabase' as const,
+      externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      externalAuthSessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    };
+    assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'access-token-one' }), true);
+    assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'access-token-two' }), true);
+    assert.equal(repo.revokeExternalAuthSession(common.externalAuthSessionId), 2);
+    assert.equal(repo.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
+    const restarted = new SessionRepository(box.file);
+    assert.equal(restarted.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
   } finally { box.cleanup(); }
 });
