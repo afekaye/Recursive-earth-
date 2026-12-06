@@ -25,8 +25,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 7 | Audited the identity/session boundary on PR #33. The current head's verification runs passed, including the persistence/authorization suite, TypeScript checks, build, disposable PostgreSQL integration, disposable GoTrue integration, and the isolated child-creation lock contract. Production OS/filesystem and multi-host persistence remain unverified; the local file adapter is single-host and the documented Windows `O_NOFOLLOW` limitation remains. | CI verified; Draft/unmerged; production gates remain |
 | 8 | Audited QPU and Supabase diagnostic hardening on PR #35. The current head fails closed for physical QPU execution until a verified adapter exists and uses the restricted schema-status RPC for Owner diagnostics. Runs `47657707715` and `47657707807` succeeded on the exact head. | CI verified; Draft/unmerged; no hardware activation |
 | 9 | Audited session revocation hardening on PR #36. The current head adds durable/idempotent local revocation and fail-closed persistence semantics, with bearer-token revocation handling. Run `47660787040` passed all four jobs on the exact head. PR #36 is stacked on PR #35 and remains Draft. | CI verified; Draft/unmerged; integration review remains |
+| 10 | Completed a focused failure-boundary review of PR #32's state-commit journal and produced a deterministic test/acceptance matrix for directory-fsync errors, tampered prior images, crash points, recovery idempotency, and single-writer assumptions. | Remediation and verification plan documented; no source/tests changed; implementation awaits Owner approval |
 
-**Meaningful cycles completed:** 9  
+**Meaningful cycles completed:** 10  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -89,4 +90,50 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 10: prepare the strict journal durability/tamper remediation proposal and verification matrix. Then continue with full disposable child-creation function testing, migration-source reconciliation, and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 11: prepare the migration-provenance matrix for all seven live versions and reconcile exact source/version identifiers. Then continue with full disposable child-creation function testing and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
+
+
+## Cycle 10 — State-commit journal verification matrix
+
+This is a test design and acceptance artifact, not an implementation or a claim that tests have run.
+
+### Required failure-injection cases
+
+| Boundary | Injected condition | Required safe outcome |
+|---|---|---|
+| Journal creation | Temporary-file write, file-fsync, or rename failure | Do not modify primary or `.last-good`; preserve any visible recovery evidence |
+| Journal durability | Parent-directory fsync returns EIO, ENOSPC, EBADF, or an unknown error after journal rename | Do not begin state-file writes; retain the journal where visible; fail closed |
+| Primary commit | Primary write, file-fsync, rename, or parent-directory fsync fails | Do not accept a mixed generation; restore exact prior images or retain journal and block |
+| Last-good commit | Mirror write, file-fsync, rename, or parent-directory fsync fails | Same as above; primary and mirror must reconcile to one verified generation |
+| Commit cleanup | Journal unlink or directory fsync after unlink fails | Keep/recover the journal; startup must decide committed versus rolled back by verified hashes |
+| Recovery | Crash during primary restore, mirror restore, or journal cleanup | Recovery is repeatable and idempotent; never load a mixed generation |
+| Journal integrity | Valid JSON with altered prior-image bytes, malformed/non-canonical base64, wrong digest, missing fields, or unsupported schema | Refuse recovery before writing either state file; preserve journal and require controlled recovery |
+| Prior-image verification | A restored primary or mirror differs from its recorded SHA-256 or expected absence | Do not remove journal; keep persistence/startup blocked |
+| Multi-process | Two processes attempt commits against the same state paths | Either prove and enforce a single-writer invariant or use a cross-process lock/transaction; no journal overwrite or lost update |
+
+### Required algorithmic acceptance
+
+1. The journal file and its parent-directory entry must be durably synchronized before either state file is changed.
+2. Genuine directory I/O errors must propagate; only explicitly documented unsupported-operation codes may be tolerated under a verified platform policy.
+3. Record SHA-256 digests and byte lengths for both previous file images. Validate base64 strictly before decoding.
+4. During recovery, verify both restored images byte-for-byte against their recorded digests and expected existence before journal removal.
+5. Synchronize restored file contents and directory entries before deleting the journal; synchronize the journal deletion itself.
+6. If any step has uncertain durability, preserve the journal and fail closed rather than loading a mixed or unverified generation.
+7. Document whether the file-backed state store is single-process only. If multiple processes can share the same paths, require a tested cross-process lock or move to an appropriately transactional shared store.
+
+### Security and data-preservation considerations
+
+The journal duplicates prior application-state bytes in base64; base64 is not encryption. Keep journal and temporary files owner-only (0600), excluded from version control, and in the protected state directory. Never print journal contents or secrets in logs. Retain uncertain recovery evidence for Owner-controlled investigation; do not auto-delete it.
+
+### Verification exit criteria
+
+- Every injected failure has an asserted outcome.
+- No test can observe a mixed primary/mirror generation as accepted state.
+- Valid recovery restores the exact previous bytes and removes the journal only after durable verification.
+- Invalid/tampered journal content cannot overwrite either state file.
+- Repeated startup recovery is safe and idempotent.
+- The complete suite passes on the exact tested commit and on the intended production OS/filesystem.
+- The test report identifies skipped cases and platform limitations; CI success on Ubuntu alone is not production-filesystem certification.
+
+**Approval status:** Owner approval is required before modifying the application source or activating any new persistence protocol.  
+**Next action:** submit the implementation design and failure-injection matrix for review; do not implement before approval.
