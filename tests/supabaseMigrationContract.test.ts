@@ -13,6 +13,7 @@ const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 const authSessionSql = read('docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql');
 const authSessionRpcSql = read('docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql');
+const authLogoutSource = read('server/supabaseAuthLogout.ts');
 
 test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
   assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
@@ -152,6 +153,17 @@ test('auth-session schema proposal is private and server-only', () => {
   assert.doesNotMatch(authSessionSql, /(?:access_token|refresh_token|raw_token)\s+text/i);
 });
 
+
+test('Supabase Auth is revoked locally before an independent Recursive Earth session is issued', () => {
+  const revokeAt = serverSource.indexOf('revokeTemporarySupabaseLoginSession(');
+  const issueAt = serverSource.indexOf('issueApplicationSession(', revokeAt);
+  assert.ok(revokeAt >= 0 && issueAt > revokeAt, 'upstream Auth revocation must precede app-session issuance');
+  assert.match(authLogoutSource, /signOut\(verifiedAccessToken, 'local'\)/);
+  assert.match(serverSource, /if \(!upstreamRevoked\)[\s\S]*?No Recursive Earth session was issued/);
+  assert.match(authSessionSql, /auth_provider = 'supabase' and external_auth_user_id is not null/);
+  assert.match(authSessionRpcSql, /p_auth_provider = 'supabase' and p_external_auth_user_id is null/);
+  assert.doesNotMatch(serverSource, /res\.json\(\{[^}]*refresh_token/);
+});
 
 test('identity/session RPC proposal is narrow, service-role gated, and token-minimal', () => {
   for (const fn of [
