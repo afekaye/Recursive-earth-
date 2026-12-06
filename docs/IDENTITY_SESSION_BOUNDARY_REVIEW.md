@@ -100,6 +100,13 @@ Therefore the current server adapter's canonical Supabase identity resolver cann
 
 `IDENTITY_SESSION_PERSISTENCE.proposed.sql` defines a private `recursive_earth_auth_sessions` table. It is proposal-only. No SQL was executed. The table is distinct from `afekaye_session_projection` and `intelligence_sessions`, and grants no access to `anon` or `authenticated`. Supabase-backed records bind both the verified Auth user UUID and stable Auth `session_id`, allowing logout to revoke all access-token generations for that Auth session; local sessions have neither external identifier.
 
+
+### Supabase Auth revocation boundary
+
+The implemented logout revokes Recursive Earth application-session records grouped by the verified Supabase `session_id`. It does **not** yet terminate the underlying Supabase Auth session or revoke its refresh-token family. Supabase documents that revoked access-token JWTs can remain valid until their `exp` time, and that immediate validation can be performed by checking the JWT `session_id` against `auth.sessions` (or by invoking the appropriate Supabase Auth sign-out operation with the user's JWT). See [Supabase user sessions](https://supabase.com/docs/guides/auth/sessions) and [signing out](https://supabase.com/docs/guides/auth/signout).
+
+The current Recursive Earth login route does not retain the raw Supabase access or refresh token, by design. Therefore full Supabase Auth sign-out is not claimed. This stage guarantees revocation at the Recursive Earth application boundary only. A later explicit design must decide whether to pass the short-lived access token to a server logout endpoint, or use a narrowly scoped server-only RPC to validate/revoke the Auth session. Never persist the refresh token or raw bearer token in the session repository.
+
 ## Verification still outstanding
 
 - Execute unit/integration tests in a real checkout; the first PR workflow found and exposed compile/test failures, which have been repaired; a fresh workflow run is still required.
