@@ -19,15 +19,15 @@ export interface IdentityResolution {
  * Supabase has verified its access token and the canonical mapping resolver
  * returns the corresponding internal Recursive Earth identity UUID.
  */
-export class IdentityRepository {
+export class IdentityRepository<T extends CanonicalIdentity = CanonicalIdentity> {
   constructor(
     private readonly resolveMappedInternalId: (verifiedAuthUserId: string) => Promise<string | null>,
-    private readonly findCanonicalIdentityById: (internalIdentityId: string) => CanonicalIdentity | null
+    private readonly findCanonicalIdentityById: (internalIdentityId: string) => T | null
   ) {}
 
   async resolveVerifiedAuthIdentity(
     verified: VerifiedAuthIdentity
-  ): Promise<IdentityResolution | null> {
+  ): Promise<{ internalIdentity: T; externalAuthUserId: string } | null> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(verified.authUserId)) {
       return null;
     }
