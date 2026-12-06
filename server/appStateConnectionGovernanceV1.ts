@@ -45,6 +45,7 @@ const STATUSES = new Set<Status>(['approved', 'owner_review_required', 'suspende
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const CONTACT = /(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?\d[\d .()/-]{7,}\d)|https?:\/\/|-----BEGIN)/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEYS = new Set([
   'id', 'name', 'direction', 'boundary_type', 'connector_key', 'auth_mechanism',
   'source_kind', 'source_id', 'source_label', 'target_kind', 'target_id',
@@ -63,7 +64,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 function text(value: unknown, field: string, max: number): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max ||
-      CONTROL.test(value) || CONTACT.test(value)) throw new Error(`Invalid connection ${field}.`);
+      CONTROL.test(value) || (CONTACT.test(value) && !UUID.test(value))) throw new Error(`Invalid connection ${field}.`);
   return value;
 }
 function opaque(value: unknown, field: string): string {
