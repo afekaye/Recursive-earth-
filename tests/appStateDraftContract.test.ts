@@ -48,3 +48,10 @@ test('stored payload is an encrypted envelope with bounded size and integrity me
   assert.equal((executableSql.match(/create table if not exists recursive_earth_private\.app_state_snapshots/gi) ?? []).length, 1);
   assert.equal((executableSql.match(/create or replace function public\.commit_recursive_earth_app_state_snapshot/gi) ?? []).length, 1);
 });
+
+
+test('general application-state journal does not store direct identity attributes', () => {
+  assert.doesNotMatch(executableSql, /actor_email|actor_local_id|p_actor_email|p_actor_local_id/i);
+  assert.match(executableSql, /mutation_id uuid not null/i);
+  assert.match(executableSql, /action text not null/i);
+});
