@@ -114,6 +114,15 @@ test('password changes and account suspension revoke all previously issued local
     const restarted = makeStore(root);
     assert.equal(restarted.isSessionActive(sid, user.id), false);
     assert.equal(restarted.authenticateUser(user.email, 'ReplacementPassword123!').ok, true);
+
+    const secondSid = '20000000-0000-4000-8000-000000000013';
+    restarted.createSession(user.id, secondSid);
+    const suspended = restarted.updateUserGovernance(user.id, { role: 'suspended' }, owner);
+    assert.equal(suspended.ok, true);
+    assert.equal(restarted.isSessionActive(secondSid, user.id), false);
+    const afterSuspension = makeStore(root);
+    assert.equal(afterSuspension.isSessionActive(secondSid, user.id), false);
+    assert.equal(afterSuspension.authenticateUser(user.email, 'ReplacementPassword123!').ok, false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
