@@ -25,7 +25,7 @@ Target branch: `integrate/competition-recoin-cloud-2026-12-05`
    - encrypted payload (AES-256-GCM envelope with versioned key identifier and nonce/tag/ciphertext);
    - SHA-256 digest of the stored envelope;
    - mutation UUID for idempotency;
-   - actor/audit metadata and timestamps.
+   - non-identifying action metadata and timestamps; actor attribution remains in the separate protected identity/audit plane and is not stored in the generic snapshot journal.
 5. Permit database access only to the server's service role through a narrowly scoped server adapter/RPC. No `anon` or `authenticated` table grants, no browser-side service key, and no public Data API exposure. Keep RLS enabled as defense in depth where supported by the private-schema design.
 5. Keep encryption keys and bridge credentials in server-side secret storage only. Missing keys, malformed envelopes, digest mismatch, or failed authorization must fail closed without replacing local state.
 6. Separate identity/session credentials from ordinary ecosystem state. Never assume that copying `password_hash`, passkey metadata, active sessions, or revocation data into a generic JSON snapshot is an acceptable cross-device authentication strategy. Define a dedicated identity migration/adapter before moving those fields. Preserve current authentication until that work is independently tested.
