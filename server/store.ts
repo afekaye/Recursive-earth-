@@ -3165,8 +3165,11 @@ export class RecursiveEarthStore {
       actor.email,
       `updateUserGovernance(${target.email})`
     );
-    // Commit credential changes and any required session revocations before
-    // changing the profile's in-memory governance state.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    const wasSuspended = target.role === 'suspended';
+
+    // Credential rotation is an identity transaction: update the password and
+    // revoke existing sessions together before changing profile metadata.
     if (typeof updates.new_password === 'string') {
       try {
         this.identityRepository!.upsertCredentialAndRevokeSessions({
@@ -3175,13 +3178,18 @@ export class RecursiveEarthStore {
       } catch (err) {
         return { ok: false, error: `Credential update could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
       }
-    } else if (updates.role === 'suspended') {
+    }
+
+    // Revoke sessions before lifting a suspension, so a failed or delayed
+    // unsuspension can never reactivate an old bearer token.
+    if (wasSuspended && updates.role !== undefined && updates.role !== 'suspended') {
       try {
         this.identityRepository!.revokeAllSessions(target.id);
       } catch (err) {
-        return { ok: false, error: `Account sessions could not be durably revoked: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+        return { ok: false, error: `Account sessions could not be durably revoked before reactivation: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
       }
     }
+
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
@@ -3195,7 +3203,7 @@ export class RecursiveEarthStore {
       target.password_hash = null;
     }
     target.updated_at = new Date().toISOString();
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'USER_GOVERNANCE_UPDATED',
@@ -3205,7 +3213,29 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated permissions/role for ${target.email} (role=${target.role}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.state = previousState;
+      return {
+        ok: false,
+        error: typeof updates.new_password === 'string'
+          ? 'Profile changes were not saved. The new credential and session revocation were committed; retry the remaining profile update.'
+          : 'Profile changes were not saved; the previous profile state has been restored.',
+      };
+    }
+
+    // The suspended profile is already durable before revocation. Even if the
+    // identity-store write fails, login and requireAuth reject the suspended role.
+    if (updates.role === 'suspended') {
+      try {
+        this.identityRepository!.revokeAllSessions(target.id);
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Account is durably suspended and access is blocked, but session revocation needs retry: ${err instanceof Error ? err.message : 'identity persistence failed'}`,
+        };
+      }
+    }
+    void syncAuditLogToSupabase(audit);
     void syncProfileToSupabase(this.sanitizeUser(target));
     return { ok: true, user: this.sanitizeUser(target) };
   }
