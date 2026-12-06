@@ -171,7 +171,7 @@ export class IdentitySessionRepository {
       const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
       this.persist(recovered);
       this.document = recovered;
-    } else { else {
+    } else {
       if (!options.legacy || !Array.isArray(options.legacy.users) ||
           options.legacy.users.length === 0 || !options.legacy.users.some((u) => u.id && u.email)) {
         throw new Error('Identity persistence is missing and no verified legacy identity source is available.');
