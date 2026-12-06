@@ -44,6 +44,7 @@ test('v2 rejects malformed fields, timestamps, duplicate IDs and oversized colle
 test('v2 validator rejects tampering and never accepts v1 envelopes', () => {
   const result = buildAppStateProjectionV2({ sectors: [sector] });
   assert.equal(validateAppStateProjectionV2({ ...result, schema_version: 1 }), null);
+  assert.equal(validateAppStateProjectionV2({ ...result, unexpected: 'ignored-field' }), null);
   assert.equal(validateAppStateProjectionV2({ ...result, source_sha256: '0'.repeat(64) }), null);
   assert.equal(validateAppStateProjectionV2({
     ...result,
