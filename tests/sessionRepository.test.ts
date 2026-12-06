@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { SessionRepository } from '../server/sessionRepository.ts';
+
+function sandbox() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-session-repository-'));
+  return { dir, file: path.join(dir, 'sessions.json'), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+function sessionInput(token = 'opaque-bearer-token') {
+  return {
+    sid: crypto.randomUUID(),
+    userId: crypto.randomUUID(),
+    token,
+    expiresAt: Date.now() + 60_000,
+  };
+}
+
+test('session repository persists only token fingerprints and survives restart', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const session = sessionInput();
+    assert.equal(repo.authorize(session), true);
+    const raw = fs.readFileSync(box.file, 'utf8');
+    assert.equal(raw.includes(session.token), false, 'raw bearer token must never be persisted');
+    assert.ok(raw.includes(crypto.createHash('sha256').update(session.token).digest('hex')));
+    const restarted = new SessionRepository(box.file);
+    assert.equal(restarted.authorize(session), true);
+    assert.equal(restarted.getStatus().active, 1);
+  } finally { box.cleanup(); }
+});
+
+test('session repository rejects token substitution, identity substitution and expiry', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const session = sessionInput();
+    assert.equal(repo.authorize(session), true);
+    assert.equal(repo.authorize({ ...session, token: 'different-token' }), false);
+    assert.equal(repo.authorize({ ...session, userId: crypto.randomUUID() }), false);
+    assert.equal(repo.authorize({ ...session, expiresAt: Date.now() - 1 }), false);
+  } finally { box.cleanup(); }
+});
+
+test('revocation is durable and cannot be undone by re-adopting the same session', () => {
+  const box = sandbox();
+  try {
+    const session = sessionInput();
+    const repo = new SessionRepository(box.file);
+    assert.equal(repo.authorize(session), true);
+    assert.equal(repo.revoke(session.sid), true);
+    const restarted = new SessionRepository(box.file);
+    assert.equal(restarted.isRevoked(session.sid), true);
+    assert.equal(restarted.authorize(session), false);
+  } finally { box.cleanup(); }
+});
+
+test('corrupt session storage fails closed instead of silently resetting', () => {
+  const box = sandbox();
+  try {
+    fs.writeFileSync(box.file, '{truncated', 'utf8');
+    assert.throws(
+      () => new SessionRepository(box.file),
+      /authentication is blocked/
+    );
+  } finally { box.cleanup(); }
+});
+
+test('session ID collisions are rejected', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const session = sessionInput();
+    assert.equal(repo.authorize(session), true);
+    assert.throws(() => repo.create({
+      sid: session.sid,
+      userId: session.userId,
+      tokenSha256: crypto.createHash('sha256').update('x').digest('hex'),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local',
+    }), /already exists/);
+  } finally { box.cleanup(); }
+});
