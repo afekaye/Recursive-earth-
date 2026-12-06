@@ -122,3 +122,26 @@ test('local identity file adapter refuses production startup without explicit pe
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('corrupt identity primary recovers only from a validated last-good generation', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-identity-last-good-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  const legacy = {
+    owner_email: 'owner@example.com', owner_claimed: true,
+    users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }],
+  };
+  try {
+    const original = new IdentitySessionRepository({ filePath: file, legacy });
+    assert.equal(original.getCredential(ownerId)?.password_hash, passwordHash);
+    fs.writeFileSync(file, '{corrupt-primary');
+    const recovered = new IdentitySessionRepository({ filePath: file });
+    assert.equal(recovered.getCredential(ownerId)?.password_hash, passwordHash);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /corrupt-primary/);
+
+    fs.writeFileSync(file, '{corrupt-primary-again');
+    fs.writeFileSync(`${file}.last-good`, '{corrupt-last-good');
+    assert.throws(() => new IdentitySessionRepository({ filePath: file, legacy }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
