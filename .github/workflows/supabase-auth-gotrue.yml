@@ -47,23 +47,12 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
             -c 'CREATE SCHEMA IF NOT EXISTS auth;'
 
-      - name: Apply GoTrue-owned migrations to disposable database
+      - name: Set disposable database search path for GoTrue
         env:
-          RE_AUTH_JWT_SECRET: local-only-gotrue-integration-secret-32-plus
+          PGPASSWORD: postgres
         run: |
-          docker run --rm --network host \
-            -e GOTRUE_DB_DRIVER=postgres \
-            -e GOTRUE_DB_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/gotrue_test?sslmode=disable" \
-            -e DB_NAMESPACE=auth \
-            -e GOTRUE_DB_DB_NAMESPACE=auth \
-            -e GOTRUE_JWT_SECRET="$RE_AUTH_JWT_SECRET" \
-            -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
-            -e GOTRUE_SITE_URL=http://localhost:3000 \
-            supabase/gotrue:v2.199.0 auth migrate
-
-          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
-            -c "ALTER DATABASE gotrue_test SET search_path TO auth, public;" \
-            -c "SELECT to_regclass('auth.users') AS users_table, to_regclass('auth.identities') AS identities_table;"
+          psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c "ALTER DATABASE gotrue_test SET search_path TO auth, public;"
 
       - name: Start disposable Supabase GoTrue Auth service
         env:
@@ -98,6 +87,9 @@ jobs:
           done
           docker logs re-gotrue-test
           exit 1
+
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c "SELECT to_regclass('auth.users') AS users_table, to_regclass('auth.identities') AS identities_table;"
 
       - name: Verify actual GoTrue password login and refresh-token revocation
         env:
