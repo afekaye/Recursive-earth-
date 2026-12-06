@@ -264,6 +264,7 @@ export class IdentitySessionRepository {
     if (current?.supabase_auth_user_id && current.supabase_auth_user_id !== authUserId) {
       throw new Error('Local identity is already linked to a different Supabase Auth identity.');
     }
+    if (current?.supabase_auth_user_id === authUserId) return;
     if (this.document.accounts.some((item) =>
       item.supabase_auth_user_id === authUserId && item.user_id !== userId)) {
       throw new Error('Supabase Auth identity is already linked to a different local identity.');
