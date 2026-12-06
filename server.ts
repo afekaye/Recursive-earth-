@@ -181,6 +181,12 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
       return;
     }
+    try {
+      store.linkSupabaseAuthIdentity(user.id, user.email, sbIdentity.authUserId);
+    } catch {
+      res.status(403).json({ error: 'Verified Supabase identity could not be safely linked to this Recursive Earth account.' });
+      return;
+    }
     if (user.role !== 'owner') {
       const userIso = store.getActiveActorIsolation(user.id);
       if (userIso) {
@@ -640,9 +646,14 @@ async function startServer() {
           data.user?.id &&
           data.user.email?.trim().toLowerCase() === normalizedEmail
         ) {
-          // The Auth UUID comes only from the verified Supabase sign-in response.
-          // Await the mapping attempt so subsequent requests cannot race it. A missing
-          // optional schema does not block the established local authentication path.
+          // Link the verified Supabase Auth UUID to the local opaque identity before
+          // issuing a Recursive Earth session. Supabase continues to own its Auth tokens.
+          try {
+            store.linkSupabaseAuthIdentity(profile.id, profile.email, data.user.id);
+          } catch {
+            res.status(403).json({ error: 'Verified Supabase identity could not be safely linked to this Recursive Earth account.' });
+            return;
+          }
           const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
           if (!profileSyncOk) {
             console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
