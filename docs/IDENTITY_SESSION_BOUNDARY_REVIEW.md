@@ -152,3 +152,23 @@ At branch code/test head `eeb9e8f555870a54fe28badf47993a8bfb7d399e`:
 - Verification run #847 passed existing hardening regression tests, TypeScript validation, focused server/registry validation, and production build.
 
 No live schema changes were made during this audit. Subsequent branch commits are documentation-only.
+
+
+## Narrow cloud identity/session RPC proposal (2026-12-06)
+
+A separate proposal now exists at `docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql`. It is intentionally separate from `SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql`; it does not create the generic sync projection/event tables and does not alter any application domain.
+
+The proposal supplies five service-role-only wrappers:
+- Resolve a verified external Supabase Auth UUID to an active internal identity UUID.
+- Issue a durable Recursive Earth application session after checking identity/provider binding.
+- Authorize a session only when the exact token hash, session ID, identity ID, provider and external Auth IDs match, the identity remains active, and the session is unexpired/unrevoked.
+- Revoke one exact Recursive Earth session.
+- Revoke all Recursive Earth application sessions bound to one Supabase Auth `session_id`.
+
+The wrappers use `SECURITY DEFINER`, an empty `search_path`, fully qualified table/function references, an explicit service-role JWT claim check, and explicit revocation of default PUBLIC/anon/authenticated EXECUTE grants. They store no raw access/refresh tokens and expose no DELETE operation. They do not grant application, Owner, sector, descendant, export, or RECOIN permissions.
+
+Important deployment boundary: the wrappers are proposal-only and have not been applied or tested against the live database. Their public-schema placement is a deliberate PostgREST RPC compatibility choice; before approval, verify that the project's exposed-schema configuration and current Supabase security advisors accept this narrow pattern. If public-schema SECURITY DEFINER wrappers are not acceptable under the project's current API configuration, use a server-side direct database connection or a separately reviewed private-schema invocation design instead of weakening grants.
+
+The app-session revoke RPC does not revoke the underlying Supabase refresh-token family or invalidate already-issued Supabase access JWTs. The server must also call Supabase Auth `signOut({ scope: 'local' })` with the user's verified access JWT when full upstream logout is required. Supabase documents that access JWTs remain valid until their `exp` even after sign-out. See the official [session guide](https://supabase.com/docs/guides/auth/sessions) and [sign-out guide](https://supabase.com/docs/guides/auth/signout).
+
+The next implementation gate is to validate this proposal with static SQL checks and a no-cost isolated test path, then implement the Supabase-backed `SessionRepository` adapter behind the existing interface. No live migration, branch database, application-state repository, or deployment is authorized by this proposal.
