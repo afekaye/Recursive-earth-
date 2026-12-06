@@ -47,6 +47,9 @@ test('typed adapter resolves Auth UUID to active internal identity UUID', () => 
   assert.match(proposedSql, /i\.status = 'active'/);
   assert.match(identityResolverSource, /resolveInternalIdentityId/);
   assert.match(identityResolverSource, /if \(!UUID_PATTERN\.test\(verifiedAuthUserId\)\) return null/);
+  assert.match(serverSource, /from '\.\/server\/supabaseIdentityResolver\.ts'/);
+  assert.doesNotMatch(serverSource, /from '\.\/server\/supabaseBridge\.ts'/);
+  assert.match(syncSource, /from '\.\/supabaseIdentityResolver\.ts'/);
 });
 
 test('bridge records use schema versions and optimistic revision checks', () => {
