@@ -130,6 +130,7 @@ import {
 } from './backupManager.ts';
 import type { RecoinCloudSnapshot } from './recoinSupabaseSync.ts';
 import { commitStateFiles, recoverStateCommit } from './stateCommitJournal.ts';
+import { IdentitySessionRepository } from './identitySessionRepository.ts';
 
 interface StoredUser extends EcosystemUser {
   password_hash: string | null;
@@ -1825,6 +1826,7 @@ export function mergeHydratedStateSafely(
 
 export class RecursiveEarthStore {
   private state: RecursiveEarthState;
+  private identityRepository: IdentitySessionRepository | null = null;
   private channelRequestTimestamps = new Map<string, number[]>();
   private descendantSeals = new Map<string, SignedDescendantSeal>();
   public readonly anomalyMonitor = new SecurityAnomalyMonitor();
@@ -1869,6 +1871,22 @@ export class RecursiveEarthStore {
     this.auditArchiveDir = path.join(backupRoot, 'audit-archive');
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
     this.state = this.loadFromDisk();
+    this.identityRepository = new IdentitySessionRepository({
+      filePath: `${this.dataFile}.identity.json`,
+      legacy: {
+        owner_email: this.state.owner_email,
+        owner_claimed: this.state.owner_claimed,
+        users: this.state.users.map((user) => ({
+          id: user.id, email: user.email, password_hash: user.password_hash,
+        })),
+      },
+    });
+    // Authentication authority now lives only in the separate identity repository.
+    // Keep compatibility-shaped empty fields in the app-state document for old readers.
+    for (const user of this.state.users) user.password_hash = null;
+    this.state.owner_claimed = false;
+    this.state.revoked_session_ids = [];
+    this.persistToDisk();
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
@@ -2706,6 +2724,11 @@ export class RecursiveEarthStore {
       return;
     }
     try {
+      if (this.identityRepository) {
+        for (const user of targetState.users) user.password_hash = null;
+        targetState.owner_claimed = false;
+        targetState.revoked_session_ids = [];
+      }
       const serialized = JSON.stringify(targetState, null, 2);
       if (options?.skipLastGood) {
         atomicWriteFile(this.dataFile, serialized);
@@ -2743,7 +2766,7 @@ export class RecursiveEarthStore {
     const claimSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET?.trim() || '';
     return {
       envPasscodeActive,
-      ownerClaimed: this.state.owner_claimed,
+      ownerClaimed: this.identityRepository?.getOwnerIdentity().claimed ?? false,
       ownerEmail: this.state.owner_email,
       claimSecretConfigured: claimSecret.length >= 32,
     };
@@ -2761,7 +2784,7 @@ export class RecursiveEarthStore {
         error: 'Owner passcode is managed by environment secret and cannot be re-claimed.',
       };
     }
-    if (this.state.owner_claimed) {
+    if (this.identityRepository?.getOwnerIdentity().claimed) {
       return {
         ok: false,
         error: 'Original Owner credentials have already been claimed. Please sign in.',
@@ -2799,9 +2822,18 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Owner profile record not found.' };
     }
     this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
-    owner.password_hash = hashSecret(password);
+    const ownerPasswordHash = hashSecret(password);
+    try {
+      this.identityRepository!.upsertCredential({
+        user_id: owner.id, email: owner.email, password_hash: ownerPasswordHash,
+      });
+      this.identityRepository!.setOwnerClaimed(true);
+    } catch (err) {
+      return { ok: false, error: `Owner identity could not be durably saved; claim was not completed: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+    }
+    owner.password_hash = null;
     owner.updated_at = new Date().toISOString();
-    this.state.owner_claimed = true;
+    this.state.owner_claimed = false;
     this.recordAudit({
       actor_id: owner.id,
       actor_email: owner.email,
@@ -2879,14 +2911,15 @@ export class RecursiveEarthStore {
         return { ok: true, user: this.sanitizeUser(user) };
       }
 
-      if (!user.password_hash) {
+      const ownerCredential = this.identityRepository?.getCredential(user.id);
+      if (!ownerCredential?.password_hash) {
         return {
           ok: false,
           error:
             'Owner password has not been set yet. Switch to "Claim Owner Authority" to create your password.',
         };
       }
-      if (!verifySecret(password, user.password_hash)) {
+      if (!verifySecret(password, ownerCredential.password_hash)) {
         this.recordAudit({
           actor_id: user.id,
           actor_email: user.email,
@@ -2913,7 +2946,8 @@ export class RecursiveEarthStore {
     }
 
     // Love / Steward authentication
-    if (!user.password_hash || !verifySecret(password, user.password_hash)) {
+    const credential = this.identityRepository?.getCredential(user.id);
+    if (!credential?.password_hash || !verifySecret(password, credential.password_hash)) {
       this.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
@@ -2955,15 +2989,23 @@ export class RecursiveEarthStore {
     return this.state.users.find((u) => u.role === 'owner')?.id || '10000000-0000-4000-8000-000000000001';
   }
 
+  public createSession(userId: string, sessionId: string): void {
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + 12 * 60 * 60 * 1000);
+    this.identityRepository!.createSession(userId, sessionId, issuedAt.toISOString(), expiresAt.toISOString());
+  }
+
+  public isSessionActive(sessionId: string, userId: string): boolean {
+    return this.identityRepository?.isSessionActive(sessionId, userId) ?? false;
+  }
+
   public isSessionRevoked(sid: string): boolean {
-    return this.state.revoked_session_ids.includes(sid);
+    return this.identityRepository?.isSessionRevoked(sid) ?? false;
   }
 
   public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
-    }
+    if (sid.startsWith('sb_')) return; // Supabase Auth owns its own session lifecycle.
+    this.identityRepository?.revokeSession(sid);
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
@@ -3002,10 +3044,17 @@ export class RecursiveEarthStore {
       role: params.role,
       clearance_tier: Math.max(1, Math.min(9, params.clearance_tier)),
       permissions: params.permissions,
-      password_hash: hashSecret(params.password),
+      password_hash: null,
       created_at: now,
       updated_at: now,
     };
+    try {
+      this.identityRepository!.upsertCredential({
+        user_id: newUser.id, email: newUser.email, password_hash: hashSecret(params.password),
+      });
+    } catch (err) {
+      return { ok: false, error: `Account credentials could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+    }
     this.state.users.push(newUser);
     this.ensureWallet(
       `wallet-user-${newUser.id}`,
@@ -3109,7 +3158,21 @@ export class RecursiveEarthStore {
       target.permissions = { ...target.permissions, ...updates.permissions };
     }
     if (typeof updates.new_password === 'string') {
-      target.password_hash = hashSecret(updates.new_password);
+      try {
+        this.identityRepository!.upsertCredential({
+          user_id: target.id, email: target.email, password_hash: hashSecret(updates.new_password),
+        });
+        this.identityRepository!.revokeAllSessions(target.id);
+      } catch (err) {
+        return { ok: false, error: `Credential update could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+      }
+      target.password_hash = null;
+    } else if (updates.role === 'suspended') {
+      try {
+        this.identityRepository!.revokeAllSessions(target.id);
+      } catch (err) {
+        return { ok: false, error: `Account sessions could not be durably revoked: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+      }
     }
     target.updated_at = new Date().toISOString();
     this.recordAudit({
@@ -4854,7 +4917,7 @@ export class RecursiveEarthStore {
       },
       supabase_configured: isSupabaseConfigured(),
       gemini_configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      revoked_sessions_count: this.state.revoked_session_ids.length,
+      revoked_sessions_count: this.identityRepository?.getStatus().revoked_sessions ?? 0,
     };
   }
 
