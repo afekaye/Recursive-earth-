@@ -586,3 +586,20 @@ Commits:
 **Verification status:** these new tests have been added to the branch but no GitHub Actions run is currently associated with head `2ea55f4b2ae5a87cb8e3f742426a13d9949558ab`. The earlier passing CI evidence applies to `cf4fcfb8b38f0464c49d688e7a71bdddceced788), before these recovery changes. Therefore this follow-on change is **not yet verified** and must not be treated as production-ready. The GitHub integration did not expose a workflow-dispatch action; no successful execution is claimed.
 
 Remaining filesystem failure tests include active-lock timeout, process termination during the critical section, write/rename failure, disk-full/read-only behavior, and supported production filesystem semantics. Cross-host locking remains unsupported. Backup/restore and signing-key rotation also remain separate mandatory gates.
+
+## Backup, restore and signing-key recovery review (2026-12-06)
+
+Read-only inspection of server/security.ts, server/backupManager.ts, SessionRepository tests and the key-rotation runbook confirms:
+- Application-session HMAC tokens have a 12-hour lifetime. SESSION_SECRET signs new tokens; SESSION_SECRET_PREVIOUS is verification-only and supports one prior key during a controlled overlap.
+- tests/sessionTokenSecurity.test.ts covers temporary previous-key verification, active-key-only signing, old-key rejection after retirement, and duplicate-key rejection. These tests are present but have not yet been re-run against the latest recovery-hardening branch head.
+- The general application-state backup manager does not include the separate authentication-session repository. tests/backupManager.test.ts asserts that application-state restore leaves auth-session bytes unchanged and a revoked session remains revoked.
+- A stale auth-session snapshot is dangerous: restoring it can erase revocation tombstones and re-authorize a still-valid token. The safe default after session-store loss/corruption is an empty repository and forced reauthentication, with key rotation to invalidate previously signed tokens.
+- docs/SESSION_SIGNING_KEY_ROTATION.md now records the separation between application-state backups, auth-session persistence and signing-key material, plus explicit disaster-recovery acceptance gates. No production backup/restore drill is claimed.
+
+### Remaining filesystem and recovery blockers
+
+The current implementation still needs executed tests for active-lock timeout, termination during the critical section, write/rename failure, disk-full/read-only behavior, and filesystem semantics on the intended production host. Existing file permissions are tightened to 0600, but production directory ownership/permissions and operational access controls must also be verified. The local lock remains a single-host/shared-filesystem mechanism, not a multi-host persistence strategy.
+
+Latest code head with the recovery tests is 2ea55f4b2ae5a87cb8e3f742426a13d9949558ab. Latest branch head is fcbe7488d384ec067b639ff9cb097fd488448af6 after documentation-only changes, followed by 4e3cd22b507d0000eda9bc9d4ced903ca465c192 for the backup/restore runbook and documentation-only PR reconciliation. No workflow run is associated with the recovery-code head in the connected Actions results. Do not treat the new recovery tests, key-rotation tests or recovery procedure as verified at the latest branch head.
+
+Production activation remains blocked. No live Supabase migration, database change, deployment, merge, or general application-state synchronization was performed.
