@@ -11,6 +11,7 @@ export interface SessionRecord {
   revokedAt: string | null;
   authProvider: 'local' | 'supabase';
   externalAuthUserId: string | null;
+  externalAuthSessionId: string | null;
 }
 
 interface SessionFile {
@@ -32,7 +33,7 @@ function validRecord(value: unknown): value is SessionRecord {
     (r.revokedAt === null || typeof r.revokedAt === 'string') &&
     (r.authProvider === 'local' || r.authProvider === 'supabase') &&
     (r.externalAuthUserId === null || (typeof r.externalAuthUserId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthUserId))) &&
-    ((r.authProvider === 'local' && r.externalAuthUserId === null) || (r.authProvider === 'supabase' && r.externalAuthUserId !== null));
+    ((r.authProvider === 'local' && r.externalAuthUserId === null && r.externalAuthSessionId === null) || (r.authProvider === 'supabase' && r.externalAuthUserId !== null && typeof r.externalAuthSessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthSessionId)));
 }
 
 /**
@@ -111,11 +112,13 @@ export class SessionRepository {
     expiresAt: number;
     authProvider?: 'local' | 'supabase';
     externalAuthUserId?: string | null;
+    externalAuthSessionId?: string | null;
   }): boolean {
     if (!input.sid || !input.userId || !input.token || !Number.isSafeInteger(input.expiresAt) ||
         input.expiresAt <= Date.now()) return false;
     const authProvider = input.authProvider ?? 'local';
     const externalAuthUserId = input.externalAuthUserId ?? null;
+    const externalAuthSessionId = input.externalAuthSessionId ?? null;
     const fingerprint = crypto.createHash('sha256').update(input.token).digest('hex');
     const existing = this.records.find((r) => r.sid === input.sid);
     if (existing) {
@@ -124,6 +127,7 @@ export class SessionRepository {
         existing.revokedAt === null &&
         existing.authProvider === authProvider &&
         existing.externalAuthUserId === externalAuthUserId &&
+        existing.externalAuthSessionId === externalAuthSessionId &&
         existing.expiresAt > Date.now();
     }
     try {
@@ -134,6 +138,7 @@ export class SessionRepository {
         expiresAt: input.expiresAt,
         authProvider,
         externalAuthUserId,
+        externalAuthSessionId,
       });
       return true;
     } catch {
@@ -152,6 +157,34 @@ export class SessionRepository {
 
   isRevoked(sid: string): boolean {
     return this.records.some((r) => r.sid === sid && r.revokedAt !== null);
+  }
+
+  /** Revokes every application access token issued from one verified Supabase Auth session. */
+  revokeExternalAuthSession(externalAuthSessionId: string): number {
+    if (!externalAuthSessionId) return 0;
+    const matching = this.records.filter((r) =>
+      r.authProvider === 'supabase' &&
+      r.externalAuthSessionId === externalAuthSessionId &&
+      r.revokedAt === null
+    );
+    if (matching.length === 0) return 0;
+    const revokedAt = new Date().toISOString();
+    this.persist(this.records.map((r) =>
+      r.authProvider === 'supabase' &&
+      r.externalAuthSessionId === externalAuthSessionId &&
+      r.revokedAt === null
+        ? { ...r, revokedAt }
+        : r
+    ));
+    return matching.length;
+  }
+
+  isExternalAuthSessionRevoked(externalAuthSessionId: string): boolean {
+    return this.records.some((r) =>
+      r.authProvider === 'supabase' &&
+      r.externalAuthSessionId === externalAuthSessionId &&
+      r.revokedAt !== null
+    );
   }
 
   getStatus(): { blocked: boolean; active: number; revoked: number; filePath: string } {
