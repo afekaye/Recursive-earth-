@@ -11,6 +11,7 @@ const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
+const authSessionSql = read('docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql');
 
 test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
   assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
@@ -137,4 +138,14 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   const startup = serverSource.slice(start, end);
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
+});
+
+test('auth-session schema proposal is private and server-only', () => {
+  assert.match(authSessionSql, /create schema if not exists private/i);
+  assert.match(authSessionSql, /create table if not exists private\.recursive_earth_auth_sessions/i);
+  assert.match(authSessionSql, /enable row level security/i);
+  assert.match(authSessionSql, /revoke all on table private\.recursive_earth_auth_sessions\s+from public, anon, authenticated/i);
+  assert.match(authSessionSql, /grant select, insert, update on table private\.recursive_earth_auth_sessions\s+to service_role/i);
+  assert.match(authSessionSql, /external_auth_session_id uuid/i);
+  assert.doesNotMatch(authSessionSql, /(?:access_token|refresh_token|raw_token)\s+text/i);
 });
