@@ -96,3 +96,39 @@ test('signed application tokens preserve Supabase identity provenance without re
     else process.env.NODE_ENV = previousEnv;
   }
 });
+
+
+test('session signing key rotation verifies the previous key temporarily but signs only with the active key', () => {
+  const previousSecret = process.env.SESSION_SECRET;
+  const previousRotationKey = process.env.SESSION_SECRET_PREVIOUS;
+  const previousEnv = process.env.NODE_ENV;
+  const oldKey = 'old-session-signing-key-with-at-least-32-characters';
+  const newKey = 'new-session-signing-key-with-at-least-32-characters';
+  process.env.NODE_ENV = 'production';
+  try {
+    delete process.env.SESSION_SECRET_PREVIOUS;
+    process.env.SESSION_SECRET = oldKey;
+    const oldToken = signSessionToken(validClaims());
+    assert.ok(verifySessionToken(oldToken));
+
+    process.env.SESSION_SECRET = newKey;
+    process.env.SESSION_SECRET_PREVIOUS = oldKey;
+    assert.ok(verifySessionToken(oldToken), 'previous key should verify during the rotation window');
+    const newToken = signSessionToken(validClaims());
+    assert.ok(verifySessionToken(newToken), 'new tokens should verify with the active key');
+
+    delete process.env.SESSION_SECRET_PREVIOUS;
+    assert.equal(verifySessionToken(oldToken), null, 'retired key must stop verifying after the overlap window');
+    assert.ok(verifySessionToken(newToken), 'retiring the previous key must not invalidate new tokens');
+
+    process.env.SESSION_SECRET_PREVIOUS = newKey;
+    assert.equal(verifySessionToken(newToken), null, 'duplicate active and previous keys must fail closed');
+  } finally {
+    if (previousSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = previousSecret;
+    if (previousRotationKey === undefined) delete process.env.SESSION_SECRET_PREVIOUS;
+    else process.env.SESSION_SECRET_PREVIOUS = previousRotationKey;
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  }
+});
