@@ -579,10 +579,11 @@ async function startServer() {
           // The Auth UUID comes only from the verified Supabase sign-in response.
           // Await the mapping attempt so subsequent requests cannot race it. A missing
           // optional schema does not block the established local authentication path.
-          const verifiedSupabaseSession = data.session?.access_token
-            ? await verifySupabaseAccessToken(data.session.access_token)
+          const supabaseAccessToken = data.session?.access_token;
+          const verifiedSupabaseSession = supabaseAccessToken
+            ? await verifySupabaseAccessToken(supabaseAccessToken)
             : null;
-          if (!verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
+          if (!supabaseAccessToken || !verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
             res.status(403).json({ error: 'Supabase Auth session could not be verified for application-session issuance.' });
             return;
           }
@@ -599,7 +600,7 @@ async function startServer() {
           // The access/refresh tokens are never returned or persisted.
           const upstreamRevoked = await revokeTemporarySupabaseLoginSession(
             getSupabaseAdmin(),
-            data.session.access_token
+            supabaseAccessToken
           );
           if (!upstreamRevoked) {
             res.status(503).json({ error: 'Supabase Auth could not close the temporary sign-in session. No Recursive Earth session was issued; please retry.' });
