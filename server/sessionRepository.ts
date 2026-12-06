@@ -48,6 +48,11 @@ export class SessionRepository {
   private load(): SessionRecord[] {
     if (!fs.existsSync(this.filePath)) return [];
     try {
+      // Session metadata is sensitive even though raw bearer tokens are never
+      // stored. Tighten permissions on pre-existing files before reading them.
+      const stat = fs.lstatSync(this.filePath);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Session repository must be a regular, non-symlink file.');
+      fs.chmodSync(this.filePath, 0o600);
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as SessionFile;
       if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.sessions) || !parsed.sessions.every(validRecord)) {
         throw new Error('Session repository schema validation failed.');
