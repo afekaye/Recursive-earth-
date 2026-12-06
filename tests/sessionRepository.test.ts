@@ -104,6 +104,23 @@ test('Supabase sessions retain the verified external Auth UUID binding', () => {
   } finally { box.cleanup(); }
 });
 
+test('Supabase credential verification creates an independent app session without an upstream session ID', () => {
+  const box = sandbox();
+  try {
+    const repo = new SessionRepository(box.file);
+    const session = {
+      ...sessionInput(),
+      authProvider: 'supabase' as const,
+      externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      externalAuthSessionId: null,
+    };
+    assert.equal(repo.issue(session), true);
+    assert.equal(repo.authorize(session), true);
+    const restarted = new SessionRepository(box.file);
+    assert.equal(restarted.authorize(session), true);
+  } finally { box.cleanup(); }
+});
+
 test('Supabase logout revokes every access token for the same Auth session', () => {
   const box = sandbox();
   try {
