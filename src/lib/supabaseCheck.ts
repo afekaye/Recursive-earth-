@@ -106,7 +106,8 @@ export async function verifySupabaseReadWrite(
     return {
       ...base,
       ok: false,
-      readOk: ready,
+      // Schema metadata is not a direct canonical-table read verification.
+      readOk: false,
       latencyMs: Date.now() - startedAt,
       details: ready
         ? 'Restricted schema-status RPC succeeded. This verifies schema readiness only; direct table reads, writes, read-back, and cleanup were not attempted.'
