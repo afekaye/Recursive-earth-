@@ -197,11 +197,12 @@ export class SessionRepository {
   }
 
   /** Revokes every application access token issued from one verified Supabase Auth session. */
-  revokeExternalAuthSession(externalAuthSessionId: string): number {
+  revokeExternalAuthSession(externalAuthSessionId: string, externalAuthUserId?: string): number {
     if (!externalAuthSessionId) return 0;
     const matching = this.records.filter((r) =>
       r.authProvider === 'supabase' &&
       r.externalAuthSessionId === externalAuthSessionId &&
+      (externalAuthUserId === undefined || r.externalAuthUserId === externalAuthUserId) &&
       r.revokedAt === null
     );
     if (matching.length === 0) return 0;
@@ -209,6 +210,7 @@ export class SessionRepository {
     this.persist(this.records.map((r) =>
       r.authProvider === 'supabase' &&
       r.externalAuthSessionId === externalAuthSessionId &&
+      (externalAuthUserId === undefined || r.externalAuthUserId === externalAuthUserId) &&
       r.revokedAt === null
         ? { ...r, revokedAt }
         : r
