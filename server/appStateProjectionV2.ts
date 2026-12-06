@@ -87,7 +87,7 @@ function projectSector(value: unknown): AppStateV2Sector {
     }
     const refs = new Set<string>();
     for (const id of value.allowed_user_ids) {
-      if (typeof id !== 'string' || id.length === 0 || id.length > 256 || CONTROL_CHARS.test(id) ||
+      if (typeof id !== 'string' || id.length === 0 || id.length > 256 || CONTROL_CHARS.test(id) || id.includes('@') ||
           refs.has(id)) throw new Error('Invalid sector allowed_user_ids reference.');
       refs.add(id);
     }
