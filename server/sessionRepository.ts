@@ -36,13 +36,34 @@ function validRecord(value: unknown): value is SessionRecord {
 export class SessionRepository {
   private readonly filePath: string;
   private readonly lockPath: string;
+  private readonly recoveryMarkerPath: string;
   private records: SessionRecord[] = [];
   private blocked = false;
 
   constructor(filePath = DEFAULT_SESSION_FILE) {
     this.filePath = path.resolve(filePath);
     this.lockPath = this.filePath + '.lock';
+    this.recoveryMarkerPath = this.filePath + '.recovery-required';
     this.withLock(() => undefined);
+  }
+
+  /** A leftover marker means a prior commit may have stopped mid-flight. */
+  private assertNoRecoveryMarker(): void {
+    try {
+      fs.lstatSync(this.recoveryMarkerPath);
+      this.blocked = true;
+      throw new Error('Session repository has an unfinished durable commit marker; authentication is blocked pending operator recovery.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      this.blocked = true;
+      throw error;
+    }
+  }
+
+  /** Directory fsync is mandatory for the recovery protocol; no unsupported fallback is safe. */
+  private syncDirectory(): void {
+    const dirFd = fs.openSync(path.dirname(this.filePath), 'r');
+    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
   }
 
   private load(): SessionRecord[] {
@@ -122,6 +143,7 @@ export class SessionRepository {
     const release = this.acquireLock();
     try {
       if (this.blocked) throw new Error('Session repository is blocked after an integrity failure.');
+      this.assertNoRecoveryMarker();
       this.records = this.load();
       return operation();
     } finally { release(); }
@@ -131,32 +153,51 @@ export class SessionRepository {
     if (this.blocked) throw new Error('Session repository is blocked after an integrity failure.');
     const temp = this.filePath + '.' + crypto.randomUUID() + '.tmp';
     const body = JSON.stringify({ schemaVersion: 1, sessions: next } satisfies SessionFile);
+    let markerCreated = false;
+    let renamed = false;
     try {
+      // The marker itself must be durable before the data-file rename is allowed.
+      const markerFd = fs.openSync(this.recoveryMarkerPath, 'wx', 0o600);
+      markerCreated = true;
+      try {
+        fs.writeFileSync(markerFd, JSON.stringify({ schemaVersion: 1, pid: process.pid, createdAt: new Date().toISOString() }), 'utf8');
+        fs.fsyncSync(markerFd);
+      } finally {
+        fs.closeSync(markerFd);
+      }
+      this.syncDirectory();
+
       const fd = fs.openSync(temp, 'wx', 0o600);
       try { fs.writeFileSync(fd, body, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(temp, this.filePath);
-      try {
-        const dirFd = fs.openSync(path.dirname(this.filePath), 'r');
-        try {
-          fs.fsyncSync(dirFd);
-        } finally {
-          fs.closeSync(dirFd);
-        }
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        // Only explicit "operation unsupported" errors may be tolerated.
-        // EIO, ENOSPC, permission errors and unknown failures leave commit
-        // durability uncertain and must block this repository instance.
-        if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(code ?? '')) {
-          this.blocked = true;
-          throw new Error('Session repository commit durability is uncertain; authentication is blocked.', { cause: error });
-        }
-      }
-      // The temporary file was created with mode 0600. Do not chmod by path
-      // after rename: that would reintroduce a path-replacement race.
+      renamed = true;
+
+      // The new session file is durable before the marker can be removed.
+      this.syncDirectory();
+      fs.unlinkSync(this.recoveryMarkerPath);
+      this.syncDirectory();
+      markerCreated = false;
       this.records = next;
     } catch (error) {
       try { fs.rmSync(temp, { force: true }); } catch { /* preserve original failure */ }
+      if (renamed) {
+        // The new file may be visible. Keep the marker and require restart-time
+        // operator recovery rather than guessing whether the commit completed.
+        this.blocked = true;
+      } else if (markerCreated) {
+        // No rename occurred, so the old session file is authoritative. Remove
+        // the marker only if that removal itself can be directory-synchronized.
+        try {
+          fs.unlinkSync(this.recoveryMarkerPath);
+          this.syncDirectory();
+          markerCreated = false;
+        } catch {
+          // A surviving marker is intentionally fail-closed on next startup.
+          this.blocked = true;
+        }
+      } else if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        this.blocked = true;
+      }
       throw error;
     }
   }
