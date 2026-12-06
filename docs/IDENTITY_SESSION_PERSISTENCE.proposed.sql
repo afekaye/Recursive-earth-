@@ -11,6 +11,7 @@ create table if not exists public.recursive_earth_auth_sessions (
   auth_provider text not null
     check (auth_provider in ('local', 'supabase')),
   external_auth_user_id uuid,
+  external_auth_session_id uuid,
   token_sha256 text not null unique
     check (token_sha256 ~ '^[0-9a-f]{64}$'),
   issued_at timestamptz not null,
@@ -23,12 +24,16 @@ create table if not exists public.recursive_earth_auth_sessions (
     check (
       (auth_provider = 'local' and external_auth_user_id is null)
       or
-      (auth_provider = 'supabase' and external_auth_user_id is not null)
+      (auth_provider = 'supabase' and external_auth_user_id is not null and external_auth_session_id is not null)
     )
 );
 
 create index if not exists recursive_earth_auth_sessions_identity_idx
   on public.recursive_earth_auth_sessions(identity_id, issued_at desc);
+
+create index if not exists recursive_earth_auth_sessions_external_session_idx
+  on public.recursive_earth_auth_sessions(external_auth_session_id)
+  where external_auth_session_id is not null;
 
 create index if not exists recursive_earth_auth_sessions_active_expiry_idx
   on public.recursive_earth_auth_sessions(expires_at)
