@@ -76,4 +76,8 @@ test('desktop projection detects tampered envelopes and rejects unknown serializ
     ...result,
     domains: { ...result.domains, credentials: {} },
   }), null);
+  assert.equal(validateAppStateDesktopProjectionV1({
+    ...result,
+    unexpected: 'ignored-field',
+  }), null);
 });
