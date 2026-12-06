@@ -157,8 +157,8 @@ export async function verifySupabaseAccessToken(
     if (error || !data?.user?.email) return null;
     const jwtParts = token.split('.');
     if (jwtParts.length !== 3) return null;
-    const claims = JSON.parse(Buffer.from(jwtParts[1], 'base64url').toString('utf8')) as { exp?: unknown; session_id?: unknown };
-    if (!Number.isSafeInteger(claims.exp) || (claims.exp as number) * 1000 <= Date.now() || typeof claims.session_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claims.session_id)) return null;
+    const claims = JSON.parse(Buffer.from(jwtParts[1], 'base64url').toString('utf8')) as { exp?: unknown; session_id?: unknown; sub?: unknown };
+    if (claims.sub !== data.user.id || !Number.isSafeInteger(claims.exp) || (claims.exp as number) * 1000 <= Date.now() || typeof claims.session_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claims.session_id)) return null;
     return {
       authUserId: data.user.id,
       email: data.user.email.toLowerCase(),
