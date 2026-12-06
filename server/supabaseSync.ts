@@ -149,15 +149,20 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
 
 export async function verifySupabaseAccessToken(
   token: string
-): Promise<{ authUserId: string; email: string } | null> {
+): Promise<{ authUserId: string; email: string; expiresAt: number } | null> {
   const sb = getSupabaseAdmin();
   if (!sb) return null;
   try {
     const { data, error } = await sb.auth.getUser(token);
     if (error || !data?.user?.email) return null;
+    const jwtParts = token.split('.');
+    if (jwtParts.length !== 3) return null;
+    const claims = JSON.parse(Buffer.from(jwtParts[1], 'base64url').toString('utf8')) as { exp?: unknown };
+    if (!Number.isSafeInteger(claims.exp) || (claims.exp as number) * 1000 <= Date.now()) return null;
     return {
       authUserId: data.user.id,
       email: data.user.email.toLowerCase(),
+      expiresAt: (claims.exp as number) * 1000,
     };
   } catch {
     return null;
