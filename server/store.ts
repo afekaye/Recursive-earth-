@@ -2727,11 +2727,11 @@ export class RecursiveEarthStore {
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
     try {
       if (this.identityRepository) {
@@ -2747,6 +2747,7 @@ export class RecursiveEarthStore {
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       this.lastPersistError = msg;
@@ -2763,6 +2764,7 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      return false;
     }
   }
 
