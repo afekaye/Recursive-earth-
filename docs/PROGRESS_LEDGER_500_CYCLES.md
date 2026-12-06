@@ -60,8 +60,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 42 | Designed permission remediation for UCRE parent lineage, NEGATIVE feed visibility, and high-impact Owner step-up. Defined actor-aware server lookups, privacy-minimized feed responses, real WebAuthn challenge verification, and action-bound short-lived step-up grants. | Authorization remediation and test matrix documented; no access rules or credentials changed |
 | 43 | Completed a current-main route/store audit. Corrected the offline replay finding: batch sync does send transaction_id/base_revision, but the queue is global with no actor_id, sign-out leaves it intact, server applies all items as the current actor, and processed_tx_ids stores only global IDs without payload hashes. | Cross-account queue replay and idempotency-binding risks confirmed; no queue entries or permissions changed |
 | 44 | Designed actor-partitioned offline queue and durable operation receipts, including safe handling of legacy unscoped entries, server-side actor/payload binding, replay states, and cross-tab/restart tests. | Offline identity/isolation design documented; no existing queue entries changed |
+| 45 | Audited high-impact Owner routes for backup gates, durable commit checks, session invalidation, and audit records. Found Supabase hydration sync proceeds after unchecked backup/local-persist results, hydration conflict resolution overwrites local state without pre-backup/commit verification, user password/role changes do not revoke existing sessions, and generic governance permits Owner-role promotion. | Owner mutation and session lifecycle gaps documented; no credentials, policies, Supabase, or user records changed |
 
-**Meaningful cycles completed:** 44  
+**Meaningful cycles completed:** 45  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -125,7 +126,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 45: audit every Owner-only route and sensitive state mutation for recent-auth requirements, audit logging, backup gating, and persistence-result checks. Identify any high-impact path that bypasses the proposed Owner step-up contract. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 46: design a single Owner mutation transaction boundary covering verified pre-operation backup, candidate staging, durable primary/last-good commit, audit receipt, external sync gating, session invalidation, and rollback. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -1143,3 +1144,54 @@ Other outcomes:
 
 **Approval:** Owner approval required before changing the offline queue schema, server receipts, or replay authorization.  
 **Next action:** prepare an additive IndexedDB migration and server receipt proposal; do not migrate existing queue entries.
+
+
+## Cycle 45 — High-impact Owner mutation audit
+
+### Findings
+- updatePolicies(), updateSector(), updateUserGovernance(), updateRecoinPolicy(), and hydrateAndSyncSupabase() call createPreOperationBackup() but do not check its nullable result before continuing.
+- createLoveUser(), updateAntiRePolicy(), updateEcosystemConfig(), resolveHydrationConflict(), and passkey metadata methods do not consistently create a pre-operation backup.
+- These methods use void persistToDisk() and often return success without a typed durable-commit result.
+- hydrateAndSyncSupabase() applies the remote merge, calls persistToDisk(), then proceeds to push local records to Supabase without checking lastPersistError or verified local durability.
+- resolveHydrationConflict(accepted_remote) replaces local descendant/sector/policy state, records the conflict resolution, calls persistToDisk(), and returns ok without a pre-operation backup or commit verification.
+- updateUserGovernance() can change a user's password or role without revoking their existing sessions. A suspended user is denied while suspended, but a later reactivation can make an old unexpired token usable again. Password changes likewise leave existing tokens valid.
+- updateUserGovernance() allows updates.role='owner' for a non-Owner target. If Recursive Earth intends one immutable Original Owner, the generic user-governance route does not enforce that. This is an Owner policy decision, not an assumed code fix.
+- removeOwnerPasskeyMeta() deletes metadata and persists but does not record an audit event; the records are metadata-only and not active WebAuthn credentials.
+
+### RE-038 — Password/role changes do not invalidate existing sessions
+- **Evidence:** updateUserGovernance() updates role, permissions, and/or password_hash but does not call revokeSession, increment a session version, or otherwise invalidate existing tokens for the target user. requireAuth checks current role but accepts a still-valid token after a later role reactivation.
+- **Root cause:** session validity is tied to token signature/expiry and individual sid revocation, not to the user's credential/authorization version.
+- **Security implications:** a password reset does not invalidate a stolen existing token. A suspended account's old token can become valid again if the account is later reactivated before token expiry.
+- **Solution:** add a per-user auth_version/session_epoch included in locally issued tokens and checked on every request; increment it on password reset, suspension, role changes, and Owner-directed revoke-all. Alternatively persist a complete per-user session revocation list. Do not invalidate unrelated users' sessions.
+- **Verification:** password change, suspend/reactivate, permission reduction, revoke-all, restart, and old-token replay; old tokens must remain invalid after reactivation.
+- **Approval:** Owner approval required before session lifecycle changes.
+- **Next action:** include auth_version in the authentication design; do not revoke any live session.
+
+### RE-039 — Generic user governance can promote additional Owner-role accounts
+- **Evidence:** updateUserGovernance() allows role='owner' in allowedRoles and permits a non-owner target to be assigned that role. requireOwner() treats every user with role='owner' as an Owner; no separate original_owner_id or single-owner constraint is enforced in this path.
+- **Root cause:** the generic role-update route includes Owner in the ordinary role list without a separate Owner succession/delegation workflow.
+- **Security implications:** an ordinary Owner session can unintentionally or maliciously create additional full-privilege Owner accounts. This may conflict with the project's Original Owner sovereignty model.
+- **Solution:** first confirm the intended governance model. If there is exactly one Original Owner, make that identity immutable and prohibit generic promotion to owner; implement a separate Owner succession process only if explicitly approved. If multiple Owners are intended, define quorum, scope, revocation, and audit rules.
+- **Verification:** attempt promotion through generic route; verify policy-specific behavior, Owner count, immutable root identity, and audit trail.
+- **Approval:** explicit Owner policy decision required; no role change performed.
+- **Next action:** confirm whether the platform permits exactly one Original Owner or an explicitly governed multi-Owner model.
+
+### RE-040 — Supabase hydration sync proceeds after unchecked backup and local persistence
+- **Evidence:** hydrateAndSyncSupabase() calls createPreOperationBackup() but ignores the result, applies mergeHydratedStateSafely(), calls void persistToDisk(), then proceeds to sync local profiles, policies, sectors, descendants, cases, experiments, sessions, and audit logs to Supabase. It does not verify backup success or local durable commit before remote writes.
+- **Root cause:** external synchronization is not gated on verified local backup and commit outcomes.
+- **Security/data implications:** remote writes may proceed even when the pre-sync backup failed or the local merged state was not durably committed. This can create divergence and complicate recovery.
+- **Solution:** require a verified pre-sync backup; stage the merge; validate conflicts; commit local state through the strict transaction journal; verify primary/last-good; only then perform remote writes under explicit Owner confirmation/step-up. If any local stage fails, perform no remote write.
+- **Verification:** inject backup failure, local primary/last-good failure, directory-fsync failure, remote partial failure, and restart between stages. Assert no remote write occurs before a verified local commit and all partial outcomes are reported.
+- **Approval:** explicit Owner approval required before any Supabase write or sync-policy change.
+- **Next action:** prepare a two-phase local-commit-then-remote-sync proposal; do not call Supabase sync.
+
+### RE-041 — Hydration conflict resolution can overwrite local state without pre-backup or verified commit
+- **Evidence:** resolveHydrationConflict() with accepted_remote replaces local descendant/sector/policy data from remote_snapshot, updates the conflict record and audit, calls void persistToDisk(), and returns ok. It does not create a pre-operation backup or verify persistence.
+- **Root cause:** conflict resolution is treated as a routine metadata update rather than a potentially destructive state replacement.
+- **Security/data implications:** accepting a stale, malformed, or incorrect remote snapshot can overwrite local data without a verified recovery point; a disk failure can still produce an apparent success response.
+- **Solution:** show a structured local-vs-remote diff, require Owner step-up and explicit confirmation, create and verify a pre-resolution backup, validate the remote snapshot, stage the candidate, commit durably, verify primary/last-good, then mark the conflict resolved. Keep the conflict unresolved if any stage fails.
+- **Verification:** local newer/remote newer/equal/divergent snapshots, malformed remote snapshot, backup failure, commit failure, read-back mismatch, and crash at each stage. Assert original local bytes and unresolved conflict remain on failure.
+- **Approval:** Owner approval required before changing conflict-resolution behavior.
+- **Next action:** design a diff-and-commit workflow; do not resolve existing conflicts.
+
+**Status:** sampled Owner routes are role-gated, but high-impact mutation transaction guarantees remain incomplete. No live Owner data, credentials, user permissions, Supabase records, or conflicts were changed.
