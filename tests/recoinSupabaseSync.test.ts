@@ -279,7 +279,7 @@ test('two-file state commit rolls back when the last-good replacement fails', ()
 });
 
 test('startup recovery restores prior generation after interrupted rollback', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-state-recover-'));
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 're-state-recover-'));
   const primary = path.join(dir, 'state.json');
   const lastGood = `${primary}.last-good`;
   fs.writeFileSync(primary, 'old-primary');
