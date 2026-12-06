@@ -203,7 +203,7 @@ test('repository recovers after a separate process is killed during a locked ses
       cwd: process.cwd(), stdio: ['ignore', 'ignore', 'pipe'],
     });
     let stderr = '';
-    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    child.stderr?.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
       child!.on('close', (code, signal) => resolve({ code, signal }));
     });
