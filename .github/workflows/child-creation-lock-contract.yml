@@ -1,0 +1,38 @@
+name: Child creation authorization row-lock contract
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: child-creation-lock-contract-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  postgres-lock-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: recursive_earth_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recursive_earth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Bootstrap isolated authorization fixtures
+        env:
+          PGPASSWORD: postgres
+        run: psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 -f tests/sql/child-creation-lock-bootstrap.sql
+      - name: Exercise revoke, creation, identity, and Owner lock ordering
+        run: bash tests/sql/child-creation-lock-concurrency.sh
