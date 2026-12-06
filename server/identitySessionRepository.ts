@@ -285,6 +285,23 @@ export class IdentitySessionRepository {
     this.document = candidate;
   }
 
+  removeCredential(userId: string): void {
+    const account = this.document.accounts.find((item) => item.user_id === userId);
+    if (!account) return;
+    if (account.email === this.document.owner_email) {
+      throw new Error('The registered Owner identity cannot be removed.');
+    }
+    if (this.document.sessions.some((session) => session.user_id === userId)) {
+      throw new Error('Identity account with session history cannot be removed.');
+    }
+    const candidate = validateDocument({
+      ...this.document,
+      accounts: this.document.accounts.filter((item) => item.user_id !== userId),
+    });
+    this.persist(candidate);
+    this.document = candidate;
+  }
+
   linkSupabaseAuthIdentity(userId: string, email: string, authUserId: string): void {
     const normalizedEmail = email.trim().toLowerCase();
     if (!UUID.test(userId) || !UUID.test(authUserId) || !EMAIL.test(normalizedEmail)) {
