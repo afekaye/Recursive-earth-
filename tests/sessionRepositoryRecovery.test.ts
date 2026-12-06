@@ -397,3 +397,39 @@ test('failure to durably remove the marker keeps restart blocked after a complet
     box.cleanup();
   }
 });
+
+
+test('marker file fsync failure prevents rename and preserves the previous session file', () => {
+  const box = fixture();
+  const originalFsync = fs.fsyncSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const existing = issue(repo);
+    const priorBytes = fs.readFileSync(box.file);
+    let fileFsyncs = 0;
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) return originalFsync(fd);
+      if (++fileFsyncs === 1) {
+        const error = new Error('simulated recovery-marker fsync failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalFsync(fd);
+    };
+
+    const next = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'marker-fsync-failure-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    assert.equal(repo.issue(next), false, 'session data must not be renamed if the marker itself cannot be fsynced');
+    assert.deepEqual(fs.readFileSync(box.file), priorBytes);
+    assert.equal(fs.existsSync(box.file + '.recovery-required'), false, 'marker cleanup is safe because no rename was attempted and directory sync succeeded');
+    assert.equal(new SessionRepository(box.file).authorize(existing), true);
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
