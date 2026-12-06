@@ -124,8 +124,9 @@ test('failed session data write leaves the prior repository intact and fails clo
     const repo = new SessionRepository(box.file);
     const existing = issue(repo);
     const mutableFs = fs as unknown as Record<string, (...args: any[]) => any>;
+    let fileWrites = 0;
     mutableFs.writeFileSync = (file: unknown, ...args: unknown[]) => {
-      if (typeof file === 'number') {
+      if (typeof file === 'number' && ++fileWrites === 2) {
         const error = new Error('simulated disk-full condition') as NodeJS.ErrnoException;
         error.code = 'ENOSPC';
         throw error;
@@ -171,7 +172,7 @@ test('repository times out rather than stealing a lock held by a live process', 
   }
 });
 
-test('repository recovers after a separate process is killed during a locked session write', async () => {
+test('restart fails closed after a separate process is killed during a marked session-data write', async () => {
   const { spawn } = await import('node:child_process');
   const box = fixture();
   const marker = path.join(box.dir, 'write-started');
@@ -189,8 +190,9 @@ test('repository recovers after a separate process is killed during a locked ses
       import fs from 'node:fs';
       import { SessionRepository } from ${JSON.stringify(modulePath)};
       const original = fs.writeFileSync;
+      let fileWrites = 0;
       fs.writeFileSync = (file, ...args) => {
-        if (typeof file === 'number') {
+        if (typeof file === 'number' && ++fileWrites === 2) {
           original(${JSON.stringify(marker)}, 'entered');
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
         }
@@ -228,13 +230,6 @@ test('repository recovers after a separate process is killed during a locked ses
 
     assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i,
       'a restart must fail closed after a process dies during a marked commit');
-    const replacement = {
-      sid: crypto.randomUUID(),
-      userId: crypto.randomUUID(),
-      token: 'post-crash-recovery-token-' + crypto.randomUUID(),
-      expiresAt: Date.now() + 60_000,
-      authProvider: 'local' as const,
-    };
     assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i,
       'the persistent marker must continue to block until controlled operator recovery');
   } finally {
@@ -249,8 +244,10 @@ test('failed file fsync does not commit a session or damage the prior repository
   try {
     const repo = new SessionRepository(box.file);
     const existing = issue(repo);
+    let fileFsyncs = 0;
     (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
       if (fs.fstatSync(fd).isDirectory()) return originalFsync(fd);
+      if (++fileFsyncs === 1) return originalFsync(fd);
       const error = new Error('simulated storage flush failure') as NodeJS.ErrnoException;
       error.code = 'EIO';
       throw error;
