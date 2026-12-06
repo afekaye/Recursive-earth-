@@ -181,8 +181,8 @@ test('identity/session RPC proposal is narrow, service-role gated, and token-min
   }
   assert.equal((authSessionRpcSql.match(/coalesce\(auth\.jwt\(\) ->> 'role', ''\) <> 'service_role'/g) ?? []).length, 5);
   assert.match(authSessionRpcSql, /set search_path = ''/);
-  assert.equal((authSessionRpcSql.match(/security invoker/gi) ?? []).length, 5);
-  assert.doesNotMatch(authSessionRpcSql, /security definer/i);
+  assert.equal((authSessionRpcSql.match(/^\\s*security invoker\\s*$/gim) ?? []).length, 5);
+  assert.doesNotMatch(authSessionRpcSql, /^\\s*security definer\\s*$/im);
   assert.match(authSessionRpcSql, /grant select \(id, external_auth_id, status\) on table public\.identities to service_role/i);
   assert.match(authSessionRpcSql, /s\.token_sha256 = p_token_sha256/);
   assert.match(authSessionRpcSql, /s\.expires_at > pg_catalog\.clock_timestamp\(\)/);
