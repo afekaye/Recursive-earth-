@@ -87,3 +87,62 @@ test('repository fails closed rather than following a session-file symlink', () 
     box.cleanup();
   }
 });
+
+test('failed atomic rename leaves the prior session repository intact', () => {
+  const box = fixture();
+  const originalRename = fs.renameSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const existing = issue(repo);
+    fs.renameSync = ((..._args: Parameters<typeof fs.renameSync>) => {
+      const error = new Error('simulated atomic rename failure') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    }) as typeof fs.renameSync;
+
+    const next = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'rename-failure-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    assert.equal(repo.issue(next), false, 'failed persistence must not report a successful issue');
+    assert.equal(new SessionRepository(box.file).authorize(existing), true, 'previous committed session must remain usable');
+    assert.equal(new SessionRepository(box.file).authorize(next), false, 'failed session must not appear in persisted state');
+  } finally {
+    fs.renameSync = originalRename;
+    box.cleanup();
+  }
+});
+
+test('failed session data write leaves the prior repository intact and fails closed for the new issue', () => {
+  const box = fixture();
+  const originalWriteFile = fs.writeFileSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const existing = issue(repo);
+    fs.writeFileSync = ((file: number | fs.PathLike, data: string | NodeJS.ArrayBufferView, ...args: unknown[]) => {
+      if (typeof file === 'number') {
+        const error = new Error('simulated disk-full condition') as NodeJS.ErrnoException;
+        error.code = 'ENOSPC';
+        throw error;
+      }
+      return (originalWriteFile as (...callArgs: unknown[]) => void)(file, data, ...args);
+    }) as typeof fs.writeFileSync;
+
+    const next = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'disk-full-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    assert.equal(repo.issue(next), false, 'disk-full persistence failure must not report a successful issue');
+    assert.equal(new SessionRepository(box.file).authorize(existing), true, 'previous committed session must remain usable');
+    assert.equal(new SessionRepository(box.file).authorize(next), false, 'failed session must not appear in persisted state');
+  } finally {
+    fs.writeFileSync = originalWriteFile;
+    box.cleanup();
+  }
+});
