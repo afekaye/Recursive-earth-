@@ -1,5 +1,6 @@
 import { getSupabaseAdmin, isSupabaseConfigured } from './security.ts';
-import { appendSyncEvent, readSyncEvents, readSyncRecords, resolveInternalIdentityId, writeSyncRecord } from './supabaseBridge.ts';
+import { appendSyncEvent, readSyncEvents, readSyncRecords, writeSyncRecord } from './supabaseBridge.ts';
+import { resolveInternalIdentityId } from './supabaseIdentityResolver.ts';
 import type {
   AfekayeSession,
   AuditLogEntry,
