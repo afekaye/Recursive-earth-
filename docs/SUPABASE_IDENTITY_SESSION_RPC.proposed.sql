@@ -12,10 +12,11 @@
 -- (getUser / verified claims) before calling the identity resolver. This RPC
 -- accepts a verified Auth UUID; it is not a JWT verifier.
 --
--- These narrow SECURITY DEFINER wrappers check the PostgREST JWT role claim,
--- use an empty search_path, qualify all objects, and revoke default PUBLIC
--- execution. The migration owner must be trusted and own/bypass RLS on the
--- private session table.
+-- These SECURITY INVOKER wrappers check the PostgREST JWT role claim, use an
+-- empty search_path, qualify all objects, and revoke default PUBLIC execution.
+-- service_role receives only the three identity columns required for canonical
+-- mapping/active-state checks plus CRUD-minimal access to the private session table.
+-- No SECURITY DEFINER function is placed in the exposed public schema.
 
 create or replace function public.re_recursive_earth_resolve_identity(
   p_external_auth_user_id uuid
@@ -23,7 +24,7 @@ create or replace function public.re_recursive_earth_resolve_identity(
 returns uuid
 language plpgsql
 stable
-security definer
+security invoker
 set search_path = ''
 as $function$
 declare
@@ -202,7 +203,11 @@ begin
 end
 $function$;
 
--- Remove PostgreSQL's default PUBLIC EXECUTE grant on every SECURITY DEFINER RPC.
+-- The invoker functions need only these identity columns for lookup and active-state checks.
+-- This is column-scoped SELECT, not a table-wide grant and grants no write access.
+grant select (id, external_auth_id, status) on table public.identities to service_role;
+
+-- Remove PostgreSQL's default PUBLIC EXECUTE grant on every RPC.
 revoke all on function public.re_recursive_earth_resolve_identity(uuid)
   from public, anon, authenticated;
 revoke all on function public.re_recursive_earth_session_issue(uuid, uuid, text, uuid, uuid, text, timestamptz, timestamptz)
