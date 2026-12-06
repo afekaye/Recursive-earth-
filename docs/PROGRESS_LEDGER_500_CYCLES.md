@@ -27,8 +27,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 9 | Audited session revocation hardening on PR #36. The current head adds durable/idempotent local revocation and fail-closed persistence semantics, with bearer-token revocation handling. Run `47660787040` passed all four jobs on the exact head. PR #36 is stacked on PR #35 and remains Draft. | CI verified; Draft/unmerged; integration review remains |
 | 10 | Completed a focused failure-boundary review of PR #32's state-commit journal and produced a deterministic test/acceptance matrix for directory-fsync errors, tampered prior images, crash points, recovery idempotency, and single-writer assumptions. | Remediation and verification plan documented; no source/tests changed; implementation awaits Owner approval |
 | 11 | Reconciled the seven live Supabase migration-history entries against `main`, PR #32, PR #33, and four Supabase-related repair branches. No matching migration source files were found for six entries; the RECOIN file in PR #32 has a different version prefix from the live history. | Migration provenance gap confirmed by read-only source and database inventory; no migration was reapplied |
+| 12 | Completed a read-only Supabase security/performance/health assessment and verified function/table privileges. Leaked Password Protection is disabled and unavailable on the current Free plan; four SECURITY DEFINER functions deny anon and use an empty search path; private RECOIN tables deny browser schema access and are service-role-only; 51 FK index candidates and 13 unused indexes require workload review. | Findings classified; no database or Auth settings changed; plan/cost and any application mitigation require Owner decision |
 
-**Meaningful cycles completed:** 11  
+**Meaningful cycles completed:** 12  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -92,7 +93,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 12: run a read-only Supabase security/performance/health issue inventory and reconcile its findings against the current migration and authorization state. Then continue with full disposable child-creation function testing and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 13: inspect the full live migration/function/privilege changes against the recovered source provenance, then prepare the complete disposable child-creation function test. Continue with branch protection and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -139,3 +140,28 @@ The journal duplicates prior application-state bytes in base64; base64 is not en
 
 **Approval status:** Owner approval is required before modifying the application source or activating any new persistence protocol.  
 **Next action:** submit the implementation design and failure-injection matrix for review; do not implement before approval.
+
+
+### RE-007 — Leaked Password Protection unavailable on current Supabase plan
+- **Evidence:** Supabase Auth reports Leaked Password Protection disabled. The organization is on the Free plan; current Supabase documentation states this feature is available on Pro and above: https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection.
+- **Root cause:** the native Supabase setting is plan-gated and the current organization plan does not include it.
+- **Solution A:** if the Owner independently approves the recurring plan cost, upgrade to an eligible plan and enable the native Supabase control.
+- **Alternative B:** design a server-side compromised-password check for every password creation/change/reset path using the Pwned Passwords k-anonymity range protocol. Never transmit plaintext passwords or complete hashes; define network-failure and offline behavior. This is not equivalent to native Auth enforcement unless every credential path is covered.
+- **Security/data implications:** do not weaken current password verification, expose credentials to third parties, or silently introduce a paid plan. Existing passwords must not be reset or changed automatically.
+- **Verification:** test signup, password change, reset, direct API bypass resistance, privacy of the range query, service outage behavior, and offline behavior.
+- **Approval:** Owner approval required for plan upgrade/cost or application auth changes.
+- **Next action:** retain the finding as plan-blocked; prepare a cost-free design comparison without changing Auth settings.
+
+### RE-008 — Foreign-key index and unused-index review
+- **Evidence:** Supabase performance assessment reports 51 foreign keys without covering indexes and 13 indexes with no observed usage. Current table cardinalities are small and many tables are empty.
+- **Root cause:** current schema/index coverage has not been fully aligned with workload/query plans; unused-index observations may reflect low traffic rather than redundancy.
+- **Solution:** rank candidate indexes by table size, join/delete/update paths, query frequency, and EXPLAIN ANALYZE with buffers on representative disposable data. Add only indexes with demonstrated benefit. Do not drop unused indexes without sufficient observation history and dependency review.
+- **Security/data implications:** index changes do not alter logical records but can affect write latency, lock duration, storage, and production availability.
+- **Verification:** compare representative query plans and latency before/after in a disposable environment; confirm constraints and application tests remain intact.
+- **Approval:** Owner approval required before any live DDL.
+- **Next action:** build a ranked index review; no index was added or removed.
+
+### RE-009 — Supabase advisory classification: SECURITY DEFINER and private RECOIN tables
+- **Evidence:** four flagged functions (create_child_app, is_recursive_earth_owner, is_recursive_network_loan_owner, is_recursive_network_owner) have search_path set to empty; anon cannot execute them; authenticated execution is explicitly granted. The three helper functions bind authorization to auth.uid() and active Owner identity. create_child_app has the separately tracked authorization-row locking race in RE-002. The two private RECOIN tables have RLS enabled, no policies, no schema USAGE or SELECT for anon/authenticated, and required server-only service_role privileges; the mutation journal is not service-role-updatable.
+- **Assessment:** the generic linter warnings are not, by themselves, proof of an exposure. Current grants and function bodies support the intended authenticated/server-only design. Preserve the restricted ACLs and re-review after any migration.
+- **Next action:** keep as monitored controls; do not broaden grants or add RLS policies merely to silence advisories.
