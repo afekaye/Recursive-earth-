@@ -38,8 +38,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 20 | Designed a unified RECOIN mutation transaction boundary that stages a candidate, validates financial invariants, commits once, preserves stable idempotency, and fails closed on local/cloud reconciliation errors. Mapped nested LOVE/reward/login operations to one atomic unit. | Architecture and failure-injection matrix documented; no implementation or financial activity |
 | 21 | Audited RECOIN accounting and regression coverage. Success-path tests cover Treasury-funded double-entry rewards, transfers, login caps/idempotency, Loved Ones consent, loans, reserve coverage, and offline replay. Only one explicit persistence-failure test covers relationship/loan paths; reward, transfer, login, pending approval, and nested LOVE persistence failures remain untested. | Invariant and test-coverage gap documented; no financial state changed |
 | 22 | Designed an append-only RECOIN event-ledger architecture and non-destructive legacy reconciliation procedure. It separates immutable financial events from mutable materialized snapshots, preserves provenance, and prevents automatic balancing or rewriting of historical entries. | Architecture and migration/reconciliation plan documented; no DDL, seed, or financial data changes |
+| 23 | Mapped the current RECOIN ledger categories, optional fields, statuses, loan/relationship lifecycles, and LOVE/ULVEES/value-registry records to the proposed event model. Confirmed pending award entries are mutated in place when approved/rejected; reinvestment records are planning allocations, not financial transactions. | Legacy mapping and non-inferable fields documented; no records changed |
 
-**Meaningful cycles completed:** 22  
+**Meaningful cycles completed:** 23  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -103,7 +104,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 23: map the current RECOIN ledger record types and state transitions to the proposed immutable event model, identify legacy fields that cannot be safely inferred, and define explicit quarantine/reconciliation rules. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 24: trace all call sites that modify existing RECOIN ledger entries or lifecycle records, identify every in-place historical mutation, and design append-only replacement events without changing live records. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -278,7 +279,7 @@ The unused secondary indexes include access/Owner identity lookup, parent/status
 - **Next action:** derive the invariant catalogue from existing transaction methods and test fixtures before writing validators.
 
 ### RE-013 — Cloud financial ledger immutability
-- **Evidence:** the live cloud state stores the full financial ledger inside a replaceable JSONB snapshot. The append-only recoin_sync_mutations table records snapshot hashes and mutation metadata, but the commit RPC replaces the whole snapshot and does not compare the previous ledger with the new one. validateRecoinCloudSnapshot checks basic entry fields but does not prove that historical entries are unchanged or only appended.
+- **Evidence:** the live cloud state stores the full financial ledger inside a replaceable JSONB snapshot. The append-only recoin_sync_mutations table records snapshot hashes and mutation metadata, but the commit RPC replaces the whole snapshot and does not compare the previous ledger with the new one. validateRecoinCloudSnapshot checks basic entry fields but does not prove that historical entries are unchanged or only appended. Locally, reviewPendingRecoin mutates an existing pending/blocked ledger entry in place when it is rejected or approved (status/amount/transaction fields change), rather than appending a separate lifecycle/funding event.
 - **Root cause:** the snapshot mutation journal is append-only, but the financial ledger itself is not independently append-only at the database boundary.
 - **Solution:** preferred design is a normalized append-only RECOIN ledger-event table with unique event IDs, immutable event payload/hash, service-role INSERT only, and no UPDATE/DELETE grants; derive or reconcile wallet snapshots against those events in the same transaction. Alternative: enforce exact prior-ledger prefix preservation and append-only event uniqueness inside the commit RPC, with a documented migration path.
 - **Security/data implications:** historical financial evidence must not be silently rewritten or removed, even by an ordinary snapshot replacement. Do not seed or migrate existing financial records until source counts and hashes are reconciled.
@@ -431,3 +432,44 @@ This is a design proposal only. No schema, RPC, financial record, or cloud state
 
 **Approval:** Owner approval is required before DDL, RPC changes, legacy migration, cloud seeding, or activation.  
 **Next action:** map every current ledger category/status to this event model and identify fields that require explicit Owner reconciliation rather than inference.
+
+
+## Cycle 23 — Legacy RECOIN record and state-transition mapping
+
+The current RecoinLedgerEntry contract has optional event_id, issuance_category, direction, transaction_id, requested_amount, wallet references, and approval metadata. Legacy entries therefore cannot all be assumed to be complete financial transaction legs.
+
+### Category mapping
+
+| Existing category | Proposed event treatment | Reconciliation rule |
+|---|---|---|
+| generosity_allocation / reserve_allocation | Explicit reserve-funded allocation transaction | Require both verified debit and credit legs or quarantine |
+| opening_balance | Explicit opening-balance event | Require source/provenance evidence; never infer an opening balance from current wallet totals |
+| login_reward / positive_intelligence / negative_intelligence / balance_intelligence / love_contribution / earned_coin | Verified reward request and separate Treasury-funded settlement | Require verified source, policy decision, approval state, and matching Treasury debit |
+| transfer | Sender debit and recipient credit under one transaction ID | Require equal amount, opposite direction, valid wallets, and relationship/consent evidence for peer transfers |
+| loan_disbursement | Lender debit and borrower credit | Require lender consent, Owner approval, and matching loan state |
+| loan_repayment | Borrower debit and lender credit | Preserve repayment rights even after relationship revocation; reconcile against outstanding principal |
+| competition_prize | Treasury debit and recipient credit | Require Owner approval, verified metrics, programme pool, and unique payout event |
+| reinvestment | Non-financial allocation/planning event unless a separately verified wallet movement exists | Do not treat income_units or allocation_pct as RECOIN balance movement |
+
+### Status and lifecycle mapping
+
+- Ledger statuses awarded, blocked_anti_gaming, pending_owner_approval, blocked_insufficient_funds, and rejected_owner must be preserved exactly during migration.
+- A pending/blocked reward is a request or policy decision, not a financial debit/credit. Its requested_amount must not be counted as circulating value.
+- The current reviewPendingRecoin implementation changes an existing pending/blocked entry in place when approving or rejecting it. The replacement event model must preserve the original request and append a separate approval/rejection event and, only when funded, a separate balanced financial transaction.
+- Loved Ones relationship states (pending_consent, pending_owner_verification, active, rejected, revoked) are consent/governance events, not financial movements.
+- Loan states (requested, pending_owner_approval, active, repaid, rejected, cancelled) are lifecycle events; only funding and repayment create balance legs.
+- LOVE contribution, value-registry, and ULVEES states are evidence/review/settlement records. A contribution is not valued or rewarded until Owner review and a valid funded event.
+- Reinvestment records currently store internal income units and allocation plans; they do not themselves create RECOIN ledger legs.
+- Email fields in existing ledger entries are personal data. The new immutable event store should use stable user IDs and restricted identity references, not replicate email addresses into every permanent event unless a documented audit need requires it.
+
+### Legacy data that must not be inferred
+
+- Missing transaction_id, event_id, direction, wallet_id, source_wallet_id, or counterparty_wallet_id.
+- Whether a legacy amount was an opening balance, a pending request, or a settled movement when status/provenance is incomplete.
+- A missing debit or credit counterpart.
+- A missing approval or consent record.
+- A relationship verification tier or source that was not recorded.
+- A current wallet balance as proof of historical issuance.
+- A reinvestment plan as proof of realized income or cash flow.
+
+**Reconciliation rule:** preserve the original record and its exact hash; map only fields supported by explicit legacy evidence. Quarantine ambiguous or unbalanced entries for Owner review. Never synthesize counterpart legs or alter historical amounts to make the books balance.
