@@ -88,12 +88,13 @@ test('repository fails closed rather than following a session-file symlink', () 
   }
 });
 
-test('failed atomic rename leaves the prior session repository intact', () => {
+test('ambiguous atomic rename failure preserves prior bytes and leaves restart quarantined', () => {
   const box = fixture();
   const originalRename = fs.renameSync;
   try {
     const repo = new SessionRepository(box.file);
-    const existing = issue(repo);
+    issue(repo);
+    const priorBytes = fs.readFileSync(box.file);
     const mutableFs = fs as unknown as Record<string, (...args: any[]) => any>;
     mutableFs.renameSync = () => {
       const error = new Error('simulated atomic rename failure') as NodeJS.ErrnoException;
@@ -109,8 +110,9 @@ test('failed atomic rename leaves the prior session repository intact', () => {
       authProvider: 'local' as const,
     };
     assert.equal(repo.issue(next), false, 'failed persistence must not report a successful issue');
-    assert.equal(new SessionRepository(box.file).authorize(existing), true, 'previous committed session must remain usable');
-    assert.equal(new SessionRepository(box.file).authorize(next), false, 'failed session must not appear in persisted state');
+    assert.deepEqual(fs.readFileSync(box.file), priorBytes, 'the previous file remains intact in this injected failure');
+    assert.equal(fs.existsSync(box.file + '.recovery-required'), true, 'rename outcome uncertainty must retain the marker');
+    assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i);
   } finally {
     (fs as unknown as Record<string, (...args: any[]) => any>).renameSync = originalRename;
     box.cleanup();
