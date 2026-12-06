@@ -737,7 +737,8 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.doesNotMatch(restore, /persistToDisk\(previousState/);
   assert.match(restore, /BACKUP_RESTORE_APPROVED/);
   assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
-  assert.match(restore, /persistToDisk\(restoredCandidate, \{ allowRestoreCommit: true \}\)/);\n  assert.match(restore, /sha256Hex\(lastGoodRaw\) !== expectedDiskSha256/);
+  assert.match(restore, /persistToDisk\(restoredCandidate, \{ allowRestoreCommit: true \}\)/);
+  assert.match(restore, /sha256Hex\(lastGoodRaw\) !== expectedDiskSha256/);
 });
 
 
