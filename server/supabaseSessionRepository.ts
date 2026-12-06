@@ -33,7 +33,7 @@ function validInput(input: SupabaseSessionInput): boolean {
   }
   return input.authProvider === 'supabase' &&
     typeof input.externalAuthUserId === 'string' && UUID_PATTERN.test(input.externalAuthUserId) &&
-    typeof input.externalAuthSessionId === 'string' && UUID_PATTERN.test(input.externalAuthSessionId);
+    (input.externalAuthSessionId == null || (typeof input.externalAuthSessionId === 'string' && UUID_PATTERN.test(input.externalAuthSessionId)));
 }
 
 /**
