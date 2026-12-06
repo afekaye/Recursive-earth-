@@ -1,0 +1,92 @@
+# Recursive Earth — 500-Cycle Progress Ledger
+
+**Recorded:** 6 December 2026, 18:17 Africa/Lagos  
+**Repository:** `afekaye/Recursive-earth-`  
+**Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`  
+**Ledger branch:** `docs/recursive-earth-500-cycle-ledger-2026-12-06`  
+**Status:** Additive documentation only. This ledger is not merged into `main`.
+
+## Governing rules
+
+Section 3A, Mandatory Fix-or-Solution, applies to all 500 cycles and every later improvement cycle. Each issue must have a documented root cause, evidence, remediation, dependencies, security/data implications, verification criteria, approval status, and next action. A workaround, code edit, or attempted test is not proof of resolution.
+
+Owner authority remains supreme. This ledger does not authorize code changes, SQL/database changes, migrations, permission changes, deployment, financial commitments, cloud-sync activation, physical quantum hardware, external sharing, or destructive actions. Preserve canonical roots, historical records, protected descendants, backups, and existing application data. Stage 1B remains unauthorized.
+
+## Cycle summary
+
+| Cycle | Objective and verified result | Status |
+|---|---|---|
+| 1 | Re-audited encrypted restore rollback. The inspected `server/store.ts` snapshots exact primary and `.last-good` bytes and hashes, restores each independently, and fails closed if rollback cannot be verified. PR #34 adds a blocked-corruption regression test; GitHub Actions run `47655917745` passed all four jobs. This is CI evidence, not a production recovery drill. | Inspected; tested in isolated CI; independently verified by Actions; PR remains Draft |
+| 2 | Audited PR #32's two-file commit journal. Found that `atomicWriteFile()` suppresses every directory-fsync error, while the journal assumes its directory entry is durable before state files change. The journal also stores prior file images without per-image hashes or strict base64 validation; recovery does not verify restored prior bytes before deleting the journal. | Investigated; remediation designed; awaiting Owner approval for code changes |
+| 3 | Audited live `public.create_child_app`. The live function locks the parent row but does not lock the qualifying Owner/delegated-access and identity rows during authorization. PR #33 proposes `FOR SHARE` locks. Its isolated PostgreSQL lock-contract workflow passed on the inspected head, run `47655052621`; this is not an end-to-end test of the complete live function. | Live issue identified; proposal and isolated contract test exist; full function validation and Owner approval remain |
+| 4 | Reconciled live Supabase metadata. Project `nekhagvhliunivnqyeje` is ACTIVE_HEALTHY on PostgreSQL 17.12. Seven migrations are recorded. Forty public tables have RLS enabled; two private RECOIN tables have RLS enabled and zero rows. Read-only inspection confirmed the three protected root-registry records still match the established canonical/historical baseline. | Read-only inventory verified; no database writes by this assistant |
+| 5 | Audited RECOIN cloud-sync readiness on PR #32. The branch uses restricted server-side RPCs, serialized mutations, revision compare-and-swap, and idempotency. The live private tables are empty; no cloud snapshot is seeded. The feature gate remains off. Runs `47613290556`, `47613290615`, and `47613290559` succeeded on the inspected branch head. | Branch CI verified; Draft/unmerged; no activation or deployment |
+| 6 | Audited repository governance. GitHub reports `main` unprotected and no repository rulesets. There are 23 open Draft pull requests. | Gap identified; branch-protection proposal required; no settings changed |
+| 7 | Audited the identity/session boundary on PR #33. The current head's verification runs passed, including the persistence/authorization suite, TypeScript checks, build, disposable PostgreSQL integration, disposable GoTrue integration, and the isolated child-creation lock contract. Production OS/filesystem and multi-host persistence remain unverified; the local file adapter is single-host and the documented Windows `O_NOFOLLOW` limitation remains. | CI verified; Draft/unmerged; production gates remain |
+| 8 | Audited QPU and Supabase diagnostic hardening on PR #35. The current head fails closed for physical QPU execution until a verified adapter exists and uses the restricted schema-status RPC for Owner diagnostics. Runs `47657707715` and `47657707807` succeeded on the exact head. | CI verified; Draft/unmerged; no hardware activation |
+| 9 | Audited session revocation hardening on PR #36. The current head adds durable/idempotent local revocation and fail-closed persistence semantics, with bearer-token revocation handling. Run `47660787040` passed all four jobs on the exact head. PR #36 is stacked on PR #35 and remains Draft. | CI verified; Draft/unmerged; integration review remains |
+
+**Meaningful cycles completed:** 9  
+**Target:** 500  
+**Source-code changes by this assistant:** 0  
+**SQL/database changes by this assistant:** 0  
+**Deployments or merges by this assistant:** 0  
+**Protected root/descendant changes by this assistant:** 0  
+**Tests executed locally by this assistant:** 0. All test results above are GitHub Actions results, not local executions.
+
+## Remediation register
+
+### RE-001 — Commit-journal crash durability and journal integrity
+- **Evidence:** PR #32 `server/backupManager.ts` lines 48–81 swallow all parent-directory fsync errors. `server/stateCommitJournal.ts` records previous images without per-image digests; `recoverStateCommit()` restores them and removes the journal without verifying the restored bytes.
+- **Root cause:** the general atomic writer treats directory fsync as best-effort, but the journal protocol depends on durable ordering; the journal authenticates the target image but not the saved prior images.
+- **Solution:** create a strict durable-write path for journal/state transactions; tolerate only explicitly supported unsupported-operation codes where the target platform policy permits; retain the journal and block writes on genuine I/O or uncertain durability; store and verify SHA-256 digests for both prior images; validate base64 strictly; verify recovery bytes before journal removal.
+- **Tests:** inject journal-file fsync failure, directory-fsync EIO, primary/mirror rename failures, valid-JSON journal tampering, invalid base64, process termination at every commit boundary, and startup recovery. Assert no mixed generation is loaded and no journal is removed before verified recovery.
+- **Approval:** Owner approval required before production code changes.
+- **Next action:** prepare a narrowly scoped implementation and test plan for Owner review; do not edit the source before approval.
+
+### RE-002 — Child-creation authorization race
+- **Evidence:** read-only `pg_get_functiondef` inspection of the live `public.create_child_app` shows unlocked authorization `EXISTS` checks. PR #33's proposed function adds row locks; isolated lock-contract CI passed.
+- **Root cause:** authorization grants and identity status are read without locking them against concurrent revocation/deactivation.
+- **Solution:** validate the complete replacement function in a disposable PostgreSQL schema; lock the qualifying Owner/delegated-access and identity rows using the reviewed pattern; preserve parent locking, canonical-root checks, service-role behavior, generation limits, inserts, and grants.
+- **Tests:** revocation-first, creation-first, Owner-grant deletion, identity deactivation, service-role path, rollback/no-partial-insert, and full function integration.
+- **Approval:** Owner approval required before any live migration.
+- **Next action:** complete full disposable function-level validation, then submit the exact migration and rollback plan for review.
+
+### RE-003 — Live migration/source-control reconciliation
+- **Evidence:** live migration history contains seven versions, including RECOIN and four 6 December child-creation-related migrations. The inspected `main` tree has no `supabase/migrations` directory. PR #32's RECOIN migration filename prefix `20261205200000` differs from live version `20261205200740`. PR #33 contains proposed SQL documentation but no matching source migration files for the four 6 December entries. Some PR #33 documentation still says no live migration occurred, which conflicts with the current read-only migration inventory.
+- **Root cause:** applied migration history, source-control artifacts, and continuation documentation are not reconciled to one authoritative version map.
+- **Solution:** recover the exact applied SQL and version identifiers; compare current live definitions and constraints; record immutable migration files/checksums matching the already-applied versions; correct stale documentation. Do not reapply existing DDL or alter live data during reconciliation.
+- **Tests:** verify local/remote migration lists reconcile on a disposable database; compare function definitions, table/index/constraint state, grants, and RLS; confirm no duplicate migration is pending.
+- **Approval:** Owner approval required for any new DDL; source recovery/documentation can be prepared separately.
+- **Next action:** produce a migration-by-migration provenance table with exact source file, live version, checksum, and verification status.
+
+### RE-004 — Main branch governance
+- **Evidence:** GitHub reports `main` unprotected and no repository rulesets.
+- **Root cause:** no enforced merge gate is configured at repository level.
+- **Solution:** propose pull-request-only changes, required passing persistence/authorization tests, canonical and server TypeScript checks, production build, prohibition of force-push/deletion, and Owner-controlled bypass/review.
+- **Tests:** verify required checks are bound to the intended workflow contexts and that direct pushes/force-pushes are rejected after approval.
+- **Approval:** Owner approval required before changing repository settings.
+- **Next action:** prepare the exact branch-protection proposal; do not change settings now.
+
+### RE-005 — Production identity/session platform boundary
+- **Evidence:** PR #33's file-backed session repository is a single-host/shared-filesystem design. Production OS/filesystem and multi-host topology are not established; Windows `O_NOFOLLOW` compatibility is a documented limitation.
+- **Solution:** identify the actual production OS/filesystem/topology; validate the local adapter on supported targets or design a platform-safe durable shared session store; exercise backup/restore, key rotation, process crash, and recovery drills.
+- **Approval:** Owner approval required before production configuration, migration, or deployment.
+- **Next action:** document the intended production runtime and its filesystem guarantees before selecting an adapter.
+
+### RE-006 — RECOIN cloud activation gate
+- **Evidence:** live private RECOIN tables exist with RLS and zero rows; no snapshot is seeded. PR #32's feature gate is off and its branch remains Draft.
+- **Solution:** keep the gate off until migration/source reconciliation, full integration review, backup digest/source-count reconciliation, Owner-confirmed initial seed, restart/hydration tests, and multi-device idempotency/CAS tests are complete.
+- **Approval:** separate Owner approval required for cloud activation and initial seeding.
+- **Next action:** continue read-only audit and disposable integration verification; do not activate or seed.
+
+## Current repository and automation checkpoint
+
+- `main`: `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- Relevant Draft heads: PR #32 `8848c1ac35c0d0b7c18801f23924088513a378d6`; PR #33 `10257a9be088905968bbc89062aea0d87f4677ce`; PR #34 `a7dd09dfeca1713c085ea87e15ad017cd032687f`; PR #35 `f985eb9999a0fe1b57b234d062d1e02e984617e5`; PR #36 `fddf85ac5fe2c1071e1e627d05f82366486a97b9`.
+- Existing automation **Recursive Earth Daily Continuation** is enabled in Africa/Lagos time, with the next scheduled run 7 December 2026 at approximately 08:00. No completed background run was recorded at this checkpoint. Do not create a duplicate automation or claim continuous execution.
+- No PR was opened for this ledger. It is an additive file on a separate documentation branch; `main` remains unchanged.
+
+## Next resumable task
+
+Cycle 10: prepare the strict journal durability/tamper remediation proposal and verification matrix. Then continue with full disposable child-creation function testing, migration-source reconciliation, and the branch-protection proposal. Do not begin any Owner-reserved implementation until the required approval is explicit.
