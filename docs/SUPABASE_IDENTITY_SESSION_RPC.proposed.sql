@@ -78,9 +78,8 @@ begin
      and (p_external_auth_user_id is not null or p_external_auth_session_id is not null) then
     raise invalid_parameter_value using message = 'local sessions cannot carry Supabase Auth identifiers';
   end if;
-  if p_auth_provider = 'supabase'
-     and (p_external_auth_user_id is null or p_external_auth_session_id is null) then
-    raise invalid_parameter_value using message = 'Supabase sessions require both Auth UUIDs';
+  if p_auth_provider = 'supabase' and p_external_auth_user_id is null then
+    raise invalid_parameter_value using message = 'Supabase sessions require the verified Auth user UUID';
   end if;
 
   select (i.status = 'active'
@@ -221,6 +220,10 @@ grant execute on function public.re_recursive_earth_session_authorize(uuid, uuid
 grant execute on function public.re_recursive_earth_session_revoke(uuid, uuid, text) to service_role;
 grant execute on function public.re_recursive_earth_session_revoke_auth_session(uuid, uuid) to service_role;
 
+-- New Supabase-origin app sessions are independent: the temporary Supabase
+-- password-login session is revoked with auth.admin.signOut(jwt, 'local') before
+-- the Recursive Earth token is issued. external_auth_session_id is therefore
+-- nullable for new records; the revoke-by-Auth-session RPC remains for legacy rows.
 -- No raw bearer/refresh tokens, passwords, cookies, or JWTs are stored.
 -- No DELETE function or DELETE privilege is provided.
 -- This RPC revokes Recursive Earth app sessions bound to one Auth session_id;
