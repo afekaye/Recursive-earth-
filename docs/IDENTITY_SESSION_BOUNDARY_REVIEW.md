@@ -190,3 +190,14 @@ The shared `resolveInternalIdentityId` helper now targets the same dedicated res
 A new `tests/supabaseSessionRepository.test.ts` suite covers resolver UUID validation, token fingerprint-only RPC arguments, distinct issue/authorize/revoke calls, Auth-session revocation counts, and fail-closed behavior. The package test command includes the suite. The tests have been authored and statically reviewed, but no GitHub Actions run has yet been returned for the latest commits; they must not be reported as executed/passing until CI supplies a result.
 
 Read-only live check on 2026-12-06 reconfirmed that all six required objects are absent: the private session table and five public RPCs. No live database object was created or changed. The adapter must remain unwired until both proposal migrations are approved/applied and a controlled integration test verifies grants, RLS, RPC return shapes, session lifecycle, and upstream Supabase Auth sign-out.
+
+
+### Verification update after adapter implementation
+
+GitHub Actions run #427 for the adapter/test revision completed successfully:
+- Server and test TypeScript validation — passed.
+- Production build — passed.
+- Persistence and authorization test suite (including the newly added Supabase session adapter tests) — passed.
+- Canonical application and server TypeScript validation — passed.
+
+A second independent workflow run (#860) for the same PR revision was still in progress at the time of this update; its result is not assumed. No live migration or production deployment was performed.
