@@ -815,3 +815,35 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('session revocation is idempotent under concurrent calls and survives store restart', async () => {
+  const { dir, dataFile, backupRoot, store } = createIsolatedStore('re-session-revoke-');
+  try {
+    const sessionId = 'concurrent-session-revocation';
+    const results = await Promise.all(
+      Array.from({ length: 32 }, () => Promise.resolve().then(() => store.revokeSession(sessionId)))
+    );
+    assert.equal(results.every(Boolean), true, 'every concurrent caller should observe successful idempotent revocation');
+    assert.equal(store.isSessionRevoked(sessionId), true, 'session must be revoked in memory');
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(reloaded.isSessionRevoked(sessionId), true, 'revocation must survive process/store reconstruction');
+    assert.equal(reloaded.revokeSession(sessionId), true, 'repeated revocation must remain successful');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session revocation fails closed when persistence is blocked', () => {
+  const { dir, store } = createIsolatedStore('re-session-revoke-blocked-');
+  try {
+    // Trigger the store's existing corruption-protection gate without touching
+    // any repository or canonical data files.
+    const internal = store as unknown as { persistenceBlockedOnCorruption: boolean };
+    internal.persistenceBlockedOnCorruption = true;
+    assert.equal(store.revokeSession('blocked-session'), false, 'logout must not claim success when persistence is blocked');
+    assert.equal(store.isSessionRevoked('blocked-session'), false, 'failed revocation must roll back its in-memory mutation');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
