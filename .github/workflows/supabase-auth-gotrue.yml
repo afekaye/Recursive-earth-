@@ -40,6 +40,13 @@ jobs:
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
 
+      - name: Prepare empty Auth schema for disposable GoTrue
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE SCHEMA IF NOT EXISTS auth;'
+
       - name: Start disposable Supabase GoTrue Auth service
         env:
           RE_AUTH_JWT_SECRET: local-only-gotrue-integration-secret-32-plus
