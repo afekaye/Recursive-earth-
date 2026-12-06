@@ -26,6 +26,7 @@ test('session repository persists only token fingerprints and survives restart',
   try {
     const repo = new SessionRepository(box.file);
     const session = sessionInput();
+    assert.equal(repo.issue(session), true);
     assert.equal(repo.authorize(session), true);
     const raw = fs.readFileSync(box.file, 'utf8');
     assert.equal(raw.includes(session.token), false, 'raw bearer token must never be persisted');
@@ -53,7 +54,7 @@ test('revocation is durable and cannot be undone by re-adopting the same session
   try {
     const session = sessionInput();
     const repo = new SessionRepository(box.file);
-    assert.equal(repo.authorize(session), true);
+    assert.equal(repo.issue(session), true);
     assert.equal(repo.revoke(session.sid), true);
     const restarted = new SessionRepository(box.file);
     assert.equal(restarted.isRevoked(session.sid), true);
@@ -77,7 +78,7 @@ test('session ID collisions are rejected', () => {
   try {
     const repo = new SessionRepository(box.file);
     const session = sessionInput();
-    assert.equal(repo.authorize(session), true);
+    assert.equal(repo.issue(session), true);
     assert.throws(() => repo.create({
       sid: session.sid,
       userId: session.userId,
@@ -95,6 +96,7 @@ test('Supabase sessions retain the verified external Auth UUID binding', () => {
   try {
     const repo = new SessionRepository(box.file);
     const session = { ...sessionInput(), authProvider: 'supabase' as const, externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', externalAuthSessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
+    assert.equal(repo.issue(session), true);
     assert.equal(repo.authorize(session), true);
     assert.equal(repo.authorize({ ...session, externalAuthUserId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }), false);
     assert.equal(repo.authorize({ ...session, authProvider: 'local', externalAuthUserId: null, externalAuthSessionId: null }), false);
@@ -112,12 +114,49 @@ test('Supabase logout revokes every access token for the same Auth session', () 
       externalAuthUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       externalAuthSessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     };
-    assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'access-token-one' }), true);
-    assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'access-token-two' }), true);
+    assert.equal(repo.issue({ ...common, sid: crypto.randomUUID(), token: 'access-token-one' }), true);
+    assert.equal(repo.issue({ ...common, sid: crypto.randomUUID(), token: 'access-token-two' }), true);
     assert.equal(repo.revokeExternalAuthSession(common.externalAuthSessionId), 2);
     assert.equal(repo.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
     assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'refreshed-access-token' }), false, 'refreshing an access token must not revive a revoked Auth session');
     const restarted = new SessionRepository(box.file);
     assert.equal(restarted.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
   } finally { box.cleanup(); }
+});
+
+test('unknown sessions fail closed unless temporary legacy adoption is explicitly enabled', () => {
+  const box = sandbox();
+  const previous = process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+  try {
+    delete process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+    const session = sessionInput();
+    const repo = new SessionRepository(box.file);
+    assert.equal(repo.authorize(session), false);
+    process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION = 'true';
+    assert.equal(repo.authorize(session), true);
+    assert.equal(new SessionRepository(box.file).authorize(session), true);
+  } finally {
+    if (previous === undefined) delete process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+    else process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION = previous;
+    box.cleanup();
+  }
+});
+
+test('deleting session persistence cannot revive a previously revoked token', () => {
+  const box = sandbox();
+  const previous = process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+  try {
+    delete process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+    const session = sessionInput();
+    const repo = new SessionRepository(box.file);
+    assert.equal(repo.issue(session), true);
+    assert.equal(repo.revoke(session.sid), true);
+    fs.rmSync(box.file, { force: true });
+    const afterLoss = new SessionRepository(box.file);
+    assert.equal(afterLoss.authorize(session), false);
+  } finally {
+    if (previous === undefined) delete process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION;
+    else process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION = previous;
+    box.cleanup();
+  }
 });
