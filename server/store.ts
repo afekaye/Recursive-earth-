@@ -2992,6 +2992,10 @@ export class RecursiveEarthStore {
     return this.state.users.find((u) => u.role === 'owner')?.id || '10000000-0000-4000-8000-000000000001';
   }
 
+  public linkSupabaseAuthIdentity(userId: string, email: string, authUserId: string): void {
+    this.identityRepository!.linkSupabaseAuthIdentity(userId, email, authUserId);
+  }
+
   public createSession(userId: string, sessionId: string): void {
     const issuedAt = new Date();
     const expiresAt = new Date(issuedAt.getTime() + 12 * 60 * 60 * 1000);
