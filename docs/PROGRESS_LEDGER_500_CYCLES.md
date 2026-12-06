@@ -62,8 +62,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 44 | Designed actor-partitioned offline queue and durable operation receipts, including safe handling of legacy unscoped entries, server-side actor/payload binding, replay states, and cross-tab/restart tests. | Offline identity/isolation design documented; no existing queue entries changed |
 | 45 | Audited high-impact Owner routes for backup gates, durable commit checks, session invalidation, and audit records. Found Supabase hydration sync proceeds after unchecked backup/local-persist results, hydration conflict resolution overwrites local state without pre-backup/commit verification, user password/role changes do not revoke existing sessions, and generic governance permits Owner-role promotion. | Owner mutation and session lifecycle gaps documented; no credentials, policies, Supabase, or user records changed |
 | 46 | Designed a unified Owner mutation transaction boundary: verified pre-operation backup, candidate-state validation, strict journaled primary/last-good commit, atomic audit receipt, session invalidation, action-bound step-up, and separately approved outbox-based external sync. | Transaction architecture and failure matrix documented; no code or external systems changed |
+| 47 | Audited current-main RECOIN wallets, issuance, ledger, rewards, transfers, reporting, and policy. Confirmed ledger truncation, missing double-entry debits, non-atomic success responses, auto-verified LOVE rewards, unledgered opening balances, circulation double-counting, missing approval workflow, and absent borrow/lend implementation. | Critical financial-integrity and programme-completeness gaps documented; no balances or transactions changed |
 
-**Meaningful cycles completed:** 46  
+**Meaningful cycles completed:** 47  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -127,7 +128,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 47: inspect RECOIN accounting and mutation paths in current main for ledger authority, balance derivation, transaction atomicity, replay protection, and user/recipient authorization. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 48: design a RECOIN accounting remediation architecture: append-only double-entry journal, derived balances, durable idempotent transaction receipts, verified reward states, opening-balance provenance, and reconciliation controls. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -1238,3 +1239,83 @@ Design only; no code, credentials, user records, backups, Supabase data, or prod
 
 **Approval:** Owner approval required before implementation of the transaction wrapper, strict writer, journal, or Owner step-up.  
 **Next action:** audit RECOIN ledger and transaction authority to ensure the same transaction boundary protects financial state.
+
+
+## Cycle 47 — RECOIN accounting and mutation audit
+
+### Verified current-main behavior
+- RecoinWallet stores mutable balance, generosity_balance, earned_balance, login_rewards_balance, and intelligence_balance.
+- RecoinLedgerEntry is a single-sided recipient/award record; it has no debit/credit side, transaction reference, counterparty, or balance-after value.
+- awardVerifiedRecoin() truncates recoin_ledger to 300 entries; awardLoginCoin() also truncates it to 300. The login session dedupe list is truncated to 500.
+- getRecoinState() for Owner derives displayed balances from awarded ledger entries, not from the wallet balances. Since the ledger is truncated and lacks debit entries, this cannot be a reliable accounting balance.
+- transferRecoin() mutates source and destination wallet balances but records only one recipient-side ledger entry; it has no stable request idempotency key and returns {ok:true} after void persistToDisk().
+- awardVerifiedRecoin() and awardLoginCoin() mutate wallets and ledger, call void persistToDisk(), and return reward results without checking durable commit status.
+- awardVerifiedRecoin() does not check whether the recipient wallet is frozen, unlike awardLoginCoin() and transferRecoin().
+- awardVerifiedRecoin() increments both the recipient wallet and the selected intelligence pool wallet when intelligence_pool_id is supplied. getEconomyOverview() includes both user and intelligence wallets in total_circulating, so the same award can be counted twice.
+- createDefaultWallets() seeds 10,000,000 units in Treasury, 2,500,000 in Reserve, and generosity allocations for every user, without corresponding opening-balance ledger entries.
+- submitLoveContribution() assigns a verified_value_score using description length, immediately calls awardVerifiedRecoin(), labels the contribution verified, and sets value_item.owner_approved true when any reward is awarded. There is no separate evidence validation or Owner approval for that flag.
+- awardVerifiedRecoin() can create pending_owner_approval entries, but no Owner approval/release method or API route for those entries was found.
+- No borrowing/lending methods or API routes were found in current main. Peer-to-peer user transfers are explicitly paused pending Verified Loved Ones verification, recipient consent, and Owner authorization.
+
+### RE-045 — RECOIN history is truncated and not double-entry
+- **Evidence:** recoin_ledger is sliced to 300 entries after reward issuance. transferRecoin() updates both wallet balances but writes only a recipient credit entry. getRecoinState() derives Owner balances from the truncated ledger rather than canonical wallet balances.
+- **Root cause:** mutable wallet totals and a bounded single-sided event list are being used together without an immutable accounting journal.
+- **Financial implications:** historical transactions disappear; sender debits cannot be reconstructed; Owner balances can disagree with wallet balances; anti-farming and reporting can undercount prior activity.
+- **Solution:** introduce an append-only double-entry journal with transaction_id, debit/credit account, amount, unit, source, destination, actor, recipient, reason, evidence reference, status, idempotency key, created_at, and immutable audit hash. Derive balances from posted entries or from verified checkpoints plus journal deltas. Never truncate posted financial history.
+- **Verification:** replay the full journal to derive every wallet balance; compare against checkpoint balances; prove every posted transaction balances to zero across debit/credit entries; tamper with and reorder entries; verify reconciliation detects all differences.
+- **Approval:** Owner approval required before schema/accounting changes.
+- **Next action:** define the double-entry chart of accounts and migration/reconciliation strategy; do not alter balances or ledger entries.
+
+### RE-046 — RECOIN mutations can report success without durable commit or idempotency
+- **Evidence:** transferRecoin(), awardVerifiedRecoin(), awardLoginCoin(), submitLoveContribution(), and registerValueAsset() call void persistToDisk() and return success/results without checking lastPersistError or a durable transaction result. transferRecoin() has no stable request idempotency key; retries can repeat the transfer. Reward dedupe relies on the truncated ledger.
+- **Root cause:** financial operations mutate live state directly and rely on best-effort persistence rather than an atomic financial transaction boundary.
+- **Financial implications:** a failed or partial disk write can still produce an apparent successful transfer/reward. A retry after a lost response may duplicate a transfer or contribution. In-memory rollback is not consistently performed.
+- **Solution:** route every RECOIN mutation through one atomic financial transaction service using a stable operation ID, actor-bound payload hash, append-only journal, strict durable commit, and verified receipt. Return success only after commit; same key/same payload returns the original receipt; same key/different payload rejects.
+- **Verification:** inject primary/last-good/journal/fsync/read-back failures, response loss after commit, double-click, concurrent duplicate requests, browser restart, and same-key/different-payload. Assert no double debit/credit and no false success.
+- **Approval:** Owner approval required before financial mutation semantics change.
+- **Next action:** align RECOIN mutation service with the unified transaction design; do not run a transfer or reward.
+
+### RE-047 — LOVE contribution is automatically labelled verified and Owner-approved
+- **Evidence:** submitLoveContribution() calculates verified_value_score from description length, immediately awards the policy base reward, sets contribution.status='verified' unless the anti-gaming heuristic rejects it, and sets value_item.owner_approved=true when actor is Owner OR awardedAmount>0. A successful reward is not a separate Owner approval or independent validation.
+- **Root cause:** submission, internal heuristic scoring, verification, valuation, reward issuance, and Owner approval are collapsed into one request.
+- **Financial implications:** an unreviewed user-submitted text can become a verified contribution, receive RECOIN, and cause a value registry record to be marked Owner-approved. This violates the rule that unverified contributions/valuations/rewards must not be treated as confirmed value.
+- **Solution:** separate states: submitted/unverified -> internally reviewed -> independently validated where appropriate -> Owner-approved if required -> reward eligible -> posted. Description length may be an input-quality signal only, never proof of value. Keep external_market_claim=false and pending legal review until separate validation.
+- **Verification:** test empty/duplicate/spam/low-evidence/high-value submissions, independent validator outcomes, Owner approval, rejected submissions, and reward replay. No reward or Owner-approved flag before required validation.
+- **Approval:** Owner approval required before reward policy or verification workflow changes.
+- **Next action:** define evidence and validation criteria for LOVE contributions; do not issue RECOIN rewards.
+
+### RE-048 — Pending Owner-approved RECOIN rewards have no release workflow
+- **Evidence:** awardVerifiedRecoin() writes status='pending_owner_approval' and amount 0 when amount exceeds require_owner_approval_above. No approval/release method or Owner API route was found in current main.
+- **Root cause:** the policy creates a pending state but the product has no state transition to review, approve, reject, and post the reward.
+- **Financial implications:** valid rewards can remain pending indefinitely; there is no auditable way to release or reject them.
+- **Solution:** implement an Owner-only, step-up-protected review workflow with evidence display, approve/reject reason, immutable decision event, and a separate posted journal transaction on approval. Do not mutate the original pending record.
+- **Verification:** approve, reject, replay, duplicate approval, unauthorized actor, stale policy, and failed commit cases; ensure only one posted award and complete audit history.
+- **Approval:** Owner approval required.
+- **Next action:** design the pending reward lifecycle; do not approve or release any existing entry.
+
+### RE-049 — Opening balances and intelligence-pool credits distort RECOIN reporting
+- **Evidence:** createDefaultWallets() creates opening Treasury/Reserve/user generosity balances without opening journal entries. awardVerifiedRecoin() credits both user and intelligence pool when intelligence_pool_id is set, while getEconomyOverview() counts both wallet classes in total_circulating. Owner balances in getRecoinState() are computed from the truncated award ledger and omit opening balances and sender debits.
+- **Root cause:** opening issuance, reward funding, pool accounting, and circulation metrics do not share a single accounting model.
+- **Financial implications:** reported supply, balances, and reserves cannot be independently reconciled; pool mirroring can double-count units.
+- **Solution:** define whether intelligence pools are funding sources, restricted sub-ledgers, or non-circulating analytical mirrors. Record opening balances as explicit genesis journal transactions with provenance and Owner approval. Ensure each transfer debits one account and credits another; circulation metrics count each unit once.
+- **Verification:** reconcile genesis balances, total issued, circulating, reserve, treasury, intelligence pools, and all debits/credits. Ensure supply conservation under transfers and issuance policy.
+- **Approval:** Owner approval required before any opening-balance or supply change.
+- **Next action:** prepare a chart of accounts and supply-conservation model; do not seed or alter balances.
+
+### RE-050 — Frozen wallets can still receive non-login rewards
+- **Evidence:** transferRecoin() and awardLoginCoin() check wallet.frozen, but awardVerifiedRecoin() does not check userWallet.frozen before increasing balances.
+- **Root cause:** wallet freeze enforcement is inconsistent across issuance paths.
+- **Financial implications:** an Owner-frozen wallet may still receive some reward credits, bypassing the intended freeze.
+- **Solution:** define freeze semantics explicitly (block debit only or block all activity). Apply the same policy in every issuance, transfer, reward, and reversal method; preserve rejected attempts in audit.
+- **Verification:** freeze wallet then exercise every RECOIN operation; assert behavior matches the approved policy.
+- **Approval:** Owner approval required before changing freeze semantics.
+- **Next action:** define freeze policy and enumerate all wallet mutation methods; do not freeze/unfreeze live wallets.
+
+### RE-051 — Borrowing and lending are not implemented in current main
+- **Evidence:** no borrow/lend API routes, loan records, repayment schedules, consent records, or methods were found in current-main RECOIN code. User-to-user transfers are paused.
+- **Root cause:** the current implementation covers wallets, rewards, and restricted transfers, but not the agreed borrowing/lending lifecycle.
+- **Programme implications:** the RECOIN internal economic ecosystem is incomplete; borrowing/lending cannot be treated as available.
+- **Solution:** design loan offers, borrower/lender consent, Owner policy/limits, eligibility and verification tiers, principal/reserve accounting, repayment schedules, fees (if ever approved), default/forbearance, disputes, reversals, privacy controls, and immutable double-entry journal events. Keep lending disabled until the Owner approves the complete policy and accounting model.
+- **Verification:** model and simulate full loan lifecycle in isolated test data; test consent withdrawal, over-limit requests, replay, missed payments, early repayment, dispute, and ledger conservation.
+- **Approval:** explicit Owner approval required before implementing or enabling borrowing/lending.
+- **Next action:** create a design-only loan lifecycle and accounting specification; do not issue loans or move funds.
