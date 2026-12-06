@@ -42,6 +42,7 @@ test('session repository rejects token substitution, identity substitution and e
   try {
     const repo = new SessionRepository(box.file);
     const session = sessionInput();
+    assert.equal(repo.issue(session), true);
     assert.equal(repo.authorize(session), true);
     assert.equal(repo.authorize({ ...session, token: 'different-token' }), false);
     assert.equal(repo.authorize({ ...session, userId: crypto.randomUUID() }), false);
