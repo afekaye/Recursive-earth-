@@ -32,4 +32,6 @@ This is a real PostgreSQL execution of the proposed SQL, but the local `auth.jwt
 
 The existing application tests separately verify that the Auth adapter requests local-scope sign-out and fails closed on provider errors. A disposable Supabase Auth environment is still required to validate actual password-login, sign-out, refresh-token rejection, and outage/recovery behavior end-to-end.
 
+Runtime boundary: `server.ts` continues to instantiate `LocalSessionPersistence`. `SupabaseSessionRepository` remains intentionally unconnected until the live schema has been separately approved and the hosted Supabase Auth lifecycle is verified. The PostgreSQL CI result does not authorize production adapter activation.
+
 No live migration, deployment, merge, identity/session production adapter activation, or general application-state repository work is authorized by this validation.
