@@ -10,6 +10,7 @@ export interface SessionRecord {
   expiresAt: number;
   revokedAt: string | null;
   authProvider: 'local' | 'supabase';
+  externalAuthUserId: string | null;
 }
 
 interface SessionFile {
@@ -29,7 +30,9 @@ function validRecord(value: unknown): value is SessionRecord {
     typeof r.tokenSha256 === 'string' && /^[a-f0-9]{64}$/.test(r.tokenSha256) &&
     typeof r.createdAt === 'string' && Number.isSafeInteger(r.expiresAt) &&
     (r.revokedAt === null || typeof r.revokedAt === 'string') &&
-    (r.authProvider === 'local' || r.authProvider === 'supabase');
+    (r.authProvider === 'local' || r.authProvider === 'supabase') &&
+    (r.externalAuthUserId === null || (typeof r.externalAuthUserId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthUserId))) &&
+    ((r.authProvider === 'local' && r.externalAuthUserId === null) || (r.authProvider === 'supabase' && r.externalAuthUserId !== null));
 }
 
 /**
@@ -107,15 +110,20 @@ export class SessionRepository {
     token: string;
     expiresAt: number;
     authProvider?: 'local' | 'supabase';
+    externalAuthUserId?: string | null;
   }): boolean {
     if (!input.sid || !input.userId || !input.token || !Number.isSafeInteger(input.expiresAt) ||
         input.expiresAt <= Date.now()) return false;
+    const authProvider = input.authProvider ?? 'local';
+    const externalAuthUserId = input.externalAuthUserId ?? null;
     const fingerprint = crypto.createHash('sha256').update(input.token).digest('hex');
     const existing = this.records.find((r) => r.sid === input.sid);
     if (existing) {
       return existing.userId === input.userId &&
         existing.tokenSha256 === fingerprint &&
         existing.revokedAt === null &&
+        existing.authProvider === authProvider &&
+        existing.externalAuthUserId === externalAuthUserId &&
         existing.expiresAt > Date.now();
     }
     try {
@@ -124,7 +132,8 @@ export class SessionRepository {
         userId: input.userId,
         tokenSha256: fingerprint,
         expiresAt: input.expiresAt,
-        authProvider: input.authProvider ?? 'local',
+        authProvider,
+        externalAuthUserId,
       });
       return true;
     } catch {
