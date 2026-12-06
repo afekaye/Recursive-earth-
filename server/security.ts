@@ -93,6 +93,7 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
       (parsed.externalAuthSessionId !== undefined && parsed.externalAuthSessionId !== null && (typeof parsed.externalAuthSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.externalAuthSessionId))) ||
       (parsed.authProvider === 'supabase' && (!parsed.externalAuthUserId || !parsed.externalAuthSessionId)) ||
       (parsed.authProvider === 'local' && (parsed.externalAuthUserId != null || parsed.externalAuthSessionId != null)) ||
+      (parsed.authProvider === undefined && (parsed.externalAuthUserId != null || parsed.externalAuthSessionId != null)) ||
       !Number.isSafeInteger(parsed.exp) || (parsed.exp as number) <= Date.now()
     ) return null;
     return parsed as SessionTokenPayload;
