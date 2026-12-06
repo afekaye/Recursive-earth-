@@ -4,7 +4,11 @@
 -- Additive only: does not alter identities, app_owners, app_access, app_instances,
 -- generation_lineage, recursive_earth_root_registry, or re_descendants.
 
-create table if not exists public.recursive_earth_auth_sessions (
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+grant usage on schema private to service_role;
+
+create table if not exists private.recursive_earth_auth_sessions (
   id uuid primary key,
   identity_id uuid not null
     references public.identities(id) on delete restrict,
@@ -29,22 +33,22 @@ create table if not exists public.recursive_earth_auth_sessions (
 );
 
 create index if not exists recursive_earth_auth_sessions_identity_idx
-  on public.recursive_earth_auth_sessions(identity_id, issued_at desc);
+  on private.recursive_earth_auth_sessions(identity_id, issued_at desc);
 
 create index if not exists recursive_earth_auth_sessions_external_session_idx
-  on public.recursive_earth_auth_sessions(external_auth_session_id)
+  on private.recursive_earth_auth_sessions(external_auth_session_id)
   where external_auth_session_id is not null;
 
 create index if not exists recursive_earth_auth_sessions_active_expiry_idx
-  on public.recursive_earth_auth_sessions(expires_at)
+  on private.recursive_earth_auth_sessions(expires_at)
   where revoked_at is null;
 
-alter table public.recursive_earth_auth_sessions enable row level security;
+alter table private.recursive_earth_auth_sessions enable row level security;
 
 -- Service-role server access only. No browser, anon, or authenticated grants.
-revoke all on table public.recursive_earth_auth_sessions
+revoke all on table private.recursive_earth_auth_sessions
   from public, anon, authenticated;
-grant select, insert, update on table public.recursive_earth_auth_sessions
+grant select, insert, update on table private.recursive_earth_auth_sessions
   to service_role;
 
 -- No raw access tokens, refresh tokens, passwords, or session cookies are stored.
