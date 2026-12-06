@@ -4,7 +4,7 @@ export const APP_STATE_PROJECTION_SCHEMA_VERSION = 1;
 export const MAX_APP_STATE_PROJECTION_DEPTH = 32;
 export const MAX_APP_STATE_PROJECTION_NODES = 100_000;
 
-const INCLUDED_DOMAINS = [
+export const APP_STATE_INCLUDED_DOMAINS = [
   'sectors',
   'reverse_engineering_cases',
   'quantum_experiments',
@@ -30,7 +30,7 @@ const INCLUDED_DOMAINS = [
   'digital_twins',
 ] as const;
 
-const EXCLUDED_DOMAINS = new Set([
+export const APP_STATE_EXCLUDED_DOMAINS = new Set([
   'owner_email', 'owner_claimed', 'users', 'descendants', 'afekaye_sessions',
   'audit_logs', 'revoked_session_ids', 'recoin_policy', 'competitions',
   'recoin_cloud_revision', 'recoin_ledger', 'recoin_ledger_initialized_at',
@@ -43,8 +43,8 @@ const EXCLUDED_DOMAINS = new Set([
 ]);
 
 const KNOWN_STATE_DOMAINS = new Set<string>([
-  ...INCLUDED_DOMAINS,
-  ...EXCLUDED_DOMAINS,
+  ...APP_STATE_INCLUDED_DOMAINS,
+  ...APP_STATE_EXCLUDED_DOMAINS,
 ]);
 
 const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|passkey|authenticator|bearer|session|private_key|signing_key|api_key|access_key)(?:_|$)/i;
@@ -102,7 +102,7 @@ export function buildAppStateProjection(state: unknown): AppStateProjection {
 
   const domains: AppStateProjection['domains'] = {};
   const budget = { nodes: 0 };
-  for (const key of INCLUDED_DOMAINS) {
+  for (const key of APP_STATE_INCLUDED_DOMAINS) {
     if (!Object.prototype.hasOwnProperty.call(state, key)) continue;
     const value = state[key];
     if (value === undefined) continue;
@@ -120,7 +120,7 @@ export function validateAppStateProjection(value: unknown): AppStateProjection |
       !isPlainObject(value.domains) || typeof value.source_sha256 !== 'string' ||
       !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   const domains = value.domains;
-  if (Object.keys(domains).some((key) => !INCLUDED_DOMAINS.includes(key as (typeof INCLUDED_DOMAINS)[number]))) {
+  if (Object.keys(domains).some((key) => !APP_STATE_INCLUDED_DOMAINS.includes(key as (typeof APP_STATE_INCLUDED_DOMAINS)[number]))) {
     return null;
   }
   try {
