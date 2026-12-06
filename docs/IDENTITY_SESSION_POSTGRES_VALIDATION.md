@@ -1,6 +1,6 @@
 # Identity/session PostgreSQL integration validation
 
-Status: disposable PostgreSQL integration and independent-connection durability checks passed; Supabase Auth provider integration remains pending.
+Status: disposable PostgreSQL integration, independent-connection durability, and transaction rollback checks passed on the current PR head; Supabase Auth provider integration remains pending.
 
 ## Scope
 
@@ -25,6 +25,12 @@ The workflow does not connect to the Recursive Earth Supabase project, use produ
 - Session revocation through independent connection C is enforced when checked through independent connection D.
 
 Run: https://github.com/afekaye/Recursive-earth-/actions/runs/47622400446
+
+## Additional current-head checks
+
+The current branch also runs a deliberate session-issue transaction rollback followed by an authorization check from a separate connection. The rollback test passes: the uncommitted session is not visible or authorizable after rollback. The session signing-key rotation test passes for temporary previous-key verification, active-key-only signing, previous-key retirement, and duplicate-key rejection. Provider outage/recovery tests verify fail-closed behavior and recovery on a later successful RPC response.
+
+The key rotation procedure is documented in [SESSION_SIGNING_KEY_ROTATION.md](SESSION_SIGNING_KEY_ROTATION.md). The 12-hour overlap is an operational minimum measured from the last instance that signs with the old key; add rollout/clock-skew allowance.
 
 ## Limits and next gates
 
