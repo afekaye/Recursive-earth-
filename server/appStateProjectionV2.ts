@@ -76,11 +76,21 @@ function projectSector(value: unknown): AppStateV2Sector {
   }
   // These fields are deliberately validated but never copied. User allowlists
   // are identity/authorization data; governance notes are unstructured text.
-  if (value.allowed_user_ids !== undefined &&
-      (!Array.isArray(value.allowed_user_ids) ||
-       value.allowed_user_ids.length > 10_000 ||
-       value.allowed_user_ids.some((id) => typeof id !== 'string' || id.length > 256))) {
-    throw new Error('Invalid sector allowed_user_ids field.');
+  if (value.access_policy !== 'owner_only' &&
+      value.access_policy !== 'authorized_loves' &&
+      value.access_policy !== 'public_read') {
+    throw new Error('Invalid sector access_policy.');
+  }
+  if (value.allowed_user_ids !== undefined) {
+    if (!Array.isArray(value.allowed_user_ids) || value.allowed_user_ids.length > 10_000) {
+      throw new Error('Invalid sector allowed_user_ids field.');
+    }
+    const refs = new Set<string>();
+    for (const id of value.allowed_user_ids) {
+      if (typeof id !== 'string' || id.length === 0 || id.length > 256 || CONTROL_CHARS.test(id) ||
+          refs.has(id)) throw new Error('Invalid sector allowed_user_ids reference.');
+      refs.add(id);
+    }
   }
   if (value.governance_notes !== undefined &&
       (typeof value.governance_notes !== 'string' || value.governance_notes.length > 20_000)) {
@@ -109,7 +119,7 @@ function projectGovernance(value: unknown): AppStateV2GovernanceSummary {
   for (const key of Object.keys(value)) {
     if (!POLICY_KEYS.has(key)) throw new Error('Unknown governance field: ' + key + '.');
   }
-  if (typeof value.id !== 'string' || value.id.length > 128) throw new Error('Invalid governance id.');
+  boundedText(value.id, 'governance id', 128);
   const required = ['allow_new_descendants', 'allow_external_integrations', 'allow_commercialization', 'allow_protected_exports', 'allow_cross_user_sharing', 'allow_quantum_hardware_connectors', 'require_owner_approval_for_re'];
   for (const key of required) if (typeof value[key] !== 'boolean') throw new Error('Invalid governance switch: ' + key + '.');
   const optional = ['allow_afekaye_collective_answer', 'allow_will_assistant', 'allow_social_external_bridges', 'allow_sponsorship_intelligence', 'allow_os_interoperability'];
