@@ -60,7 +60,7 @@ function validateDocument(value: unknown): IdentitySessionDocument {
   const accountIds = new Set<string>();
   const emails = new Set<string>();
   const supabaseAuthIds = new Set<string>();
-  const accounts = value.accounts.map((item): IdentityAccountCredential => {
+  const accounts = value.accounts.map((item): IdentityAccountCredential & { supabase_auth_user_id: string | null } => {
     if (!isRecord(item) || Object.keys(item).some((key) =>
       !['user_id', 'email', 'password_hash', 'supabase_auth_user_id'].includes(key)) ||
       typeof item.user_id !== 'string' || !UUID.test(item.user_id) ||
