@@ -272,3 +272,12 @@ A second security review refined the narrow RPC proposal. All five public RPCs a
 Because invoker functions run with the caller's privileges, the proposal grants `service_role` only column-level SELECT on `public.identities(id, external_auth_id, status)` for canonical mapping and active-state checks. This is not a table-wide SELECT grant and provides no identity-table write privilege. The private auth-session table retains its narrow service-role SELECT/INSERT/UPDATE grants. The service role already bypasses RLS by design; no browser role receives any new privilege.
 
 This refinement follows current Supabase Database Functions guidance, which recommends `SECURITY INVOKER` by default, requires an empty/controlled search path for definer functions, and cautions against putting SECURITY DEFINER functions in exposed schemas: [Supabase Database Functions](https://supabase.com/docs/guides/database/functions). The previous text describing the RPC wrappers as SECURITY DEFINER is superseded by the current SQL file. This proposal still needs independent SQL review and disposable-project integration/advisor checks; it has not been applied to the live database.
+
+
+### Final CI for invoker-only SQL proposal
+
+The SQL privilege refinement and its corrected contract assertion at code/test commit `4ad9e36187337377cb543d7df72399078265eff2` passed GitHub Actions run #452. All four jobs passed: canonical TypeScript validation, server/test TypeScript validation, production build, and the full persistence/authorization test suite.
+
+Run #450 initially exposed one test-only regex escaping error in the new SQL security-mode assertion (116 passed, 1 failed, 2 intentionally skipped). The assertion was corrected, the existing cross-line grant assertion was preserved, and run #452 passed. The parallel run #885 has not been counted. The documentation-only commit after this verified code/test revision is not separately workflow-tested.
+
+The tests statically verify five `SECURITY INVOKER` declarations, absence of `SECURITY DEFINER` declarations, the column-scoped identity SELECT grant, service-role-only execution grants, empty search paths, and existing session invariants. They do not execute the proposal SQL against PostgreSQL or verify PostgREST configuration, actual grants, or Supabase Admin sign-out against a disposable Auth user.
