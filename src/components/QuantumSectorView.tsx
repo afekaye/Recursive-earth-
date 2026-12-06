@@ -392,7 +392,7 @@ interface HardwareAdapterTelemetry {
   env_secret_name: string;
   credential_configured: boolean;
   owner_policy_enabled: boolean;
-  execution_state: 'disabled_policy' | 'disabled_missing_credentials' | 'authorized_adapter_ready';
+  execution_state: 'disabled_policy' | 'disabled_no_verified_connector';
   max_qubits: number;
   max_shots_ceiling: number;
   qiskit_target: string;
