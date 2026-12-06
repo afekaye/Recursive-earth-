@@ -1,0 +1,28 @@
+# Local secrets and runtime persistence
+.env
+.env.*
+!.env.example
+
+# Application state, identity/session credentials, recovery journals and backups
+.recursive-earth-state.json*
+*.identity.json*
+*.last-good
+*.commit-journal
+*.tmp.*
+backups/
+.backups/
+quarantine/
+staging/
+
+# Build and dependency output
+node_modules/
+dist/
+coverage/
+.netlify/
+.vercel/
+*.tsbuildinfo
+
+# Local logs and editor/OS artifacts
+*.log
+.DS_Store
+Thumbs.db
