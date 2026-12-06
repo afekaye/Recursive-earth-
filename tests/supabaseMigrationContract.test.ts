@@ -112,6 +112,7 @@ test('physical QPU requests fail closed until a verified provider adapter exists
   assert.match(quantumUi, /No Verified Connector/);
   assert.doesNotMatch(quantumUi, /Awaiting Secret|authorized_adapter_ready/);
   assert.doesNotMatch(quantumUi, /authorized_ready/);
+  assert.match(quantumUi, /execution_state: hw\.status === 'policy_blocked'[\s\S]*'disabled_policy'[\s\S]*'disabled_no_verified_connector'/);
   assert.doesNotMatch(storeSource, /authorized_ready/);
   assert.doesNotMatch(recursiveEarthTypes, /authorized_ready/);
   const start = serverSource.indexOf("app.post('/api/quantum/simulate'");
