@@ -67,6 +67,7 @@ begin
   if p_session_id is null or p_identity_id is null
      or p_issued_at is null or p_expires_at is null
      or p_expires_at <= p_issued_at
+     or p_expires_at <= pg_catalog.clock_timestamp()
      or p_token_sha256 is null
      or p_token_sha256 !~ '^[0-9a-f]{64}$'
      or p_auth_provider is null
