@@ -192,8 +192,17 @@ export class SessionRepository {
           this.syncDirectory();
           markerCreated = false;
         } catch {
-          // A surviving marker is intentionally fail-closed on next startup.
+          // If unlink durability is uncertain, recreate a visible marker where
+          // possible. No data rename occurred, so either marker outcome still
+          // leaves the old session file authoritative.
           this.blocked = true;
+          try {
+            const recoveryFd = fs.openSync(this.recoveryMarkerPath, 'wx', 0o600);
+            try {
+              fs.writeFileSync(recoveryFd, JSON.stringify({ schemaVersion: 1, pid: process.pid, createdAt: new Date().toISOString() }), 'utf8');
+              fs.fsyncSync(recoveryFd);
+            } finally { fs.closeSync(recoveryFd); }
+          } catch { /* retain any marker already present; repository stays blocked */ }
         }
       } else if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
         this.blocked = true;
