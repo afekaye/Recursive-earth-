@@ -74,7 +74,8 @@ const identityRepository = new IdentityRepository(
 function issueApplicationSession(
   user: EcosystemUser,
   authProvider: 'local' | 'supabase' = 'local',
-  externalAuthUserId: string | null = null
+  externalAuthUserId: string | null = null,
+  externalAuthSessionId: string | null = null
 ): { sid: string; token: string } {
   const sid = crypto.randomUUID();
   const token = signSessionToken({
@@ -91,6 +92,7 @@ function issueApplicationSession(
     expiresAt: payload.exp,
     authProvider,
     externalAuthUserId,
+    externalAuthSessionId,
   })) {
     throw new Error('Unable to persist the authentication session safely.');
   }
@@ -100,6 +102,7 @@ function issueApplicationSession(
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
   sessionId?: string;
+  externalAuthSessionId?: string;
 }
 
 function getClientIp(req: Request): string {
@@ -241,12 +244,14 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       expiresAt: sbIdentity.expiresAt,
       authProvider: 'supabase',
       externalAuthUserId: sbIdentity.authUserId,
+      externalAuthSessionId: sbIdentity.authSessionId,
     })) {
       res.status(401).json({ error: 'Supabase session expired or revoked. Please sign in again.' });
       return;
     }
     req.authUser = user;
     req.sessionId = externalSessionId;
+    req.externalAuthSessionId = sbIdentity.authSessionId;
     next();
     return;
   }
@@ -561,6 +566,13 @@ async function startServer() {
             res.status(403).json({ error: 'Supabase identity is not linked to an active Recursive Earth identity.' });
             return;
           }
+          const verifiedSupabaseSession = data.session?.access_token
+            ? await verifySupabaseAccessToken(data.session.access_token)
+            : null;
+          if (!verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
+            res.status(403).json({ error: 'Supabase Auth session could not be verified for application-session issuance.' });
+            return;
+          }
           const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
             authUserId: data.user.id,
             email: data.user.email,
@@ -569,7 +581,7 @@ async function startServer() {
             res.status(403).json({ error: 'Supabase identity does not resolve to the expected canonical Recursive Earth identity.' });
             return;
           }
-          const { sid, token } = issueApplicationSession(resolvedIdentity.internalIdentity, 'supabase', data.user.id);
+          const { sid, token } = issueApplicationSession(resolvedIdentity.internalIdentity, 'supabase', data.user.id, verifiedSupabaseSession.authSessionId);
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
             actor_id: profile.id,
@@ -613,6 +625,7 @@ async function startServer() {
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
     if (req.sessionId) {
       sessionRepository.revoke(req.sessionId);
+      if (req.externalAuthSessionId) sessionRepository.revokeExternalAuthSession(req.externalAuthSessionId);
       store.revokeSession(req.sessionId);
     }
     clearArchiveSessionCookie(res);
