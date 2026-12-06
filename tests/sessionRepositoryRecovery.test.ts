@@ -226,7 +226,8 @@ test('repository recovers after a separate process is killed during a locked ses
     const old = new Date(Date.now() - 120_000);
     fs.utimesSync(lock, old, old);
 
-    const recovered = new SessionRepository(box.file);
+    assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i,
+      'a restart must fail closed after a process dies during a marked commit');
     const replacement = {
       sid: crypto.randomUUID(),
       userId: crypto.randomUUID(),
@@ -234,9 +235,8 @@ test('repository recovers after a separate process is killed during a locked ses
       expiresAt: Date.now() + 60_000,
       authProvider: 'local' as const,
     };
-    assert.equal(recovered.issue(replacement), true, 'a later process must recover the abandoned lock and accept a fresh session');
-    assert.equal(new SessionRepository(box.file).authorize(replacement), true);
-    assert.equal(new SessionRepository(box.file).authorize(childSession), false, 'the interrupted, uncommitted session must not be revived');
+    assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i,
+      'the persistent marker must continue to block until controlled operator recovery');
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     box.cleanup();
@@ -249,7 +249,8 @@ test('failed file fsync does not commit a session or damage the prior repository
   try {
     const repo = new SessionRepository(box.file);
     const existing = issue(repo);
-    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = () => {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) return originalFsync(fd);
       const error = new Error('simulated storage flush failure') as NodeJS.ErrnoException;
       error.code = 'EIO';
       throw error;
@@ -272,7 +273,7 @@ test('failed file fsync does not commit a session or damage the prior repository
 });
 
 
-test('explicitly unsupported directory fsync is tolerated without weakening file fsync', () => {
+test('unsupported directory fsync rejects the write before the session-file rename', () => {
   const box = fixture();
   const originalFsync = fs.fsyncSync;
   try {
@@ -293,15 +294,16 @@ test('explicitly unsupported directory fsync is tolerated without weakening file
       return originalFsync(fd);
     };
 
-    assert.equal(repo.issue(input), true, 'only an explicit unsupported-operation error may be tolerated');
-    assert.equal(new SessionRepository(box.file).authorize(input), true);
+    assert.equal(repo.issue(input), false, 'durable marker creation is mandatory before rename');
+    assert.equal(fs.existsSync(box.file), false, 'session data must not be renamed without a durable marker');
+    assert.equal(fs.existsSync(box.file + '.recovery-required'), true, 'uncertain marker cleanup must remain fail-closed');
   } finally {
     (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
     box.cleanup();
   }
 });
 
-test('directory fsync I/O failure blocks the repository after an uncertain commit', () => {
+test('directory fsync I/O failure leaves a recovery marker and blocks the repository', () => {
   const box = fixture();
   const originalFsync = fs.fsyncSync;
   try {
@@ -327,6 +329,72 @@ test('directory fsync I/O failure blocks the repository after an uncertain commi
       'the same repository instance must remain blocked after uncertain commit durability');
   } finally {
     (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
+
+
+test('failure after the data rename leaves the durable marker for restart-time quarantine', () => {
+  const box = fixture();
+  const originalFsync = fs.fsyncSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const input = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'post-rename-failure-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    let directorySyncs = 0;
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = (fd: number) => {
+      if (fs.fstatSync(fd).isDirectory()) {
+        directorySyncs += 1;
+        if (directorySyncs === 2) {
+          const error = new Error('simulated post-rename directory fsync failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+      }
+      return originalFsync(fd);
+    };
+
+    assert.equal(repo.issue(input), false);
+    assert.equal(directorySyncs, 2, 'marker directory entry is synced before the data rename');
+    assert.equal(fs.existsSync(box.file + '.recovery-required'), true);
+    assert.throws(() => new SessionRepository(box.file), /unfinished durable commit marker/i);
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
+
+test('failure to durably remove the marker keeps restart blocked after a completed data sync', () => {
+  const box = fixture();
+  const originalUnlink = fs.unlinkSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const input = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'marker-removal-failure-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    (fs as unknown as Record<string, (...args: any[]) => any>).unlinkSync = (file: fs.PathLike) => {
+      if (String(file) === box.file + '.recovery-required') {
+        const error = new Error('simulated marker removal failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalUnlink(file);
+    };
+
+    assert.equal(repo.issue(input), false);
+    assert.equal(fs.existsSync(box.file), true, 'renamed session data is present but must not be trusted automatically');
+    assert.equal(fs.existsSync(box.file + '.recovery-required'), true);
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).unlinkSync = originalUnlink;
     box.cleanup();
   }
 });
