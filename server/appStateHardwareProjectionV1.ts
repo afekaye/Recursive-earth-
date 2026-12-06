@@ -108,7 +108,9 @@ export function buildAppStateHardwareProjectionV1(state: unknown): AppStateHardw
 }
 
 export function validateAppStateHardwareProjectionV1(value: unknown): AppStateHardwareProjectionV1 | null {
-  if (!record(value) || value.schema_version !== 1 || !record(value.domains) ||
+  if (!record(value) || Object.keys(value).some((key) =>
+      key !== 'schema_version' && key !== 'domains' && key !== 'source_sha256') ||
+      value.schema_version !== 1 || !record(value.domains) ||
       typeof value.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   try {
     if (Object.keys(value.domains).some((key) => key !== 'hardware_profiles')) return null;
