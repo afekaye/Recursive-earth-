@@ -15,6 +15,8 @@ import {
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { SessionRepository } from './server/sessionRepository.ts';
+import { LocalSessionPersistence } from './server/localSessionPersistence.ts';
+import type { SessionPersistence } from './server/sessionPersistence.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import { revokeTemporarySupabaseLoginSession } from './server/supabaseAuthLogout.ts';
@@ -63,7 +65,8 @@ import type {
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
 
-const sessionRepository = new SessionRepository();
+const localSessionRepository = new SessionRepository();
+const sessionPersistence: SessionPersistence = new LocalSessionPersistence(localSessionRepository);
 const identityRepository = new IdentityRepository(
   async (verifiedAuthUserId) => {
     const admin = getSupabaseAdmin();
@@ -83,12 +86,12 @@ function deriveSupabaseApplicationSessionId(token: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function issueApplicationSession(
+async function issueApplicationSession(
   user: EcosystemUser,
   authProvider: 'local' | 'supabase' = 'local',
   externalAuthUserId: string | null = null,
   externalAuthSessionId: string | null = null
-): { sid: string; token: string } {
+): Promise<{ sid: string; token: string }> {
   const sid = crypto.randomUUID();
   const token = signSessionToken({
     uid: user.id,
@@ -100,7 +103,7 @@ function issueApplicationSession(
     externalAuthSessionId,
   });
   const payload = verifySessionToken(token);
-  if (!payload || !sessionRepository.issue({
+  if (!payload || !(await sessionPersistence.issue({
     sid,
     userId: user.id,
     token,
@@ -108,7 +111,7 @@ function issueApplicationSession(
     authProvider,
     externalAuthUserId,
     externalAuthSessionId,
-  })) {
+  }))) {
     throw new Error('Unable to persist the authentication session safely.');
   }
   return { sid, token };
@@ -198,7 +201,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   if (payload) {
     if (
       store.isSessionRevoked(payload.sid) ||
-      !sessionRepository.authorize({
+      !(await sessionPersistence.authorize({
         sid: payload.sid,
         userId: payload.uid,
         token,
@@ -206,7 +209,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         authProvider: payload.authProvider ?? 'local',
         externalAuthUserId: payload.externalAuthUserId ?? null,
         externalAuthSessionId: payload.externalAuthSessionId ?? null,
-      })
+      }))
     ) {
       res.status(401).json({ error: 'Session expired, revoked, or unavailable. Please sign in again.' });
       return;
@@ -256,7 +259,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       }
     }
     const externalSessionId = deriveSupabaseApplicationSessionId(token);
-    if (!sessionRepository.authorize({
+    if (!(await sessionPersistence.authorize({
       sid: externalSessionId,
       userId: user.id,
       token,
@@ -264,7 +267,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       authProvider: 'supabase',
       externalAuthUserId: sbIdentity.authUserId,
       externalAuthSessionId: sbIdentity.authSessionId,
-    })) {
+    }))) {
       res.status(401).json({ error: 'Supabase session expired, revoked, or unavailable. Please sign in again.' });
       return;
     }
@@ -509,7 +512,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Authentication Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/auth/claim-owner', (req, res) => {
+  app.post('/api/auth/claim-owner', async (req, res) => {
     const { email, password } = req.body ?? {};
     const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
@@ -536,7 +539,7 @@ async function startServer() {
       res.status(400).json({ error: result.error || 'Unable to claim Owner Authority.' });
       return;
     }
-    const { sid, token } = issueApplicationSession(result.user);
+    const { sid, token } = await issueApplicationSession(result.user);
     const login_coin = store.awardLoginCoin(result.user, sid);
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
@@ -615,7 +618,7 @@ async function startServer() {
           if (!profileSyncOk) {
             console.warn('[Supabase Auth] optional profile projection is unavailable; canonical identity resolution remains authoritative for this login.');
           }
-          const { sid, token } = issueApplicationSession(
+          const { sid, token } = await issueApplicationSession(
             resolvedIdentity.internalIdentity,
             'supabase',
             data.user.id,
@@ -661,16 +664,38 @@ async function startServer() {
     res.status(401).json({ error: result.error || 'Authentication failed.' });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      sessionRepository.revoke(req.sessionId);
+  app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!req.sessionId || !req.authUser) {
+      res.status(401).json({ error: 'An active application session is required to sign out.' });
+      return;
+    }
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Session token is required to complete sign-out.' });
+      return;
+    }
+    try {
+      const revoked = await sessionPersistence.revoke({
+        sid: req.sessionId,
+        userId: req.authUser.id,
+        token,
+      });
+      if (!revoked) {
+        res.status(503).json({ error: 'Session revocation could not be persisted. Sign-out is not confirmed; please retry.' });
+        return;
+      }
       if (req.externalAuthSessionId) {
-        sessionRepository.revokeExternalAuthSession(req.externalAuthSessionId);
+        await sessionPersistence.revokeExternalAuthSession(
+          req.authUser.id,
+          req.externalAuthSessionId
+        );
       }
       store.revokeSession(req.sessionId);
+      clearArchiveSessionCookie(res);
+      res.json({ ok: true });
+    } catch {
+      res.status(503).json({ error: 'Session revocation could not be persisted. Sign-out is not confirmed; please retry.' });
     }
-    clearArchiveSessionCookie(res);
-    res.json({ ok: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
