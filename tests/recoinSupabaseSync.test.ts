@@ -254,13 +254,10 @@ test('all RECOIN domain collections receive field-level validation', () => {
   }
 });
 
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { commitStateFiles, recoverStateCommit } from '../server/stateCommitJournal.ts';
 
 test('two-file state commit rolls back when the last-good replacement fails', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-state-commit-'));
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 're-state-commit-'));
   const primary = path.join(dir, 'state.json');
   const lastGood = `${primary}.last-good`;
   fs.writeFileSync(primary, 'old-primary');
