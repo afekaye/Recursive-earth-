@@ -1,6 +1,6 @@
 # Identity/session PostgreSQL integration validation
 
-Status: disposable PostgreSQL integration passed; Supabase Auth provider integration remains pending.
+Status: disposable PostgreSQL integration and independent-connection durability checks passed; Supabase Auth provider integration remains pending.
 
 ## Scope
 
@@ -8,7 +8,7 @@ The GitHub Actions job `Identity and session PostgreSQL integration` provisions 
 
 The workflow does not connect to the Recursive Earth Supabase project, use production credentials, create a Supabase branch, or modify any live database.
 
-## Verified in PostgreSQL integration run #2
+## Verified in PostgreSQL integration run #7
 
 - Private session table creation and RLS activation.
 - No private-schema usage or session-table SELECT for `anon` and `authenticated`.
@@ -21,8 +21,10 @@ The workflow does not connect to the Recursive Earth Supabase project, use produ
 - Revocation of session records linked to one verified Auth session.
 - Expired-session rejection.
 - Rejection of inactive identities and mismatched Auth-user/identity bindings.
+- Session issued through connection A is visible and authorizable through independent connection B.
+- Session revocation through independent connection C is enforced when checked through independent connection D.
 
-Run: https://github.com/afekaye/Recursive-earth-/actions/runs/47622159527
+Run: https://github.com/afekaye/Recursive-earth-/actions/runs/47622400446
 
 ## Limits and next gates
 
