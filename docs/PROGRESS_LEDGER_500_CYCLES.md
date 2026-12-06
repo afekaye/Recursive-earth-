@@ -43,8 +43,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 25 | Designed a fail-closed RECOIN wallet bootstrap policy: startup must not issue value; eligible wallets are created with zero confirmed balance; allocations require explicit Owner-authorized reserve debit/credit events; restricted/suspended recipients are blocked by default; zero allocation remains zero. | Bootstrap policy and regression matrix documented; no wallet creation or funding performed |
 | 26 | Audited the PR #32 database commit/read RPC, grants, RLS, compare-and-swap, and PostgREST/PostgreSQL concurrency tests. Confirmed service-role-only RPC access and different-key CAS, but found no same-key concurrency test, an idempotency recheck gap after row locking, broad direct service_role table DML, and no database-level RECOIN domain validation. | RPC protections and remaining defense-in-depth gaps documented; no database changes |
 | 27 | Traced the RECOIN client/server ambiguous-commit response path. The client creates a fresh UUID per non-GET request unless explicitly given a key, RECOIN UI calls do not supply/retain a key, ApiError drops structured committed metadata, and the server does not return the generated key. | Retry-key lifecycle defect confirmed; no client/server code changed |
+| 28 | Designed a durable pending-mutation outbox and response contract for stable idempotency across reloads, network loss, remote-commit/local-cache failure, and cloud reconciliation. | Client/server protocol proposal documented; no implementation or financial request sent |
 
-**Meaningful cycles completed:** 27  
+**Meaningful cycles completed:** 28  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -108,7 +109,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 28: define the pending-mutation record and client/server response contract for stable idempotency across browser reloads, network loss, and local/cloud reconciliation. Keep cloud sync disabled. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 29: inspect the RECOIN cloud/local reconciliation and recovery code for stale-cache handling, crash restart, and audit consistency; define a safe reconciliation state machine without activating cloud sync. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -568,3 +569,40 @@ The client/server trace confirms the retry problem in RE-010:
 **Required contract:** create the idempotency key once when the user initiates a financial action; persist it with the pending operation until resolved; send the same key on every retry; return and preserve the mutation ID, committed flag, and revision in structured success/error responses; reconcile status by key before creating a new action. After a browser restart, the pending operation must still retain the same key. A changed payload under the same key must be rejected.
 
 **Verification:** simulate remote commit followed by dropped response, remote commit followed by local cache failure, browser reload, same-key retry, concurrent same-key requests, and changed-payload reuse. Exactly one financial transaction must exist and the client must display the authoritative committed result. No source changes were made.
+
+
+## Cycle 28 — Durable pending-mutation outbox and response contract
+
+This is a protocol design only. No client/server code was changed and no financial request was sent.
+
+### Pending operation record
+
+Persist one record per logical user action in the existing offline-first outbox:
+- operation_id / idempotency_key: stable UUID generated once at user-action initiation.
+- actor_id and operation_type: bind the operation to the authenticated actor and allowed action.
+- canonical_payload_hash: detects reuse of the same key with a changed payload.
+- payload: minimum necessary operation data; never include passwords, access tokens, or service-role credentials.
+- created_at, expected_revision, retry_count, last_attempt_at.
+- state: queued, sending, outcome_unknown, remotely_committed, local_reconciliation_required, locally_reconciled, conflict, rejected.
+- remote_revision, committed flag, authoritative result reference, and structured last error.
+
+### Request/response contract
+
+1. Persist the pending record before sending a financial mutation.
+2. Send its stable key in Idempotency-Key on every attempt. Never generate a replacement key merely because of timeout, reload, or 503.
+3. Server binds the key to actor and canonical payload hash. Same key/same payload returns the original result; same key/different payload returns an explicit idempotency conflict.
+4. Every response, including errors, preserves mutation ID, idempotency key, committed flag, remote revision, duplicate flag, and reconciliation status.
+5. If the remote commit succeeded but local persistence failed, mark remotely_committed/local_reconciliation_required, freeze new RECOIN writes, and reconcile from the authoritative snapshot using the same key.
+6. If the response is lost or ambiguous, query mutation status or replay the exact same request/key. Do not create a second financial action.
+7. Mark the outbox record complete only after local state is durably reconciled to the committed remote revision. Retain an audit receipt under the approved retention policy.
+
+### Security and privacy
+
+The idempotency key is not authentication. Bind it to the actor, operation type, and payload hash. Keep pending records private to the owning user/Owner-authorized server path. Never persist service-role credentials or expose private RPC tokens. Minimize PII in the payload and audit receipt.
+
+### Verification
+
+Test reload before send, reload after send, response loss after remote commit, local-cache failure after commit, duplicate replay, same-key/different-payload rejection, concurrent same-key requests, stale-revision conflict, offline queue retention, and successful authoritative rehydration. Assert exactly one ledger transaction and one result for each logical operation.
+
+**Approval:** Owner approval required before changing the financial client/server protocol or enabling cloud sync.  
+**Next action:** integrate this outbox contract with the existing offline-sync architecture in a design review; do not implement yet.
