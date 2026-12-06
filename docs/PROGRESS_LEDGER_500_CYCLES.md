@@ -46,8 +46,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 28 | Designed a durable pending-mutation outbox and response contract for stable idempotency across reloads, network loss, remote-commit/local-cache failure, and cloud reconciliation. | Client/server protocol proposal documented; no implementation or financial request sent |
 | 29 | Reviewed RECOIN cloud/local reconciliation and failure handling. The current coordinator mutates/persists a local candidate before remote CAS, then attempts a local restore; a failed restore can leave the candidate in memory. Conflict refresh ignores the apply result, and tests do not cover these failure branches. | Reconciliation state-machine gap documented; no cloud activation or financial change |
 | 30 | Audited offline queue storage, replay, descendant creation/evolution endpoints, and IndexedDB helpers. The queue stores transaction_id/base_revision but replay does not send them; the server endpoints do not deduplicate by operation ID or enforce the queued base revision. A lost response can cause duplicate descendant creation/evolution. | Offline replay integrity defect confirmed; no queued or project data changed |
+| 31 | Designed the offline mutation replay correction: stable idempotency key and payload hash per logical action, server-side receipt/deduplication, base-revision compare-and-swap, explicit queue states, and restart-safe retry. | Remediation and regression matrix documented; no code or queued records changed |
 
-**Meaningful cycles completed:** 30  
+**Meaningful cycles completed:** 31  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -111,7 +112,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 31: prepare the offline mutation replay remediation and regression matrix, including stable operation IDs, server deduplication, base-revision checks, queue status recovery, and legacy helper consolidation. Do not modify or replay existing queued data. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 32: return to the Stage 1A-2 data-preservation checkpoint and inspect the exact current main/PR #34 rollback implementation, test coverage, and remaining failure boundaries. Keep all changes read-only until Owner approval. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -678,3 +679,48 @@ Test reload before send, reload after send, response loss after remote commit, l
 - **Verification:** static import search, TypeScript build, offline enqueue/read/update/delete tests, IndexedDB transaction failure tests, and browser restart/replay tests.
 - **Approval:** Owner approval required before deleting or moving the legacy helper.
 - **Next action:** document the authoritative helper and verify no server/test/build import depends on the root file.
+
+
+## Cycle 31 — Offline mutation replay remediation design
+
+This is a design proposal only. Existing IndexedDB queue records were not changed or replayed.
+
+### Queue record contract
+
+Add stable idempotency_key and canonical payload_hash to each logical operation. Retain transaction_id as the domain transaction reference where relevant. Store actor reference, endpoint, method, payload, base_revision, created_at, retry_count, status, last_error, and last authoritative result. The key and payload hash must survive browser restart and every retry.
+
+### Replay lifecycle
+
+1. Persist the queue item before displaying “queued”.
+2. On reconnect, revalidate the current authenticated actor and server permissions; queued permissions are never trusted.
+3. Mark the item sending and send the same idempotency key and original base_revision on every attempt.
+4. Server binds the key to actor, endpoint, and payload hash. Same key/same payload returns the original result; same key/different payload is rejected.
+5. Server checks the base revision/current descendant version atomically before mutation. Stale work returns 409 with the authoritative current version and moves to conflict_review.
+6. Delete/complete the queue item only after an authoritative success receipt is received and locally recorded.
+7. If the response is lost, IndexedDB deletion fails, or the browser restarts, replay the exact same key/payload; server deduplication returns the original result.
+8. If permission was revoked while offline, server rejects the action and records the denied outcome; no descendant or version is created.
+9. If IndexedDB status persistence fails, do not report the operation as safely queued or completed.
+
+### Server requirements
+
+- Add idempotency receipt storage with unique operation key, actor, endpoint, canonical payload hash, result reference, and committed revision.
+- Wrap receipt creation and descendant create/evolve mutation in one atomic transaction.
+- Add expected parent/descendant revision parameters and compare-and-swap semantics.
+- Keep authorization checks in the server/store layer; replay must not bypass Owner authority, protected lineage, or current permissions.
+- Return structured operation ID, committed flag, current revision, duplicate flag, and conflict details on both success and error.
+- Use bounded retention only for non-financial operation receipts; retain financial receipts under the approved audit policy.
+
+### Regression matrix
+
+- Offline create -> app restart -> online replay -> exactly one descendant.
+- Server commits create but response is dropped -> replay same key -> original result, no duplicate.
+- Server commits evolve but response is dropped -> replay same key -> one version only.
+- Same key with changed payload -> reject.
+- Stale base revision -> 409/conflict_review, no mutation.
+- Permission revoked while queued -> reject at replay, no mutation.
+- Two tabs replay same operation concurrently -> one commit and one duplicate result.
+- IndexedDB write/status/delete failure -> queue remains recoverable and UI does not falsely report completion.
+- Current server permissions and protected lineage are rechecked on every replay.
+
+**Approval:** Owner approval required before changing queue schema, server endpoints, or store mutation contracts.  
+**Next action:** prepare an additive API/store migration proposal and run the full matrix in disposable tests; do not modify existing queue data.
