@@ -54,8 +54,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 36 | Audited local backup retention, inventory, quarantine listing, and recovery verification. Confirmed automatic retention pruning deletes older archives/manifests, malformed manifests are silently skipped, and local gzip verification has no decompression output ceiling. | Backup preservation and recovery gaps documented; no backup was created, deleted, or restored |
 | 37 | Traced Owner backup API and startup recovery. Confirmed malformed/orphaned artifacts are hidden from the Owner status snapshot; startup migration continues even if its pre-migration backup fails; missing-primary/no-valid-backup path initializes fresh state; and recovery writes are not checked before returning recovered state. | Startup recovery fail-closed gaps documented; no startup, backup, or restore operation executed |
 | 38 | Compared main persistence with PR #32. Main still writes primary and .last-good sequentially without a transaction journal. PR #32 adds a journal but is an open Draft; its recovery lacks prior-image digests, strict base64 validation, and read-back verification before journal deletion, and depends on best-effort directory fsync. | Integration status and journal gaps documented; no source change or merge |
+| 39 | Audited local/Supabase authentication, Owner claim, logout, session revocation, and backup preconditions. Confirmed local revoke persistence is unchecked, direct Supabase-token fallback bypasses the local revocation list, logout does not revoke Supabase sessions, and Owner claim ignores pre-operation backup/persistence failure. | Authentication/Owner protection gaps documented; no credentials or sessions changed |
 
-**Meaningful cycles completed:** 38  
+**Meaningful cycles completed:** 39  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -119,7 +120,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 39: audit Owner authentication, session revocation, permission checks, and persistence of identity/session records across main and PR #32; verify that the proposed transaction changes do not weaken Owner protection. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 40: design the authentication remediation contract for durable logout/revocation, Supabase session invalidation, Owner claim backup gating, and stable production signing-key configuration. Do not change credentials or sessions. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -890,3 +891,34 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 - Keep RECOIN cloud sync and Stage 1B disabled. Submit the focused change for Owner review; do not merge without approval.
 
 **Status:** main remains unchanged; PR #32 remains Draft/unmerged. No project data, backup, database, or deployment was modified.
+
+
+### RE-028 — Supabase bearer-token fallback bypasses local session revocation
+- **Evidence:** requireAuth checks store.isSessionRevoked(payload.sid) for locally signed tokens. Its direct Supabase JWT fallback verifies the token with verifySupabaseAccessToken(), maps the session to sb_[authUserId], and proceeds without checking store.isSessionRevoked(). The /api/auth/logout route only calls store.revokeSession(req.sessionId); it does not call Supabase signOut/admin sign-out.
+- **Root cause:** local session revocation is applied to the local HMAC token path but not consistently to the direct Supabase bearer-token path.
+- **Security implications:** a client presenting a valid Supabase access JWT directly can log out locally, receive {ok:true}, and continue using the same JWT through requireAuth until Supabase expiry/revocation because the local revoked-session list is not checked.
+- **Solution:** either disallow direct Supabase JWTs at application endpoints and require the app-issued HMAC session token, or bind Supabase session identity to a unique verified session ID and check a durable revocation record on every request. Logout must invalidate the corresponding Supabase session where supported and revoke the local session.
+- **Verification:** test local token logout, direct Supabase token logout, token reuse after logout, multiple simultaneous sessions, expired/revoked Supabase tokens, and session revocation after restart.
+- **Approval:** Owner approval required before changing authentication/session semantics.
+- **Next action:** choose the supported token model and prepare a compatibility migration; do not revoke any live session.
+
+### RE-029 — Logout can report success when session revocation was not durably persisted
+- **Evidence:** store.revokeSession() appends the session ID and calls void persistToDisk() without checking lastPersistError or a commit result. /api/auth/logout always responds {ok:true} after calling revokeSession(). Main persistToDisk catches write failures and returns void.
+- **Root cause:** session revocation is treated as an ordinary best-effort state write rather than a security-critical durable commit.
+- **Security implications:** if persistence fails, the revoked session may become valid again after restart. The client receives a success response despite the revocation not being durable.
+- **Solution:** make revokeSession return a structured durable result. Persist revocation through the strict state commit path; only return logout success after verified commit. On uncertain persistence, block privileged operations, report logout/revocation pending, and preserve a durable independent revocation record if the main state store is unavailable.
+- **Verification:** inject primary, last-good, journal, directory-fsync, and read-back failures during logout; assert no success response until revocation is durable and verify the token remains denied after restart.
+- **Approval:** Owner approval required before changing session persistence.
+- **Next action:** include session revocation in the strict persistence design; do not change live sessions.
+
+### RE-030 — Owner credential claim ignores pre-operation backup and persistence failure
+- **Evidence:** claimOwnerPassword() calls createPreOperationBackup() but ignores its nullable result. It then changes password_hash and owner_claimed, records audit, calls void persistToDisk(), and returns {ok:true}. createPreOperationBackup() catches errors and returns null; persistToDisk() records lastPersistError but does not throw or return a result.
+- **Root cause:** Owner credential mutation is not gated on a verified backup and durable state commit.
+- **Security/data implications:** Owner claim may be reported successful without a verified pre-operation backup or durable credential state. A restart can leave the Owner claim/password in an inconsistent state, risking lockout or unexpected re-claim behavior.
+- **Solution:** require a successfully created, read-back/hash-verified pre-operation backup before changing Owner credentials. Stage the credential update, persist it through the strict transaction journal, verify primary and .last-good, and only then return success. On failure, restore exact previous state and retain the recovery journal.
+- **Verification:** inject backup archive/manifest write failures, primary/last-good write failures, directory-fsync failures, and read-back mismatch. Assert Owner credentials and owner_claimed remain exactly unchanged unless the full commit is verified; verify login before and after restart.
+- **Approval:** Owner approval required before changing Owner authentication or claim behavior.
+- **Next action:** prepare a fail-closed Owner claim transaction proposal; do not alter Owner credentials.
+
+### Additional authentication configuration note
+security.ts uses a random in-memory signing key when SESSION_SECRET is absent. This avoids a hardcoded signing secret, but every server restart invalidates all locally signed sessions. Production should require a stable, high-entropy SESSION_SECRET or explicitly report that only ephemeral sessions are available. No secret value was inspected or exposed.
