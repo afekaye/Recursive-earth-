@@ -178,7 +178,9 @@ export function buildAppStateProjectionV2(state: unknown): AppStateProjectionV2 
 }
 
 export function validateAppStateProjectionV2(value: unknown): AppStateProjectionV2 | null {
-  if (!isRecord(value) || value.schema_version !== 2 || !isRecord(value.domains) ||
+  if (!isRecord(value) || Object.keys(value).some((key) =>
+        key !== 'schema_version' && key !== 'domains' && key !== 'source_sha256') ||
+      value.schema_version !== 2 || !isRecord(value.domains) ||
       typeof value.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   try {
     const domainKeys = Object.keys(value.domains);
