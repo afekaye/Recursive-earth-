@@ -152,3 +152,29 @@ test('unrecoverable application-state corruption never seeds a new identity repo
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('failed profile persistence rolls back the new identity credential instead of leaving an orphan account', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-identity-create-rollback-'));
+  try {
+    const store = makeStore(root);
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    (store as unknown as { persistenceBlockedOnCorruption: boolean }).persistenceBlockedOnCorruption = true;
+    const result = store.createLoveUser({
+      email: 'rolled-back-identity@example.test',
+      display_name: 'Rolled Back Identity',
+      role: 'love',
+      clearance_tier: 1,
+      password: 'StrongTestPassword123!',
+      permissions: steward.permissions,
+      actor: owner,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(store.getUserByEmail('rolled-back-identity@example.test'), null);
+    const identity = JSON.parse(readFileSync(join(root, 'state.json.identity.json'), 'utf8'));
+    assert.equal(identity.accounts.some((item: { email: string }) =>
+      item.email === 'rolled-back-identity@example.test'), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
