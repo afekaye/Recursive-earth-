@@ -624,3 +624,27 @@ The session repository deliberately requires `fs.constants.O_NOFOLLOW` and fails
 Linux/Ubuntu CI currently validates the implementation on that runner only. Android/Termux, macOS, Windows, network filesystems and container-mounted volumes have not been tested as production targets. Before activation, record the intended deployment OS/filesystem and verify lock-directory atomicity, rename semantics, file and directory fsync behavior, permissions/ownership and process topology on that exact target.
 
 The local file lock is only for cooperating processes sharing a filesystem with the expected atomic directory/rename semantics. It is not a multi-host/distributed lock. Until the platform is selected and these guarantees are validated, keep the local adapter as a development/single-host option and do not treat the identity/session boundary as production-ready.
+
+## Durable session commit-recovery marker (2026-12-06)
+
+The file-backed session repository now uses a persistent sibling marker, `.recovery-required`, as a fail-closed transaction boundary:
+
+1. Under the existing exclusive lock, create the marker with exclusive creation and owner-only permissions.
+2. Write and fsync the marker, then fsync its parent directory. If this directory synchronization is unsupported or fails, do not rename session data.
+3. Write and fsync the replacement session file, then atomically rename it over the active file.
+4. Fsync the parent directory to make the replacement durable.
+5. Remove the marker and fsync the parent directory again.
+6. Every repository operation checks for the marker while holding the lock. If present, startup and subsequent operations fail closed; no automatic rollback or stale session restore is attempted.
+
+A pre-rename failure removes the marker only when marker removal and parent-directory synchronization both succeed. If cleanup durability is uncertain, the marker is retained and the repository is blocked. Any failure after rename retains the marker and blocks the current instance. If marker removal succeeds but its final directory fsync fails, the replacement file had already passed its own directory fsync; after restart, either a surviving marker blocks safely or a durable marker absence exposes the already-synchronized replacement.
+
+**Operator recovery is intentionally manual.** Stop every process using the repository, preserve a byte-for-byte copy of the session file, marker, and signing-key configuration, inspect the active session file and transaction state, and choose the conservative recovery path: invalidate existing signed tokens by rotating the active HMAC signing key and require reauthentication. Remove the marker only after the operator has selected and documented that recovery decision, then fsync the containing directory. Do not restore an older session snapshot or infer that an interrupted issuance/revocation should be replayed. If the filesystem cannot fsync its directory, do not activate this file backend.
+
+New regression coverage includes:
+- A process killed during the marked write leaves a marker that blocks a new repository instance.
+- Unsupported directory fsync prevents the session-data rename.
+- Directory-fsync failure after rename leaves the marker and blocks restart.
+- Marker-removal failure leaves the repository quarantined.
+- File-write/fsync/rename failures before rename preserve the prior repository when marker cleanup is durably completed.
+
+The local adapter remains Linux/Ubuntu-tested only. Its filesystem durability guarantees must still be validated on the intended production host and filesystem. This work does not enable multi-host locking, alter Supabase, deploy, merge PR #33, modify canonical roots, or write to `re_descendants`. The PR remains Draft and unmerged until the full CI suite for this exact head passes and the operator recovery procedure is reviewed.
