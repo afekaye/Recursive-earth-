@@ -75,6 +75,7 @@ begin
      or p_expires_at <= p_issued_at
      or p_token_sha256 is null
      or p_token_sha256 !~ '^[0-9a-f]{64}$'
+     or p_auth_provider is null
      or p_auth_provider not in ('local', 'supabase') then
     raise invalid_parameter_value using message = 'invalid session issue arguments';
   end if;
@@ -122,7 +123,41 @@ create or replace function public.re_recursive_earth_session_authorize(
 )
 returns boolean
 language plpgsql
-stable
+security definer
+set search_path = ''
+as $function$
+begin
+  if coalesce(auth.jwt() ->> 'role', '') <> 'service_role' then
+    raise insufficient_privilege using message = 'service role required';
+  end if;
+
+  if p_session_id is null or p_identity_id is null
+     or p_token_sha256 is null or p_token_sha256 !~ '^[0-9a-f]{64}
+    select 1
+    from private.recursive_earth_auth_sessions as s
+    join public.identities as i on i.id = s.identity_id
+    where s.id = p_session_id
+      and s.identity_id = p_identity_id
+      and s.auth_provider = p_auth_provider
+      and s.external_auth_user_id is not distinct from p_external_auth_user_id
+      and s.external_auth_session_id is not distinct from p_external_auth_session_id
+      and s.token_sha256 = p_token_sha256
+      and s.revoked_at is null
+      and s.expires_at > pg_catalog.clock_timestamp()
+      and i.status = 'active'
+      and (s.auth_provider = 'local'
+           or i.external_auth_id = s.external_auth_user_id)
+  );
+end
+$function$;
+
+create or replace function public.re_recursive_earth_session_revoke(
+  p_session_id uuid,
+  p_identity_id uuid,
+  p_token_sha256 text
+)
+returns boolean
+language plpgsql
 security definer
 set search_path = ''
 as $function$
@@ -133,6 +168,85 @@ begin
 
   if p_session_id is null or p_identity_id is null
      or p_token_sha256 is null or p_token_sha256 !~ '^[0-9a-f]{64}$' then
+    return false;
+  end if;
+
+  update private.recursive_earth_auth_sessions as s
+     set revoked_at = coalesce(s.revoked_at, pg_catalog.clock_timestamp())
+   where s.id = p_session_id
+     and s.identity_id = p_identity_id
+     and s.token_sha256 = p_token_sha256;
+
+  return found;
+end
+$function$;
+
+create or replace function public.re_recursive_earth_session_revoke_auth_session(
+  p_external_auth_user_id uuid,
+  p_external_auth_session_id uuid
+)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_count integer;
+begin
+  if coalesce(auth.jwt() ->> 'role', '') <> 'service_role' then
+    raise insufficient_privilege using message = 'service role required';
+  end if;
+
+  if p_external_auth_user_id is null or p_external_auth_session_id is null then
+    raise invalid_parameter_value using message = 'both Supabase Auth UUIDs are required';
+  end if;
+
+  update private.recursive_earth_auth_sessions as s
+     set revoked_at = coalesce(s.revoked_at, pg_catalog.clock_timestamp())
+   where s.auth_provider = 'supabase'
+     and s.external_auth_user_id = p_external_auth_user_id
+     and s.external_auth_session_id = p_external_auth_session_id
+     and s.revoked_at is null;
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end
+$function$;
+
+-- SECURITY DEFINER is not a substitute for function-level authorization.
+-- Explicitly remove PostgreSQL's default PUBLIC EXECUTE grant.
+revoke all on function public.re_recursive_earth_resolve_identity(uuid)
+  from public, anon, authenticated;
+revoke all on function public.re_recursive_earth_session_issue(uuid, uuid, text, uuid, uuid, text, timestamptz, timestamptz)
+  from public, anon, authenticated;
+revoke all on function public.re_recursive_earth_session_authorize(uuid, uuid, text, uuid, uuid, text)
+  from public, anon, authenticated;
+revoke all on function public.re_recursive_earth_session_revoke(uuid, uuid, text)
+  from public, anon, authenticated;
+revoke all on function public.re_recursive_earth_session_revoke_auth_session(uuid, uuid)
+  from public, anon, authenticated;
+
+grant execute on function public.re_recursive_earth_resolve_identity(uuid) to service_role;
+grant execute on function public.re_recursive_earth_session_issue(uuid, uuid, text, uuid, uuid, text, timestamptz, timestamptz) to service_role;
+grant execute on function public.re_recursive_earth_session_authorize(uuid, uuid, text, uuid, uuid, text) to service_role;
+grant execute on function public.re_recursive_earth_session_revoke(uuid, uuid, text) to service_role;
+grant execute on function public.re_recursive_earth_session_revoke_auth_session(uuid, uuid) to service_role;
+
+-- Deliberately no raw bearer/refresh token, password, cookie, or JWT storage.
+-- Deliberately no DELETE function or DELETE privilege.
+-- The Auth session revocation RPC above revokes Recursive Earth app sessions
+-- bound to the Auth session_id only. It does NOT revoke the underlying
+-- Supabase refresh-token family. The server must call Supabase Auth signOut
+-- with the user's verified access JWT (scope: local) when full Auth logout is
+-- required; Supabase access JWTs can remain valid until exp.
+--
+-- Deployment order when separately approved:
+--   1. Apply IDENTITY_SESSION_PERSISTENCE.proposed.sql.
+--   2. Apply this file.
+--   3. Verify role grants, function definitions, and table RLS.
+--   4. Only then implement a Supabase RPC repository adapter and run live
+--      integration tests. Do not enable legacy adoption as a steady state.
+ then
     return false;
   end if;
 
