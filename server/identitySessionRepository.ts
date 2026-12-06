@@ -137,7 +137,24 @@ export class IdentitySessionRepository {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     recoverStateCommit(this.filePath, this.lastGoodPath);
     if (fs.existsSync(this.filePath)) {
-      this.document = validateDocument(JSON.parse(fs.readFileSync(this.filePath, 'utf8')));
+      try {
+        this.document = validateDocument(JSON.parse(fs.readFileSync(this.filePath, 'utf8')));
+      } catch (primaryError) {
+        if (!fs.existsSync(this.lastGoodPath)) throw primaryError;
+        try {
+          const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
+          this.persist(recovered);
+          this.document = recovered;
+        } catch (lastGoodError) {
+          throw new Error(
+            `Identity primary and last-good records are both unusable; authentication startup is blocked. Primary: ${primaryError instanceof Error ? primaryError.message : 'invalid primary'}. Last-good: ${lastGoodError instanceof Error ? lastGoodError.message : 'invalid last-good'}.`,
+          );
+        }
+      }
+    } else if (fs.existsSync(this.lastGoodPath)) {
+      const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
+      this.persist(recovered);
+      this.document = recovered;
     } else {
       if (!options.legacy || !Array.isArray(options.legacy.users) ||
           options.legacy.users.length === 0 || !options.legacy.users.some((u) => u.id && u.email)) {
