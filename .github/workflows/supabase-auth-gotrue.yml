@@ -58,6 +58,7 @@ jobs:
             -e GOTRUE_DB_DB_NAMESPACE=auth \
             -e GOTRUE_JWT_SECRET="$RE_AUTH_JWT_SECRET" \
             -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_SITE_URL=http://localhost:3000 \
             supabase/gotrue:v2.199.0 auth migrate
 
           PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
