@@ -32,8 +32,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 14 | Inspected PR #33's isolated child-creation lock fixture and workflow. The exact-head PostgreSQL lock-contract run passed, but the fixture uses a simplified test schema/function and does not exercise the complete live create_child_app function, service-role branch, canonical-root checks, generation limits, or all five inserts. The PR review document's statement that CI is pending is stale. | Test scope and documentation gap identified; full disposable function integration remains outstanding |
 | 15 | Designed a full disposable PostgreSQL 17 integration matrix for the complete create_child_app function, including Owner/delegated/service-role paths, canonical-root and autonomy checks, five-table atomicity, grant/identity races, parent-row concurrency, and exact function ACLs. | Test plan documented; not executed; no live database changes |
 | 16 | Independently enumerated live public foreign keys and checked whether each has a valid, non-partial covering index. Confirmed 74 total FKs, 51 uncovered across 30 tables, but only about 10 estimated rows across all affected tables; most affected tables are empty. | Read-only performance ranking completed; no indexes added or removed |
+| 17 | Inspected PostgreSQL index-usage statistics. The statistics reset dates to 13 November 2026; 13 advisory-listed secondary indexes show zero scans, but most associated tables are empty or contain only a few rows. Some are important future authorization/lineage indexes. | Low-usage status verified; no index deletion or DDL justified |
 
-**Meaningful cycles completed:** 16  
+**Meaningful cycles completed:** 17  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -97,7 +98,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 17: inspect live index-usage statistics, table cardinalities, and representative query plans to distinguish indexes that are genuinely redundant from indexes that have not yet seen workload. Continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 18: audit the RECOIN transaction coordinator and server-side RPC path for atomicity, idempotency, revision conflicts, replay protection, and append-only financial history. Keep cloud sync disabled and do not seed data. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -235,3 +236,12 @@ Read-only catalog analysis independently confirmed the Supabase linter count:
 
 **Decision:** do not add all 51 indexes and do not remove the 13 unused indexes. First inspect index usage, table growth, delete/update paths, and representative query plans. Any live index DDL requires Owner approval and a disposable benchmark.
 
+
+
+## Cycle 17 — Index-usage and retention review
+
+Read-only PostgreSQL statistics show the database statistics were last reset on 13 November 2026. The 13 secondary indexes flagged as unused have zero recorded scans since that reset, but the associated tables are mostly empty or contain only a few rows. The same statistics also show zero scans on several primary-key indexes; this demonstrates why zero scans in a low-traffic database cannot justify index deletion.
+
+The unused secondary indexes include access/Owner identity lookup, parent/status lookup, autonomy profile lookup, descendant-event lookup, evolution-event lookup, generation-lineage lookup, and the RECOIN mutation timestamp index. Several directly support planned authorization, audit, lineage, or sync workloads.
+
+**Assessment:** no index is proven redundant. Keep all indexes. Reassess after representative application traffic and workload-specific query plans exist. No DDL was performed.
