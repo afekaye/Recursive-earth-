@@ -170,6 +170,19 @@ export class SessionRepository {
     return this.issue(input);
   }
 
+  /** Revoke only when the caller presents the exact persisted session identity and token. */
+  revokeExact(input: { sid: string; userId: string; token: string }): boolean {
+    if (!input.sid || !input.userId || typeof input.token !== 'string' || input.token.length === 0) return false;
+    const fingerprint = crypto.createHash('sha256').update(input.token).digest('hex');
+    const existing = this.records.find((r) => r.sid === input.sid);
+    if (!existing || existing.userId !== input.userId || existing.tokenSha256 !== fingerprint) return false;
+    if (existing.revokedAt) return true;
+    this.persist(this.records.map((r) => r.sid === input.sid
+      ? { ...r, revokedAt: new Date().toISOString() }
+      : r));
+    return true;
+  }
+
   revoke(sid: string): boolean {
     const existing = this.records.find((r) => r.sid === sid);
     if (!existing || existing.revokedAt) return Boolean(existing?.revokedAt);
