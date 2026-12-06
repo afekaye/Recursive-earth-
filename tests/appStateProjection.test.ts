@@ -30,6 +30,12 @@ test('projection rejects credential-like fields nested inside an otherwise inclu
   assert.throws(() => buildAppStateProjection({
     quantum_experiments: [{ id: 'q1', api_key: 'secret' }],
   }), /prohibited/);
+  assert.throws(() => buildAppStateProjection({
+    desktop_preferences: { user1: { refreshToken: 'secret' } },
+  }), /prohibited/);
+  assert.throws(() => buildAppStateProjection({
+    desktop_preferences: { user1: { passkeyCredential: 'secret' } },
+  }), /prohibited/);
 });
 
 test('projection rejects unclassified future top-level state fields', () => {
