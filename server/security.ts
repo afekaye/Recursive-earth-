@@ -44,6 +44,9 @@ export interface SessionTokenPayload {
   email: string;
   role: string;
   sid: string;
+  authProvider?: 'local' | 'supabase';
+  externalAuthUserId?: string | null;
+  externalAuthSessionId?: string | null;
   exp: number;
 }
 
@@ -85,6 +88,11 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
       typeof parsed.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parsed.email) ||
       typeof parsed.role !== 'string' || !allowedRoles.has(parsed.role) ||
       typeof parsed.sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(parsed.sid) ||
+      (parsed.authProvider !== undefined && parsed.authProvider !== 'local' && parsed.authProvider !== 'supabase') ||
+      (parsed.externalAuthUserId !== undefined && parsed.externalAuthUserId !== null && (typeof parsed.externalAuthUserId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.externalAuthUserId))) ||
+      (parsed.externalAuthSessionId !== undefined && parsed.externalAuthSessionId !== null && (typeof parsed.externalAuthSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.externalAuthSessionId))) ||
+      (parsed.authProvider === 'supabase' && (!parsed.externalAuthUserId || !parsed.externalAuthSessionId)) ||
+      (parsed.authProvider === 'local' && (parsed.externalAuthUserId != null || parsed.externalAuthSessionId != null)) ||
       !Number.isSafeInteger(parsed.exp) || (parsed.exp as number) <= Date.now()
     ) return null;
     return parsed as SessionTokenPayload;
