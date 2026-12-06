@@ -13,6 +13,7 @@ import {
   verifySessionToken,
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { SessionRepository } from './server/sessionRepository.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -57,6 +58,32 @@ import type {
   SponsorshipRecord,
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
+
+const sessionRepository = new SessionRepository();
+
+function issueApplicationSession(
+  user: EcosystemUser,
+  authProvider: 'local' | 'supabase' = 'local'
+): { sid: string; token: string } {
+  const sid = crypto.randomUUID();
+  const token = signSessionToken({
+    uid: user.id,
+    email: user.email,
+    role: user.role,
+    sid,
+  });
+  const payload = verifySessionToken(token);
+  if (!payload || !sessionRepository.authorize({
+    sid,
+    userId: user.id,
+    token,
+    expiresAt: payload.exp,
+    authProvider,
+  })) {
+    throw new Error('Unable to persist the authentication session safely.');
+  }
+  return { sid, token };
+}
 
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
@@ -139,8 +166,16 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   const payload = verifySessionToken(token);
   if (payload) {
-    if (store.isSessionRevoked(payload.sid)) {
-      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+    if (
+      store.isSessionRevoked(payload.sid) ||
+      !sessionRepository.authorize({
+        sid: payload.sid,
+        userId: payload.uid,
+        token,
+        expiresAt: payload.exp,
+      })
+    ) {
+      res.status(401).json({ error: 'Session expired, revoked, or unavailable. Please sign in again.' });
       return;
     }
     const user = store.getUserById(payload.uid);
@@ -182,8 +217,19 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         return;
       }
     }
+    const externalSessionId = `sb_${crypto.createHash('sha256').update(token).digest('hex').slice(0, 32)}`;
+    if (!sessionRepository.authorize({
+      sid: externalSessionId,
+      userId: user.id,
+      token,
+      expiresAt: sbIdentity.expiresAt,
+      authProvider: 'supabase',
+    })) {
+      res.status(401).json({ error: 'Supabase session expired or revoked. Please sign in again.' });
+      return;
+    }
     req.authUser = user;
-    req.sessionId = `sb_${sbIdentity.authUserId}`;
+    req.sessionId = externalSessionId;
     next();
     return;
   }
@@ -449,13 +495,7 @@ async function startServer() {
       res.status(400).json({ error: result.error || 'Unable to claim Owner Authority.' });
       return;
     }
-    const sid = crypto.randomUUID();
-    const token = signSessionToken({
-      uid: result.user.id,
-      email: result.user.email,
-      role: result.user.role,
-      sid,
-    });
+    const { sid, token } = issueApplicationSession(result.user);
     const login_coin = store.awardLoginCoin(result.user, sid);
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
@@ -469,13 +509,7 @@ async function startServer() {
     }
     const result = store.authenticateUser(email, password);
     if (result.ok && result.user) {
-      const sid = crypto.randomUUID();
-      const token = signSessionToken({
-        uid: result.user.id,
-        email: result.user.email,
-        role: result.user.role,
-        sid,
-      });
+      const { sid, token } = issueApplicationSession(result.user);
       const login_coin = store.awardLoginCoin(result.user, sid);
       if (result.user.role === 'owner') {
         setArchiveSessionCookie(req, res, token);
@@ -508,13 +542,7 @@ async function startServer() {
           if (!profileSyncOk) {
             console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
           }
-          const sid = crypto.randomUUID();
-          const token = signSessionToken({
-            uid: profile.id,
-            email: profile.email,
-            role: profile.role,
-            sid,
-          });
+          const { sid, token } = issueApplicationSession(profile, 'supabase');
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
             actor_id: profile.id,
@@ -557,6 +585,7 @@ async function startServer() {
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
     if (req.sessionId) {
+      sessionRepository.revoke(req.sessionId);
       store.revokeSession(req.sessionId);
     }
     clearArchiveSessionCookie(res);
