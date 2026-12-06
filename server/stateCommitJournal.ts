@@ -42,6 +42,13 @@ function restore(filePath: string, image: JournalFileImage, write: WriteFile): v
   write(filePath, Buffer.from(image.contentBase64, 'base64'));
 }
 
+function safeUnlink(filePath: string): void {
+  try { fs.unlinkSync(filePath); }
+  catch (error) {
+    if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+}
+
 function readJournal(journalPath: string): StateCommitJournal {
   const parsed: unknown = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
   if (
@@ -121,7 +128,13 @@ export function recoverStateCommit(primaryPath: string, lastGoodPath: string): '
   const journalPath = `${primaryPath}.commit-journal`;
   if (!fs.existsSync(journalPath)) return 'none';
 
-  const journal = readJournal(journalPath);
+  let journal: StateCommitJournal;
+  try { journal = readJournal(journalPath); }
+  catch (error) {
+    // Another local process may have completed recovery after our existence check.
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return 'none';
+    throw error;
+  }
   const primaryMatches =
     fs.existsSync(primaryPath) && digest(fs.readFileSync(primaryPath)) === journal.target_sha256;
   const lastGoodMatches =
@@ -129,13 +142,13 @@ export function recoverStateCommit(primaryPath: string, lastGoodPath: string): '
     (fs.existsSync(lastGoodPath) && digest(fs.readFileSync(lastGoodPath)) === journal.target_sha256);
 
   if (primaryMatches && lastGoodMatches) {
-    fs.unlinkSync(journalPath);
+    safeUnlink(journalPath);
     return 'committed';
   }
 
   // Do not load a mixed generation. Restore both exact pre-transaction images.
   restore(primaryPath, journal.previous_primary, atomicWriteFile);
   restore(lastGoodPath, journal.previous_last_good, atomicWriteFile);
-  fs.unlinkSync(journalPath);
+  safeUnlink(journalPath);
   return 'rolled_back';
 }
