@@ -69,6 +69,15 @@ test('authorize and revoke call distinct RPCs with the exact token fingerprint',
   assert.equal(calls[1].args.p_token_sha256, fingerprint);
 });
 
+test('Supabase-origin app session accepts a verified user UUID without retaining Auth session ID', async () => {
+  const session = { ...input(), externalAuthSessionId: null };
+  const { client, calls } = mockClient(() => ({ data: true, error: null }));
+  const repo = new SupabaseSessionRepository(client);
+  assert.equal(await repo.issue(session), true);
+  assert.equal(calls[0].args.p_external_auth_user_id, authUserId);
+  assert.equal(calls[0].args.p_external_auth_session_id, null);
+});
+
 test('revoke by verified Auth session returns the database affected-row count', async () => {
   const { client, calls } = mockClient(() => ({ data: 3, error: null }));
   const repo = new SupabaseSessionRepository(client);
