@@ -32,3 +32,28 @@ The automated test covers old-key verification during overlap, active-key-only s
 ## Scope boundary
 
 This runbook does not authorize production secret changes, live Supabase migration, deployment, PR merge, Supabase session adapter activation, or general application-state synchronization. Those remain separately gated.
+
+## Authentication-session persistence backup and restore
+
+The application-state backup manager deliberately excludes the separate SessionRepository file. Its restore operation must never overwrite, replace, or merge authentication-session records. A test in tests/backupManager.test.ts asserts that restoring an application-state backup leaves the authentication-session file byte-for-byte unchanged and that a revoked session remains revoked.
+
+Treat the session repository as security state, not ordinary application data:
+
+- Do not place the session file in general application-state archives, exports, or user-downloadable backups.
+- If operational disaster-recovery policy requires a copy, encrypt it with a separately managed backup key, restrict access to recovery operators, record integrity metadata, and keep it out of the application backup/restore path.
+- Never restore an older session-file snapshot over a newer live repository. Doing so can erase revocation tombstones and re-authorize a still-unexpired stolen token.
+- The safe default after session-store loss or corruption is to fail closed and require users to authenticate again. Create a fresh empty session repository; do not reconstruct sessions from an application-state backup.
+- If an incident requires restoring session records, first stop all application instances and perform a controlled security review. Reconcile all revocations newer than the snapshot, or rotate the active HMAC signing key and invalidate every token before bringing the restored repository online. Remove any previous verification key so old tokens cannot pass signature verification. Do not resume service until the restored store and key configuration are consistent across all instances.
+- Keep signing keys in a secret manager, not beside the session file or in the backup archive. A database/session-store backup and its HMAC signing key are separate recovery assets and must not be restored independently without an explicit recovery plan.
+
+### Backup/restore acceptance gate
+
+Before production approval, test on a disposable environment that:
+
+1. An application-state restore cannot modify authentication-session bytes or revive a revoked token.
+2. A missing/corrupt session file blocks authorization rather than silently adopting existing tokens.
+3. A session-store loss recovery starts with an empty repository and rejects old tokens after key rotation.
+4. Restoring a deliberately stale session snapshot is rejected by the recovery procedure unless revocation reconciliation or full token invalidation has been completed.
+5. Every server instance uses the same active key and the same authoritative session store; local file locking alone is not sufficient for a multi-instance deployment.
+
+This runbook records the safe recovery design; it does not claim that production backup/restore drills or multi-instance recovery have been executed.
