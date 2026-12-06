@@ -172,3 +172,21 @@ Important deployment boundary: the wrappers are proposal-only and have not been 
 The app-session revoke RPC does not revoke the underlying Supabase refresh-token family or invalidate already-issued Supabase access JWTs. The server must also call Supabase Auth `signOut({ scope: 'local' })` with the user's verified access JWT when full upstream logout is required. Supabase documents that access JWTs remain valid until their `exp` even after sign-out. See the official [session guide](https://supabase.com/docs/guides/auth/sessions) and [sign-out guide](https://supabase.com/docs/guides/auth/signout).
 
 The next implementation gate is to validate this proposal with static SQL checks and a no-cost isolated test path, then implement the Supabase-backed `SessionRepository` adapter behind the existing interface. No live migration, branch database, application-state repository, or deployment is authorized by this proposal.
+
+
+## Supabase session repository adapter (2026-12-06 continuation)
+
+A separately testable adapter now exists at `server/supabaseSessionRepository.ts`. It implements the five narrow RPC operations without replacing or changing the local file-backed `SessionRepository`. It is intentionally not wired into Express middleware or selected by an environment flag yet; production authentication therefore remains on the existing local persistence path until the proposal migration and integration gates are complete.
+
+The adapter:
+- Resolves only UUID-shaped external Auth IDs through `re_recursive_earth_resolve_identity`.
+- Sends the internal identity UUID separately from the external Auth user/session UUIDs.
+- Converts bearer tokens to SHA-256 fingerprints before any RPC call; the raw token is never an RPC argument.
+- Uses separate issue, authorize, individual-revoke, and Auth-session-revoke RPCs.
+- Fails closed on invalid inputs, RPC errors, unexpected response types, and unavailable functions.
+
+The shared `resolveInternalIdentityId` helper now targets the same dedicated resolver RPC, avoiding a dependency on the broader compatibility-bridge resolver name. This does not make the live login path operational: the resolver and session RPCs remain absent from the live database.
+
+A new `tests/supabaseSessionRepository.test.ts` suite covers resolver UUID validation, token fingerprint-only RPC arguments, distinct issue/authorize/revoke calls, Auth-session revocation counts, and fail-closed behavior. The package test command includes the suite. The tests have been authored and statically reviewed, but no GitHub Actions run has yet been returned for the latest commits; they must not be reported as executed/passing until CI supplies a result.
+
+Read-only live check on 2026-12-06 reconfirmed that all six required objects are absent: the private session table and five public RPCs. No live database object was created or changed. The adapter must remain unwired until both proposal migrations are approved/applied and a controlled integration test verifies grants, RLS, RPC return shapes, session lifecycle, and upstream Supabase Auth sign-out.
