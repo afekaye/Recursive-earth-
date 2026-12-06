@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildAppStateProjection,
+  validateAppStateProjection,
+} from '../server/appStateProjection.ts';
+
+test('projection includes only reviewed generic domains and is deterministic', () => {
+  const source = {
+    owner_email: 'owner@example.invalid',
+    owner_claimed: true,
+    users: [{ id: 'u1', password_hash: 'must-not-cross' }],
+    policies: { allow_external_integrations: false },
+    sectors: [{ id: 's1', access_policy: 'owner_only' }],
+    descendants: [{ id: 'protected-lineage' }],
+    recoin_wallets: [{ id: 'w1', balance: 100 }],
+    afekaye_sessions: [{ id: 'session1' }],
+  };
+  const first = buildAppStateProjection(source);
+  const second = buildAppStateProjection(source);
+  assert.deepEqual(first, second);
+  assert.deepEqual(Object.keys(first.domains), ['sectors']);
+  assert.equal(validateAppStateProjection(first)?.source_sha256, first.source_sha256);
+});
+
+test('projection rejects credential-like fields nested inside an otherwise included domain', () => {
+  assert.throws(() => buildAppStateProjection({
+    desktop_preferences: { user1: { theme: 'dark', access_token: 'secret' } },
+  }), /prohibited/);
+  assert.throws(() => buildAppStateProjection({
+    quantum_experiments: [{ id: 'q1', api_key: 'secret' }],
+  }), /prohibited/);
+});
+
+test('projection rejects unclassified future top-level state fields', () => {
+  assert.throws(() => buildAppStateProjection({
+    sectors: [],
+    future_sensitive_domain: [{ secret: 'unknown' }],
+  }), /Unclassified application-state field/);
+});
+
+test('projection rejects non-JSON values, non-finite numbers and excessive nesting', () => {
+  assert.throws(() => buildAppStateProjection({ sectors: [{ value: Number.NaN }] }), /Non-finite/);
+  assert.throws(() => buildAppStateProjection({ sectors: [{ value: new Date() }] }), /Non-JSON/);
+  let nested: unknown = 'leaf';
+  for (let i = 0; i < 35; i += 1) nested = { child: nested };
+  assert.throws(() => buildAppStateProjection({ sectors: nested }), /nesting/);
+});
+
+test('projection validator detects tampering and unknown domains', () => {
+  const projection = buildAppStateProjection({ sectors: [{ id: 's1' }] });
+  assert.equal(validateAppStateProjection(projection)?.source_sha256, projection.source_sha256);
+  assert.equal(validateAppStateProjection({ ...projection, source_sha256: '0'.repeat(64) }), null);
+  assert.equal(validateAppStateProjection({
+    ...projection,
+    domains: { ...projection.domains, users: [{ password_hash: 'x' }] },
+  }), null);
+});
