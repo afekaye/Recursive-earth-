@@ -139,6 +139,21 @@ export class IdentitySessionRepository {
     if (fs.existsSync(this.filePath)) {
       try {
         this.document = validateDocument(JSON.parse(fs.readFileSync(this.filePath, 'utf8')));
+        if (fs.existsSync(this.lastGoodPath)) {
+          try {
+            const lastGood = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
+            if (JSON.stringify(lastGood) !== JSON.stringify(this.document)) {
+              throw new Error('Identity primary and last-good generations do not match; authentication startup is blocked.');
+            }
+          } catch (lastGoodError) {
+            if (lastGoodError instanceof Error &&
+                lastGoodError.message.includes('generations do not match')) throw lastGoodError;
+            // The validated primary is authoritative when only the mirror is damaged.
+            this.persist(this.document);
+          }
+        } else {
+          this.persist(this.document);
+        }
       } catch (primaryError) {
         if (!fs.existsSync(this.lastGoodPath)) throw primaryError;
         try {
