@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -125,4 +125,21 @@ test('HTTP authentication requires durable sessions and maps verified Supabase i
   assert.equal((source.match(/store\.createSession\(/g) || []).length, 3);
   assert.match(source, /store\.linkSupabaseAuthIdentity\(user\.id, user\.email, sbIdentity\.authUserId\)/);
   assert.match(source, /store\.linkSupabaseAuthIdentity\(profile\.id, profile\.email, data\.user\.id\)/);
+});
+
+test('unrecoverable application-state corruption never seeds a new identity repository from emergency profiles', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-corrupt-identity-bootstrap-'));
+  const stateFile = join(root, 'state.json');
+  try {
+    writeFileSync(stateFile, '{corrupt application state');
+    const store = makeStore(root);
+    assert.equal(existsSync(`${stateFile}.identity.json`), false);
+    assert.throws(() => store.createSession(
+      store.getOwnerId(),
+      '20000000-0000-4000-8000-000000000099',
+    ));
+    assert.equal(store.isOwnerAuthConfigured().ownerClaimed, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
