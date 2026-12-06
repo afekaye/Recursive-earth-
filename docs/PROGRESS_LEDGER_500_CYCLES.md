@@ -59,8 +59,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 41 | Audited representative Owner, descendant, quantum, reverse-engineering, RECOIN, UCRE, NEGATIVE, and desktop endpoints. Confirmed several server-side gates work, but UCRE child creation does not validate parent visibility, restricted users can read the full NEGATIVE challenge feed including submitter emails, and Owner passkey records are metadata rather than WebAuthn authentication/step-up. | Permission and Owner assurance gaps documented; no permissions or access rules changed |
 | 42 | Designed permission remediation for UCRE parent lineage, NEGATIVE feed visibility, and high-impact Owner step-up. Defined actor-aware server lookups, privacy-minimized feed responses, real WebAuthn challenge verification, and action-bound short-lived step-up grants. | Authorization remediation and test matrix documented; no access rules or credentials changed |
 | 43 | Completed a current-main route/store audit. Corrected the offline replay finding: batch sync does send transaction_id/base_revision, but the queue is global with no actor_id, sign-out leaves it intact, server applies all items as the current actor, and processed_tx_ids stores only global IDs without payload hashes. | Cross-account queue replay and idempotency-binding risks confirmed; no queue entries or permissions changed |
+| 44 | Designed actor-partitioned offline queue and durable operation receipts, including safe handling of legacy unscoped entries, server-side actor/payload binding, replay states, and cross-tab/restart tests. | Offline identity/isolation design documented; no existing queue entries changed |
 
-**Meaningful cycles completed:** 43  
+**Meaningful cycles completed:** 44  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -124,7 +125,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 44: design actor-scoped offline queue partitioning and durable mutation receipts, including safe handling of existing unscoped queue entries and cross-account sign-out/login transitions. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 45: audit every Owner-only route and sensitive state mutation for recent-auth requirements, audit logging, backup gating, and persistence-result checks. Identify any high-impact path that bypasses the proposed Owner step-up contract. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -1087,3 +1088,58 @@ No permissions, sessions, credentials, or access rules were changed.
 - **Verification:** inject response loss after commit for direct create and evolve; retry same logical action and assert one descendant/version. Same key with changed payload must reject.
 - **Approval:** Owner approval required before changing descendant mutation APIs.
 - **Next action:** unify direct and offline descendant mutation contracts in a proposal; do not create or evolve any live descendant.
+
+
+## Cycle 44 — Actor-partitioned offline queue and durable receipt design
+
+Design only; no IndexedDB schema, queued item, server state, or processed transaction history was modified.
+
+### Queue schema and partitioning
+- Add immutable actor_id to every new OfflineMutation at enqueue time, sourced only from the authenticated app state.
+- Retain transaction_id as stable operation_id and add canonical payload_hash.
+- Partition queue reads, updates, status views, and replay by actor_id. Never list or submit another user's records under the current session.
+- On sign-out, pause the current user's queue without deleting it. On sign-in, resume only the authenticated user's partition.
+- Keep per-user offline snapshots as currently implemented; do not weaken the existing snapshot_[user.id] isolation.
+
+### Legacy unscoped queue migration
+- Existing IndexedDB records without actor_id must not be replayed automatically.
+- Preserve them unchanged in a clearly labelled unscoped-review state or move them transactionally to a dedicated legacy store without deleting the original until verified.
+- Offer an Owner/user review path to bind a legacy record only when the original actor can be established from trustworthy evidence and the user explicitly confirms. Never infer actor identity from the current login.
+- If origin cannot be established, keep the item quarantined and require manual resolution; do not silently clear it.
+
+### Server operation receipts
+Replace processed_tx_ids as the authoritative dedupe mechanism with durable receipts:
+- actor_id, operation_id, endpoint, method, canonical payload_hash, committed result/reference, committed revision, and timestamp.
+- Unique actor_id + operation_id.
+- Same actor/key/payload returns the original receipt.
+- Same actor/key with changed payload returns idempotency_conflict.
+- Different actor reusing a key returns actor_mismatch and never reveals another actor's receipt.
+- Keep unresolved and audit-relevant receipts; do not truncate to an arbitrary 2,000-entry window.
+
+Legacy processed_tx_ids cannot be reliably mapped to actors or payloads. Treat them as legacy unbound tombstones; a replay matching one must return legacy_receipt_unverified and remain in review, not be automatically cleared as success.
+
+### Replay state machine
+queued -> sending -> outcome_unknown -> committed_receipt -> locally_acknowledged
+
+Other outcomes:
+- conflict_review: stale base revision or changed target state.
+- rejected_unauthorized: actor mismatch or revoked permission.
+- legacy_unscoped_review: no reliable actor provenance.
+- idempotency_conflict: same key with different payload.
+- retry_required: transient transport/storage failure.
+
+### Acceptance tests
+- User A queues offline, signs out, User B signs in: A's item is neither displayed as B's work nor sent.
+- A signs back in: only A's items replay.
+- Forged actor_id is rejected by the server.
+- Same actor/key/payload replay returns the original receipt.
+- Same key with changed payload or different actor is rejected without clearing the queue.
+- Legacy items without actor_id remain quarantined and unchanged.
+- Legacy processed_tx_ids never auto-confirm a changed/unbound payload.
+- Two tabs replay the same operation concurrently: one commit, one duplicate receipt.
+- Browser restart preserves queue partition and receipt state.
+- Role/permission revocation while offline is enforced at replay.
+- IndexedDB write/delete failure never falsely reports queued/completed.
+
+**Approval:** Owner approval required before changing the offline queue schema, server receipts, or replay authorization.  
+**Next action:** prepare an additive IndexedDB migration and server receipt proposal; do not migrate existing queue entries.
