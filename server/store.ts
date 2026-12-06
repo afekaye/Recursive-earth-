@@ -2824,10 +2824,9 @@ export class RecursiveEarthStore {
     this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
     const ownerPasswordHash = hashSecret(password);
     try {
-      this.identityRepository!.upsertCredential({
+      this.identityRepository!.claimOwnerCredential({
         user_id: owner.id, email: owner.email, password_hash: ownerPasswordHash,
       });
-      this.identityRepository!.setOwnerClaimed(true);
     } catch (err) {
       return { ok: false, error: `Owner identity could not be durably saved; claim was not completed: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
     }
@@ -3152,10 +3151,9 @@ export class RecursiveEarthStore {
     // changing the profile's in-memory governance state.
     if (typeof updates.new_password === 'string') {
       try {
-        this.identityRepository!.upsertCredential({
+        this.identityRepository!.upsertCredentialAndRevokeSessions({
           user_id: target.id, email: target.email, password_hash: hashSecret(updates.new_password),
         });
-        this.identityRepository!.revokeAllSessions(target.id);
       } catch (err) {
         return { ok: false, error: `Credential update could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
       }
