@@ -121,6 +121,7 @@ async function issueApplicationSession(
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
   sessionId?: string;
+  externalAuthUserId?: string;
   externalAuthSessionId?: string;
 }
 
@@ -232,6 +233,7 @@ async function requireAuthInternal(req: AuthenticatedRequest, res: Response, nex
     }
     req.authUser = user;
     req.sessionId = payload.sid;
+    req.externalAuthUserId = payload.externalAuthUserId ?? undefined;
     req.externalAuthSessionId = payload.externalAuthSessionId ?? undefined;
     next();
     return;
@@ -274,6 +276,7 @@ async function requireAuthInternal(req: AuthenticatedRequest, res: Response, nex
     }
     req.authUser = user;
     req.sessionId = externalSessionId;
+    req.externalAuthUserId = sbIdentity.authUserId;
     req.externalAuthSessionId = sbIdentity.authSessionId;
     next();
     return;
@@ -688,8 +691,14 @@ async function startServer() {
         return;
       }
       if (req.externalAuthSessionId) {
+        // External Supabase session revocation must use the verified Auth UUID,
+        // never the distinct internal Recursive Earth identity UUID.
+        if (!req.externalAuthUserId) {
+          res.status(503).json({ error: 'External Auth identity is unavailable; sign-out is not confirmed. Please retry.' });
+          return;
+        }
         await sessionPersistence.revokeExternalAuthSession(
-          req.authUser.id,
+          req.externalAuthUserId,
           req.externalAuthSessionId
         );
       }
