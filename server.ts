@@ -99,7 +99,7 @@ function issueApplicationSession(
     externalAuthSessionId,
   });
   const payload = verifySessionToken(token);
-  if (!payload || !sessionRepository.authorize({
+  if (!payload || !sessionRepository.issue({
     sid,
     userId: user.id,
     token,
