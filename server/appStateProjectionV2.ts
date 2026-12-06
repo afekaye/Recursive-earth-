@@ -44,6 +44,9 @@ const SECTOR_KEYS = new Set([
 ]);
 const SECTOR_STATUSES = new Set(['active', 'locked_owner_only', 'maintenance', 'archived']);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const EMAIL_LIKE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const PHONE_LIKE = /(?:\+?\d[\d .()/-]{7,}\d)/;
+const ID_LIKE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -55,7 +58,16 @@ function boundedText(value: unknown, field: string, max: number): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max || CONTROL_CHARS.test(value)) {
     throw new Error(`Invalid sector ${field}.`);
   }
+  if (EMAIL_LIKE.test(value) || PHONE_LIKE.test(value)) {
+    throw new Error(`Invalid sector ${field}: personal contact data is not permitted.`);
+  }
   return value;
+}
+
+function opaqueReference(value: unknown, field: string, max = 128): string {
+  const text = boundedText(value, field, max);
+  if (!ID_LIKE.test(text) || text.includes('@')) throw new Error(`Invalid opaque reference: ${field}.`);
+  return text;
 }
 
 function isoTimestamp(value: unknown): string {
