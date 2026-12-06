@@ -8,7 +8,7 @@ const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 function getSigningKey(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured) {
-    if (configured.length < 32) {
+    if (configured.length < 32 || /replace-with|change-me|placeholder|example-secret/i.test(configured)) {
       throw new Error('SESSION_SECRET must contain at least 32 characters.');
     }
     return configured;
