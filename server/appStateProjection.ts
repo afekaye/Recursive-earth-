@@ -47,7 +47,7 @@ const KNOWN_STATE_DOMAINS = new Set<string>([
   ...EXCLUDED_DOMAINS,
 ]);
 
-const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|session|private_key|api_key)(?:_|$)/i;
+const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|passkey|authenticator|bearer|session|private_key|signing_key|api_key|access_key)(?:_|$)/i;
 
 export interface AppStateProjection {
   schema_version: 1;
@@ -84,7 +84,8 @@ function validateJsonTree(value: unknown, path: string, depth: number, budget: {
     throw new Error(`Non-JSON object in application-state projection at ${path}.`);
   }
   for (const [key, child] of Object.entries(value)) {
-    if (FORBIDDEN_KEY.test(key)) {
+    const normalizedKey = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    if (FORBIDDEN_KEY.test(normalizedKey)) {
       throw new Error(`Credential or runtime field is prohibited in application-state projection: ${path}.${key}`);
     }
     validateJsonTree(child, `${path}.${key}`, depth + 1, budget);
