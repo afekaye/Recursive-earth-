@@ -2777,7 +2777,7 @@ export class RecursiveEarthStore {
     return {
       envPasscodeActive,
       ownerClaimed: this.identityRepository?.getOwnerIdentity().claimed ?? false,
-      ownerEmail: this.state.owner_email,
+      ownerEmail: this.identityRepository?.getOwnerIdentity().email ?? this.state.owner_email,
       claimSecretConfigured: claimSecret.length >= 32,
     };
   }
@@ -2817,10 +2817,11 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Invalid first-run Owner claim authorization secret.' };
     }
     const normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail !== this.state.owner_email) {
+    const canonicalOwnerEmail = this.identityRepository?.getOwnerIdentity().email ?? this.state.owner_email;
+    if (normalizedEmail !== canonicalOwnerEmail) {
       return {
         ok: false,
-        error: `Only the verified Original Owner (${this.state.owner_email}) may claim Owner Authority.`,
+        error: `Only the verified Original Owner (${canonicalOwnerEmail}) may claim Owner Authority.`,
       };
     }
     if (password.length < 8) {
@@ -2921,7 +2922,7 @@ export class RecursiveEarthStore {
       }
 
       const ownerCredential = this.identityRepository?.getCredential(user.id);
-      if (!ownerCredential?.password_hash) {
+      if (!ownerCredential?.password_hash || ownerCredential.email !== normalizedEmail) {
         return {
           ok: false,
           error:
@@ -2956,7 +2957,8 @@ export class RecursiveEarthStore {
 
     // Love / Steward authentication
     const credential = this.identityRepository?.getCredential(user.id);
-    if (!credential?.password_hash || !verifySecret(password, credential.password_hash)) {
+    if (!credential?.password_hash || credential.email !== normalizedEmail ||
+        !verifySecret(password, credential.password_hash)) {
       this.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
