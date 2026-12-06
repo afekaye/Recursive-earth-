@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { IdentitySessionRepository } from '../server/identitySessionRepository.ts';
+
+const ownerId = '10000000-0000-4000-8000-000000000001';
+const otherId = '10000000-0000-4000-8000-000000000002';
+const sid = '20000000-0000-4000-8000-000000000001';
+const passwordHash = \`scrypt$\${'a'.repeat(32)}$\${'b'.repeat(128)}\`;
+
+test('identity credentials migrate once into a separate journaled persistence file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-identity-repository-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  try {
+    const legacy = {
+      owner_email: 'owner@example.com', owner_claimed: true,
+      users: [
+        { id: ownerId, email: 'owner@example.com', password_hash: passwordHash },
+        { id: otherId, email: 'love@example.com', password_hash: null },
+      ],
+    };
+    const repository = new IdentitySessionRepository({ filePath: file, legacy });
+    assert.equal(repository.getCredential(ownerId)?.password_hash, passwordHash);
+    assert.equal(repository.getOwnerIdentity().claimed, true);
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(stored.accounts.length, 2);
+    assert.equal(Object.hasOwn(stored, 'policies'), false);
+    assert.equal(Object.hasOwn(stored, 'sectors'), false);
+    assert.equal(fs.existsSync(\`\${file}.last-good\`), true);
+    assert.equal(repository.getStatus().accounts, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session creation, restart hydration and revocation are durable and identity-bound', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-session-repository-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  const legacy = {
+    owner_email: 'owner@example.com', owner_claimed: true,
+    users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }],
+  };
+  try {
+    const first = new IdentitySessionRepository({ filePath: file, legacy });
+    const issued = new Date().toISOString();
+    const expires = new Date(Date.now() + 60_000).toISOString();
+    first.createSession(ownerId, sid, issued, expires);
+    assert.equal(first.isSessionActive(sid, ownerId), true);
+    assert.equal(first.isSessionActive(sid, otherId), false);
+    const restarted = new IdentitySessionRepository({ filePath: file });
+    assert.equal(restarted.isSessionActive(sid, ownerId), true);
+    restarted.revokeSession(sid);
+    const afterLogout = new IdentitySessionRepository({ filePath: file });
+    assert.equal(afterLogout.isSessionActive(sid, ownerId), false);
+    assert.equal(afterLogout.isSessionRevoked(sid), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('corrupt identity persistence fails closed instead of recreating accounts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-identity-corrupt-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  try {
+    fs.writeFileSync(file, '{not-json');
+    assert.throws(() => new IdentitySessionRepository({
+      filePath: file,
+      legacy: { owner_email: 'owner@example.com', owner_claimed: true,
+        users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }] },
+    }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
