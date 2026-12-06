@@ -96,6 +96,7 @@ test('Owner schema diagnostic uses only the restricted RPC and never direct cano
   assert.match(fn, /rpc\(['"]recursive_earth_sync_schema_status['"]\)/);
   assert.doesNotMatch(fn, /\.from\(/);
   assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+  assert.match(fn, /readOk: false/);
   assert.match(fn, /writeOk: false/);
   assert.match(fn, /readBackOk: false/);
   assert.match(fn, /cleanupOk: false/);
