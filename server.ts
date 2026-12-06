@@ -19,7 +19,7 @@ import { asyncHandler } from './server/asyncHandler.ts';
 import { LocalSessionPersistence } from './server/localSessionPersistence.ts';
 import type { SessionPersistence } from './server/sessionPersistence.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
-import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
+import { resolveInternalIdentityId } from './server/supabaseIdentityResolver.ts';
 import { revokeTemporarySupabaseLoginSession } from './server/supabaseAuthLogout.ts';
 import {
   inspectSupabaseUrlShape,
