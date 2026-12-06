@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { ApplicationSessionInput, ApplicationSessionRevocationInput, SessionPersistence } from './sessionPersistence.ts';
 
 export interface SupabaseRpcClient {
   rpc(
@@ -7,15 +8,7 @@ export interface SupabaseRpcClient {
   ): Promise<{ data: unknown; error: unknown }>;
 }
 
-export interface SupabaseSessionInput {
-  sid: string;
-  userId: string;
-  token: string;
-  expiresAt: number;
-  authProvider: 'local' | 'supabase';
-  externalAuthUserId?: string | null;
-  externalAuthSessionId?: string | null;
-}
+export type SupabaseSessionInput = ApplicationSessionInput;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
@@ -43,7 +36,7 @@ function validInput(input: SupabaseSessionInput): boolean {
  *
  * It sends only token SHA-256 fingerprints to RPCs, never raw credentials.
  */
-export class SupabaseSessionRepository {
+export class SupabaseSessionRepository implements SessionPersistence {
   constructor(private readonly client: SupabaseRpcClient) {}
 
   async resolveInternalIdentityId(externalAuthUserId: string): Promise<string | null> {
@@ -95,7 +88,7 @@ export class SupabaseSessionRepository {
     }
   }
 
-  async revoke(input: Pick<SupabaseSessionInput, 'sid' | 'userId' | 'token'>): Promise<boolean> {
+  async revoke(input: ApplicationSessionRevocationInput): Promise<boolean> {
     if (!UUID_PATTERN.test(input.sid) || !UUID_PATTERN.test(input.userId) ||
         typeof input.token !== 'string' || input.token.length === 0) return false;
     try {
