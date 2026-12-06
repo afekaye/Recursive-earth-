@@ -58,10 +58,15 @@ function boundedText(value: unknown, field: string, max: number): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max || CONTROL_CHARS.test(value)) {
     throw new Error(`Invalid sector ${field}.`);
   }
-  if (EMAIL_LIKE.test(value) || PHONE_LIKE.test(value)) {
+  return value;
+}
+
+function displayText(value: unknown, field: string, max: number): string {
+  const text = boundedText(value, field, max);
+  if (EMAIL_LIKE.test(text) || PHONE_LIKE.test(text)) {
     throw new Error(`Invalid sector ${field}: personal contact data is not permitted.`);
   }
-  return value;
+  return text;
 }
 
 function opaqueReference(value: unknown, field: string, max = 128): string {
@@ -111,8 +116,8 @@ function projectSector(value: unknown): AppStateV2Sector {
   return {
     id: opaqueReference(value.id, 'id'),
     code: opaqueReference(value.code, 'code', 80),
-    name: boundedText(value.name, 'name', 160),
-    description: boundedText(value.description, 'description', 4_000),
+    name: displayText(value.name, 'name', 160),
+    description: displayText(value.description, 'description', 4_000),
     status: status as AppStateV2Sector['status'],
     architecture_version: boundedText(value.architecture_version, 'architecture_version', 80),
     updated_at: isoTimestamp(value.updated_at),
