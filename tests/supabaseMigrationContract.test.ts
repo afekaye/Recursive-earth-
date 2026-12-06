@@ -169,6 +169,7 @@ test('identity/session RPC proposal is narrow, service-role gated, and token-min
   assert.match(authSessionRpcSql, /set search_path = ''/);
   assert.match(authSessionRpcSql, /s\.token_sha256 = p_token_sha256/);
   assert.match(authSessionRpcSql, /s\.expires_at > pg_catalog\.clock_timestamp\(\)/);
+  assert.match(authSessionRpcSql, /p_expires_at <= pg_catalog\.clock_timestamp\(\)/);
   assert.match(authSessionRpcSql, /s\.revoked_at is null/);
   assert.match(authSessionRpcSql, /i\.status = 'active'/);
   assert.match(authSessionRpcSql, /revoke_auth_session/);
