@@ -1875,22 +1875,28 @@ export class RecursiveEarthStore {
     this.auditArchiveDir = path.join(backupRoot, 'audit-archive');
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
     this.state = this.loadFromDisk();
-    this.identityRepository = new IdentitySessionRepository({
-      filePath: `${this.dataFile}.identity.json`,
-      legacy: {
-        owner_email: this.state.owner_email,
-        owner_claimed: this.state.owner_claimed,
-        users: this.state.users.map((user) => ({
-          id: user.id, email: user.email, password_hash: user.password_hash,
-        })),
-      },
-    });
-    // Authentication authority now lives only in the separate identity repository.
-    // Keep compatibility-shaped empty fields in the app-state document for old readers.
-    for (const user of this.state.users) user.password_hash = null;
-    this.state.owner_claimed = false;
-    this.state.revoked_session_ids = [];
-    this.persistToDisk();
+    if (!this.persistenceBlockedOnCorruption) {
+      this.identityRepository = new IdentitySessionRepository({
+        filePath: `${this.dataFile}.identity.json`,
+        legacy: {
+          owner_email: this.state.owner_email,
+          owner_claimed: this.state.owner_claimed,
+          users: this.state.users.map((user) => ({
+            id: user.id, email: user.email, password_hash: user.password_hash,
+          })),
+        },
+      });
+      // Authentication authority now lives only in the separate identity repository.
+      // Keep compatibility-shaped empty fields in the app-state document for old readers.
+      for (const user of this.state.users) user.password_hash = null;
+      this.state.owner_claimed = false;
+      this.state.revoked_session_ids = [];
+      this.persistToDisk();
+    } else {
+      // Never seed a fresh identity store from emergency fallback profiles after
+      // unrecoverable app-state corruption. Keep recovery read-only and auth closed.
+      console.error('[RecursiveEarthStore] Identity initialization blocked by unrecovered application-state corruption.');
+    }
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
