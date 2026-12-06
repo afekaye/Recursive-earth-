@@ -26,8 +26,8 @@ const DEFAULT_SESSION_FILE = path.resolve(
 function validRecord(value: unknown): value is SessionRecord {
   if (!value || typeof value !== 'object') return false;
   const r = value as Record<string, unknown>;
-  return typeof r.sid === 'string' && r.sid.length >= 16 &&
-    typeof r.userId === 'string' && r.userId.length > 0 &&
+  return typeof r.sid === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.sid) &&
+    typeof r.userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.userId) &&
     typeof r.tokenSha256 === 'string' && /^[a-f0-9]{64}$/.test(r.tokenSha256) &&
     typeof r.createdAt === 'string' && Number.isSafeInteger(r.expiresAt) &&
     (r.revokedAt === null || typeof r.revokedAt === 'string') &&
@@ -163,6 +163,7 @@ export class SessionRepository {
         existing.authProvider === authProvider &&
         existing.externalAuthUserId === externalAuthUserId &&
         existing.externalAuthSessionId === externalAuthSessionId &&
+        existing.expiresAt === input.expiresAt &&
         existing.expiresAt > Date.now();
     }
     if (process.env.RECURSIVE_EARTH_ALLOW_LEGACY_SESSION_ADOPTION !== 'true') return false;
