@@ -129,6 +129,7 @@ import {
   verifyBackupRestorability,
 } from './backupManager.ts';
 import type { RecoinCloudSnapshot } from './recoinSupabaseSync.ts';
+import { commitStateFiles, recoverStateCommit } from './stateCommitJournal.ts';
 
 interface StoredUser extends EcosystemUser {
   password_hash: string | null;
@@ -1859,6 +1860,8 @@ export class RecursiveEarthStore {
   constructor(options?: { dataFile?: string; backupRoot?: string }) {
     this.dataFile = path.resolve(options?.dataFile || DATA_FILE);
     this.lastGoodFile = `${this.dataFile}.last-good`;
+    // Reconcile any interrupted two-file commit before parsing or migrating state.
+    recoverStateCommit(this.dataFile, this.lastGoodFile);
     const backupRoot = path.resolve(options?.backupRoot || DEFAULT_BACKUP_ROOT);
     this.localBackupDir = path.join(backupRoot, 'local');
     this.quarantineDir = path.join(backupRoot, 'quarantine');
@@ -2704,9 +2707,10 @@ export class RecursiveEarthStore {
     }
     try {
       const serialized = JSON.stringify(targetState, null, 2);
-      atomicWriteFile(this.dataFile, serialized);
-      if (!options?.skipLastGood) {
-        atomicWriteFile(this.lastGoodFile, serialized);
+      if (options?.skipLastGood) {
+        atomicWriteFile(this.dataFile, serialized);
+      } else {
+        commitStateFiles(this.dataFile, this.lastGoodFile, serialized);
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
