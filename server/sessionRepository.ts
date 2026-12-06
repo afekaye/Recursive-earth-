@@ -119,6 +119,7 @@ export class SessionRepository {
     const authProvider = input.authProvider ?? 'local';
     const externalAuthUserId = input.externalAuthUserId ?? null;
     const externalAuthSessionId = input.externalAuthSessionId ?? null;
+    if (authProvider === 'supabase' && (!externalAuthUserId || !externalAuthSessionId || this.isExternalAuthSessionRevoked(externalAuthSessionId))) return false;
     const fingerprint = crypto.createHash('sha256').update(input.token).digest('hex');
     const existing = this.records.find((r) => r.sid === input.sid);
     if (existing) {
