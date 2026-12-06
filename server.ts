@@ -182,8 +182,13 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         return;
       }
     }
+    const supabaseSessionId = `sb_${crypto.createHash('sha256').update(token).digest('hex')}`;
+    if (store.isSessionRevoked(supabaseSessionId)) {
+      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+      return;
+    }
     req.authUser = user;
-    req.sessionId = `sb_${sbIdentity.authUserId}`;
+    req.sessionId = supabaseSessionId;
     next();
     return;
   }
@@ -556,8 +561,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      store.revokeSession(req.sessionId);
+    if (!req.sessionId || !store.revokeSession(req.sessionId)) {
+      res.status(503).json({
+        error: 'Logout could not be durably recorded. The session remains active; retry after local storage is available.',
+      });
+      return;
     }
     clearArchiveSessionCookie(res);
     res.json({ ok: true });
