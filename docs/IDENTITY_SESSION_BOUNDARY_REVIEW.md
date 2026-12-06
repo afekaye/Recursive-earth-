@@ -49,6 +49,47 @@ The December 5 live-schema mapping is the governing reference for the current pr
 - Existing server-side policy checks remain in force. A future authorization adapter must evaluate current ownership/access status, expiry and permissions from the correct authoritative source rather than trusting a role claim embedded in a token.
 - The new auth-session table is strictly for application login sessions. It must not absorb `intelligence_sessions`, AFEKAYE work sessions, AI memory, or generic application-state snapshots.
 
+
+## Direct live Supabase inspection (2026-12-06)
+
+Read-only inspection of project `nekhagvhliunivnqyeje` confirmed it is `ACTIVE_HEALTHY`, PostgreSQL 17.12, with three recorded migrations:
+- `20261205091402_recursive_earth_owner_auth_and_rpc_hardening_20261205`
+- `20261205091437_recursive_earth_child_creation_owner_scope_20261205`
+- `20261205200740_recursive_earth_recoin_transactional_sync_20261205`
+
+The live `public` schema currently has 40 tables and RLS is enabled on all 40. The principal identity/ownership inventory is:
+- `identities`: 1 row; `external_auth_id` unique; RLS enabled.
+- `app_owners`: 3 rows; composite primary key `(app_id, identity_id)`; RLS enabled.
+- `app_access`: 0 rows; `app_id` and `identity_id` are nullable; RLS enabled.
+- `app_instances`: 3 rows; parent/root self-references use `ON DELETE SET NULL`; RLS enabled.
+- `app_versions`: 3 rows; unique `(app_id, version_number)`; FK to app instance cascades.
+- `generation_lineage`: unique `(parent_app_id, child_app_id)`; both parent/child FKs cascade.
+- `experiments`, `reverse_engineering_operations`, `intelligence_sessions`: all RLS-enabled and app-instance-linked; app-instance deletion cascades to these domain records.
+- `recursive_earth_root_registry`: 3 rows; unique `root_id`, canonical-vs-historical role consistency check, and `ON DELETE RESTRICT` for both root IDs and approving identity.
+
+All ten reviewed core tables have RLS enabled. Their current policies are Owner-gated through `is_recursive_earth_owner()`; the root registry has Owner-only SELECT. `anon` has no direct privileges on these tables. `authenticated` has no direct table privileges on the reviewed core tables except SELECT on the root registry, still restricted by its Owner-only RLS policy. Direct `service_role` table privileges are absent on these core public tables; the live design uses narrowly scoped server/RPC paths rather than blanket direct table grants.
+
+The live `is_recursive_earth_owner()` helper is `SECURITY DEFINER`, has an empty search path, and checks the canonical root, `ownership_level = 'owner'`, `identities.external_auth_id = auth.uid()`, and `identities.status = 'active'`. Its EXECUTE privilege is available to `authenticated`, not `anon`.
+
+### Live blockers for cloud identity/session activation
+
+The following are currently absent from the live database:
+- `public.resolve_recursive_earth_sync_identity(uuid)`
+- `public.recursive_earth_sync_schema_status()`
+- `public.recursive_earth_sync_records`
+- `public.recursive_earth_sync_events`
+- `private.recursive_earth_auth_sessions`
+
+Therefore the current server adapter's canonical Supabase identity resolver cannot yet resolve identities in the live project. Supabase-backed application login through this new boundary intentionally fails closed until a separately reviewed, private resolver migration exists. Local authentication remains separate. The compatibility bridge and auth-session SQL files in this PR are proposals only; no migration was applied.
+
+### Schema hazards recorded, not changed
+
+- `app_access.app_id` and `identity_id` are nullable, and `app_access.status` has no database CHECK constraint. Authorization must validate complete identity/app scope, active status and expiry.
+- `app_owners.ownership_level`, `identities.status`, and several domain status/type columns are text without CHECK constraints. Server-side validation and controlled write paths are required.
+- `app_instances` has many child FKs with `ON DELETE CASCADE`; deleting an app instance can cascade through ownership, access, versions, lineage, experiments, reverse-engineering operations, intelligence sessions and other domain records. Root-registry FKs are `RESTRICT`, protecting registered roots, but no deletion should be attempted as part of this work.
+- `app_owners` uses a composite primary key and has no generic `id` column. Keep this exact shape in every adapter/readiness contract.
+- The current live root registry has three rows. Canonical and historical root records remain untouched.
+
 ## Separate persistence boundary
 
 - `IdentityRepository`: resolves a verified external Auth UUID to the canonical internal identity; it does not substitute one UUID for the other.
