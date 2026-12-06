@@ -1,12 +1,39 @@
 import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Ephemeral in-memory fallback signing secret when SESSION_SECRET isn't configured in env.
-// Never hardcoded; regenerated securely on boot if unset.
+// Development may use an ephemeral key, but production must provide a stable
+// secret so restarts never silently invalidate or re-sign existing sessions.
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
+function validateSigningSecret(value: string, name: string): string {
+  const secret = value.trim();
+  if (secret.length < 32 || /replace-with|change-me|placeholder|example-secret/i.test(secret)) {
+    throw new Error(`${name} must contain at least 32 characters.`);
+  }
+  return secret;
+}
+
 function getSigningKey(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SIGNING_KEY;
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) return validateSigningSecret(configured, 'SESSION_SECRET');
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET is required in production; refusing an ephemeral signing key.');
+  }
+  return EPHEMERAL_SIGNING_KEY;
+}
+
+/**
+ * SESSION_SECRET signs new tokens. SESSION_SECRET_PREVIOUS is a single,
+ * temporary verification-only key during rotation; remove it after the
+ * maximum 12-hour token lifetime has elapsed. Never sign with the old key.
+ */
+function getVerificationKeys(): string[] {
+  const current = getSigningKey();
+  const previousValue = process.env.SESSION_SECRET_PREVIOUS?.trim();
+  if (!previousValue) return [current];
+  const previous = validateSigningSecret(previousValue, 'SESSION_SECRET_PREVIOUS');
+  if (previous === current) throw new Error('SESSION_SECRET_PREVIOUS must differ from SESSION_SECRET.');
+  return [current, previous];
 }
 
 export function hashSecret(plain: string): string {
@@ -34,6 +61,9 @@ export interface SessionTokenPayload {
   email: string;
   role: string;
   sid: string;
+  authProvider?: 'local' | 'supabase';
+  externalAuthUserId?: string | null;
+  externalAuthSessionId?: string | null;
   exp: number;
 }
 
@@ -51,26 +81,43 @@ export function signSessionToken(payload: Omit<SessionTokenPayload, 'exp'>): str
 }
 
 export function verifySessionToken(token: string): SessionTokenPayload | null {
+  if (typeof token !== 'string' || token.length > 8192) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', getSigningKey())
-    .update(encoded)
-    .digest('base64url');
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return null;
 
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  const sigBuf = Buffer.from(sig, 'base64url');
+  let signatureValid = false;
+  try {
+    for (const key of getVerificationKeys()) {
+      const expected = crypto.createHmac('sha256', key).update(encoded).digest();
+      if (sigBuf.length === expected.length && crypto.timingSafeEqual(sigBuf, expected)) {
+        signatureValid = true;
+      }
+    }
+  } catch {
     return null;
   }
+  if (!signatureValid) return null;
 
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionTokenPayload;
-    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) {
-      return null;
-    }
-    return parsed;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SessionTokenPayload>;
+    const allowedRoles = new Set(['owner', 'steward', 'love', 'restricted', 'suspended']);
+    if (
+      typeof parsed.uid !== 'string' || !parsed.uid.trim() ||
+      typeof parsed.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.email) ||
+      typeof parsed.role !== 'string' || !allowedRoles.has(parsed.role) ||
+      typeof parsed.sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(parsed.sid) ||
+      (parsed.authProvider !== undefined && parsed.authProvider !== 'local' && parsed.authProvider !== 'supabase') ||
+      (parsed.externalAuthUserId !== undefined && parsed.externalAuthUserId !== null && (typeof parsed.externalAuthUserId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.externalAuthUserId))) ||
+      (parsed.externalAuthSessionId !== undefined && parsed.externalAuthSessionId !== null && (typeof parsed.externalAuthSessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.externalAuthSessionId))) ||
+      (parsed.authProvider === 'supabase' && !parsed.externalAuthUserId) ||
+      (parsed.authProvider === 'local' && (parsed.externalAuthUserId != null || parsed.externalAuthSessionId != null)) ||
+      (parsed.authProvider === undefined && (parsed.externalAuthUserId != null || parsed.externalAuthSessionId != null)) ||
+      !Number.isSafeInteger(parsed.exp) || (parsed.exp as number) <= Date.now()
+    ) return null;
+    return parsed as SessionTokenPayload;
   } catch {
     return null;
   }

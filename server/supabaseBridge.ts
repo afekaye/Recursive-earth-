@@ -1,3 +1,5 @@
+export { resolveInternalIdentityId } from './supabaseIdentityResolver.ts';
+
 import type { getSupabaseAdmin } from './security.ts';
 
 type AdminClient = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -24,27 +26,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 export function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
-}
-
-/**
- * Resolve a verified Supabase Auth UUID to the separate Recursive Earth
- * internal identity UUID. Never assume the two UUIDs are interchangeable.
- */
-export async function resolveInternalIdentityId(
-  sb: AdminClient,
-  verifiedAuthUserId: string
-): Promise<string | null> {
-  if (!isUuid(verifiedAuthUserId)) return null;
-
-  // The live service_role intentionally has no direct SELECT on identities.
-  // Resolve through a SECURITY DEFINER RPC with EXECUTE granted only to
-  // service_role; the RPC returns only the active internal identity UUID.
-  const { data, error } = await sb.rpc('resolve_recursive_earth_sync_identity', {
-    p_external_auth_id: verifiedAuthUserId,
-  });
-
-  if (error || typeof data !== 'string' || !isUuid(data)) return null;
-  return data;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { getSupabaseAdmin, isSupabaseConfigured } from './security.ts';
-import { appendSyncEvent, readSyncEvents, readSyncRecords, resolveInternalIdentityId, writeSyncRecord } from './supabaseBridge.ts';
+import { appendSyncEvent, readSyncEvents, readSyncRecords, writeSyncRecord } from './supabaseBridge.ts';
+import { resolveInternalIdentityId } from './supabaseIdentityResolver.ts';
 import type {
   AfekayeSession,
   AuditLogEntry,
@@ -149,15 +150,21 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
 
 export async function verifySupabaseAccessToken(
   token: string
-): Promise<{ authUserId: string; email: string } | null> {
+): Promise<{ authUserId: string; email: string; expiresAt: number; authSessionId: string } | null> {
   const sb = getSupabaseAdmin();
   if (!sb) return null;
   try {
     const { data, error } = await sb.auth.getUser(token);
     if (error || !data?.user?.email) return null;
+    const jwtParts = token.split('.');
+    if (jwtParts.length !== 3) return null;
+    const claims = JSON.parse(Buffer.from(jwtParts[1], 'base64url').toString('utf8')) as { exp?: unknown; session_id?: unknown; sub?: unknown };
+    if (claims.sub !== data.user.id || !Number.isSafeInteger(claims.exp) || (claims.exp as number) * 1000 <= Date.now() || typeof claims.session_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claims.session_id)) return null;
     return {
       authUserId: data.user.id,
       email: data.user.email.toLowerCase(),
+      expiresAt: (claims.exp as number) * 1000,
+      authSessionId: claims.session_id,
     };
   } catch {
     return null;

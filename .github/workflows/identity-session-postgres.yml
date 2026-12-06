@@ -1,0 +1,103 @@
+name: Identity and session PostgreSQL integration
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: identity-session-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-integration:
+    name: Disposable PostgreSQL identity/session boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: recursive_earth_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recursive_earth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Bootstrap disposable Auth and identity fixtures
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-bootstrap.sql
+        env:
+          PGPASSWORD: postgres
+
+      - name: Apply proposed session persistence SQL to disposable database
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql
+        env:
+          PGPASSWORD: postgres
+
+      - name: Apply proposed identity/session RPC SQL to disposable database
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql
+        env:
+          PGPASSWORD: postgres
+
+      - name: Verify grants, RLS, identity mapping and session lifecycle
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-assertions.sql
+        env:
+          PGPASSWORD: postgres
+
+      - name: Attempt session issue inside a transaction and roll it back
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-transaction-rollback.sql
+
+      - name: Confirm rolled-back session is absent from an independent connection
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-transaction-rollback-assertion.sql
+
+      - name: Issue shared session from database connection A
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-cross-connection-issue.sql
+
+      - name: Authorize shared session from independent connection B
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-cross-connection-authorize.sql
+
+      - name: Revoke shared session from independent connection C
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-cross-connection-revoke.sql
+
+      - name: Confirm revocation from independent connection D
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres -v "$GITHUB_WORKSPACE:/workspace:ro" -w /workspace postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d recursive_earth_test -v ON_ERROR_STOP=1 \
+            -f tests/sql/identity-session-cross-connection-deny.sql

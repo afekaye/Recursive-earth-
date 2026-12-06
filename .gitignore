@@ -1,0 +1,9 @@
+# Local Recursive Earth runtime data
+.recursive-earth-state.json
+.recursive-earth-state.json.*
+.recursive-earth-sessions.json
+.recursive-earth-sessions.json.*.tmp
+backups/
+.env
+.env.*
+!.env.example

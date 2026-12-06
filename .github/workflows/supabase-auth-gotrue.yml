@@ -1,0 +1,108 @@
+name: Supabase Auth GoTrue integration
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-auth-gotrue-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gotrue-session-lifecycle:
+    name: Disposable GoTrue Auth refresh-token lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: gotrue_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gotrue_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Prepare empty Auth schema for disposable GoTrue
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE SCHEMA IF NOT EXISTS auth;'
+
+      - name: Set disposable database search path for GoTrue
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c "ALTER DATABASE gotrue_test SET search_path TO auth, public;"
+
+      - name: Start disposable Supabase GoTrue Auth service
+        env:
+          RE_AUTH_JWT_SECRET: local-only-gotrue-integration-secret-32-plus
+        run: |
+          docker run --detach --name re-gotrue-test --network host \
+            -e GOTRUE_API_HOST=0.0.0.0 \
+            -e GOTRUE_API_PORT=9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_DB_DRIVER=postgres \
+            -e GOTRUE_DB_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/gotrue_test?sslmode=disable" \
+            -e DB_NAMESPACE=auth \
+            -e GOTRUE_DB_DB_NAMESPACE=auth \
+            -e GOTRUE_JWT_SECRET="$RE_AUTH_JWT_SECRET" \
+            -e GOTRUE_JWT_EXP=3600 \
+            -e GOTRUE_JWT_AUD=authenticated \
+            -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
+            -e GOTRUE_JWT_ADMIN_ROLES=service_role \
+            -e GOTRUE_JWT_ISSUER=http://127.0.0.1:9999 \
+            -e GOTRUE_SITE_URL=http://localhost:3000 \
+            -e GOTRUE_URI_ALLOW_LIST=http://localhost:3000 \
+            -e GOTRUE_DISABLE_SIGNUP=false \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true \
+            -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            supabase/gotrue:v2.199.0
+
+          healthy=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:9999/health >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != true ]; then
+            docker logs re-gotrue-test
+            exit 1
+          fi
+
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
+            -c "SELECT to_regclass('auth.users') AS users_table, to_regclass('auth.identities') AS identities_table;"
+
+      - name: Verify actual GoTrue password login and refresh-token revocation
+        env:
+          RE_AUTH_URL: http://127.0.0.1:9999
+          RE_AUTH_JWT_SECRET: local-only-gotrue-integration-secret-32-plus
+        run: bun run tsx tests/supabaseAuthGoTrue.integration.ts
+
+      - name: Stop disposable GoTrue service
+        if: always()
+        run: |
+          docker logs re-gotrue-test || true
+          docker rm --force re-gotrue-test || true

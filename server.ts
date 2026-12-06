@@ -7,12 +7,20 @@ import { store } from './server/store.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
+  getSupabaseAdmin,
   getSupabaseAnon,
   isSupabaseConfigured,
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { SessionRepository } from './server/sessionRepository.ts';
+import { asyncHandler } from './server/asyncHandler.ts';
+import { LocalSessionPersistence } from './server/localSessionPersistence.ts';
+import type { SessionPersistence } from './server/sessionPersistence.ts';
+import { IdentityRepository } from './server/identityRepository.ts';
+import { resolveInternalIdentityId } from './server/supabaseIdentityResolver.ts';
+import { revokeTemporarySupabaseLoginSession } from './server/supabaseAuthLogout.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -58,9 +66,63 @@ import type {
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
 
+const localSessionRepository = new SessionRepository();
+const sessionPersistence: SessionPersistence = new LocalSessionPersistence(localSessionRepository);
+const identityRepository = new IdentityRepository(
+  async (verifiedAuthUserId) => {
+    const admin = getSupabaseAdmin();
+    return admin ? resolveInternalIdentityId(admin, verifiedAuthUserId) : null;
+  },
+  (internalIdentityId) => store.getUserById(internalIdentityId)
+);
+
+function deriveSupabaseApplicationSessionId(token: string): string {
+  const bytes = Buffer.from(
+    crypto.createHash('sha256').update(`recursive-earth-app-session:${token}`).digest('hex').slice(0, 32),
+    'hex'
+  );
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function issueApplicationSession(
+  user: EcosystemUser,
+  authProvider: 'local' | 'supabase' = 'local',
+  externalAuthUserId: string | null = null,
+  externalAuthSessionId: string | null = null
+): Promise<{ sid: string; token: string }> {
+  const sid = crypto.randomUUID();
+  const token = signSessionToken({
+    uid: user.id,
+    email: user.email,
+    role: user.role,
+    sid,
+    authProvider,
+    externalAuthUserId,
+    externalAuthSessionId,
+  });
+  const payload = verifySessionToken(token);
+  if (!payload || !(await sessionPersistence.issue({
+    sid,
+    userId: user.id,
+    token,
+    expiresAt: payload.exp,
+    authProvider,
+    externalAuthUserId,
+    externalAuthSessionId,
+  }))) {
+    throw new Error('Unable to persist the authentication session safely.');
+  }
+  return { sid, token };
+}
+
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
   sessionId?: string;
+  externalAuthUserId?: string;
+  externalAuthSessionId?: string;
 }
 
 function getClientIp(req: Request): string {
@@ -120,7 +182,7 @@ function clearArchiveSessionCookie(res: Response): void {
   );
 }
 
-async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+async function requireAuthInternal(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const clientIp = getClientIp(req);
   const ipIsolation = store.getActiveActorIsolation(`ip:${clientIp}`);
   if (ipIsolation) {
@@ -139,8 +201,19 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   const payload = verifySessionToken(token);
   if (payload) {
-    if (store.isSessionRevoked(payload.sid)) {
-      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+    if (
+      store.isSessionRevoked(payload.sid) ||
+      !(await sessionPersistence.authorize({
+        sid: payload.sid,
+        userId: payload.uid,
+        token,
+        expiresAt: payload.exp,
+        authProvider: payload.authProvider ?? 'local',
+        externalAuthUserId: payload.externalAuthUserId ?? null,
+        externalAuthSessionId: payload.externalAuthSessionId ?? null,
+      }))
+    ) {
+      res.status(401).json({ error: 'Session expired, revoked, or unavailable. Please sign in again.' });
       return;
     }
     const user = store.getUserById(payload.uid);
@@ -160,6 +233,8 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     }
     req.authUser = user;
     req.sessionId = payload.sid;
+    req.externalAuthUserId = payload.externalAuthUserId ?? undefined;
+    req.externalAuthSessionId = payload.externalAuthSessionId ?? undefined;
     next();
     return;
   }
@@ -167,7 +242,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   // Fallback: Verify Supabase Auth Access JWT server-side
   const sbIdentity = await verifySupabaseAccessToken(token);
   if (sbIdentity) {
-    const user = store.getUserByEmail(sbIdentity.email);
+    const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
+      authUserId: sbIdentity.authUserId,
+      email: sbIdentity.email,
+    });
+    const user = resolvedIdentity?.internalIdentity ?? null;
     if (!user || user.role === 'suspended') {
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
       return;
@@ -182,8 +261,23 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         return;
       }
     }
+    const externalSessionId = deriveSupabaseApplicationSessionId(token);
+    if (!(await sessionPersistence.authorize({
+      sid: externalSessionId,
+      userId: user.id,
+      token,
+      expiresAt: sbIdentity.expiresAt,
+      authProvider: 'supabase',
+      externalAuthUserId: sbIdentity.authUserId,
+      externalAuthSessionId: sbIdentity.authSessionId,
+    }))) {
+      res.status(401).json({ error: 'Supabase session expired, revoked, or unavailable. Please sign in again.' });
+      return;
+    }
     req.authUser = user;
-    req.sessionId = `sb_${sbIdentity.authUserId}`;
+    req.sessionId = externalSessionId;
+    req.externalAuthUserId = sbIdentity.authUserId;
+    req.externalAuthSessionId = sbIdentity.authSessionId;
     next();
     return;
   }
@@ -201,6 +295,8 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   });
   res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
 }
+
+const requireAuth = asyncHandler(requireAuthInternal);
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.authUser) {
@@ -422,7 +518,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Authentication Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/auth/claim-owner', (req, res) => {
+  app.post('/api/auth/claim-owner', asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
     const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
@@ -449,19 +545,13 @@ async function startServer() {
       res.status(400).json({ error: result.error || 'Unable to claim Owner Authority.' });
       return;
     }
-    const sid = crypto.randomUUID();
-    const token = signSessionToken({
-      uid: result.user.id,
-      email: result.user.email,
-      role: result.user.role,
-      sid,
-    });
+    const { sid, token } = await issueApplicationSession(result.user);
     const login_coin = store.awardLoginCoin(result.user, sid);
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
-  });
+  }));
 
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
     if (typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -469,13 +559,7 @@ async function startServer() {
     }
     const result = store.authenticateUser(email, password);
     if (result.ok && result.user) {
-      const sid = crypto.randomUUID();
-      const token = signSessionToken({
-        uid: result.user.id,
-        email: result.user.email,
-        role: result.user.role,
-        sid,
-      });
+      const { sid, token } = await issueApplicationSession(result.user);
       const login_coin = store.awardLoginCoin(result.user, sid);
       if (result.user.role === 'owner') {
         setArchiveSessionCookie(req, res, token);
@@ -504,17 +588,48 @@ async function startServer() {
           // The Auth UUID comes only from the verified Supabase sign-in response.
           // Await the mapping attempt so subsequent requests cannot race it. A missing
           // optional schema does not block the established local authentication path.
+          const supabaseAccessToken = data.session?.access_token;
+          if (!supabaseAccessToken) {
+            res.status(403).json({ error: 'Supabase Auth did not return an access token for verification.' });
+            return;
+          }
+          const verifiedSupabaseSession = await verifySupabaseAccessToken(supabaseAccessToken);
+
+          // Supabase Auth is used only as the credential verifier. Revoke the
+          // temporary upstream session before identity-mapping decisions or app-session issuance.
+          // The access/refresh tokens are never returned or persisted.
+          const upstreamRevoked = await revokeTemporarySupabaseLoginSession(
+            getSupabaseAdmin(),
+            supabaseAccessToken
+          );
+          if (!upstreamRevoked) {
+            res.status(503).json({ error: 'Supabase Auth could not close the temporary sign-in session. No Recursive Earth session was issued; please retry.' });
+            return;
+          }
+          if (!verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
+            res.status(403).json({ error: 'Supabase Auth identity could not be verified for application-session issuance.' });
+            return;
+          }
+
+          const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
+            authUserId: data.user.id,
+            email: data.user.email,
+          });
+          if (!resolvedIdentity || resolvedIdentity.internalIdentity.id !== profile.id) {
+            res.status(403).json({ error: 'Supabase identity is not linked to the expected active Recursive Earth identity.' });
+            return;
+          }
+
           const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
           if (!profileSyncOk) {
-            console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
+            console.warn('[Supabase Auth] optional profile projection is unavailable; canonical identity resolution remains authoritative for this login.');
           }
-          const sid = crypto.randomUUID();
-          const token = signSessionToken({
-            uid: profile.id,
-            email: profile.email,
-            role: profile.role,
-            sid,
-          });
+          const { sid, token } = await issueApplicationSession(
+            resolvedIdentity.internalIdentity,
+            'supabase',
+            data.user.id,
+            null
+          );
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
             actor_id: profile.id,
@@ -524,7 +639,7 @@ async function startServer() {
             resource_type: 'auth',
             resource_id: profile.id,
             outcome: 'allowed',
-            details: `Authenticated via existing Supabase Auth (${profile.role}).`,
+            details: `Supabase credentials verified; temporary upstream Auth session revoked before issuing the Recursive Earth session (${profile.role}).`,
           });
           if (profile.role === 'owner') {
             setArchiveSessionCookie(req, res, token);
@@ -553,15 +668,47 @@ async function startServer() {
       return;
     }
     res.status(401).json({ error: result.error || 'Authentication failed.' });
-  });
+  }));
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      store.revokeSession(req.sessionId);
+  app.post('/api/auth/logout', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
+    if (!req.sessionId || !req.authUser) {
+      res.status(401).json({ error: 'An active application session is required to sign out.' });
+      return;
     }
-    clearArchiveSessionCookie(res);
-    res.json({ ok: true });
-  });
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Session token is required to complete sign-out.' });
+      return;
+    }
+    try {
+      const revoked = await sessionPersistence.revoke({
+        sid: req.sessionId,
+        userId: req.authUser.id,
+        token,
+      });
+      if (!revoked) {
+        res.status(503).json({ error: 'Session revocation could not be persisted. Sign-out is not confirmed; please retry.' });
+        return;
+      }
+      if (req.externalAuthSessionId) {
+        // External Supabase session revocation must use the verified Auth UUID,
+        // never the distinct internal Recursive Earth identity UUID.
+        if (!req.externalAuthUserId) {
+          res.status(503).json({ error: 'External Auth identity is unavailable; sign-out is not confirmed. Please retry.' });
+          return;
+        }
+        await sessionPersistence.revokeExternalAuthSession(
+          req.externalAuthUserId,
+          req.externalAuthSessionId
+        );
+      }
+      store.revokeSession(req.sessionId);
+      clearArchiveSessionCookie(res);
+      res.json({ ok: true });
+    } catch {
+      res.status(503).json({ error: 'Session revocation could not be persisted. Sign-out is not confirmed; please retry.' });
+    }
+  }));
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json({
@@ -1216,7 +1363,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/quantum/advise', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/quantum/advise', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (
       user.role !== 'owner' &&
@@ -1236,12 +1383,12 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Authorized Reverse Engineering Department Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/reverse-engineering/analyze', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/reverse-engineering/analyze', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const policies = store.getPolicies();
 
@@ -1413,7 +1560,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Offline Synchronization Reconciliation Route
@@ -1560,12 +1707,12 @@ async function startServer() {
     res.json({ sector: updated });
   });
 
-  app.get('/api/owner/supabase-status', requireAuth, requireOwner, async (_req, res) => {
+  app.get('/api/owner/supabase-status', requireAuth, requireOwner, asyncHandler(async (_req, res) => {
     const status = await store.getSupabaseStatus();
     res.json({ status });
-  });
+  }));
 
-  app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/supabase-sync', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
     store.recordAudit({
@@ -1581,9 +1728,9 @@ async function startServer() {
         : `Supabase sync checked (configured=${out.status.configured}, connected=${out.status.connected}).`,
     });
     res.json(out);
-  });
+  }));
 
-  app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/supabase-verify', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const [result, rls, status] = await Promise.all([
       verifySupabaseReadWrite(actor.email),
@@ -1602,7 +1749,7 @@ async function startServer() {
       rls,
     };
     res.json({ verification: result, rls, status });
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Stage 1A: Owner-Exclusive Local Crash-Safety, Backups & Verification
@@ -1768,7 +1915,7 @@ async function startServer() {
     res.json({ ok: true, conflict: out.conflict, current_revision: store.getCurrentDescendantSyncRevision() });
   });
 
-  app.get('/api/owner/project-archive', async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/owner/project-archive', asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const clientIp = getClientIp(req);
     const ipIsolation = store.getActiveActorIsolation(`ip:${clientIp}`);
     if (ipIsolation) {
@@ -1878,7 +2025,7 @@ async function startServer() {
         error: getSafeErrorMessage(err),
       });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // AFEKAYE — PERMANENT OWNER-EXCLUSIVE AI ASSISTANT
@@ -1887,7 +2034,7 @@ async function startServer() {
     res.json({ sessions: store.listAfekayeSessions() });
   });
 
-  app.post('/api/afekaye/investigate', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/afekaye/investigate', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const { query, sector_focus, enable_collective_answer, voice_language } = req.body ?? {};
     if (typeof query !== 'string' || query.trim().length < 8) {
@@ -1945,7 +2092,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // OWNER-EXCLUSIVE ANTI-REVERSE-ENGINEERING & IP PROTECTION GOVERNANCE
@@ -2294,7 +2441,7 @@ async function startServer() {
     res.json({ sessions: store.listWillSessions(user) });
   });
 
-  app.post('/api/will/ask', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/will/ask', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasWillAccess(user)) {
       store.recordAudit({
@@ -2363,7 +2510,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // GAME-SECTOR Routes
