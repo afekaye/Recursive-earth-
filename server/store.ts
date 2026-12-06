@@ -2832,44 +2832,62 @@ export class RecursiveEarthStore {
   }
 
   public isSessionRevoked(sid: string): boolean {
-    return this.state.revoked_session_ids.includes(sid);
+    if (typeof sid !== 'string' || !sid.trim()) return true;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.dataFile, 'utf-8'));
+      if (!isValidLoadedState(parsed) || !Array.isArray(parsed.revoked_session_ids)) return true;
+      this.state.revoked_session_ids = [
+        ...new Set([...this.state.revoked_session_ids, ...parsed.revoked_session_ids]),
+      ];
+      return parsed.revoked_session_ids.includes(sid);
+    } catch {
+      // If the authoritative revocation state cannot be read, deny the session.
+      return true;
+    }
   }
 
   public revokeSession(sid: string): boolean {
     if (typeof sid !== 'string' || !sid.trim()) return false;
+    const lockPath = `${this.dataFile}.session-revocation.lock`;
+    let lockFd: number | null = null;
 
-    // Re-read the authoritative file for every revocation. Multiple store
-    // instances can share one state path; persisting a stale in-memory snapshot
-    // would otherwise erase a revocation written by another instance.
-    let persistedState: RecursiveEarthState;
     try {
-      const raw = fs.readFileSync(this.dataFile, 'utf-8');
-      const parsed: unknown = JSON.parse(raw);
-      if (!isValidLoadedState(parsed)) return false;
-      persistedState = parsed;
-    } catch {
-      // Fail closed if the authoritative state cannot be read or validated.
-      return false;
-    }
+      // Exclusive creation serializes revocations across processes sharing this
+      // state file. Contention fails closed (HTTP layer returns 503); it never
+      // falls back to writing a stale snapshot.
+      lockFd = fs.openSync(lockPath, 'wx', 0o600);
 
-    const persistedRevocations = Array.isArray(persistedState.revoked_session_ids)
-      ? persistedState.revoked_session_ids
-      : [];
-    if (persistedRevocations.includes(sid)) {
-      if (!this.state.revoked_session_ids.includes(sid)) {
-        this.state.revoked_session_ids.push(sid);
+      let persistedState: RecursiveEarthState;
+      try {
+        const raw = fs.readFileSync(this.dataFile, 'utf-8');
+        const parsed: unknown = JSON.parse(raw);
+        if (!isValidLoadedState(parsed)) return false;
+        persistedState = parsed;
+      } catch {
+        return false;
       }
+
+      const persistedRevocations = Array.isArray(persistedState.revoked_session_ids)
+        ? persistedState.revoked_session_ids
+        : [];
+      if (!persistedRevocations.includes(sid)) {
+        persistedState.revoked_session_ids = [...new Set([...persistedRevocations, sid])];
+        if (!this.persistToDisk(persistedState)) return false;
+      }
+
+      this.state.revoked_session_ids = [
+        ...new Set([...this.state.revoked_session_ids, ...persistedState.revoked_session_ids]),
+      ];
       return true;
+    } catch {
+      // Includes lock contention, permission errors, and unavailable storage.
+      return false;
+    } finally {
+      if (lockFd !== null) {
+        try { fs.closeSync(lockFd); } catch { /* best effort close */ }
+        try { fs.rmSync(lockPath, { force: true }); } catch { /* fail closed on next attempt */ }
+      }
     }
-
-    persistedState.revoked_session_ids = [...new Set([...persistedRevocations, sid])];
-    if (!this.persistToDisk(persistedState)) return false;
-
-    // Keep this instance's view in sync without replacing its unrelated state.
-    this.state.revoked_session_ids = [
-      ...new Set([...this.state.revoked_session_ids, ...persistedState.revoked_session_ids]),
-    ];
-    return true;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
