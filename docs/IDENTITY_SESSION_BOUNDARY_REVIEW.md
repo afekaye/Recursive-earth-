@@ -459,3 +459,22 @@ The verbose live table metadata adds several domain-level nullability findings t
 - `app_owners` remains a non-null composite key `(app_id, identity_id)`; do not add or assume a synthetic `id` field.
 
 These are read-only observations, not proposed schema alterations. No attempt was made to fill nulls, tighten constraints, alter RLS, change root records, or write to descendant data. The field-level schema inventory remains incomplete for all 40 tables' triggers, check constraints, unique indexes and policy expressions; that full inventory is still a gate before general application-state repository design.
+
+
+## Live RLS, ACL, index and trigger inventory (read-only, 2026-12-06)
+
+A direct catalog query of the live `public` schema returned:
+- 40 RLS policies across 40 tables.
+- 56 indexes.
+- 141 table constraints.
+- 0 user-defined triggers.
+- The 40 policies are all authenticated-role policies. 39 are `ALL` policies using `is_recursive_earth_owner()` for both USING and WITH CHECK; `recursive_earth_root_registry` has a SELECT-only owner policy. `resource_loans` uses `is_recursive_network_loan_owner(allocation_id)`.
+- The root registry ACL is SELECT-only for `authenticated`; it has no direct INSERT/UPDATE/DELETE grant. The other listed public tables have no direct CRUD privileges for `anon`, `authenticated`, or `service_role` in their relation ACLs. The ordinary `Dxtm` ACL letters present are non-CRUD privileges (DELETE/TRIGGER/TRUNCATE), not SELECT/INSERT/UPDATE/DELETE.
+- The three owner/network helper functions are `SECURITY DEFINER`, owned by postgres, and set an empty search_path; their table references are schema-qualified. EXECUTE is granted to authenticated only, not anon or service_role. They resolve the active identity through `auth.uid()`, the app-owner relationship and active identity status. This is intentional RLS helper behavior and must not be confused with the proposed session RPC wrapper security mode.
+- No custom triggers exist on these 40 public tables; no trigger-driven audit/sync behavior should be assumed by a future repository.
+
+Important design implication: the current public domain schema is intentionally not a generic PostgREST CRUD API. Direct client table access is not a valid general application-state sync design. A future repository must use explicitly designed server-side RPCs or a trusted backend path, with its own narrow grants and tested authorization. The current session RPC adapter's service-role caller path needs a separate privilege/EXECUTE audit against the exact proposed migration before it can be considered deployable; the current live schema does not grant these owner helper functions to service_role.
+
+Index/constraint notes: the 56 indexes include the expected primary keys and unique constraints, the composite `app_owners(app_id, identity_id)` key, unique `(app_id, version_number)` version key, unique generation parent/child pair, and a partial unique index enforcing one canonical root. The 141-constraint inventory includes FK delete actions; in particular, app parent/root references use SET NULL, while many dependent operational rows cascade on deletion. Any sync design must model these delete semantics and must not turn a cascade into a client-originated bulk-delete pathway.
+
+This inventory is a catalog snapshot, not an assertion that every table's full business invariants have been reviewed. No SQL, grants, policies, triggers, indexes, constraints, or data were changed.
