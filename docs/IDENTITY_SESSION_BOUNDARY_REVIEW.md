@@ -295,6 +295,6 @@ The active server instance is explicitly wired to `LocalSessionPersistence` over
 
 The local repository now has `revokeExact`, so logout cannot revoke a different user's session or a session whose bearer token does not match the persisted SHA-256 fingerprint. Express login, authorization middleware, and logout now await the persistence contract. Logout returns HTTP 503 rather than claiming success when durable revocation cannot be confirmed.
 
-The code/test revision `6adc32989863c7c6f4782c6be5e69492ad711244` passed GitHub Actions run #463: canonical TypeScript validation, server/test TypeScript validation, production build, and persistence/authorization tests all passed. Parallel run #896 was still in progress at the time of this note and is not counted.
+The code/test revision `6adc32989863c7c6f4782c6be5e69492ad711244` passed GitHub Actions run #463: canonical TypeScript validation, server/test TypeScript validation, production build, and persistence/authorization tests all passed. Independent parallel run #896 also completed successfully.
 
 This remains an identity/session-only change. The general application-state repository is still not started; no live Supabase migration, deployment, root/lineage mutation, or `re_descendants` write occurred.
