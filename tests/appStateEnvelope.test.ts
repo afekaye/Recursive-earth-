@@ -35,7 +35,11 @@ test('application-state envelope rejects a changed digest or modified ciphertext
     () => decryptAppState(encrypted.envelope, key, '0'.repeat(64)),
     /integrity check failed/
   );
-  const tampered = { ...encrypted.envelope, ciphertext: encrypted.envelope.ciphertext.slice(0, -1) + 'A' };
+  const changedFirstCharacter = encrypted.envelope.ciphertext[0] === 'A' ? 'B' : 'A';
+  const tampered = {
+    ...encrypted.envelope,
+    ciphertext: changedFirstCharacter + encrypted.envelope.ciphertext.slice(1),
+  };
   assert.throws(() => decryptAppState(tampered, key, encrypted.sha256));
 });
 
