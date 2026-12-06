@@ -41,8 +41,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 23 | Mapped the current RECOIN ledger categories, optional fields, statuses, loan/relationship lifecycles, and LOVE/ULVEES/value-registry records to the proposed event model. Confirmed pending award entries are mutated in place when approved/rejected; reinvestment records are planning allocations, not financial transactions. | Legacy mapping and non-inferable fields documented; no records changed |
 | 24 | Traced all in-place RECOIN ledger mutations and startup wallet initialization on `main` and PR #32. Confirmed reviewPendingRecoin rewrites pending ledger entries; initialization can override a zero generosity policy with 100,000, seeds all users including restricted users, and the PR #32 opening-balance migration labels current balances as awarded without independent provenance. | Initialization/immutability defects documented; no local wallet, ledger, or live database state changed |
 | 25 | Designed a fail-closed RECOIN wallet bootstrap policy: startup must not issue value; eligible wallets are created with zero confirmed balance; allocations require explicit Owner-authorized reserve debit/credit events; restricted/suspended recipients are blocked by default; zero allocation remains zero. | Bootstrap policy and regression matrix documented; no wallet creation or funding performed |
+| 26 | Audited the PR #32 database commit/read RPC, grants, RLS, compare-and-swap, and PostgREST/PostgreSQL concurrency tests. Confirmed service-role-only RPC access and different-key CAS, but found no same-key concurrency test, an idempotency recheck gap after row locking, broad direct service_role table DML, and no database-level RECOIN domain validation. | RPC protections and remaining defense-in-depth gaps documented; no database changes |
 
-**Meaningful cycles completed:** 25  
+**Meaningful cycles completed:** 26  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -106,7 +107,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 26: review the exact PR #32 RECOIN commit RPC and PostgREST tests for replay, concurrency, payload validation, and ledger-history preservation; identify any missing database-level enforcement before cloud activation. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 27: trace the complete RECOIN client/server error contract for ambiguous commits, verify how idempotency keys survive browser retries and restarts, and design the exact same-key retry response flow. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -524,3 +525,31 @@ Proposed policy, not implementation:
 
 **Approval:** Owner approval required before changing bootstrap behavior, initial supply, recipient policy, or allocation amounts.  
 **Next action:** review this policy against the Owner's intended RECOIN distribution model before any code or data operation.
+
+
+## Cycle 26 — RECOIN database RPC and concurrency review
+
+### Verified protections
+- The private schema is not usable by anon/authenticated; the RECOIN state and mutation tables have RLS enabled.
+- Anonymous users cannot execute the read RPC; authenticated users cannot execute the commit RPC.
+- The server-side service_role can execute the RPCs.
+- The commit RPC locks the singleton state row FOR UPDATE and compares the expected revision before updating.
+- PostgreSQL tests cover Owner-bootstrap-required, first bootstrap, sequential same-key replay, same-key/different-snapshot rejection, stale revision conflict, and authoritative read.
+- The two-device concurrency test uses different mutation IDs and verifies exactly one commit plus one stale-revision conflict.
+
+### Gaps
+1. The idempotency lookup occurs before the singleton row lock. Two concurrent requests with the same mutation ID can both miss the initial lookup; after one commits, the other can return revision_mismatch rather than the original duplicate result. The bootstrap special case can also return duplicate=false after a concurrent same-key insert. Recheck the mutation journal after acquiring the row lock.
+2. No same-key concurrent request test exists. Add two-session and two-server-instance tests for same key/same payload and same key/different payload.
+3. service_role has direct SELECT/INSERT/UPDATE privileges on recoin_sync_state and SELECT/INSERT on recoin_sync_mutations. A caller holding the service-role key can bypass RPC-level CAS and payload validation by writing the tables directly. This is a defense-in-depth concern; assess a SECURITY DEFINER writer RPC with strict service-role verification and narrower direct grants, or explicitly document the service_role key as the trusted database-admin boundary.
+4. The SQL RPC checks that the snapshot is a JSON object and within size limits, but does not enforce wallet, ledger, loan, or transaction invariants. It relies on the server-side validator; database-side invariant checks remain a separate requirement before activation.
+5. The mutation journal is append-only by current grants but is not a hash chain and does not enforce append-only financial ledger events. See RE-013.
+
+### Verification criteria
+- Concurrent same-key requests produce one committed mutation and identical duplicate results; same key with changed payload is rejected.
+- Different-key requests at the same revision produce one commit and one conflict.
+- Authenticated/anon cannot read or write private tables or execute protected RPCs.
+- If direct service_role DML is removed, RPC tests still pass and the server can read/commit through the intended function only.
+- Invalid financial snapshots are rejected at the authoritative boundary, not merely by a UI.
+- No database change is made to the live project without Owner approval.
+
+**Status:** read-only audit complete; current PR #32 tests provide useful evidence but do not close the identified gaps. Cloud sync remains disabled and live RECOIN tables remain empty.
