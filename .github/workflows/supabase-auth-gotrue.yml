@@ -79,14 +79,18 @@ jobs:
             -e GOTRUE_MAILER_AUTOCONFIRM=true \
             supabase/gotrue:v2.199.0
 
+          healthy=false
           for attempt in $(seq 1 60); do
             if curl --fail --silent http://127.0.0.1:9999/health >/dev/null; then
-              exit 0
+              healthy=true
+              break
             fi
             sleep 2
           done
-          docker logs re-gotrue-test
-          exit 1
+          if [ "$healthy" != true ]; then
+            docker logs re-gotrue-test
+            exit 1
+          fi
 
           PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d gotrue_test -v ON_ERROR_STOP=1 \
             -c "SELECT to_regclass('auth.users') AS users_table, to_regclass('auth.identities') AS identities_table;"
