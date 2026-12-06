@@ -85,7 +85,7 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
     const allowedRoles = new Set(['owner', 'steward', 'love', 'restricted', 'suspended']);
     if (
       typeof parsed.uid !== 'string' || !parsed.uid.trim() ||
-      typeof parsed.email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(parsed.email) ||
+      typeof parsed.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parsed.email) ||
       typeof parsed.role !== 'string' || !allowedRoles.has(parsed.role) ||
       typeof parsed.sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(parsed.sid) ||
       (parsed.authProvider !== undefined && parsed.authProvider !== 'local' && parsed.authProvider !== 'supabase') ||
