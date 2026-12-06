@@ -23,6 +23,17 @@ test('readiness uses the restricted schema-status RPC rather than direct core-ta
   assert.match(syncSource, /CLOUD_SYNC_ENABLED = false/);
 });
 
+
+test('readiness contract respects app_owners composite key and exact column shape', () => {
+  const ownerContract = proposedSql.match(/\('app_owners', array\[([^\]]+)\]::text\[\]\)/);
+  assert.ok(ownerContract);
+  assert.deepEqual(
+    [...ownerContract[1].matchAll(/'([^']+)'/g)].map((match) => match[1]),
+    ['app_id', 'identity_id', 'ownership_level']
+  );
+  assert.doesNotMatch(ownerContract[1], /'id'/);
+});
+
 test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
   assert.match(bridgeSource, /resolve_recursive_earth_sync_identity/);
   assert.match(proposedSql, /i\.external_auth_id = p_external_auth_id/);
