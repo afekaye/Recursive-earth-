@@ -22,7 +22,7 @@ create table if not exists public.recursive_earth_auth_sessions (
     check (expires_at > issued_at),
   constraint recursive_earth_auth_sessions_provider_identity_check
     check (
-      (auth_provider = 'local' and external_auth_user_id is null)
+      (auth_provider = 'local' and external_auth_user_id is null and external_auth_session_id is null)
       or
       (auth_provider = 'supabase' and external_auth_user_id is not null and external_auth_session_id is not null)
     )
