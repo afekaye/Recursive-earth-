@@ -95,6 +95,10 @@ test('projection validator detects tampering and unknown domains', () => {
     ...projection,
     domains: { ...projection.domains, users: [{ password_hash: 'x' }] },
   }), null);
+  assert.equal(validateAppStateProjection({
+    ...projection,
+    unexpected: 'ignored-field',
+  }), null);
 });
 
 test('every current RecursiveEarthState top-level field has an explicit serialization classification', () => {
