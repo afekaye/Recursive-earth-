@@ -298,3 +298,13 @@ The local repository now has `revokeExact`, so logout cannot revoke a different 
 The code/test revision `6adc32989863c7c6f4782c6be5e69492ad711244` passed GitHub Actions run #463: canonical TypeScript validation, server/test TypeScript validation, production build, and persistence/authorization tests all passed. Independent parallel run #896 also completed successfully.
 
 This remains an identity/session-only change. The general application-state repository is still not started; no live Supabase migration, deployment, root/lineage mutation, or `re_descendants` write occurred.
+
+
+## Express 4 asynchronous error propagation hardening (2026-12-06)
+
+- The repository pins Express 4.21.2. Express 4 does not automatically forward rejected promises from async route handlers or middleware to the error handler.
+- Added `server/asyncHandler.ts` to forward both synchronous throws and rejected promises to `next(error)`.
+- Wrapped all 11 async Express route handlers and the asynchronous `requireAuth` middleware. This includes login, owner claim, logout, quantum/reverse-engineering, Supabase owner operations, project archive, AFEKAYE and WILL endpoints.
+- Added `tests/expressAsyncHandler.test.ts` for rejected-promise and synchronous-throw forwarding, and included it in the standard test command.
+- This is a code change after CI run #465. New CI results are not yet available; do not mark this correction verified until both TypeScript jobs, the complete test suite and production build pass on the new head.
+- No Supabase migration, live database change, deployment, root/descendant change or general application-state repository was introduced.
