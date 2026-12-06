@@ -70,7 +70,7 @@ test('every current RecursiveEarthState top-level field has an explicit serializ
   const source = fs.readFileSync('server/store.ts', 'utf8');
   const match = source.match(/interface RecursiveEarthState\s*\{([\s\S]*?)^\}/m);
   assert.ok(match, 'RecursiveEarthState interface must be found');
-  const fields = [...match[1].matchAll(/^  ([a-z][a-z0-9_]*)\\??:/gm)].map((item) => item[1]);
+  const fields = [...match[1].matchAll(/^  ([a-z][a-z0-9_]*)\??:/gm)].map((item) => item[1]);
   const included = new Set<string>(APP_STATE_INCLUDED_DOMAINS);
   const excluded = APP_STATE_EXCLUDED_DOMAINS;
   assert.ok(fields.length >= 40, 'guard against accidentally parsing an incomplete interface');
