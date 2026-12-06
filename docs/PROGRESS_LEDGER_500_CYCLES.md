@@ -37,8 +37,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 19 | Audited local RECOIN mutation persistence across rewards, pending-award review, login rewards, LOVE approval, wallet transfers, policy updates, and value/contribution registration. Several paths ignore persistToDisk failure and still return success; newer loan/relationship paths use rollback-aware persistence. | Cross-path durability inconsistency confirmed; no code or financial state changed |
 | 20 | Designed a unified RECOIN mutation transaction boundary that stages a candidate, validates financial invariants, commits once, preserves stable idempotency, and fails closed on local/cloud reconciliation errors. Mapped nested LOVE/reward/login operations to one atomic unit. | Architecture and failure-injection matrix documented; no implementation or financial activity |
 | 21 | Audited RECOIN accounting and regression coverage. Success-path tests cover Treasury-funded double-entry rewards, transfers, login caps/idempotency, Loved Ones consent, loans, reserve coverage, and offline replay. Only one explicit persistence-failure test covers relationship/loan paths; reward, transfer, login, pending approval, and nested LOVE persistence failures remain untested. | Invariant and test-coverage gap documented; no financial state changed |
+| 22 | Designed an append-only RECOIN event-ledger architecture and non-destructive legacy reconciliation procedure. It separates immutable financial events from mutable materialized snapshots, preserves provenance, and prevents automatic balancing or rewriting of historical entries. | Architecture and migration/reconciliation plan documented; no DDL, seed, or financial data changes |
 
-**Meaningful cycles completed:** 21  
+**Meaningful cycles completed:** 22  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -102,7 +103,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 22: design the append-only RECOIN event-ledger schema and safe legacy reconciliation plan, including per-event identity, immutable hashes, transaction-leg pairing, and balance derivation. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 23: map the current RECOIN ledger record types and state transitions to the proposed immutable event model, identify legacy fields that cannot be safely inferred, and define explicit quarantine/reconciliation rules. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -376,3 +377,57 @@ The explicit durable-persistence failure test in tests/economyAndAtomicAccess.te
 For every mutator, inject a durable write failure and assert: exact previous state retained; no debit/credit leg; no false success; no missing replay guard; audit outcome does not say committed; and the same logical operation can be safely retried. Include reward issuance, pending approval and rejection, login reward, transfer, policy update, LOVE submission/review, value registration, loan funding/repayment, and nested contribution settlement.
 
 **Assessment:** existing success-path accounting coverage is useful, but it does not close the durability gap identified in RE-014. No code or financial records were changed.
+
+
+## Cycle 22 — Append-only RECOIN event-ledger architecture
+
+This is a design proposal only. No schema, RPC, financial record, or cloud state was changed.
+
+### Proposed separation of concerns
+
+1. **Immutable financial events:** store each financial event as an append-only record in a private-schema event table. Each event has a stable event ID, transaction ID, event type, wallet reference, amount in integer RECOIN units, direction, source/provenance reference, actor reference, timestamp, previous-event hash, and event hash.
+2. **Transaction grouping:** group related debit/credit legs under one transaction ID. A transaction commit RPC validates that all required legs are present, have equal amounts, and reconcile to zero net movement except for explicitly authorized issuance/opening-balance event types.
+3. **Non-financial lifecycle events:** pending, approved, rejected, consented, revoked, and reviewed states are immutable events. Do not rewrite a previously recorded pending event into an awarded event; append the approval/funding event and link it to the original request.
+4. **Materialized balances:** wallet balances and the current RECOIN snapshot become derived/cached projections. They may be rebuilt from immutable events and verified against the projection hash.
+5. **Mutation journal:** retain the existing snapshot mutation journal for revision/CAS and request idempotency, but do not treat snapshot hashes as a substitute for immutable ledger events.
+6. **Hash integrity:** use a canonical event serialization and a hash chain or batch Merkle root. Store event hashes and prior-hash references; verify the chain during audit and recovery. Confirm the pgcrypto extension schema and digest function before selecting the implementation.
+7. **Access:** keep the event table in the private schema, unexposed to anon/authenticated. Prefer no direct table write grants to service_role; expose only narrowly scoped server RPCs that verify service-role context and execute the complete transaction under database ownership. Deny UPDATE/DELETE and enforce immutability with database controls, not application convention alone.
+
+### Required event classes
+
+- Treasury-funded award: Treasury debit + recipient credit + source-verification/approval reference.
+- Wallet transfer: sender debit + recipient credit + relationship/consent reference where applicable.
+- Loan funding: lender debit + borrower credit + Owner approval and loan reference.
+- Loan repayment: borrower debit + lender credit + loan reference.
+- Generosity allocation/opening balance: explicit reserve debit + wallet credit with verified allocation source.
+- Pending reward/contribution: non-financial request event; funding is a separate later transaction.
+- Policy/relationship/consent changes: governance events that never masquerade as financial movement.
+- Rejected/blocked actions: non-financial audit events only; no balance or issuance event.
+
+### Non-destructive legacy reconciliation
+
+1. Keep cloud sync disabled. Take and independently verify a pre-migration local backup and record the exact source state hash and ledger count.
+2. Inventory all existing local ledger entries, wallet records, loan records, contribution/value/ULVEES links, and any transaction IDs. The current live cloud RECOIN tables are empty, but local legacy state still requires a separate inventory.
+3. Preserve every original record and original identifier. Assign deterministic event IDs only where no event ID exists; record the mapping from legacy ID to new event ID.
+4. Group entries by transaction ID/event ID and verify debit/credit pairing, amount equality, wallet references, and source provenance.
+5. Do not invent missing legs, infer unrecorded value, or auto-adjust wallet balances. Any imbalance, orphan, duplicate, or ambiguous provenance is placed in a reconciliation/quarantine register for Owner review.
+6. Convert pending/rejected requests into non-financial lifecycle events; never create a debit/credit leg for an unapproved or rejected award.
+7. Compute a starting hash chain from preserved records in deterministic order. Record original count, IDs, total debit/credit by category, wallet balances, source hash, and new event-chain root.
+8. Recompute materialized wallet balances from verified events and compare against existing wallet balances. Differences remain unresolved until reconciled and approved.
+9. Create the new schema/RPCs additively only after the source inventory, event mapping, and rollback/recovery plan pass independent review.
+10. Seed or activate cloud event history only after separate Owner approval, source count/hash reconciliation, and end-to-end replay tests.
+
+### Verification and rollback criteria
+
+- No prior event can be updated, deleted, silently omitted, or replaced.
+- Same event ID with different content is rejected.
+- Every financial transaction has the required balanced legs and unique transaction/event IDs.
+- Derived wallet balances match verified event totals and existing approved opening balances.
+- Hash-chain verification detects alteration, deletion, reordering, and truncation.
+- Retry with the same mutation key returns the original committed transaction; different payload under the same key is rejected.
+- A failed transaction inserts no partial event legs and changes no materialized balance.
+- Recovery can rebuild the snapshot from events and verify its hash.
+- Before the first event is committed, migration rollback may remove only newly created empty structures under an approved plan. After any event is written, never delete event history; use forward reconciliation.
+
+**Approval:** Owner approval is required before DDL, RPC changes, legacy migration, cloud seeding, or activation.  
+**Next action:** map every current ledger category/status to this event model and identify fields that require explicit Owner reconciliation rather than inference.
