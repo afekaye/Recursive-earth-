@@ -156,11 +156,13 @@ test('auth-session schema proposal is private and server-only', () => {
 
 test('Supabase Auth is revoked locally before an independent Recursive Earth session is issued', () => {
   const revokeAt = serverSource.indexOf('revokeTemporarySupabaseLoginSession(');
-  const issueAt = serverSource.indexOf('issueApplicationSession(', revokeAt);
-  assert.ok(revokeAt >= 0 && issueAt > revokeAt, 'upstream Auth revocation must precede app-session issuance');
+  const identityResolveAt = serverSource.indexOf('identityRepository.resolveVerifiedAuthIdentity(', revokeAt);
+  const issueAt = serverSource.indexOf('issueApplicationSession(', identityResolveAt);
+  assert.ok(revokeAt >= 0 && identityResolveAt > revokeAt && issueAt > identityResolveAt, 'upstream Auth revocation must precede identity mapping and app-session issuance');
   assert.match(authLogoutSource, /signOut\(verifiedAccessToken, 'local'\)/);
   assert.match(serverSource, /if \(!upstreamRevoked\)[\s\S]*?No Recursive Earth session was issued/);
   assert.match(authSessionSql, /auth_provider = 'supabase' and external_auth_user_id is not null/);
+  assert.match(authSessionRpcSql, /p_auth_provider = 'supabase' and p_external_auth_user_id is null/);
   assert.match(authSessionRpcSql, /p_auth_provider = 'supabase' and p_external_auth_user_id is null/);
   assert.doesNotMatch(serverSource, /res\.json\(\{[^}]*refresh_token/);
 });
