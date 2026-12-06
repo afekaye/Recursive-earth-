@@ -53,6 +53,15 @@ test('connection projection rejects unknown domains, unknown fields and malforme
   }), /timestamp/);
 });
 
+test('connection projection accepts UUID endpoint IDs used by existing Recursive Earth records', () => {
+  const result = buildAppStateConnectionProjectionV1({ connection_channels: [{
+    ...channel,
+    source_id: '30000000-0000-4000-8000-000000000001',
+    target_id: '20000000-0000-4000-8000-000000000002',
+  }] });
+  assert.equal(result.domains.connection_channels?.[0].source_id, '30000000-0000-4000-8000-000000000001');
+});
+
 test('connection projection rejects contact data, duplicate IDs and oversized collections', () => {
   assert.throws(() => buildAppStateConnectionProjectionV1({
     connection_channels: [{ ...channel, source_label: 'Contact owner@example.test' }],
