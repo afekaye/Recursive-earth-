@@ -1,4 +1,3 @@
-import { resolveInternalIdentityId } from './supabaseIdentityResolver.ts';
 export { resolveInternalIdentityId } from './supabaseIdentityResolver.ts';
 
 import type { getSupabaseAdmin } from './security.ts';
