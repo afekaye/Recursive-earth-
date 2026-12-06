@@ -250,3 +250,16 @@ The adapter and helper changes are code-only on the hardening branch. The privat
 Operational limitation: if Supabase Auth is unavailable during sign-out, the login is rejected and no app token is issued, but Supabase may retain the temporary upstream session until it can be revoked by its own lifecycle controls. No refresh token is retained by Recursive Earth for later retry. This is safer than issuing an app session while silently leaving an unconfirmed upstream session, but it is not a guarantee of cleanup during a prolonged upstream outage.
 
 The app still needs an integration test against a disposable Supabase Auth user to confirm the deployed project's service-role Admin sign-out behavior and refresh-token revocation. No live user session was created or revoked during this code review.
+
+
+### CI result for upstream Auth lifecycle implementation
+
+The code/test revision `127c4db83f0ab8c6a62616ac8c9e877db2a3cb74` completed GitHub Actions run #442 successfully. All four jobs passed:
+- Canonical application and server TypeScript validation.
+- Server and test TypeScript validation.
+- Production build.
+- Persistence and authorization test suite, including the new temporary Supabase Auth revocation tests and SQL contract assertions.
+
+The parallel workflow #875 was cancelled and is not counted as a successful run. The documentation-only commits after the tested code/test revision have not been through a separate workflow; no application code changed after the tested revision.
+
+This verifies repository code, tests, type checks and build only. It does not verify the Supabase Admin sign-out call against a live disposable Auth user, execute the proposal SQL, apply migrations, deploy, or validate production settings. Those remain separate gates.
