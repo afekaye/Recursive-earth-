@@ -321,3 +321,31 @@ This section supersedes the earlier note above that the async-handler correction
 - Read-only reinspection confirmed all 11 asynchronous routes use the wrapper and asynchronous `requireAuth` is wrapped.
 
 The async error-propagation correction is verified at repository CI level. This does not substitute for live runtime/deployment verification. The local session repository remains single-instance; no multi-process locking or shared-store guarantee is claimed. Supabase SQL remains proposal-only and unexecuted. The Supabase adapter remains unwired. No live database, deployment, root or descendant changes occurred.
+
+
+
+## Identity/session continuation verification ledger (2026-12-06)
+
+This addendum supersedes earlier "latest CI" and pending-key-rotation notes where they refer to an older branch head.
+
+Current verified implementation head: `5710c1b155c91e880fe3e66ba8356359876bd0c5`.
+
+Completed CI on that exact head:
+- Identity and session PostgreSQL integration run [47623043753](https://github.com/afekaye/Recursive-earth-/actions/runs/47623043753): success. Includes the rollback transaction followed by an independent-connection assertion; an uncommitted session is not visible/authorizable after rollback.
+- Recursive Earth verification run [47623043765](https://github.com/afekaye/Recursive-earth-/actions/runs/47623043765): success.
+- Recursive Earth verification run [47623043777](https://github.com/afekaye/Recursive-earth-/actions/runs/47623043777): success.
+
+Additional completed changes at this head:
+- HMAC signing-key rotation supports one verification-only previous key while all new tokens use the active key. Weak, placeholder, or duplicate key configuration fails closed. The previous key is retired after the 12-hour token lifetime plus rollout/clock-skew allowance.
+- `docs/SESSION_SIGNING_KEY_ROTATION.md` records the operational procedure.
+- `.env.example` documents the optional `SESSION_SECRET_PREVIOUS` setting.
+- `docs/IDENTITY_SESSION_POSTGRES_VALIDATION.md` records the rollback and key-rotation verification.
+
+## Remaining gates before declaring the full identity/session boundary complete
+
+1. **No-cost hosted Supabase Auth lifecycle verification:** the Admin `signOut(accessToken, 'local')` behavior and refresh-token-family revocation still have only adapter-level mock tests. No disposable hosted Supabase Auth project was available without incurring a paid branch/resource or changing production users. Do not create a paid branch or touch live users to close this.
+2. **Cloud session schema integration:** the private auth-session table and five narrow RPCs remain proposal-only and absent from the live project. The adapter remains unwired; no production activation is claimed.
+3. **Multi-instance durability:** the active local JSON session repository is a single-instance persistence adapter, not a distributed transaction/locking service. A shared cloud adapter cannot be activated until the proposal is approved, applied under separate authorization, and tested against the actual hosted schema.
+4. **Operational runtime verification:** key rotation has code-level tests and a runbook, but production secret rollout has not been performed or verified.
+
+Until those gates are closed, retain the existing local adapter, keep the Supabase adapter inactive, and keep general application-state repository work paused. This continuation performed no live SQL, migration, deployment, PR merge, paid-resource creation, canonical-root modification, or `re_descendants` write.
