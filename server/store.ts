@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import os from 'os';
 import type {
   ActorIsolationState,
   AfekayeSession,
@@ -838,8 +839,11 @@ function createDefaultDesktopPrefs(now: string): DesktopUserPreferences {
   };
 }
 
+const DEFAULT_DATA_FILE = process.env.NODE_TEST_CONTEXT
+  ? path.join(os.tmpdir(), `recursive-earth-test-${process.pid}.json`)
+  : path.join(process.cwd(), '.recursive-earth-state.json');
 const DATA_FILE = path.resolve(
-  process.env.RECURSIVE_EARTH_DATA_FILE || path.join(process.cwd(), '.recursive-earth-state.json')
+  process.env.RECURSIVE_EARTH_DATA_FILE || DEFAULT_DATA_FILE
 );
 const DEFAULT_BACKUP_ROOT = path.resolve(
   process.env.RECURSIVE_EARTH_BACKUP_ROOT || path.join(process.cwd(), 'backups')
