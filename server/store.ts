@@ -2837,16 +2837,39 @@ export class RecursiveEarthStore {
 
   public revokeSession(sid: string): boolean {
     if (typeof sid !== 'string' || !sid.trim()) return false;
-    if (this.state.revoked_session_ids.includes(sid)) return true;
 
-    // This mutation and its synchronous atomic persistence form one event-loop
-    // critical section: no competing request can interleave between check and write.
-    this.state.revoked_session_ids.push(sid);
-    if (this.persistToDisk()) return true;
+    // Re-read the authoritative file for every revocation. Multiple store
+    // instances can share one state path; persisting a stale in-memory snapshot
+    // would otherwise erase a revocation written by another instance.
+    let persistedState: RecursiveEarthState;
+    try {
+      const raw = fs.readFileSync(this.dataFile, 'utf-8');
+      const parsed: unknown = JSON.parse(raw);
+      if (!isValidLoadedState(parsed)) return false;
+      persistedState = parsed;
+    } catch {
+      // Fail closed if the authoritative state cannot be read or validated.
+      return false;
+    }
 
-    // Never report logout success when the revocation was not durably recorded.
-    this.state.revoked_session_ids.pop();
-    return false;
+    const persistedRevocations = Array.isArray(persistedState.revoked_session_ids)
+      ? persistedState.revoked_session_ids
+      : [];
+    if (persistedRevocations.includes(sid)) {
+      if (!this.state.revoked_session_ids.includes(sid)) {
+        this.state.revoked_session_ids.push(sid);
+      }
+      return true;
+    }
+
+    persistedState.revoked_session_ids = [...new Set([...persistedRevocations, sid])];
+    if (!this.persistToDisk(persistedState)) return false;
+
+    // Keep this instance's view in sync without replacing its unrelated state.
+    this.state.revoked_session_ids = [
+      ...new Set([...this.state.revoked_session_ids, ...persistedState.revoked_session_ids]),
+    ];
+    return true;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
