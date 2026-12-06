@@ -154,7 +154,7 @@ export class SessionRepository {
     const temp = this.filePath + '.' + crypto.randomUUID() + '.tmp';
     const body = JSON.stringify({ schemaVersion: 1, sessions: next } satisfies SessionFile);
     let markerCreated = false;
-    let renamed = false;
+    let renameAttempted = false;
     try {
       // The marker itself must be durable before the data-file rename is allowed.
       const markerFd = fs.openSync(this.recoveryMarkerPath, 'wx', 0o600);
@@ -169,8 +169,8 @@ export class SessionRepository {
 
       const fd = fs.openSync(temp, 'wx', 0o600);
       try { fs.writeFileSync(fd, body, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      renameAttempted = true;
       fs.renameSync(temp, this.filePath);
-      renamed = true;
 
       // The new session file is durable before the marker can be removed.
       this.syncDirectory();
@@ -180,7 +180,7 @@ export class SessionRepository {
       this.records = next;
     } catch (error) {
       try { fs.rmSync(temp, { force: true }); } catch { /* preserve original failure */ }
-      if (renamed) {
+      if (renameAttempted) {
         // The new file may be visible. Keep the marker and require restart-time
         // operator recovery rather than guessing whether the commit completed.
         this.blocked = true;
