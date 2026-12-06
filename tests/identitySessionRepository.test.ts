@@ -74,3 +74,51 @@ test('corrupt identity persistence fails closed instead of recreating accounts',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('verified Supabase Auth identity mapping is durable, unique and bound to the local account', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-supabase-identity-map-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  const authId = '30000000-0000-4000-8000-000000000001';
+  try {
+    const legacy = {
+      owner_email: 'owner@example.com', owner_claimed: true,
+      users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }],
+    };
+    const repository = new IdentitySessionRepository({ filePath: file, legacy });
+    repository.linkSupabaseAuthIdentity(ownerId, 'owner@example.com', authId);
+    assert.equal(repository.getCredential(ownerId)?.supabase_auth_user_id, authId);
+    assert.throws(() => repository.linkSupabaseAuthIdentity(otherId, 'other@example.com', authId));
+    const restarted = new IdentitySessionRepository({ filePath: file });
+    assert.equal(restarted.getCredential(ownerId)?.supabase_auth_user_id, authId);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('local identity file adapter refuses production startup without explicit persistent-host opt-in', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousMode = process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-identity-production-gate-'));
+  const file = path.join(dir, '.recursive-earth-identity.json');
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE;
+    assert.throws(() => new IdentitySessionRepository({
+      filePath: file,
+      legacy: { owner_email: 'owner@example.com', owner_claimed: true,
+        users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }] },
+    }), /durable shared identity\/session adapter/);
+    process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE = 'local-persistent';
+    assert.doesNotThrow(() => new IdentitySessionRepository({
+      filePath: file,
+      legacy: { owner_email: 'owner@example.com', owner_claimed: true,
+        users: [{ id: ownerId, email: 'owner@example.com', password_hash: passwordHash }] },
+    }));
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousMode === undefined) delete process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE;
+    else process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE = previousMode;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
