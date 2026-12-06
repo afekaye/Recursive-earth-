@@ -73,10 +73,10 @@ function opaque(value: unknown, field: string): string {
   return result;
 }
 function timestamp(value: unknown): string {
-  const result = text(value, 'last_evaluated_at', 40);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(result) ||
-      !Number.isFinite(Date.parse(result))) throw new Error('Invalid connection timestamp.');
-  return result;
+  if (typeof value !== 'string' || value.length > 40 || CONTROL.test(value) ||
+      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) throw new Error('Invalid connection timestamp.');
+  return value;
 }
 function projectChannel(value: unknown): AppStateConnectionGovernanceV1 {
   if (!isRecord(value)) throw new Error('Connection channel must be a plain object.');
