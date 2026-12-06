@@ -14,6 +14,9 @@ const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 const authSessionSql = read('docs/IDENTITY_SESSION_PERSISTENCE.proposed.sql');
 const authSessionRpcSql = read('docs/SUPABASE_IDENTITY_SESSION_RPC.proposed.sql');
 const authLogoutSource = read('server/supabaseAuthLogout.ts');
+const sessionPersistenceSource = read('server/sessionPersistence.ts');
+const localSessionPersistenceSource = read('server/localSessionPersistence.ts');
+const supabaseSessionRepositorySource = read('server/supabaseSessionRepository.ts');
 
 test('readiness uses the restricted schema-status RPC rather than direct core-table grants', () => {
   assert.match(syncSource, /rpc\('recursive_earth_sync_schema_status'/);
@@ -153,6 +156,16 @@ test('auth-session schema proposal is private and server-only', () => {
   assert.doesNotMatch(authSessionSql, /(?:access_token|refresh_token|raw_token)\s+text/i);
 });
 
+
+test('Express uses the shared async session boundary without activating cloud persistence', () => {
+  assert.match(sessionPersistenceSource, /export interface SessionPersistence/);
+  assert.match(serverSource, /const sessionPersistence: SessionPersistence = new LocalSessionPersistence\(localSessionRepository\)/);
+  assert.match(serverSource, /await sessionPersistence\.authorize\(/);
+  assert.match(serverSource, /await sessionPersistence\.revoke\(/);
+  assert.match(localSessionPersistenceSource, /this\.repository\.revokeExact\(input\)/);
+  assert.match(supabaseSessionRepositorySource, /implements SessionPersistence/);
+  assert.doesNotMatch(serverSource, /new SupabaseSessionRepository/);
+});
 
 test('Supabase Auth is revoked locally before an independent Recursive Earth session is issued', () => {
   const revokeAt = serverSource.indexOf('revokeTemporarySupabaseLoginSession(');
