@@ -7,6 +7,7 @@ import { store } from './server/store.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
+  getSupabaseAdmin,
   getSupabaseAnon,
   isSupabaseConfigured,
   signSessionToken,
@@ -14,6 +15,8 @@ import {
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { SessionRepository } from './server/sessionRepository.ts';
+import { IdentityRepository } from './server/identityRepository.ts';
+import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -60,6 +63,13 @@ import type {
 } from './src/types/recursiveEarth.ts';
 
 const sessionRepository = new SessionRepository();
+const identityRepository = new IdentityRepository(
+  async (verifiedAuthUserId) => {
+    const admin = getSupabaseAdmin();
+    return admin ? resolveInternalIdentityId(admin, verifiedAuthUserId) : null;
+  },
+  (internalIdentityId) => store.getUserById(internalIdentityId)
+);
 
 function issueApplicationSession(
   user: EcosystemUser,
@@ -202,7 +212,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   // Fallback: Verify Supabase Auth Access JWT server-side
   const sbIdentity = await verifySupabaseAccessToken(token);
   if (sbIdentity) {
-    const user = store.getUserByEmail(sbIdentity.email);
+    const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
+      authUserId: sbIdentity.authUserId,
+      email: sbIdentity.email,
+    });
+    const user = resolvedIdentity?.internalIdentity ?? null;
     if (!user || user.role === 'suspended') {
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
       return;
@@ -540,9 +554,19 @@ async function startServer() {
           // optional schema does not block the established local authentication path.
           const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
           if (!profileSyncOk) {
-            console.warn('[Supabase Auth] verified profile identity link was not persisted; inspect Supabase readiness diagnostics.');
+            console.warn('[Supabase Auth] verified profile identity link was not persisted; Supabase login is denied until canonical identity mapping is available.');
+            res.status(403).json({ error: 'Supabase identity is not linked to an active Recursive Earth identity.' });
+            return;
           }
-          const { sid, token } = issueApplicationSession(profile, 'supabase');
+          const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
+            authUserId: data.user.id,
+            email: data.user.email,
+          });
+          if (!resolvedIdentity || resolvedIdentity.internalIdentity.id !== profile.id) {
+            res.status(403).json({ error: 'Supabase identity does not resolve to the expected canonical Recursive Earth identity.' });
+            return;
+          }
+          const { sid, token } = issueApplicationSession(resolvedIdentity.internalIdentity, 'supabase');
           const login_coin = store.awardLoginCoin(profile, sid);
           store.recordAudit({
             actor_id: profile.id,
