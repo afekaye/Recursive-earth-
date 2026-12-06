@@ -15,13 +15,28 @@ export interface AppStateV2Sector {
   access_policy: 'owner_only';
 }
 
+export interface AppStateV2GovernanceSummary {
+  architecture_release_channel: string;
+  updated_at: string;
+}
+
 export interface AppStateProjectionV2 {
   schema_version: 2;
   domains: {
     sectors?: AppStateV2Sector[];
+    governance?: AppStateV2GovernanceSummary;
   };
   source_sha256: string;
 }
+
+const POLICY_KEYS = new Set([
+  'id', 'allow_new_descendants', 'allow_external_integrations',
+  'allow_commercialization', 'allow_protected_exports', 'allow_cross_user_sharing',
+  'allow_quantum_hardware_connectors', 'require_owner_approval_for_re',
+  'allow_afekaye_collective_answer', 'allow_will_assistant',
+  'allow_social_external_bridges', 'allow_sponsorship_intelligence',
+  'allow_os_interoperability', 'architecture_release_channel', 'updated_at',
+]);
 
 const SECTOR_KEYS = new Set([
   'id', 'code', 'name', 'description', 'status', 'access_policy',
@@ -89,16 +104,33 @@ function digest(domains: AppStateProjectionV2['domains']): string {
     .digest('hex');
 }
 
+function projectGovernance(value: unknown): AppStateV2GovernanceSummary {
+  if (!isRecord(value)) throw new Error('Governance policy must be a plain object.');
+  for (const key of Object.keys(value)) {
+    if (!POLICY_KEYS.has(key)) throw new Error('Unknown governance field: ' + key + '.');
+  }
+  if (typeof value.id !== 'string' || value.id.length > 128) throw new Error('Invalid governance id.');
+  const required = ['allow_new_descendants', 'allow_external_integrations', 'allow_commercialization', 'allow_protected_exports', 'allow_cross_user_sharing', 'allow_quantum_hardware_connectors', 'require_owner_approval_for_re'];
+  for (const key of required) if (typeof value[key] !== 'boolean') throw new Error('Invalid governance switch: ' + key + '.');
+  const optional = ['allow_afekaye_collective_answer', 'allow_will_assistant', 'allow_social_external_bridges', 'allow_sponsorship_intelligence', 'allow_os_interoperability'];
+  for (const key of optional) if (value[key] !== undefined && typeof value[key] !== 'boolean') throw new Error('Invalid governance switch: ' + key + '.');
+  return {
+    architecture_release_channel: boundedText(value.architecture_release_channel, 'architecture_release_channel', 80),
+    updated_at: isoTimestamp(value.updated_at),
+  };
+}
+
 /**
- * Initial v2 allowlist. Only sector catalogue metadata is currently approved.
- * Other v1 domains are intentionally not accepted until their own validators
- * and privacy-minimized projection contracts have passed review.
+ * Initial v2 allowlist: privacy-minimized sector catalogue and descriptive
+ * governance release metadata. Policy switches never enter the projection.
+ * Other v1 domains remain blocked pending dedicated validators.
  */
 export function buildAppStateProjectionV2(state: unknown): AppStateProjectionV2 {
   if (!isRecord(state)) throw new Error('Application state must be a plain object.');
-  const unknown = Object.keys(state).filter((key) => key !== 'sectors');
+  const unknown = Object.keys(state).filter((key) => key !== 'sectors' && key !== 'policies');
   if (unknown.length) throw new Error(`Domain is not yet approved for v2: ${unknown[0]}.`);
   const domains: AppStateProjectionV2['domains'] = {};
+  if (Object.prototype.hasOwnProperty.call(state, 'policies')) domains.governance = projectGovernance(state.policies);
   if (Object.prototype.hasOwnProperty.call(state, 'sectors')) {
     const sectors = state.sectors;
     if (!Array.isArray(sectors) || sectors.length > APP_STATE_V2_MAX_SECTORS) {
@@ -119,7 +151,26 @@ export function validateAppStateProjectionV2(value: unknown): AppStateProjection
   if (!isRecord(value) || value.schema_version !== 2 || !isRecord(value.domains) ||
       typeof value.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   try {
-    const rebuilt = buildAppStateProjectionV2(value.domains);
+    const domainKeys = Object.keys(value.domains);
+    if (domainKeys.some((key) => key !== 'sectors' && key !== 'governance')) return null;
+    const domains: AppStateProjectionV2['domains'] = {};
+    if (Object.prototype.hasOwnProperty.call(value.domains, 'sectors')) {
+      const sectors = value.domains.sectors;
+      if (!Array.isArray(sectors) || sectors.length > APP_STATE_V2_MAX_SECTORS) return null;
+      const projected = sectors.map(projectSector);
+      const ids = new Set<string>();
+      for (const sector of projected) { if (ids.has(sector.id)) return null; ids.add(sector.id); }
+      domains.sectors = projected;
+    }
+    if (Object.prototype.hasOwnProperty.call(value.domains, 'governance')) {
+      const governance = value.domains.governance;
+      if (!isRecord(governance) || Object.keys(governance).some((key) => key !== 'architecture_release_channel' && key !== 'updated_at')) return null;
+      domains.governance = {
+        architecture_release_channel: boundedText(governance.architecture_release_channel, 'architecture_release_channel', 80),
+        updated_at: isoTimestamp(governance.updated_at),
+      };
+    }
+    const rebuilt = { schema_version: 2 as const, domains, source_sha256: digest(domains) };
     if (rebuilt.source_sha256 !== value.source_sha256) return null;
     return rebuilt;
   } catch {
