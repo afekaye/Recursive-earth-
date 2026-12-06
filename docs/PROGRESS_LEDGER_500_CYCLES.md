@@ -45,8 +45,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 27 | Traced the RECOIN client/server ambiguous-commit response path. The client creates a fresh UUID per non-GET request unless explicitly given a key, RECOIN UI calls do not supply/retain a key, ApiError drops structured committed metadata, and the server does not return the generated key. | Retry-key lifecycle defect confirmed; no client/server code changed |
 | 28 | Designed a durable pending-mutation outbox and response contract for stable idempotency across reloads, network loss, remote-commit/local-cache failure, and cloud reconciliation. | Client/server protocol proposal documented; no implementation or financial request sent |
 | 29 | Reviewed RECOIN cloud/local reconciliation and failure handling. The current coordinator mutates/persists a local candidate before remote CAS, then attempts a local restore; a failed restore can leave the candidate in memory. Conflict refresh ignores the apply result, and tests do not cover these failure branches. | Reconciliation state-machine gap documented; no cloud activation or financial change |
+| 30 | Audited offline queue storage, replay, descendant creation/evolution endpoints, and IndexedDB helpers. The queue stores transaction_id/base_revision but replay does not send them; the server endpoints do not deduplicate by operation ID or enforce the queued base revision. A lost response can cause duplicate descendant creation/evolution. | Offline replay integrity defect confirmed; no queued or project data changed |
 
-**Meaningful cycles completed:** 29  
+**Meaningful cycles completed:** 30  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -110,7 +111,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 30: audit offline-first persistence and synchronization boundaries for RECOIN and core application state, focusing on crash restart, replay, conflict resolution, and data-loss prevention. Do not enable cloud sync or alter live state. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 31: prepare the offline mutation replay remediation and regression matrix, including stable operation IDs, server deduplication, base-revision checks, queue status recovery, and legacy helper consolidation. Do not modify or replay existing queued data. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -659,3 +660,21 @@ Test reload before send, reload after send, response loss after remote commit, l
 
 **Approval:** Owner approval required before changing the transaction coordinator or enabling cloud synchronization.  
 **Next action:** implement only after the stable outbox, immutable event ledger, and financial persistence boundaries are approved and independently tested.
+
+
+### RE-017 — Offline queue operation IDs and base revisions are not enforced
+- **Evidence:** OfflineMutation stores id, transaction_id, base_revision, retry_count, status, endpoint, method, and payload. DescendantForgeView generates transaction_id when queuing create/evolve actions, but the ID is stored only in the queue record, not in the request payload. App.tsx replay calls apiRequest with only endpoint/method/payload and does not pass transaction_id as Idempotency-Key. apiRequest generates a new UUID per replay attempt. The server POST /api/descendants route ignores transaction_id and calls store.createDescendant without a deduplication key. The evolve route likewise ignores queued transaction_id/base_revision. The UI says revision verification will occur on reconnect, but the server receives no base_revision.
+- **Root cause:** offline queue metadata is not connected to the server mutation contract; retry is request-based rather than logical-operation-based.
+- **Security/data implications:** if the server commits a descendant create/evolve but the response is lost before queue deletion, replay can create a duplicate descendant or repeat an evolution. Stale queued operations can be applied without comparing their original base revision. Current server-side authorization is rechecked, but that does not prevent duplicates or stale writes.
+- **Solution:** persist one stable idempotency key per queued logical operation; replay it in Idempotency-Key and/or a validated operation_id field. Server routes and store methods must deduplicate atomically and return the original result for the same key/payload. Bind keys to actor, endpoint, and payload hash. Pass base_revision and enforce a compare-and-swap check; stale operations move to conflict_review with the latest server state, not automatic replay.
+- **Verification:** simulate commit followed by lost response for descendant creation and evolution; replay the same queue item and assert exactly one descendant/version. Test same key/different payload rejection, stale base revision, permission revocation while offline, browser restart, retry after IndexedDB status update failure, and queue deletion only after authoritative acknowledgement.
+- **Approval:** Owner approval required before changing server mutation semantics or the offline queue schema.
+- **Next action:** prepare an additive queue/API contract and migration plan; do not replay or rewrite existing queue entries.
+
+### RE-018 — Duplicate offline synchronization helper implementations
+- **Evidence:** the repository contains root offlineSync.ts and src/lib/offlineSync.ts. The root helper silently catches IndexedDB errors and returns empty/null/void values; the src/lib implementation uses a shared transaction wrapper and propagates failures. The 31 scanned src TypeScript/TSX files reference the src/lib implementation, while no import of the root helper was found in those files.
+- **Root cause:** an older helper remains alongside the newer implementation.
+- **Solution:** keep the root file and its history intact; complete a repository-wide import/build check, mark it deprecated in documentation if confirmed unused, and use one authoritative implementation. Do not delete it without Owner approval.
+- **Verification:** static import search, TypeScript build, offline enqueue/read/update/delete tests, IndexedDB transaction failure tests, and browser restart/replay tests.
+- **Approval:** Owner approval required before deleting or moving the legacy helper.
+- **Next action:** document the authoritative helper and verify no server/test/build import depends on the root file.
