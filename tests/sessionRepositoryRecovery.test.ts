@@ -94,11 +94,12 @@ test('failed atomic rename leaves the prior session repository intact', () => {
   try {
     const repo = new SessionRepository(box.file);
     const existing = issue(repo);
-    fs.renameSync = ((..._args: Parameters<typeof fs.renameSync>) => {
+    const mutableFs = fs as unknown as Record<string, (...args: any[]) => any>;
+    mutableFs.renameSync = () => {
       const error = new Error('simulated atomic rename failure') as NodeJS.ErrnoException;
       error.code = 'EIO';
       throw error;
-    }) as typeof fs.renameSync;
+    };
 
     const next = {
       sid: crypto.randomUUID(),
@@ -111,7 +112,7 @@ test('failed atomic rename leaves the prior session repository intact', () => {
     assert.equal(new SessionRepository(box.file).authorize(existing), true, 'previous committed session must remain usable');
     assert.equal(new SessionRepository(box.file).authorize(next), false, 'failed session must not appear in persisted state');
   } finally {
-    fs.renameSync = originalRename;
+    (fs as unknown as Record<string, (...args: any[]) => any>).renameSync = originalRename;
     box.cleanup();
   }
 });
@@ -122,14 +123,15 @@ test('failed session data write leaves the prior repository intact and fails clo
   try {
     const repo = new SessionRepository(box.file);
     const existing = issue(repo);
-    fs.writeFileSync = ((file: number | fs.PathLike, data: string | NodeJS.ArrayBufferView, ...args: unknown[]) => {
+    const mutableFs = fs as unknown as Record<string, (...args: any[]) => any>;
+    mutableFs.writeFileSync = (file: unknown, ...args: unknown[]) => {
       if (typeof file === 'number') {
         const error = new Error('simulated disk-full condition') as NodeJS.ErrnoException;
         error.code = 'ENOSPC';
         throw error;
       }
-      return (originalWriteFile as (...callArgs: unknown[]) => void)(file, data, ...args);
-    }) as typeof fs.writeFileSync;
+      return (originalWriteFile as (...callArgs: any[]) => void)(file, ...args);
+    };
 
     const next = {
       sid: crypto.randomUUID(),
@@ -142,7 +144,7 @@ test('failed session data write leaves the prior repository intact and fails clo
     assert.equal(new SessionRepository(box.file).authorize(existing), true, 'previous committed session must remain usable');
     assert.equal(new SessionRepository(box.file).authorize(next), false, 'failed session must not appear in persisted state');
   } finally {
-    fs.writeFileSync = originalWriteFile;
+    (fs as unknown as Record<string, (...args: any[]) => any>).writeFileSync = originalWriteFile;
     box.cleanup();
   }
 });
