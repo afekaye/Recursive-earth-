@@ -7,6 +7,7 @@ const root = process.cwd();
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 const syncSource = read('server/supabaseSync.ts');
 const bridgeSource = read('server/supabaseBridge.ts');
+const identityResolverSource = read('server/supabaseIdentityResolver.ts');
 const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
@@ -41,11 +42,11 @@ test('readiness contract respects app_owners composite key and exact column shap
 });
 
 test('typed adapter resolves Auth UUID to active internal identity UUID', () => {
-  assert.match(bridgeSource, /re_recursive_earth_resolve_identity/);
+  assert.match(identityResolverSource, /re_recursive_earth_resolve_identity/);
   assert.match(authSessionRpcSql, /i\.external_auth_id = p_external_auth_user_id/);
   assert.match(proposedSql, /i\.status = 'active'/);
-  assert.match(bridgeSource, /resolveInternalIdentityId/);
-  assert.match(bridgeSource, /if \(!isUuid\(verifiedAuthUserId\)\) return null/);
+  assert.match(identityResolverSource, /resolveInternalIdentityId/);
+  assert.match(identityResolverSource, /if \(!UUID_PATTERN\.test\(verifiedAuthUserId\)\) return null/);
 });
 
 test('bridge records use schema versions and optimistic revision checks', () => {
