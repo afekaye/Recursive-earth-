@@ -20,7 +20,7 @@ export class LocalSessionPersistence implements SessionPersistence {
   async revokeExternalAuthSession(externalAuthUserId: string, externalAuthSessionId: string): Promise<number> {
     // Legacy session-linked rows only. New Supabase password logins revoke
     // their temporary upstream Auth session before issuing the app session.
-    const records = this.repository.getRecordsForAuthSession(externalAuthUserId, externalAuthSessionId);
-    return records ? this.repository.revokeExternalAuthSession(externalAuthSessionId) : 0;
+    void externalAuthUserId; // The Auth session UUID is globally unique; legacy rows are bound to it.
+    return this.repository.revokeExternalAuthSession(externalAuthSessionId);
   }
 }
