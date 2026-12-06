@@ -37,37 +37,38 @@ test('WS-1: protected specifications are never placed in public static serving',
 });
 
 const protectedSpecsDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
-test(
-  'WS-1: protected specifications remain intact in the local protected backup',
-  { skip: !fs.existsSync(protectedSpecsDir) ? 'Local protected specification backups are intentionally not stored in GitHub CI.' : false },
-  () => {
+test('WS-1: protected specifications are checksum-verified locally or excluded from CI export', () => {
+  if (fs.existsSync(protectedSpecsDir)) {
     const spec1 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
     const spec2 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
     assert.equal(fs.existsSync(spec1), true);
     assert.equal(fs.existsSync(spec2), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec1)),
-      '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
-    );
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec2)),
-      '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
-    );
+    assert.equal(sha256Hex(fs.readFileSync(spec1)), '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b');
+    assert.equal(sha256Hex(fs.readFileSync(spec2)), '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc');
+  } else {
+    assert.equal(fs.existsSync(path.join(PROJECT_ROOT, 'public', 'assets', 'aistudio')), false);
+    const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
+    for (const entry of archive.entries) {
+      const lower = entry.toLowerCase();
+      assert.equal(lower.includes('assets/aistudio'), false, `ZIP must exclude protected AI Studio specifications: ${entry}`);
+      assert.equal(lower.startsWith('backups/protected-specs/'), false, `ZIP must exclude protected specification backups: ${entry}`);
+    }
   }
-);
+});
 
 const protectedKeystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
-test(
-  'WS-1: local debug.keystore remains protected in place',
-  { skip: !fs.existsSync(protectedKeystorePath) ? 'Local signing keystore is intentionally not stored in GitHub CI.' : false },
-  () => {
-    assert.equal(fs.existsSync(protectedKeystorePath), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(protectedKeystorePath)),
-      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
-    );
+test('WS-1: local debug.keystore is checksum-verified or excluded from CI export', () => {
+  if (fs.existsSync(protectedKeystorePath)) {
+    assert.equal(sha256Hex(fs.readFileSync(protectedKeystorePath)), 'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e');
+  } else {
+    const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
+    for (const entry of archive.entries) {
+      const lower = entry.toLowerCase();
+      assert.equal(lower === 'debug.keystore' || lower.endsWith('/debug.keystore'), false, `ZIP must exclude debug.keystore: ${entry}`);
+      assert.equal(lower.endsWith('.keystore'), false, `ZIP must exclude signing keystores: ${entry}`);
+    }
   }
-);
+});
 
 test('WS-1: project ZIP archive excludes keystores, specs, state, backups, and secret env files', () => {
   const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
@@ -736,10 +737,13 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.doesNotMatch(restore, /persistToDisk\(previousState/);
   assert.match(restore, /BACKUP_RESTORE_APPROVED/);
   assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
+  assert.match(restore, /persistToDisk\(restoredCandidate, \{ allowRestoreCommit: true \}\)/);
+  assert.match(restore, /sha256Hex\(lastGoodRaw\) !== expectedDiskSha256/);
+  assert.doesNotMatch(restore, /atomicWriteFile\(this\.lastGoodFile, diskRaw\)/);
 });
 
 
-test('Stage 1A-2: injected last-good promotion failure restores exact pre-restore bytes', () => {
+test('Stage 1A-2: injected post-journaled-commit failure restores exact pre-restore bytes', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-rollback-injection-');
   const lastGoodFile = `${dataFile}.last-good`;
   try {
@@ -785,9 +789,9 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     let injectedFailure = false;
     internalStore.persistToDisk = function (targetState, options) {
       originalPersistToDisk.call(store, targetState, options);
-      if (options?.skipLastGood && !injectedFailure) {
+      if (options?.allowRestoreCommit && !injectedFailure) {
         injectedFailure = true;
-        throw new Error('Injected failure after primary write and before .last-good promotion.');
+        throw new Error('Injected failure after journaled primary and .last-good commit.');
       }
     };
 
@@ -798,10 +802,11 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
       owner,
     });
 
-    assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
-    assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
+    assert.equal(injectedFailure, true, 'failure must be injected after the journaled two-file commit completes');
+    assert.equal(restored.ok, false, 'restore must report failure when the post-commit verification phase fails');
     assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
     assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
+    assert.equal(fs.existsSync(`${dataFile}.commit-journal`), false, 'completed commit journal must be reconciled after rollback');
     assert.ok(
       store.listDescendantsForUser(owner).some((desc) => desc.name === 'State Added After Backup'),
       'in-memory state must return to the pre-restore state'

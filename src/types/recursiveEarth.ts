@@ -854,7 +854,11 @@ export type RecoinIssuanceCategory =
   | 'reserve_allocation'
   | 'reinvestment'
   | 'earned_coin'
-  | 'transfer';
+  | 'transfer'
+  | 'loan_disbursement'
+  | 'loan_repayment'
+  | 'competition_prize'
+  | 'opening_balance';
 
 export interface RecoinLedgerEntry {
   id: string;
@@ -864,10 +868,18 @@ export interface RecoinLedgerEntry {
   recipient_id: string;
   recipient_email: string;
   amount: number;
+  requested_amount?: number;
+  direction?: 'credit' | 'debit' | 'opening';
+  transaction_id?: string;
+  counterparty_wallet_id?: string;
+  relationship_id?: string;
+  source_wallet_id?: string;
+  approved_by?: string;
+  approved_at?: string;
   reason: string;
   verified_source_type: string;
   verified_source_id: string;
-  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval';
+  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval' | 'blocked_insufficient_funds' | 'rejected_owner';
   created_at: string;
 }
 
@@ -984,6 +996,24 @@ export interface LaunchGovernanceState {
   sunset_triggered: boolean;
   sunset_triggered_at: string | null;
   notes: string;
+}
+
+export type CompetitionKind = 'currency_artwork' | 'monthly_advertiser' | 'video_ambassador' | 'farmer_of_the_year';
+
+export interface CompetitionEntry {
+  id: string; participant_id: string; participant_email: string; participant_name: string;
+  title: string; description: string; submission_url: string; evidence_refs: string[];
+  performance_metrics?: Record<string, number>; metrics_verified?: boolean; allow_public_promotion?: boolean;
+  score: number | null; rank: number | null; proposed_prize: number;
+  status: 'submitted' | 'under_review' | 'approved_for_payout' | 'paid' | 'rejected';
+  payout_ledger_id: string | null; created_at: string; judged_at: string | null;
+}
+
+export interface CompetitionProgram {
+  id: string; kind: CompetitionKind; title: string; period_key: string; artwork_sequence?: number | null; description: string;
+  start_at: string; end_at: string; prize_pool: number; paid_total: number;
+  status: 'draft' | 'active' | 'closed' | 'archived'; results_published?: boolean; entries: CompetitionEntry[];
+  created_by: string; created_at: string; updated_at: string;
 }
 
 export interface SponsorshipRecord {
@@ -1124,8 +1154,52 @@ export interface UlveesExchangeRecord {
   to_wallet_id: string;
   recoin_amount: number;
   multiplier_note: string;
-  status: 'settled' | 'blocked_policy';
+  status: 'settled' | 'blocked_policy' | 'pending_review' | 'rejected';
   created_at: string;
+}
+
+export type RecoinVerificationTier = 'Basic' | 'Standard' | 'Enhanced';
+
+export interface RecoinLovedOnesRelationship {
+  id: string;
+  participant_a_id: string;
+  participant_a_email: string;
+  participant_b_id: string;
+  participant_b_email: string;
+  status: 'pending_consent' | 'pending_owner_verification' | 'active' | 'rejected' | 'revoked';
+  verification_tier: RecoinVerificationTier | null;
+  verification_reference_hash: string | null;
+  verification_method: 'owner_reviewed_attestation' | null;
+  consent_a_at: string | null;
+  consent_b_at: string | null;
+  owner_authorized: boolean;
+  owner_authorized_by: string | null;
+  transfer_limit_per_transaction: number;
+  transfer_daily_limit: number;
+  loan_limit: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecoinLoanRecord {
+  id: string;
+  relationship_id: string;
+  lender_id: string;
+  lender_email: string;
+  borrower_id: string;
+  borrower_email: string;
+  principal: number;
+  outstanding_balance: number;
+  interest_rate_bps: 0;
+  purpose: string;
+  due_at: string | null;
+  status: 'requested' | 'pending_owner_approval' | 'active' | 'repaid' | 'rejected' | 'cancelled';
+  borrower_consent_at: string;
+  lender_consent_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface EconomicIntelligenceSnapshot {

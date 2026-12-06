@@ -1,12 +1,22 @@
 import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Ephemeral in-memory fallback signing secret when SESSION_SECRET isn't configured in env.
-// Never hardcoded; regenerated securely on boot if unset.
+// Development-only fallback. Production must use a stable secret from the
+// deployment's private secret store so sessions survive process restarts.
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
 function getSigningKey(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SIGNING_KEY;
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured) {
+    if (configured.length < 32) {
+      throw new Error('SESSION_SECRET must contain at least 32 characters.');
+    }
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET is required in production; refusing ephemeral session signing.');
+  }
+  return EPHEMERAL_SIGNING_KEY;
 }
 
 export function hashSecret(plain: string): string {

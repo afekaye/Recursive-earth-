@@ -93,6 +93,7 @@ import {
 } from './EcosystemHubApps';
 import { GameSectorView } from './GameSectorView';
 import { RecoinEconomyView } from './RecoinEconomyView';
+import { CompetitionHubView } from './CompetitionHubView';
 import {
   AppManagerApp,
   ConnectionGovernanceApp,
@@ -174,6 +175,7 @@ const LEGACY_TAB_MAP: Record<string, string> = {
   afekaye: 'app:afekaye',
   game_sector: 'app:game_sector',
   recoin_economy: 'app:recoin_economy',
+  competitions: 'app:competitions',
   atomic_earth: 'app:atomic_earth',
   will: 'app:will',
   social_hub: 'app:social_hub',
@@ -963,6 +965,16 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           }
           sessions={gameSessions}
           ecosystemFace={primaryFace}
+          onRefresh={onRefresh}
+          onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
+        />
+      );
+    }
+
+    if (app.id === 'app:competitions') {
+      return (
+        <CompetitionHubView
+          user={user}
           onRefresh={onRefresh}
           onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
