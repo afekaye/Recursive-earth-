@@ -5,18 +5,35 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 // secret so restarts never silently invalidate or re-sign existing sessions.
 const EPHEMERAL_SIGNING_KEY = crypto.randomBytes(32).toString('hex');
 
+function validateSigningSecret(value: string, name: string): string {
+  const secret = value.trim();
+  if (secret.length < 32 || /replace-with|change-me|placeholder|example-secret/i.test(secret)) {
+    throw new Error(`${name} must contain at least 32 characters.`);
+  }
+  return secret;
+}
+
 function getSigningKey(): string {
   const configured = process.env.SESSION_SECRET?.trim();
-  if (configured) {
-    if (configured.length < 32 || /replace-with|change-me|placeholder|example-secret/i.test(configured)) {
-      throw new Error('SESSION_SECRET must contain at least 32 characters.');
-    }
-    return configured;
-  }
+  if (configured) return validateSigningSecret(configured, 'SESSION_SECRET');
   if (process.env.NODE_ENV === 'production') {
     throw new Error('SESSION_SECRET is required in production; refusing an ephemeral signing key.');
   }
   return EPHEMERAL_SIGNING_KEY;
+}
+
+/**
+ * SESSION_SECRET signs new tokens. SESSION_SECRET_PREVIOUS is a single,
+ * temporary verification-only key during rotation; remove it after the
+ * maximum 12-hour token lifetime has elapsed. Never sign with the old key.
+ */
+function getVerificationKeys(): string[] {
+  const current = getSigningKey();
+  const previousValue = process.env.SESSION_SECRET_PREVIOUS?.trim();
+  if (!previousValue) return [current];
+  const previous = validateSigningSecret(previousValue, 'SESSION_SECRET_PREVIOUS');
+  if (previous === current) throw new Error('SESSION_SECRET_PREVIOUS must differ from SESSION_SECRET.');
+  return [current, previous];
 }
 
 export function hashSecret(plain: string): string {
@@ -70,15 +87,19 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
   const [encoded, sig] = parts;
   if (!/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return null;
 
-  let expectedSig: string;
+  const sigBuf = Buffer.from(sig, 'base64url');
+  let signatureValid = false;
   try {
-    expectedSig = crypto.createHmac('sha256', getSigningKey()).update(encoded).digest('base64url');
+    for (const key of getVerificationKeys()) {
+      const expected = crypto.createHmac('sha256', key).update(encoded).digest();
+      if (sigBuf.length === expected.length && crypto.timingSafeEqual(sigBuf, expected)) {
+        signatureValid = true;
+      }
+    }
   } catch {
     return null;
   }
-  const sigBuf = Buffer.from(sig, 'base64url');
-  const expectedBuf = Buffer.from(expectedSig, 'base64url');
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  if (!signatureValid) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SessionTokenPayload>;
