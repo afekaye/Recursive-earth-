@@ -104,9 +104,12 @@ function projectSector(value: unknown): AppStateV2Sector {
     }
     const refs = new Set<string>();
     for (const id of value.allowed_user_ids) {
-      if (typeof id !== 'string' || id.length === 0 || id.length > 256 || CONTROL_CHARS.test(id) || id.includes('@') ||
-          refs.has(id)) throw new Error('Invalid sector allowed_user_ids reference.');
-      refs.add(id);
+      let reference: string;
+      try { reference = opaqueReference(id, 'allowed_user_ids'); } catch {
+        throw new Error('Invalid sector allowed_user_ids reference.');
+      }
+      if (refs.has(reference)) throw new Error('Invalid sector allowed_user_ids reference.');
+      refs.add(reference);
     }
   }
   if (value.governance_notes !== undefined &&
