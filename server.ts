@@ -580,23 +580,14 @@ async function startServer() {
           // Await the mapping attempt so subsequent requests cannot race it. A missing
           // optional schema does not block the established local authentication path.
           const supabaseAccessToken = data.session?.access_token;
-          const verifiedSupabaseSession = supabaseAccessToken
-            ? await verifySupabaseAccessToken(supabaseAccessToken)
-            : null;
-          if (!supabaseAccessToken || !verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
-            res.status(403).json({ error: 'Supabase Auth session could not be verified for application-session issuance.' });
+          if (!supabaseAccessToken) {
+            res.status(403).json({ error: 'Supabase Auth did not return an access token for verification.' });
             return;
           }
-          const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
-            authUserId: data.user.id,
-            email: data.user.email,
-          });
-          if (!resolvedIdentity || resolvedIdentity.internalIdentity.id !== profile.id) {
-            res.status(403).json({ error: 'Supabase identity is not linked to the expected active Recursive Earth identity.' });
-            return;
-          }
-          // Supabase Auth is used only as the credential verifier. End the
-          // temporary upstream session before issuing an independent Recursive Earth session.
+          const verifiedSupabaseSession = await verifySupabaseAccessToken(supabaseAccessToken);
+
+          // Supabase Auth is used only as the credential verifier. Revoke the
+          // temporary upstream session before identity-mapping decisions or app-session issuance.
           // The access/refresh tokens are never returned or persisted.
           const upstreamRevoked = await revokeTemporarySupabaseLoginSession(
             getSupabaseAdmin(),
@@ -604,6 +595,19 @@ async function startServer() {
           );
           if (!upstreamRevoked) {
             res.status(503).json({ error: 'Supabase Auth could not close the temporary sign-in session. No Recursive Earth session was issued; please retry.' });
+            return;
+          }
+          if (!verifiedSupabaseSession || verifiedSupabaseSession.authUserId !== data.user.id) {
+            res.status(403).json({ error: 'Supabase Auth identity could not be verified for application-session issuance.' });
+            return;
+          }
+
+          const resolvedIdentity = await identityRepository.resolveVerifiedAuthIdentity({
+            authUserId: data.user.id,
+            email: data.user.email,
+          });
+          if (!resolvedIdentity || resolvedIdentity.internalIdentity.id !== profile.id) {
+            res.status(403).json({ error: 'Supabase identity is not linked to the expected active Recursive Earth identity.' });
             return;
           }
 
