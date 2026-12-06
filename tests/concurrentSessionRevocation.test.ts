@@ -33,16 +33,20 @@ test('concurrent repository instances cannot authorize a session after another i
     const revoker = new SessionRepository(box.file);
     const staleAuthorizer = new SessionRepository(box.file);
 
-    const [revoked] = await Promise.all([Promise.resolve().then(() => revoker.revoke(issued.sid))]);
+    const [revoked, staleAuthorized] = await Promise.all([
+      Promise.resolve().then(() => revoker.revoke(issued.sid)),
+      Promise.resolve().then(() => staleAuthorizer.authorize(issued)),
+    ]);
     assert.equal(revoked, true);
 
-    // A fresh read must observe revocation; a stale instance must not bypass it.
-    assert.equal(new SessionRepository(box.file).authorize(issued), false);
+    // Revocation runs first in the controlled schedule. Both operations are
+    // launched concurrently; a stale authorization must still fail.
     assert.equal(
-      staleAuthorizer.authorize(issued),
+      staleAuthorized,
       false,
-      'stale in-memory state must never authorize after durable revocation'
+      'authorization racing with durable revocation must not accept stale in-memory state'
     );
+    assert.equal(new SessionRepository(box.file).authorize(issued), false);
   } finally {
     box.cleanup();
   }
