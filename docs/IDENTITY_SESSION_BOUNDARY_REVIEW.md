@@ -281,3 +281,20 @@ The SQL privilege refinement and its corrected contract assertion at code/test c
 Run #450 initially exposed one test-only regex escaping error in the new SQL security-mode assertion (116 passed, 1 failed, 2 intentionally skipped). The assertion was corrected, the existing cross-line grant assertion was preserved, and run #452 passed. The parallel run #885 has not been counted. The documentation-only commit after this verified code/test revision is not separately workflow-tested.
 
 The tests statically verify five `SECURITY INVOKER` declarations, absence of `SECURITY DEFINER` declarations, the column-scoped identity SELECT grant, service-role-only execution grants, empty search paths, and existing session invariants. They do not execute the proposal SQL against PostgreSQL or verify PostgREST configuration, actual grants, or Supabase Admin sign-out against a disposable Auth user.
+
+
+## Shared asynchronous session persistence boundary (2026-12-06)
+
+The application now depends on a narrow `SessionPersistence` interface rather than directly calling the synchronous file repository. Both the local adapter and the proposal-only Supabase adapter implement the same async contract:
+- `issue` persists a new application session before its token is returned.
+- `authorize` verifies the exact session, identity, token fingerprint, expiry, provider and external Auth binding.
+- `revoke` revokes the exact session using session ID, internal identity UUID and token fingerprint.
+- `revokeExternalAuthSession` remains available for legacy records that carry an upstream Auth session ID.
+
+The active server instance is explicitly wired to `LocalSessionPersistence` over the existing durable file repository. `SupabaseSessionRepository` implements the same interface but is **not instantiated or activated** in Express. This means no cloud persistence activation is implied by the interface refactor; the Supabase adapter remains gated on separate migration approval and live integration testing.
+
+The local repository now has `revokeExact`, so logout cannot revoke a different user's session or a session whose bearer token does not match the persisted SHA-256 fingerprint. Express login, authorization middleware, and logout now await the persistence contract. Logout returns HTTP 503 rather than claiming success when durable revocation cannot be confirmed.
+
+The code/test revision `6adc32989863c7c6f4782c6be5e69492ad711244` passed GitHub Actions run #463: canonical TypeScript validation, server/test TypeScript validation, production build, and persistence/authorization tests all passed. Parallel run #896 was still in progress at the time of this note and is not counted.
+
+This remains an identity/session-only change. The general application-state repository is still not started; no live Supabase migration, deployment, root/lineage mutation, or `re_descendants` write occurred.
