@@ -144,3 +144,11 @@ Latest checked branch head: `36ee136d72cd47ab69d5b2315bd81f6209e97199`.
 - Recursive Earth verification run #837: preflight, regression tests, TypeScript validation, focused server/registry validation, and production build all passed.
 
 This verifies the code at the listed head. It does not verify a live Supabase auth-session migration, a multi-instance deployment, or production runtime configuration. No such migration or deployment was performed.
+
+## Latest schema-contract test verification
+
+At branch code/test head `eeb9e8f555870a54fe28badf47993a8bfb7d399e`:
+- Verification run #414 passed production build, full configured persistence/authorization tests (including the new private auth-session SQL contract), canonical lint, and server/test TypeScript validation.
+- Verification run #847 passed existing hardening regression tests, TypeScript validation, focused server/registry validation, and production build.
+
+No live schema changes were made during this audit. Subsequent branch commits are documentation-only.
