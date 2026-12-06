@@ -103,6 +103,10 @@ test('Owner schema diagnostic uses only the restricted RPC and never direct cano
 test('physical QPU requests fail closed until a verified provider adapter exists', () => {
   assert.doesNotMatch(quantumEngine, /authorized_adapter_ready/);
   assert.match(quantumEngine, /disabled_no_verified_connector/);
+  assert.match(quantumEngine, /ownerPolicyEnabled\s*\?\s*'disabled_no_verified_connector'/);
+  assert.doesNotMatch(quantumEngine, /disabled_missing_credentials/);
+  assert.match(ui, /No Verified Connector/);
+  assert.doesNotMatch(ui, /Awaiting Secret|authorized_adapter_ready/);
   const start = serverSource.indexOf("app.post('/api/quantum/simulate'");
   const end = serverSource.indexOf("const nQubits", start);
   const routeGate = serverSource.slice(start, end);
