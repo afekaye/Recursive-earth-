@@ -13,7 +13,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
-import { verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { SessionRepository } from './server/sessionRepository.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
@@ -592,6 +592,10 @@ async function startServer() {
           if (!resolvedIdentity || resolvedIdentity.internalIdentity.id !== profile.id) {
             res.status(403).json({ error: 'Supabase identity is not linked to the expected active Recursive Earth identity.' });
             return;
+          }
+          const profileSyncOk = await syncProfileToSupabase(profile, false, data.user.id);
+          if (!profileSyncOk) {
+            console.warn('[Supabase Auth] optional profile projection is unavailable; canonical identity resolution remains authoritative for this login.');
           }
           const { sid, token } = issueApplicationSession(
             resolvedIdentity.internalIdentity,
