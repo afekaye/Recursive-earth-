@@ -47,7 +47,7 @@ const KNOWN_STATE_DOMAINS = new Set<string>([
   ...APP_STATE_EXCLUDED_DOMAINS,
 ]);
 
-const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|passkey|authenticator|bearer|session|private_key|signing_key|api_key|access_key)(?:_|$)/i;
+const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|passkey|authenticator|bearer|session|private_key|signing_key|api_key|access_key|email|user_email|actor_email|participant_email|source_ip|ip_address|member_ids|allowed_user_ids|created_by_name|creator_name|owner_name|participant_name|sender_name)(?:_|$)/i;
 
 export interface AppStateProjection {
   schema_version: 1;
