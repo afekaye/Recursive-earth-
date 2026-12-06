@@ -68,6 +68,8 @@ function shouldExcludeFile(name: string, relativePath = ''): boolean {
   if (EXCLUDED_EXACT_FILES.has(name) || EXCLUDED_EXACT_FILES.has(lower)) return true;
   if (lower.startsWith('.env') && lower !== '.env.example') return true;
   if (lower.includes('.recursive-earth-state')) return true;
+  if (lower.endsWith('.identity.json') || lower.includes('.identity.json.') ||
+      lower.endsWith('.last-good') || lower.endsWith('.commit-journal')) return true;
   if (lowerRel.startsWith('public/assets/aistudio/') || lowerRel.includes('/assets/aistudio/')) {
     return true;
   }
