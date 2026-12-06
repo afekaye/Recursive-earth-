@@ -55,3 +55,10 @@ test('general application-state journal does not store direct identity attribute
   assert.match(executableSql, /mutation_id uuid not null/i);
   assert.match(executableSql, /action text not null/i);
 });
+
+
+test('app-state RPC privilege signatures match the identity-separated function contract', () => {
+  const signature = /uuid, bigint, uuid, jsonb, text, text/g;
+  assert.equal((executableSql.match(signature) ?? []).length, 2);
+  assert.doesNotMatch(executableSql, /uuid, bigint, uuid, jsonb, text, text, text, text/i);
+});
