@@ -167,7 +167,7 @@ The proposal supplies five service-role-only wrappers:
 - Revoke one exact Recursive Earth session.
 - Revoke all Recursive Earth application sessions bound to one Supabase Auth `session_id`.
 
-The wrappers use `SECURITY DEFINER`, an empty `search_path`, fully qualified table/function references, an explicit service-role JWT claim check, and explicit revocation of default PUBLIC/anon/authenticated EXECUTE grants. They store no raw access/refresh tokens and expose no DELETE operation. They do not grant application, Owner, sector, descendant, export, or RECOIN permissions.
+The wrappers use `SECURITY INVOKER`, an empty `search_path`, fully qualified table/function references, an explicit service-role JWT claim check, and explicit revocation of default PUBLIC/anon/authenticated EXECUTE grants. The invoker role therefore relies on the explicit service-role column/table privileges and service-role RLS bypass; it does not gain elevated table access through a definer owner. They store no raw access/refresh tokens and expose no DELETE operation. They do not grant application, Owner, sector, descendant, export, or RECOIN permissions.
 
 Important deployment boundary: the wrappers are proposal-only and have not been applied or tested against the live database. Their public-schema placement is a deliberate PostgREST RPC compatibility choice; before approval, verify that the project's exposed-schema configuration and current Supabase security advisors accept this narrow pattern. If public-schema SECURITY DEFINER wrappers are not acceptable under the project's current API configuration, use a server-side direct database connection or a separately reviewed private-schema invocation design instead of weakening grants.
 
@@ -422,3 +422,25 @@ The remaining gates are unchanged:
 5. Confirm and design equivalent verified credential-exchange/session lifecycle for any future OAuth, SSO, magic-link, or MFA provider before enabling it through this boundary.
 
 No live Supabase migration, deployment, PR merge, paid resource creation, canonical-root change, or `re_descendants` write occurred. General application-state repository work remains paused until the identity/session boundary gates are closed.
+
+
+## GoTrue lifecycle and current CI confirmation (2026-12-06)
+
+This addendum supersedes the earlier statements above that the GoTrue startup/lifecycle workflow was still pending. On commit `4eb2c77c610bc36c654c5b051c3e51a3ab0f080c`, the corrected disposable GoTrue workflow passed its complete job:
+- [Supabase Auth GoTrue integration run 47629155715](https://github.com/afekaye/Recursive-earth-/actions/runs/47629155715): success. GoTrue initialized its disposable Auth schema using its normal startup migration path, reached healthy status, and passed the real password-login and refresh-token revocation lifecycle assertions.
+- [Disposable PostgreSQL identity/session integration run 47629155667](https://github.com/afekaye/Recursive-earth-/actions/runs/47629155667): success.
+- [Recursive Earth verification run 47629155684](https://github.com/afekaye/Recursive-earth-/actions/runs/47629155684): success, including production build, TypeScript validation, and persistence/authorization tests.
+- [Independent Recursive Earth verification run 47629155703](https://github.com/afekaye/Recursive-earth-/actions/runs/47629155703): success.
+
+The GoTrue workflow runs a disposable local GoTrue service and disposable PostgreSQL container in CI. This is materially stronger than an SDK mock: it verifies the service's password-login and local-scope sign-out/refresh-token behavior. It is not a migration or test against the live Recursive Earth Supabase project, and it does not validate every hosted-project configuration or future OAuth/SSO/magic-link/MFA provider.
+
+The GoTrue workflow correction at `4eb2c77c610bc36c654c5b051c3e51a3ab0f080c` removed the separate manual migration invocation and lets GoTrue perform its own startup migration. It sets the disposable database search path before service startup and verifies the Auth tables after the service becomes healthy.
+
+Current gates remain:
+1. The cloud session table and five RPCs have passed disposable PostgreSQL integration but remain proposal-only and absent from live Supabase. Separate Owner authorization is required before any live migration.
+2. The Supabase session adapter remains unwired. The local JSON session repository is single-instance only and is not safe as a shared multi-process store.
+3. Production secret rollout/rotation and runtime verification remain outstanding.
+4. OAuth, SSO, magic-link and MFA provider lifecycle compatibility remains unreviewed and must be designed before those providers are enabled.
+5. The full live-schema inventory still needs authoritative applied-migration review for all domain constraints, indexes, grants, triggers and RLS details before general application-state repository design.
+
+No live Supabase migration, deployment, PR merge, paid resource creation, canonical-root change, or `re_descendants` write occurred. General application-state repository work remains paused.
