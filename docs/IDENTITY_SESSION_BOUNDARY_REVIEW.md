@@ -49,3 +49,12 @@ The first branch workflow completed its production build successfully and expose
 - The signed-token email validator had an over-escaped regular expression; it now uses the intended whitespace-aware email pattern.
 
 These are code repairs, not test-pass claims. A subsequent workflow run is still required to verify the fixes and discover any remaining failures.
+
+## Latest CI verification
+
+Latest checked branch head: `36ee136d72cd47ab69d5b2315bd81f6209e97199`.
+
+- Recursive Earth verification run #404: production build, full configured test suite, canonical application/server lint, and server/test TypeScript validation all passed.
+- Recursive Earth verification run #837: preflight, regression tests, TypeScript validation, focused server/registry validation, and production build all passed.
+
+This verifies the code at the listed head. It does not verify a live Supabase auth-session migration, a multi-instance deployment, or production runtime configuration. No such migration or deployment was performed.
