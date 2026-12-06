@@ -349,3 +349,20 @@ Additional completed changes at this head:
 4. **Operational runtime verification:** key rotation has code-level tests and a runbook, but production secret rollout has not been performed or verified.
 
 Until those gates are closed, retain the existing local adapter, keep the Supabase adapter inactive, and keep general application-state repository work paused. This continuation performed no live SQL, migration, deployment, PR merge, paid-resource creation, canonical-root modification, or `re_descendants` write.
+
+
+
+## Identity resolver module isolation and verification (2026-12-06)
+
+The canonical Auth-UUID-to-internal-identity resolver has been extracted from `server/supabaseBridge.ts` into the dedicated `server/supabaseIdentityResolver.ts` module. The Express password-login path and the sync adapter import the dedicated module directly. The old bridge re-exports the helper only for compatibility with any existing consumers; it no longer owns identity-resolution implementation. This removes a code dependency from the identity/session login boundary to the general application-state synchronization module.
+
+Added `tests/supabaseIdentityResolver.test.ts` for valid UUID mapping, malformed UUID rejection without an RPC, RPC errors, malformed return values, and thrown provider errors. The migration-contract suite now asserts the module separation and direct imports.
+
+Verification at exact head `98af98c07774d283b0d9d35e8cac2c33dffa6915`:
+- Identity/session disposable PostgreSQL integration run [47623532059](https://github.com/afekaye/Recursive-earth-/actions/runs/47623532059): success. It applied both proposal SQL files only to the ephemeral PostgreSQL service and passed grants/RLS, identity/session lifecycle, rollback, and independent-connection checks.
+- Full persistence/authorization tests, server/test TypeScript validation, canonical application/server TypeScript validation, and production build run [47623532070](https://github.com/afekaye/Recursive-earth-/actions/runs/47623532070): success.
+- Independent typecheck/build run [47623532063](https://github.com/afekaye/Recursive-earth-/actions/runs/47623532063): success.
+
+An earlier intermediate workflow on commit `97185b5` failed because a static test still expected the resolver implementation to remain inside `supabaseBridge.ts`. The test was corrected to assert the new dedicated module and import boundaries; the final runs above passed. The intermediate failure is retained in CI history and is not represented as a passing run.
+
+This closes the code-level module-isolation check only. Hosted Supabase Auth sign-out against a disposable hosted Auth project, live migration, production activation, multi-instance local-file limitations, and runtime secret rollout remain separate gates. No live database mutation, deployment, paid resource creation, PR merge, canonical-root modification, or `re_descendants` write occurred.
