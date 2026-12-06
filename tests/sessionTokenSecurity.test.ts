@@ -61,6 +61,8 @@ test('production signing refuses missing or weak SESSION_SECRET', () => {
     assert.throws(() => signSessionToken(validClaims()), /required in production/);
     process.env.SESSION_SECRET = 'too-short';
     assert.throws(() => signSessionToken(validClaims()), /at least 32 characters/);
+    process.env.SESSION_SECRET = 'replace-with-a-long-random-secret-that-is-long-enough';
+    assert.throws(() => signSessionToken(validClaims()), /at least 32 characters/);
   } finally {
     if (previousSecret === undefined) delete process.env.SESSION_SECRET;
     else process.env.SESSION_SECRET = previousSecret;
