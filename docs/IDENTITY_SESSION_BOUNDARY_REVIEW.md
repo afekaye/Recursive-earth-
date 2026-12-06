@@ -201,3 +201,8 @@ GitHub Actions run #427 for the adapter/test revision completed successfully:
 - Canonical application and server TypeScript validation — passed.
 
 A second independent workflow run (#860) for the same PR revision was still in progress at the time of this update; its result is not assumed. No live migration or production deployment was performed.
+
+
+### Final verification note for this continuation
+
+The second independent Actions run (#860) was ultimately marked cancelled after its regression tests, TypeScript validation, focused server/registry validation, and production build steps had all completed successfully; because GitHub marked the job cancelled, it is not counted as a successful workflow. The earlier complete run #427 remains the successful full-suite result for the adapter revision. The subsequent SQL-only future-expiry guard and its matching test assertion were added after those runs. A fresh workflow result for that last SQL/test-only commit has not been returned. Current read-only static contract review passes 29/29 checks. Do not equate these static checks with executing the SQL against PostgreSQL.
