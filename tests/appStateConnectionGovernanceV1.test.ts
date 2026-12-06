@@ -89,6 +89,7 @@ test('connection projection never accepts remotely re-enabled or tampered routes
     ...result,
     source_sha256: '0'.repeat(64),
   }), null);
+  assert.equal(validateAppStateConnectionProjectionV1({ ...result, unexpected: 'ignored-field' }), null);
 });
 
 test('connection projection validates security flags and opaque references', () => {
