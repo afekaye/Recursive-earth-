@@ -51,7 +51,7 @@ const FORBIDDEN_KEY = /(?:^|_)(?:password|passwd|secret|token|credential|passkey
 
 export interface AppStateProjection {
   schema_version: 1;
-  domains: Partial<Record<(typeof INCLUDED_DOMAINS)[number], unknown>>;
+  domains: Partial<Record<(typeof APP_STATE_INCLUDED_DOMAINS)[number], unknown>>;
   source_sha256: string;
 }
 
