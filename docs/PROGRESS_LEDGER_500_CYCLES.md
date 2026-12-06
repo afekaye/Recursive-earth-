@@ -44,8 +44,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 26 | Audited the PR #32 database commit/read RPC, grants, RLS, compare-and-swap, and PostgREST/PostgreSQL concurrency tests. Confirmed service-role-only RPC access and different-key CAS, but found no same-key concurrency test, an idempotency recheck gap after row locking, broad direct service_role table DML, and no database-level RECOIN domain validation. | RPC protections and remaining defense-in-depth gaps documented; no database changes |
 | 27 | Traced the RECOIN client/server ambiguous-commit response path. The client creates a fresh UUID per non-GET request unless explicitly given a key, RECOIN UI calls do not supply/retain a key, ApiError drops structured committed metadata, and the server does not return the generated key. | Retry-key lifecycle defect confirmed; no client/server code changed |
 | 28 | Designed a durable pending-mutation outbox and response contract for stable idempotency across reloads, network loss, remote-commit/local-cache failure, and cloud reconciliation. | Client/server protocol proposal documented; no implementation or financial request sent |
+| 29 | Reviewed RECOIN cloud/local reconciliation and failure handling. The current coordinator mutates/persists a local candidate before remote CAS, then attempts a local restore; a failed restore can leave the candidate in memory. Conflict refresh ignores the apply result, and tests do not cover these failure branches. | Reconciliation state-machine gap documented; no cloud activation or financial change |
 
-**Meaningful cycles completed:** 28  
+**Meaningful cycles completed:** 29  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -109,7 +110,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 29: inspect the RECOIN cloud/local reconciliation and recovery code for stale-cache handling, crash restart, and audit consistency; define a safe reconciliation state machine without activating cloud sync. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 30: audit offline-first persistence and synchronization boundaries for RECOIN and core application state, focusing on crash restart, replay, conflict resolution, and data-loss prevention. Do not enable cloud sync or alter live state. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -606,3 +607,55 @@ Test reload before send, reload after send, response loss after remote commit, l
 
 **Approval:** Owner approval required before changing the financial client/server protocol or enabling cloud sync.  
 **Next action:** integrate this outbox contract with the existing offline-sync architecture in a design review; do not implement yet.
+
+
+## Cycle 29 — RECOIN cloud/local reconciliation state machine
+
+### Evidence and gaps
+- runRecoinCloudMutation currently invokes the existing mutator first. The mutator may persist a candidate locally before the wrapper attempts remote compare-and-swap.
+- The wrapper then tries to restore the pre-mutation snapshot before committing remotely. If that restore fails, applyRecoinCloudSnapshot restores its own previous in-memory state (the candidate) and returns false; the uncommitted candidate may remain visible.
+- After a remote revision conflict, the wrapper attempts to apply the latest snapshot but does not check the return value before reporting that the latest state was refreshed.
+- If remote commit succeeds but local application fails, the API reports committed=true, but the client currently loses that structured field and cannot reliably replay the same key.
+- tests/recoinSupabaseSync.test.ts verifies serialization, CAS, restricted RPC use, snapshot validation, Owner-only seed, and basic persistence recovery. It does not inject failures into the cloud pre-commit restore, conflict refresh, or post-commit local apply branches.
+
+### Proposed state machine
+
+| State | Meaning | Allowed next step |
+|---|---|---|
+| READY | Local cache matches the authoritative remote revision | Stage a new candidate |
+| STAGED | Candidate validated on a detached copy; live state unchanged | Submit CAS with stable mutation key |
+| REMOTE_COMMIT_UNKNOWN | Request/response outcome is ambiguous | Query/replay the same mutation key only |
+| REMOTE_COMMITTED_LOCAL_PENDING | Remote revision committed; local durable apply not complete | Freeze new RECOIN writes; rehydrate authoritative snapshot |
+| RECONCILED | Local durable state matches committed remote revision | Mark pending operation complete |
+| CONFLICT_REFRESH_PENDING | CAS rejected due stale revision | Fetch and validate latest snapshot |
+| CONFLICT_REFRESHED | Latest snapshot durably applied | Return conflict; user may initiate a new logical operation |
+| RECONCILIATION_BLOCKED | Latest state cannot be durably applied or verified | Freeze financial writes and require controlled recovery |
+
+### Required sequencing
+
+1. Read and validate the authoritative remote snapshot and revision before any financial mutation.
+2. Stage the candidate on a detached copy; do not mutate or persist the live state.
+3. Validate authorization, balances, ledger legs, policy, and idempotency on the candidate.
+4. Submit the candidate with the stable mutation key and expected revision.
+5. On CAS conflict, fetch the latest remote snapshot and check the result of local durable application. If application fails, report refresh failure and freeze writes.
+6. On remote success, durably apply the exact committed snapshot locally. If local application fails, retain the pending operation, freeze new financial writes, and reconcile using the same key.
+7. On ambiguous network outcome, query/replay the same key. Never generate a new key for the same logical action.
+8. Publish the candidate to live in-memory state only after the corresponding local or remote commit boundary is verified.
+9. Keep audit and pending-operation records consistent with the actual committed state.
+
+### Required failure tests
+
+- Remote read unavailable before staging: no mutation.
+- Missing remote snapshot: only explicit Owner bootstrap may initialize.
+- Remote revision ahead of local: hydrate first; no mutation on stale cache.
+- Local revision ahead of remote: block and investigate; never overwrite remote.
+- Candidate validation failure: live state unchanged.
+- Remote CAS conflict: latest snapshot applied durably or writes frozen.
+- Pre-commit restore failure: no candidate exposed as confirmed.
+- Remote commit succeeds/local apply fails: committed result retained; same-key recovery; no duplicate transaction.
+- Response lost after remote commit: same-key replay returns original result.
+- Process restart between remote commit and local apply: pending operation resumes reconciliation.
+- Conflict refresh persistence failure: explicit blocked result, not a false “refreshed” response.
+
+**Approval:** Owner approval required before changing the transaction coordinator or enabling cloud synchronization.  
+**Next action:** implement only after the stable outbox, immutable event ledger, and financial persistence boundaries are approved and independently tested.
