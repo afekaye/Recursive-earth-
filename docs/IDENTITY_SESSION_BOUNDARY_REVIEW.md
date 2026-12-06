@@ -263,3 +263,12 @@ The code/test revision `127c4db83f0ab8c6a62616ac8c9e877db2a3cb74` completed GitH
 The parallel workflow #875 was cancelled and is not counted as a successful run. The documentation-only commits after the tested code/test revision have not been through a separate workflow; no application code changed after the tested revision.
 
 This verifies repository code, tests, type checks and build only. It does not verify the Supabase Admin sign-out call against a live disposable Auth user, execute the proposal SQL, apply migrations, deploy, or validate production settings. Those remain separate gates.
+
+
+### SQL privilege-model refinement after Supabase documentation review
+
+A second security review refined the narrow RPC proposal. All five public RPCs are now explicitly `SECURITY INVOKER`, not `SECURITY DEFINER`. They retain an empty `search_path`, fully qualified object references, an explicit `service_role` JWT-role guard, and EXECUTE grants only to `service_role`; execution is revoked from `PUBLIC`, `anon`, and `authenticated`.
+
+Because invoker functions run with the caller's privileges, the proposal grants `service_role` only column-level SELECT on `public.identities(id, external_auth_id, status)` for canonical mapping and active-state checks. This is not a table-wide SELECT grant and provides no identity-table write privilege. The private auth-session table retains its narrow service-role SELECT/INSERT/UPDATE grants. The service role already bypasses RLS by design; no browser role receives any new privilege.
+
+This refinement follows current Supabase Database Functions guidance, which recommends `SECURITY INVOKER` by default, requires an empty/controlled search path for definer functions, and cautions against putting SECURITY DEFINER functions in exposed schemas: [Supabase Database Functions](https://supabase.com/docs/guides/database/functions). The previous text describing the RPC wrappers as SECURITY DEFINER is superseded by the current SQL file. This proposal still needs independent SQL review and disposable-project integration/advisor checks; it has not been applied to the live database.
