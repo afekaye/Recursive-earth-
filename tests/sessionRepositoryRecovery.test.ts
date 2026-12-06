@@ -146,3 +146,25 @@ test('failed session data write leaves the prior repository intact and fails clo
     box.cleanup();
   }
 });
+
+test('repository times out rather than stealing a lock held by a live process', () => {
+  const box = fixture();
+  try {
+    const lock = box.file + '.lock';
+    fs.mkdirSync(lock, { mode: 0o700 });
+    fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({
+      pid: process.pid,
+      createdAt: Date.now() - 120_000,
+    }), { mode: 0o600 });
+    const old = new Date(Date.now() - 120_000);
+    fs.utimesSync(lock, old, old);
+
+    assert.throws(
+      () => new SessionRepository(box.file),
+      /Timed out acquiring session repository lock/
+    );
+    assert.equal(fs.existsSync(lock), true, 'a live lock owner must never be displaced based only on lock age');
+  } finally {
+    box.cleanup();
+  }
+});
