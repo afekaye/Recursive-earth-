@@ -115,6 +115,7 @@ test('Supabase logout revokes every access token for the same Auth session', () 
     assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'access-token-two' }), true);
     assert.equal(repo.revokeExternalAuthSession(common.externalAuthSessionId), 2);
     assert.equal(repo.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
+    assert.equal(repo.authorize({ ...common, sid: crypto.randomUUID(), token: 'refreshed-access-token' }), false, 'refreshing an access token must not revive a revoked Auth session');
     const restarted = new SessionRepository(box.file);
     assert.equal(restarted.isExternalAuthSessionRevoked(common.externalAuthSessionId), true);
   } finally { box.cleanup(); }
