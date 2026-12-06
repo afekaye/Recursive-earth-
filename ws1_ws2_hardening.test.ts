@@ -815,3 +815,83 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Stage 1A-2: encrypted restore rollback preserves exact files while corruption persistence is blocked', () => {
+  const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-blocked-rollback-');
+  const lastGoodFile = `${dataFile}.last-good`;
+  try {
+    const passphrase = 'Blocked-Rollback-Passphrase-8841!';
+    const exported = store.exportEncryptedBackup(owner, passphrase);
+    assert.equal(exported.ok, true);
+    assert.ok(exported.bundle);
+
+    const sectorId = store.listSectorsForUser(owner)[0]?.id;
+    assert.ok(sectorId, 'seeded sector is required for isolated rollback test');
+    const added = store.createDescendant({
+      name: 'State Added Before Blocked Restore',
+      purpose: 'Confirms failed restore returns to the pre-restore in-memory state.',
+      sector_id: sectorId,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-blocked-rollback-test',
+      modules: ['BlockedRollbackInjection'],
+    }, owner);
+    assert.equal(added.ok, true);
+
+    const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+    assert.equal(preview.ok, true);
+    assert.ok(preview.preview?.verification.valid_and_recoverable);
+
+    const originalPrimary = fs.readFileSync(dataFile, 'utf8');
+    const originalLastGood = fs.readFileSync(lastGoodFile, 'utf8');
+    const blockedError = 'Simulated unrecovered corruption: persistence must remain blocked.';
+    type PersistHook = (
+      targetState?: unknown,
+      options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
+    ) => void;
+    const internalStore = store as unknown as {
+      persistToDisk: PersistHook;
+      persistenceBlockedOnCorruption: boolean;
+      lastPersistError: string | null;
+    };
+    internalStore.persistenceBlockedOnCorruption = true;
+    internalStore.lastPersistError = blockedError;
+
+    const originalPersistToDisk = internalStore.persistToDisk;
+    let injectedFailure = false;
+    internalStore.persistToDisk = function (targetState, options) {
+      originalPersistToDisk.call(store, targetState, options);
+      if (options?.skipLastGood && options.allowRestoreCommit && !injectedFailure) {
+        injectedFailure = true;
+        throw new Error('Injected failure after primary write while corruption protection is active.');
+      }
+    };
+
+    const restored = store.confirmEncryptedBackupRestore({
+      stageId: preview.preview!.stage_id,
+      confirmPhrase: 'CONFIRM RESTORE LIVE STATE',
+      expectedBackupId: preview.preview!.backup_id,
+      owner,
+    });
+
+    assert.equal(injectedFailure, true, 'failure must occur after the explicitly permitted primary candidate write');
+    assert.equal(restored.ok, false, 'restore must fail when post-write verification/promotion is interrupted');
+    assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
+    assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
+    assert.ok(
+      store.listDescendantsForUser(owner).some((desc) => desc.name === 'State Added Before Blocked Restore'),
+      'in-memory state must return to the pre-restore state'
+    );
+    assert.equal(internalStore.persistenceBlockedOnCorruption, true, 'verified rollback must preserve the pre-existing corruption block');
+    assert.equal(internalStore.lastPersistError, blockedError, 'verified rollback must preserve the pre-existing persistence error');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
