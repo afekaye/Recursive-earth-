@@ -84,16 +84,19 @@ test('adapter does not create or alter database schema at runtime', () => {
   assert.doesNotMatch(serverSource, ddl);
 });
 
-test('Owner diagnostic uses read-only canonical live tables', () => {
+test('Owner schema diagnostic uses only the restricted RPC and never direct canonical-table access', () => {
   const start = supabaseChecks.indexOf('export async function verifySupabaseReadWrite(');
   const end = supabaseChecks.indexOf('export interface SupabaseUrlShape', start);
   const fn = supabaseChecks.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  for (const table of ['identities','app_instances','app_owners','app_access','recursive_earth_root_registry']) {
-    assert.ok(fn.includes("table: '" + table + "'") || fn.includes("from('" + table + "')"), table);
-  }
-  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.delete\(/);
-  assert.match(fn, /Write\/read-back\/cleanup were not attempted/);
+  assert.match(fn, /rpc\(['"]recursive_earth_sync_schema_status['"]\)/);
+  assert.doesNotMatch(fn, /\.from\(/);
+  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+  assert.match(fn, /writeOk: false/);
+  assert.match(fn, /readBackOk: false/);
+  assert.match(fn, /cleanupOk: false/);
+  assert.match(fn, /schema readiness only/);
+  assert.match(serverSource, /tablesReady: status\.tablesReady,/);
 });
 
 test('anonymous RLS verifier is read-only and states that writes are untested', () => {
