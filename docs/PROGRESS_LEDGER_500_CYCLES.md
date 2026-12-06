@@ -39,8 +39,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 21 | Audited RECOIN accounting and regression coverage. Success-path tests cover Treasury-funded double-entry rewards, transfers, login caps/idempotency, Loved Ones consent, loans, reserve coverage, and offline replay. Only one explicit persistence-failure test covers relationship/loan paths; reward, transfer, login, pending approval, and nested LOVE persistence failures remain untested. | Invariant and test-coverage gap documented; no financial state changed |
 | 22 | Designed an append-only RECOIN event-ledger architecture and non-destructive legacy reconciliation procedure. It separates immutable financial events from mutable materialized snapshots, preserves provenance, and prevents automatic balancing or rewriting of historical entries. | Architecture and migration/reconciliation plan documented; no DDL, seed, or financial data changes |
 | 23 | Mapped the current RECOIN ledger categories, optional fields, statuses, loan/relationship lifecycles, and LOVE/ULVEES/value-registry records to the proposed event model. Confirmed pending award entries are mutated in place when approved/rejected; reinvestment records are planning allocations, not financial transactions. | Legacy mapping and non-inferable fields documented; no records changed |
+| 24 | Traced all in-place RECOIN ledger mutations and startup wallet initialization on `main` and PR #32. Confirmed reviewPendingRecoin rewrites pending ledger entries; initialization can override a zero generosity policy with 100,000, seeds all users including restricted users, and the PR #32 opening-balance migration labels current balances as awarded without independent provenance. | Initialization/immutability defects documented; no local wallet, ledger, or live database state changed |
 
-**Meaningful cycles completed:** 23  
+**Meaningful cycles completed:** 24  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -104,7 +105,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 24: trace all call sites that modify existing RECOIN ledger entries or lifecycle records, identify every in-place historical mutation, and design append-only replacement events without changing live records. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 25: audit all RECOIN wallet creation, recipient access, reserve funding, and initial supply paths against Owner permissions and explicit issuance policy. Define the safest bootstrap behavior without creating or funding wallets. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -473,3 +474,22 @@ The current RecoinLedgerEntry contract has optional event_id, issuance_category,
 - A reinvestment plan as proof of realized income or cash flow.
 
 **Reconciliation rule:** preserve the original record and its exact hash; map only fields supported by explicit legacy evidence. Quarantine ambiguous or unbalanced entries for Owner review. Never synthesize counterpart legs or alter historical amounts to make the books balance.
+
+
+### RE-015 — RECOIN startup allocation ignores zero policy and access eligibility
+- **Evidence:** main and PR #32 loadFromDisk call createDefaultWallets with generosity_allocation_per_user || 100000. updateRecoinPolicy accepts zero (integerField minimum is 0), so an Owner-set zero is treated as missing and replaced by 100000. ensureWallet repeats the same || 100000 fallback. createDefaultWallets iterates over all users without checking can_access_recoin or hasRecoinAccess; it marks only suspended users frozen, not restricted users. hasRecoinAccess explicitly denies restricted and suspended users. transferRecoin checks the actor but checks the recipient only through wallet.frozen and relationship state, not recipient hasRecoinAccess.
+- **Root cause:** startup wallet seeding is a generic user-list loop rather than an Owner-authorized RECOIN eligibility and issuance operation; zero is conflated with an unset policy value.
+- **Security/data implications:** a disabled generosity allocation can silently become 100000 per user; restricted users can receive funded, unfrozen wallets during initialization; reserve balances can be debited without a separate Owner-confirmed bootstrap transaction. The current main initialization path does not consistently record balanced ledger legs for seeded wallets.
+- **Solution:** distinguish unset from zero using nullish/default handling; seed only users with explicit RECOIN eligibility; keep restricted/suspended users without spendable wallets and freeze existing wallets when access is revoked. Make initial issuance a separate Owner-authorized bootstrap transaction with explicit Treasury/reserve debit and recipient credit legs. Default to denying new transfers to recipients without RECOIN access unless the Owner explicitly approves a receive-only policy.
+- **Verification:** test policy value 0, missing policy, Owner, enabled user, no-permission user, restricted user, suspended user, role downgrade after wallet creation, missing wallet during restart, and transfer to restricted recipient. Assert no unauthorized wallet/credit, no reserve debit, and exact balanced ledger legs.
+- **Approval:** Owner approval required before changing wallet initialization, recipient rules, or initial issuance policy.
+- **Next action:** document the intended receive-only semantics for restricted users and prepare a non-destructive bootstrap proposal; do not initialize or fund wallets.
+
+### RE-016 — Legacy opening-balance snapshots are marked awarded without provenance
+- **Evidence:** PR #32 loadFromDisk adds opening-balance ledger entries from each positive existing wallet balance when recoin_ledger_initialized_at is absent. Those entries use direction=opening, status=awarded, and verified_source_type=legacy_wallet_opening_snapshot, but the source is only the current wallet balance; no matching original debit/credit or verified issuance record is required.
+- **Root cause:** the migration treats a balance snapshot as a confirmed financial event rather than an unverified opening position awaiting reconciliation.
+- **Security/data implications:** an unverified historical balance can become labelled as awarded and may be treated as confirmed RECOIN value, contrary to the requirement not to confirm unverified rewards, contributions, valuations, or transactions.
+- **Solution:** preserve the original wallet balance and source hash, but classify the snapshot as unverified/pending reconciliation and keep it outside spendable confirmed balances until Owner review. Only create a confirmed opening-balance event when provenance is independently established and the Owner approves the mapping. Never invent missing debit/credit legs.
+- **Verification:** test legacy state with positive balances but no ledger, partial ledger, mismatched ledger, and corrupt ledger. Confirm no automatic awarded status, no synthetic transaction legs, no increase in spendable confirmed value, and exact preservation of original bytes.
+- **Approval:** Owner approval required before migration or balance reclassification.
+- **Next action:** include this case in the legacy event-ledger migration design; do not run the startup migration against live state.
