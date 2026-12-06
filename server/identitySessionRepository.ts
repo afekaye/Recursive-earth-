@@ -184,6 +184,50 @@ export class IdentitySessionRepository {
     this.document = candidate;
   }
 
+  claimOwnerCredential(account: IdentityAccountCredential): void {
+    const normalizedEmail = account.email.trim().toLowerCase();
+    if (normalizedEmail !== this.document.owner_email) {
+      throw new Error('Owner credential email does not match the registered Owner identity.');
+    }
+    if (this.document.accounts.some((item) =>
+      item.email === normalizedEmail && item.user_id !== account.user_id)) {
+      throw new Error('Owner email is already bound to a different local identity.');
+    }
+    const candidate = validateDocument({
+      ...this.document,
+      owner_claimed: true,
+      accounts: [
+        ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
+        { ...account, email: normalizedEmail },
+      ],
+    });
+    this.persist(candidate);
+    this.document = candidate;
+  }
+
+  upsertCredentialAndRevokeSessions(
+    account: IdentityAccountCredential,
+    now = new Date().toISOString(),
+  ): void {
+    const normalizedEmail = account.email.trim().toLowerCase();
+    if (this.document.accounts.some((item) =>
+      item.email === normalizedEmail && item.user_id !== account.user_id)) {
+      throw new Error('Email is already bound to a different local identity.');
+    }
+    const candidate = validateDocument({
+      ...this.document,
+      accounts: [
+        ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
+        { ...account, email: normalizedEmail },
+      ],
+      sessions: this.document.sessions.map((session) =>
+        session.user_id === account.user_id && session.revoked_at === null
+          ? { ...session, revoked_at: now } : session),
+    });
+    this.persist(candidate);
+    this.document = candidate;
+  }
+
   createSession(userId: string, sessionId: string, issuedAt: string, expiresAt: string): void {
     if (!UUID.test(sessionId) || !UUID.test(userId) || !validTimestamp(issuedAt) ||
         !validTimestamp(expiresAt) || Date.parse(expiresAt) <= Date.parse(issuedAt) ||
