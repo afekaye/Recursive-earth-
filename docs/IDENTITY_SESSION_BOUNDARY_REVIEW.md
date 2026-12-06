@@ -6,9 +6,9 @@ Status: implementation isolated on `hardening/identity-session-boundary`; draft 
 
 | Domain | Existing contract evidence | Boundary / review finding |
 |---|---|---|
-| Canonical identities | Compatibility bridge requires `identities(id, external_auth_id, status)`; resolver maps verified Supabase Auth UUID through `external_auth_id` and requires active status | Keep internal identity UUID distinct from Supabase Auth UUID. The resolver is the only mapping path used by the new adapter. Actual uniqueness/index and RLS DDL still needs inspection from the authoritative migration. |
-| Ownership | Contract requires `app_owners(app_id, identity_id, ownership_level)` | Ownership is a separate domain from identity authentication. Do not infer Owner from Supabase Auth identity alone. Existing server-side Owner policy remains authoritative. |
-| Access/permissions | Contract requires `app_access(id, app_id, identity_id, access_level, permissions, status)` | Authorization must continue to evaluate current application access/policy; signed role claims are not a permission source. Detailed policy FK, constraints and RLS remain to be reviewed. |
+| Canonical identities | Recovered dump defines `identities(id, external_auth_id, identity_type, display_name, status, metadata, created_at, updated_at)`; `external_auth_id` has a unique constraint. The 2026-12-05 live mapping confirms the unique index. | Keep internal identity UUID distinct from Supabase Auth UUID. The resolver maps verified Auth UUID through `external_auth_id` and requires active status. |
+| Ownership | Recovered dump defines `app_owners(app_id, identity_id, ownership_level, granted_by, created_at)` with composite primary key `(app_id, identity_id)` and no generic `id` column | Ownership is a separate domain from identity authentication. Do not infer Owner from Supabase Auth identity alone. The live mapping confirms the same composite key; existing server-side Owner policy remains authoritative. |
+| Access/permissions | Recovered dump defines `app_access(id, app_id, identity_id, access_level, permissions, granted_by, status, created_at, expires_at)` with UUID primary key | Authorization must continue to evaluate current application access/policy; signed role claims are not a permission source. Detailed policy FK, constraints and RLS remain to be reviewed. |
 | App instances | Contract requires `app_instances(id, parent_id, root_id, name, generation, status)` | Instance/lineage state is application data, not identity/session data. Preserve root IDs and existing lineage. |
 | Versions | Contract requires `app_versions(id, app_id, version_number, generation, architecture, capabilities, behavior)` | Version history remains separate and append/version-aware. No version table changes in this stage. |
 | Generation lineage | Contract requires `generation_lineage(id, parent_app_id, child_app_id, generation, creation_request_id, creation_method)` | Lineage is not an authentication session. No changes to descendants or root lineage. |
@@ -21,7 +21,7 @@ Status: implementation isolated on `hardening/identity-session-boundary`; draft 
 
 ### Evidence limitation
 
-The checked-in compatibility SQL is a proposal and supplies a required-column readiness contract, not the authoritative DDL for every existing domain table. Therefore this review does **not** claim that all existing constraints, unique indexes, foreign keys, triggers, grants, and RLS policies have been verified. Those require the authoritative applied migration/schema inventory before any live migration.
+The checked-in compatibility SQL is a proposal and supplies a required-column readiness contract, not the authoritative DDL for every existing domain table. The recovered 2026-12-02 schema dump was inspected for exact table definitions and constraints; the 2026-12-05 live mapping document supersedes that dump for later live-schema changes. Therefore this review does **not** claim that all existing constraints, unique indexes, foreign keys, triggers, grants, and RLS policies have been verified. Those require the authoritative applied migration/schema inventory before any live migration.
 
 ## Separate persistence boundary
 
