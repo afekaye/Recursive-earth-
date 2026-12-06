@@ -8,7 +8,7 @@ import { IdentitySessionRepository } from '../server/identitySessionRepository.t
 const ownerId = '10000000-0000-4000-8000-000000000001';
 const otherId = '10000000-0000-4000-8000-000000000002';
 const sid = '20000000-0000-4000-8000-000000000001';
-const passwordHash = \`scrypt$\${'a'.repeat(32)}$\${'b'.repeat(128)}\`;
+const passwordHash = `scrypt$${'a'.repeat(32)}$${'b'.repeat(128)}`;
 
 test('identity credentials migrate once into a separate journaled persistence file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-identity-repository-'));
@@ -28,7 +28,7 @@ test('identity credentials migrate once into a separate journaled persistence fi
     assert.equal(stored.accounts.length, 2);
     assert.equal(Object.hasOwn(stored, 'policies'), false);
     assert.equal(Object.hasOwn(stored, 'sectors'), false);
-    assert.equal(fs.existsSync(\`\${file}.last-good\`), true);
+    assert.equal(fs.existsSync(`${file}.last-good`), true);
     assert.equal(repository.getStatus().accounts, 2);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
