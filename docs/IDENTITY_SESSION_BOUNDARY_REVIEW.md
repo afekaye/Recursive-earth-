@@ -31,12 +31,12 @@ The checked-in compatibility SQL is a proposal and supplies a required-column re
 
 ## Additive cloud schema proposal
 
-`IDENTITY_SESSION_PERSISTENCE.proposed.sql` defines a private `recursive_earth_auth_sessions` table. It is proposal-only. No SQL was executed. The table is distinct from `afekaye_session_projection` and `intelligence_sessions`, and grants no access to `anon` or `authenticated`.
+`IDENTITY_SESSION_PERSISTENCE.proposed.sql` defines a private `recursive_earth_auth_sessions` table. It is proposal-only. No SQL was executed. The table is distinct from `afekaye_session_projection` and `intelligence_sessions`, and grants no access to `anon` or `authenticated`. Supabase-backed records bind both the verified Auth user UUID and stable Auth `session_id`, allowing logout to revoke all access-token generations for that Auth session; local sessions have neither external identifier.
 
 ## Verification still outstanding
 
 - Execute unit/integration tests in a real checkout; GitHub currently reports no workflow runs/status checks for the draft branch.
 - Review actual applied schema DDL for all domains above, including constraints, indexes, grants, and RLS.
-- Decide the authoritative multi-instance session persistence strategy before production activation. The current file-backed repository is a local durable boundary, not a distributed lock/transaction service.
+- Decide the authoritative multi-instance session persistence strategy before production activation. The current file-backed repository is a local durable boundary, not a distributed lock/transaction service. Supabase access-token refreshes are grouped by the verified JWT `session_id`, so app logout revokes all local app records for that Auth session, not only one access-token fingerprint.
 - Define backup/restore and key-rotation procedures; never restore session records without coordinating signing-key state.
 - Only after identity/session verification passes should general application-state repository design begin.
