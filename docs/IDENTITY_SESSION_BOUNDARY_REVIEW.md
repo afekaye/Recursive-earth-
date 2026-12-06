@@ -23,6 +23,32 @@ Status: implementation isolated on `hardening/identity-session-boundary`; draft 
 
 The checked-in compatibility SQL is a proposal and supplies a required-column readiness contract, not the authoritative DDL for every existing domain table. The recovered 2026-12-02 schema dump was inspected for exact table definitions and constraints; the 2026-12-05 live mapping document supersedes that dump for later live-schema changes. Therefore this review does **not** claim that all existing constraints, unique indexes, foreign keys, triggers, grants, and RLS policies have been verified. Those require the authoritative applied migration/schema inventory before any live migration.
 
+
+## Local-domain to live-schema mapping decisions
+
+The December 5 live-schema mapping is the governing reference for the current project; the December 2 dump is retained as a historical schema snapshot only.
+
+| Local domain | Live schema candidate(s) | Decision before general state repository |
+|---|---|---|
+| Local profiles / `re_profiles` | `identities`, `app_owners`, `app_access` | Partial mapping only. Keep Auth UUID, internal identity UUID, local user ID and ownership/access records distinct. Email is an attribute, never the identity join key. |
+| Sectors / `re_sectors` | `app_capabilities`, `system_blueprints`, capability registry | No equivalent sector-governance table established. Do not equate a capability assignment with a governed sector. |
+| Descendants / `re_descendants` | `app_instances`, `generation_lineage`, `app_versions`, `app_owners`, `app_access` | Strong conceptual overlap but a local row fans out to multiple relational records. Preserve IDs and lineage. This stage performs no descendant writes. |
+| Reverse engineering | `reverse_engineering_operations` | Partial. Clearance, source authorization, reference attestation and Owner approval need explicit mapping. |
+| Quantum experiments | `experiments` | Strong overlap. Define typed mapping for circuit, qubit count, shots, seed, Qiskit source, reproducibility hash and provenance before syncing. |
+| AFEKAYE / AI sessions | `intelligence_sessions`, `system_blueprints` | Partial. These are domain work sessions, never login sessions. Keep separate from `recursive_earth_auth_sessions`. |
+| Global policies | `ownership_rules`, `generation_rules`, `cooperation_permissions`, `app_capabilities`, `app_resource_budgets` | Distributed policy model. Define scope, version, precedence and conflict rules; do not flatten into one unqualified row. |
+| Audit/security events | `identity_events`, `evolution_events`, `descendant_creation_events` | Partial. These domain events do not by themselves establish a complete immutable security audit stream. |
+| Root registry | `recursive_earth_root_registry` | Live-only later addition relative to the recovered December 2 dump. Preserve canonical and historical records; no writes in this work. |
+| RECOIN / wallet | `resource_allocations`, `resource_requests`, `resource_loans` | These are resource-governance concepts, not a monetary wallet or ledger. No substitution or sync mapping is approved here. |
+| Social / sponsorship / game / OS profiles | No exact direct live equivalent established in the mapping | Keep as separate domain candidates. Do not create tables until field-level gaps, ownership and sync semantics are reviewed. |
+
+### Authorization boundary implications
+
+- `identities.status` and `identities.external_auth_id` establish the canonical identity mapping; `app_owners` and `app_access` establish separate ownership and delegated access relationships.
+- The new `IdentityRepository` resolves identity only. It does not grant sector, app, Owner, reverse-engineering, quantum-hardware or export permissions.
+- Existing server-side policy checks remain in force. A future authorization adapter must evaluate current ownership/access status, expiry and permissions from the correct authoritative source rather than trusting a role claim embedded in a token.
+- The new auth-session table is strictly for application login sessions. It must not absorb `intelligence_sessions`, AFEKAYE work sessions, AI memory, or generic application-state snapshots.
+
 ## Separate persistence boundary
 
 - `IdentityRepository`: resolves a verified external Auth UUID to the canonical internal identity; it does not substitute one UUID for the other.
