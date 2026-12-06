@@ -303,7 +303,7 @@ export interface QuantumHardwareProfile {
   backend_name: string;
   qubit_capacity: number;
   connectivity: string;
-  status: 'disconnected' | 'policy_blocked' | 'authorized_ready';
+  status: 'disconnected' | 'policy_blocked';
   requires_owner_approval: boolean;
   notes: string;
 }

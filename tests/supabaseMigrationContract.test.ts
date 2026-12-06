@@ -9,6 +9,10 @@ const syncSource = read('server/supabaseSync.ts');
 const bridgeSource = read('server/supabaseBridge.ts');
 const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
+const quantumEngine = read('server/quantumEngine.ts');
+const quantumUi = read('src/components/QuantumSectorView.tsx');
+const storeSource = read('server/store.ts');
+const recursiveEarthTypes = read('src/types/recursiveEarth.ts');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 
@@ -84,16 +88,41 @@ test('adapter does not create or alter database schema at runtime', () => {
   assert.doesNotMatch(serverSource, ddl);
 });
 
-test('Owner diagnostic uses read-only canonical live tables', () => {
+test('Owner schema diagnostic uses only the restricted RPC and never direct canonical-table access', () => {
   const start = supabaseChecks.indexOf('export async function verifySupabaseReadWrite(');
   const end = supabaseChecks.indexOf('export interface SupabaseUrlShape', start);
   const fn = supabaseChecks.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  for (const table of ['identities','app_instances','app_owners','app_access','recursive_earth_root_registry']) {
-    assert.ok(fn.includes("table: '" + table + "'") || fn.includes("from('" + table + "')"), table);
-  }
-  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.delete\(/);
-  assert.match(fn, /Write\/read-back\/cleanup were not attempted/);
+  assert.match(fn, /rpc\(['"]recursive_earth_sync_schema_status['"]\)/);
+  assert.doesNotMatch(fn, /\.from\(/);
+  assert.doesNotMatch(fn, /\.insert\(|\.upsert\(|\.update\(|\.delete\(/);
+  assert.match(fn, /readOk: false/);
+  assert.match(fn, /writeOk: false/);
+  assert.match(fn, /readBackOk: false/);
+  assert.match(fn, /cleanupOk: false/);
+  assert.match(fn, /schema readiness only/);
+  assert.match(serverSource, /tablesReady: status\.tablesReady,/);
+});
+
+test('physical QPU requests fail closed until a verified provider adapter exists', () => {
+  assert.doesNotMatch(quantumEngine, /authorized_adapter_ready/);
+  assert.match(quantumEngine, /disabled_no_verified_connector/);
+  assert.match(quantumEngine, /ownerPolicyEnabled\s*\?\s*'disabled_no_verified_connector'/);
+  assert.doesNotMatch(quantumEngine, /disabled_missing_credentials/);
+  assert.match(quantumUi, /No Verified Connector/);
+  assert.doesNotMatch(quantumUi, /Awaiting Secret|authorized_adapter_ready/);
+  assert.doesNotMatch(quantumUi, /authorized_ready/);
+  assert.match(quantumUi, /execution_state: hw\.status === 'policy_blocked'[\s\S]*'disabled_policy'[\s\S]*'disabled_no_verified_connector'/);
+  assert.doesNotMatch(storeSource, /authorized_ready/);
+  assert.doesNotMatch(recursiveEarthTypes, /authorized_ready/);
+  const start = serverSource.indexOf("app.post('/api/quantum/simulate'");
+  const end = serverSource.indexOf("const nQubits", start);
+  const routeGate = serverSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(routeGate, /paradigm === 'quantum_hardware'/);
+  assert.match(routeGate, /res\.status\(503\)/);
+  assert.match(routeGate, /no verified provider-specific execution adapter/);
+  assert.doesNotMatch(routeGate, /executeComputationExperiment\(/);
 });
 
 test('anonymous RLS verifier is read-only and states that writes are untested', () => {

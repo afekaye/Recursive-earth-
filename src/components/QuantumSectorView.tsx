@@ -392,7 +392,7 @@ interface HardwareAdapterTelemetry {
   env_secret_name: string;
   credential_configured: boolean;
   owner_policy_enabled: boolean;
-  execution_state: 'disabled_policy' | 'disabled_missing_credentials' | 'authorized_adapter_ready';
+  execution_state: 'disabled_policy' | 'disabled_no_verified_connector';
   max_qubits: number;
   max_shots_ceiling: number;
   qiskit_target: string;
@@ -1432,11 +1432,10 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
                       backend_target: hw.backend_name,
                       env_secret_name: 'SERVER_PROVIDER_SECRET',
                       credential_configured: false,
-                      owner_policy_enabled: hw.status === 'authorized_ready',
-                      execution_state:
-                        hw.status === 'authorized_ready'
-                          ? ('disabled_missing_credentials' as const)
-                          : ('disabled_policy' as const),
+                      owner_policy_enabled: hw.status !== 'policy_blocked',
+                      execution_state: hw.status === 'policy_blocked'
+                        ? ('disabled_policy' as const)
+                        : ('disabled_no_verified_connector' as const),
                       max_qubits: hw.qubit_capacity,
                       max_shots_ceiling: 2048,
                       qiskit_target: hw.connectivity,
@@ -1451,16 +1450,12 @@ export const QuantumSectorView: React.FC<QuantumSectorViewProps> = ({
                       <span className="font-semibold text-slate-200">{ad.backend_target}</span>
                       <span
                         className={`font-mono ${
-                          ad.execution_state === 'authorized_adapter_ready'
-                            ? 'text-emerald-400'
-                            : 'text-amber-400'
+                          'text-amber-400'
                         }`}
                       >
-                        {ad.execution_state === 'authorized_adapter_ready'
-                          ? 'Adapter Ready'
-                          : ad.execution_state === 'disabled_missing_credentials'
-                            ? 'Awaiting Secret'
-                            : 'Owner Locked'}
+                        {ad.execution_state === 'disabled_policy'
+                          ? 'Owner Policy Disabled'
+                          : 'No Verified Connector'}
                       </span>
                     </div>
                     <p className="text-slate-400 mt-1">

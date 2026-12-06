@@ -1239,7 +1239,7 @@ export interface HardwareProviderAdapterStatus {
   env_secret_name: string;
   credential_configured: boolean;
   owner_policy_enabled: boolean;
-  execution_state: 'disabled_policy' | 'disabled_missing_credentials' | 'authorized_adapter_ready';
+  execution_state: 'disabled_policy' | 'disabled_no_verified_connector';
   max_qubits: number;
   max_shots_ceiling: number;
   qiskit_target: string;
@@ -1258,7 +1258,7 @@ export function getHardwareProviderAdapters(
       max_qubits: 127,
       max_shots_ceiling: 4096,
       qiskit_target: 'qiskit_ibm_runtime.SamplerV2 (Qiskit >= 1.2)',
-      notes: 'Requires Owner policy authorization and server-side IBM_QUANTUM_TOKEN secret.',
+      notes: 'Credential presence is not connector verification. Physical execution remains disabled until a provider-specific adapter is implemented and independently tested.',
     },
     {
       id: 'adapter_braket',
@@ -1268,7 +1268,7 @@ export function getHardwareProviderAdapters(
       max_qubits: 84,
       max_shots_ceiling: 2048,
       qiskit_target: 'qiskit_braket_provider.BraketProvider',
-      notes: 'Disabled by default to prevent unapproved cloud QPU spend; enforces shot ceiling.',
+      notes: 'Physical execution remains disabled until a provider-specific adapter is implemented, independently tested, and separately authorized; no cloud QPU spend is possible.',
     },
     {
       id: 'adapter_ionq',
@@ -1278,17 +1278,15 @@ export function getHardwareProviderAdapters(
       max_qubits: 25,
       max_shots_ceiling: 2048,
       qiskit_target: 'qiskit_ionq.IonQProvider',
-      notes: 'All-to-all trapped-ion connectivity; inactive unless explicitly enabled by Original Owner.',
+      notes: 'Physical execution remains disabled until a provider-specific adapter is implemented, independently tested, and separately authorized.'
     },
   ];
 
   return specs.map((spec) => {
     const credentialConfigured = Boolean(process.env[spec.env_secret_name]?.trim());
-    const executionState: HardwareProviderAdapterStatus['execution_state'] = !ownerPolicyEnabled
-      ? 'disabled_policy'
-      : credentialConfigured
-        ? 'authorized_adapter_ready'
-        : 'disabled_missing_credentials';
+    const executionState: HardwareProviderAdapterStatus['execution_state'] = ownerPolicyEnabled
+      ? 'disabled_no_verified_connector'
+      : 'disabled_policy';
 
     return {
       ...spec,

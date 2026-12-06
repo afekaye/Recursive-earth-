@@ -1090,11 +1090,6 @@ async function startServer() {
 
     if (paradigm === 'quantum_hardware') {
       const policies = store.getPolicies();
-      const hasProviderSecret = Boolean(
-        process.env.IBM_QUANTUM_TOKEN?.trim() ||
-          process.env.AWS_BRAKET_ROLE_ARN?.trim() ||
-          process.env.IONQ_API_KEY?.trim()
-      );
       if (
         !policies.allow_quantum_hardware_connectors ||
         user.permissions.can_connect_quantum_hardware !== true
@@ -1107,31 +1102,30 @@ async function startServer() {
           resource_type: 'quantum_hardware',
           resource_id: null,
           outcome: 'denied',
-          details: 'Blocked physical QPU hardware execution due to Owner hardware policy.',
+          details: 'Blocked physical QPU hardware execution due to Owner policy or user capability.',
         });
         res.status(403).json({
-          error:
-            'Physical Quantum Hardware connectors are currently blocked by Owner policy. Use Quantum Simulation (Qiskit Aer), Hybrid Loop, or Classical Computation.',
+          error: 'Physical Quantum Hardware connectors are currently blocked by Owner policy or user capability. Use Quantum Simulation, Hybrid Loop, or Classical Computation.',
         });
         return;
       }
-      if (!hasProviderSecret) {
-        store.recordAudit({
-          actor_id: user.id,
-          actor_email: user.email,
-          event_type: 'QUANTUM_HARDWARE_NO_PROVIDER_CREDS',
-          severity: 'warning',
-          resource_type: 'quantum_hardware',
-          resource_id: null,
-          outcome: 'denied',
-          details: 'Physical QPU execution blocked: no authorized server-side provider credentials configured.',
-        });
-        res.status(403).json({
-          error:
-            'Physical QPU execution requires an Owner-authorized provider credential (IBM Quantum / Braket / IonQ) in server secrets. Simulation is never disguised as physical QPU output.',
-        });
-        return;
-      }
+
+      // No provider-specific adapter currently submits jobs to a physical QPU.
+      // Never pass a hardware-labelled request into the local simulator.
+      store.recordAudit({
+        actor_id: user.id,
+        actor_email: user.email,
+        event_type: 'QUANTUM_HARDWARE_ADAPTER_UNAVAILABLE',
+        severity: 'warning',
+        resource_type: 'quantum_hardware',
+        resource_id: null,
+        outcome: 'denied',
+        details: 'Physical QPU execution denied: no verified provider-specific execution adapter is implemented.',
+      });
+      res.status(503).json({
+        error: 'Physical QPU execution is unavailable because no verified provider-specific adapter is installed. No simulation was run or recorded as hardware.',
+      });
+      return;
     }
 
     const nQubits = Math.max(1, Math.min(6, Number(body.qubit_count) || 2));
@@ -1591,7 +1585,7 @@ async function startServer() {
       store.getSupabaseStatus(),
     ]);
     lastStartupStage1Check = {
-      tablesReady: status.tablesReady && result.ok,
+      tablesReady: status.tablesReady,
       connected: status.connected,
       missingTables: status.missingTables,
       verificationErrors: [
