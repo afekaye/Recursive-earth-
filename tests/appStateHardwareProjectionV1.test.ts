@@ -64,11 +64,10 @@ test('hardware projection rejects duplicate IDs and oversized collections', () =
 
 test('serialized hardware envelope rejects authorization escalation and tampering', () => {
   const result = buildAppStateHardwareProjectionV1({ hardware_profiles: [profile] });
-  const escalated = structuredClone(result);
-  escalated.domains.hardware_profiles![0].status = 'authorized_ready' as 'disconnected';
+  const original = result.domains.hardware_profiles![0];
+  const escalated = { ...result, domains: { hardware_profiles: [{ ...original, status: 'authorized_ready' }] } };
   assert.equal(validateAppStateHardwareProjectionV1(escalated), null);
-  const approvalRemoved = structuredClone(result);
-  approvalRemoved.domains.hardware_profiles![0].requires_owner_approval = false;
+  const approvalRemoved = { ...result, domains: { hardware_profiles: [{ ...original, requires_owner_approval: false }] } };
   assert.equal(validateAppStateHardwareProjectionV1(approvalRemoved), null);
   assert.equal(validateAppStateHardwareProjectionV1({
     ...result,
