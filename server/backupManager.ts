@@ -574,26 +574,40 @@ export function verifyBackupRestorability(
     }
 
     if (manifest && reconstructedCounts) {
-      const m = manifest.counts;
+      const m = manifest.counts as unknown;
       const r = reconstructedCounts;
+      const reconstructedKeys = Object.keys(r) as Array<keyof BackupRecordCounts>;
+      const manifestCounts =
+        m && typeof m === 'object' && !Array.isArray(m)
+          ? (m as Record<string, unknown>)
+          : null;
+      const manifestKeys = manifestCounts ? Object.keys(manifestCounts) : [];
+      const missingOrMismatched = reconstructedKeys.filter(
+        (key) =>
+          !manifestCounts ||
+          !Number.isSafeInteger(manifestCounts[key]) ||
+          manifestCounts[key] !== r[key]
+      );
+      const unexpectedKeys = manifestKeys.filter(
+        (key) => !reconstructedKeys.includes(key as keyof BackupRecordCounts)
+      );
       countsMatchManifest =
-        m.users === r.users &&
-        m.sectors === r.sectors &&
-        m.descendants === r.descendants &&
-        m.version_history_total === r.version_history_total &&
-        m.ucre_records === r.ucre_records &&
-        m.recoin_wallets === r.recoin_wallets &&
-        m.recoin_ledger === r.recoin_ledger &&
-        m.ecosystem_checkpoints === r.ecosystem_checkpoints &&
-        m.audit_logs === r.audit_logs;
+        Boolean(manifestCounts) &&
+        missingOrMismatched.length === 0 &&
+        unexpectedKeys.length === 0 &&
+        manifestKeys.length === reconstructedKeys.length;
       if (countsMatchManifest) {
         checks.push({
           name: 'counts_match_manifest',
           passed: true,
-          detail: `Counts verified (${r.users} users, ${r.descendants} descendants, ${r.version_history_total} versions, ${r.ucre_records} UCRE, ${r.recoin_wallets} wallets).`,
+          detail: `All ${reconstructedKeys.length} manifest record counts verified.`,
         });
       } else {
-        const msg = 'Reconstructed record counts do not match manifest counts.';
+        const details = [
+          ...missingOrMismatched.map((key) => `${key} missing, malformed, or mismatched`),
+          ...unexpectedKeys.map((key) => `${key} is not a recognized manifest count`),
+        ];
+        const msg = `Reconstructed record counts do not match manifest counts: ${details.join(', ') || 'count fields are incomplete'}.`;
         errors.push(msg);
         checks.push({ name: 'counts_match_manifest', passed: false, detail: msg });
       }
