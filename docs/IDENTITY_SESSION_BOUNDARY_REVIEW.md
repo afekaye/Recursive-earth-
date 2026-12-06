@@ -101,6 +101,18 @@ Therefore the current server adapter's canonical Supabase identity resolver cann
 `IDENTITY_SESSION_PERSISTENCE.proposed.sql` defines a private `recursive_earth_auth_sessions` table. It is proposal-only. No SQL was executed. The table is distinct from `afekaye_session_projection` and `intelligence_sessions`, and grants no access to `anon` or `authenticated`. Supabase-backed records bind both the verified Auth user UUID and stable Auth `session_id`, allowing logout to revoke all access-token generations for that Auth session; local sessions have neither external identifier.
 
 
+
+### Supabase security-linter findings (read-only; no changes applied)
+
+The live security issue scan returned:
+- Leaked Password Protection is disabled (Auth configuration warning).
+- Four SECURITY DEFINER functions are executable by `authenticated`: `create_child_app`, `is_recursive_earth_owner`, `is_recursive_network_owner`, and `is_recursive_network_loan_owner`.
+- Two private RECOIN sync tables have RLS enabled with no policies, consistent with a deny-by-default server/RPC-only design.
+
+The owner helper functions are used by the existing Owner-gated RLS policies and explicitly require an active mapped identity. `create_child_app` also checks the canonical root, active parent, autonomy profile, and either owner or delegated access. However, its delegated `app_access` check tests `status = 'active'` but does not check `expires_at`; this can allow an expired delegated grant to pass that RPC check. It also uses deprecated `auth.role()` to detect the service-role bypass. This is a separate live RPC hardening issue and has **not** been changed as part of this identity/session PR.
+
+Recommended later correction: add `(a.expires_at IS NULL OR a.expires_at > now())` to the delegated access predicate, retain all existing root/owner checks, and replace deprecated role detection with a current supported server-role check after verifying the Supabase API guidance. Do not weaken the Owner RLS model or make the function callable by `anon`.
+
 ### Supabase Auth revocation boundary
 
 The implemented logout revokes Recursive Earth application-session records grouped by the verified Supabase `session_id`. It does **not** yet terminate the underlying Supabase Auth session or revoke its refresh-token family. Supabase documents that revoked access-token JWTs can remain valid until their `exp` time, and that immediate validation can be performed by checking the JWT `session_id` against `auth.sessions` (or by invoking the appropriate Supabase Auth sign-out operation with the user's JWT). See [Supabase user sessions](https://supabase.com/docs/guides/auth/sessions) and [signing out](https://supabase.com/docs/guides/auth/signout).
