@@ -31,8 +31,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 13 | Updated the existing Recursive Earth Daily Continuation automation to read the durable ledger branch, resume from its latest checkpoint, append truthful additive updates, preserve Owner approval boundaries, and avoid duplicate jobs. The update succeeded; the next scheduled run is 7 December at approximately 08:00 Africa/Lagos; no run has completed yet. | Automation configuration updated and confirmed; unattended execution not yet verified |
 | 14 | Inspected PR #33's isolated child-creation lock fixture and workflow. The exact-head PostgreSQL lock-contract run passed, but the fixture uses a simplified test schema/function and does not exercise the complete live create_child_app function, service-role branch, canonical-root checks, generation limits, or all five inserts. The PR review document's statement that CI is pending is stale. | Test scope and documentation gap identified; full disposable function integration remains outstanding |
 | 15 | Designed a full disposable PostgreSQL 17 integration matrix for the complete create_child_app function, including Owner/delegated/service-role paths, canonical-root and autonomy checks, five-table atomicity, grant/identity races, parent-row concurrency, and exact function ACLs. | Test plan documented; not executed; no live database changes |
+| 16 | Independently enumerated live public foreign keys and checked whether each has a valid, non-partial covering index. Confirmed 74 total FKs, 51 uncovered across 30 tables, but only about 10 estimated rows across all affected tables; most affected tables are empty. | Read-only performance ranking completed; no indexes added or removed |
 
-**Meaningful cycles completed:** 15  
+**Meaningful cycles completed:** 16  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -96,7 +97,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 16: build a ranked foreign-key index review from live catalog metadata and query-plan evidence; distinguish genuine high-value gaps from low-traffic advisory noise. Then continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 17: inspect live index-usage statistics, table cardinalities, and representative query plans to distinguish indexes that are genuinely redundant from indexes that have not yet seen workload. Continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -219,3 +220,18 @@ This is a proposed disposable-test design only. It does not replace or modify th
 
 ### Exit criteria and approval
 All authorization, concurrency, atomicity, ACL, and rollback tests must pass on the exact candidate commit in disposable PostgreSQL 17. The complete function must be independently reviewed against the live definition and current migration inventory. A successful isolated lock primitive test is not sufficient. Only after that evidence exists may an additive migration and rollback plan be submitted for Owner approval. No live migration, root change, child creation, or deployment is authorized by this test plan.
+
+
+## Cycle 16 — Foreign-key index coverage and workload ranking
+
+Read-only catalog analysis independently confirmed the Supabase linter count:
+- 74 public foreign-key constraints in total.
+- 51 have no valid, non-partial index whose leading key columns cover the referencing FK columns.
+- Those 51 constraints span 30 tables.
+- Estimated live rows across all affected tables total approximately 10; most affected tables currently estimate zero rows.
+- The largest current candidates are the two uncovered root-registry references and app_instances.root_id (approximately three rows each), followed by love_evaluations.app_id (approximately one row). The other affected tables currently estimate zero rows.
+
+**Assessment:** this is a future scalability and referential-maintenance concern, not evidence of an immediate production performance incident at the current data volume. The recent unused-index advisory reports 13 indexes with no observed scans; low traffic and small tables make that insufficient evidence for deletion.
+
+**Decision:** do not add all 51 indexes and do not remove the 13 unused indexes. First inspect index usage, table growth, delete/update paths, and representative query plans. Any live index DDL requires Owner approval and a disposable benchmark.
+
