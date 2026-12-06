@@ -57,8 +57,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 39 | Audited local/Supabase authentication, Owner claim, logout, session revocation, and backup preconditions. Confirmed local revoke persistence is unchecked, direct Supabase-token fallback bypasses the local revocation list, logout does not revoke Supabase sessions, and Owner claim ignores pre-operation backup/persistence failure. | Authentication/Owner protection gaps documented; no credentials or sessions changed |
 | 40 | Designed the authentication remediation contract: one authoritative token model, durable revocation receipts, fail-closed Owner claim with verified backup, stable production signing key, privacy-preserving bootstrap status, and restart/expiry/role-change tests. | Auth remediation design documented; no credentials, sessions, or permissions changed |
 | 41 | Audited representative Owner, descendant, quantum, reverse-engineering, RECOIN, UCRE, NEGATIVE, and desktop endpoints. Confirmed several server-side gates work, but UCRE child creation does not validate parent visibility, restricted users can read the full NEGATIVE challenge feed including submitter emails, and Owner passkey records are metadata rather than WebAuthn authentication/step-up. | Permission and Owner assurance gaps documented; no permissions or access rules changed |
+| 42 | Designed permission remediation for UCRE parent lineage, NEGATIVE feed visibility, and high-impact Owner step-up. Defined actor-aware server lookups, privacy-minimized feed responses, real WebAuthn challenge verification, and action-bound short-lived step-up grants. | Authorization remediation and test matrix documented; no access rules or credentials changed |
 
-**Meaningful cycles completed:** 41  
+**Meaningful cycles completed:** 42  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -122,7 +123,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 42: design the remediation and regression matrix for UCRE parent visibility, restricted-user challenge-feed privacy, and Owner step-up authentication; confirm the intended access policy before any change. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 43: inspect all remaining server route bodies and store authorization methods for client-controlled actor IDs, untrusted ownership fields, hidden-resource direct-ID access, and permission checks that exist only in the UI. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -1019,3 +1020,40 @@ The public bootstrap-status endpoint should not disclose the full Owner email ad
 - **Verification:** test invalid origin/RP ID, challenge replay, wrong credential, signature failure, counter rollback, revoked credential, session theft without step-up, and successful step-up bound to one action only.
 - **Approval:** Owner approval required before implementing WebAuthn or changing Owner step-up policy.
 - **Next action:** produce a WebAuthn/step-up architecture proposal; do not register, delete, or modify passkey metadata.
+
+
+## Cycle 42 — Permission and Owner step-up remediation design
+
+No permissions, sessions, credentials, or access rules were changed.
+
+### UCRE parent lineage
+- Add an authorization-aware parent lookup shared by list and create operations.
+- For a non-Owner, permit a parent only when the actor is the creator or the parent is visible under the same descendant/sector access policy used by listUcreRecords().
+- Do not copy a hidden parent's lineage_path into a child record.
+- Keep parent_ucre_id null when omitted; reject invalid or inaccessible parent IDs rather than silently treating them as roots.
+
+### NEGATIVE challenge feed
+- Pass the authenticated actor to the store listing method.
+- Default-deny restricted and suspended users.
+- Use the Owner-controlled sector access registry for any additional access decision; do not create a new implicit permission from role alone.
+- Return a privacy-minimized view to non-Owners; mask challenged_by email and other identifying fields unless the Owner has explicitly approved a transparent identity policy.
+- Preserve the complete audit record for Owner review.
+
+### Owner step-up authentication
+- Keep ordinary requireOwner for routine Owner operations, but introduce requireOwnerStepUp for high-impact actions: backup restore, credential/secret changes, user-role/permission changes, external integrations, security policy changes, and destructive recovery.
+- Preferred implementation is real WebAuthn with a random one-time challenge, strict origin/RP ID validation, credential public-key signature verification, user-verification requirements, monotonic sign counter where supported, short challenge expiry, and replay prevention.
+- Store only credential public key/credential ID and required authenticator metadata; never store biometric templates or device-enclave secrets.
+- Alternative until WebAuthn is ready: require fresh Owner password/passcode confirmation and issue a short-lived, action-bound, single-use step-up grant.
+- Existing owner_passkeys metadata must be labelled metadata-only and must not be treated as a verified authenticator.
+
+### Regression tests
+- Hidden parent ID cannot be used to create a UCRE child or reveal parent lineage.
+- Owner and authorized parent creator retain intended lineage creation.
+- Restricted/suspended users cannot read NEGATIVE challenge feed by default.
+- Non-Owner feed responses contain no submitter email or other prohibited identifiers.
+- Valid Owner step-up permits exactly one approved high-impact action; replayed, expired, wrong-origin, wrong-RP, wrong-signature, wrong-credential, and stale-counter assertions fail.
+- Ordinary Owner session without step-up cannot perform high-impact actions.
+- Existing Owner role checks and ordinary non-sensitive workflows remain functional.
+
+**Approval:** Owner approval required before any permission policy, WebAuthn, or Owner step-up implementation.  
+**Next action:** complete the route/store authorization audit before proposing code changes.
