@@ -1553,7 +1553,7 @@ export function mergeHydratedStateSafely(
       next.hardware_profiles = next.hardware_profiles.map((hw) => ({
         ...hw,
         status: next.policies.allow_quantum_hardware_connectors
-          ? 'authorized_ready'
+          ? 'disconnected'
           : 'policy_blocked',
       }));
       mergedCounts.policies++;
@@ -3012,7 +3012,7 @@ export class RecursiveEarthStore {
     // Reflect hardware connector policy immediately on hardware profiles
     this.state.hardware_profiles = this.state.hardware_profiles.map((hw) => ({
       ...hw,
-      status: this.state.policies.allow_quantum_hardware_connectors ? 'authorized_ready' : 'policy_blocked',
+      status: this.state.policies.allow_quantum_hardware_connectors ? 'disconnected' : 'policy_blocked',
     }));
     this.recordAudit({
       actor_id: actor.id,
