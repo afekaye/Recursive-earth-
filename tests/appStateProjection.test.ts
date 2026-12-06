@@ -56,6 +56,22 @@ test('projection rejects nested personal contact data and permission-bearing ide
   }
 });
 
+test('projection rejects nested direct identifiers, device identifiers and personal profile fields', () => {
+  const prohibited = [
+    { desktop_preferences: { user_id: 'u1', theme: 'dark' } },
+    { security_incidents: [{ actor_id: 'u1', ip: '192.0.2.1' }] },
+    { sandbox_simulations: [{ created_by: 'u1' }] },
+    { social_communities: [{ member_id: 'u1' }] },
+    { game_modules: [{ assigned_user_id: 'u1' }] },
+    { digital_twins: [{ device_id: 'device-1' }] },
+    { digital_twins: [{ full_name: 'Person' }] },
+    { desktop_preferences: { user1: { phone_number: '+10000000000' } } },
+  ];
+  for (const source of prohibited) {
+    assert.throws(() => buildAppStateProjection(source), /prohibited/);
+  }
+});
+
 test('projection rejects unclassified future top-level state fields', () => {
   assert.throws(() => buildAppStateProjection({
     sectors: [],
