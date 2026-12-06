@@ -49,8 +49,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 31 | Designed the offline mutation replay correction: stable idempotency key and payload hash per logical action, server-side receipt/deduplication, base-revision compare-and-swap, explicit queue states, and restart-safe retry. | Remediation and regression matrix documented; no code or queued records changed |
 | 32 | Re-inspected Stage 1A-2 recovery on `main` and PR #34. Confirmed the skipLastGood/allowRestoreCommit pairing is correct; confirmed atomicWriteFile swallows all directory-fsync errors, so byte read-back can falsely imply durable rollback. PR #34 runtime tests cover interrupted restore but not directory-fsync failure. | Recovery path reviewed; durability defect confirmed; no source changes |
 | 33 | Designed a strict atomic-write protocol for primary state, .last-good, journals, backups, and rollback, including platform-specific durability status, explicit unsupported-operation policy, read-back verification, and failure injection. | Design and acceptance matrix documented; no filesystem or source changes |
+| 34 | Audited encrypted backup export/import, manifest integrity, AES-GCM AAD, scrypt limits, decompression bounds, staging, and restore verification. Found KDF validation/runtime mismatch: Node v22.16.0 rejects malformed parameters that pass current range checks, while CI runs the test suite under Bun and the Node server path does not catch the scrypt exception. | Backup import reliability/security gap documented; no backup was imported or restored |
 
-**Meaningful cycles completed:** 33  
+**Meaningful cycles completed:** 34  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -114,7 +115,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 34: audit the current encrypted backup restore and backup-manifest verification path for authentication, KDF limits, ciphertext/plaintext size bounds, hash checks, and failure-safe staging. Do not modify backups or restore data. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 35: audit backup-manifest byte-count consistency, AAD requirements, cryptographic field lengths, staging-file verification, and restore post-write checks. Keep the inspection read-only. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -778,3 +779,14 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 
 **Approval:** Owner approval required before modifying the shared writer or any state/backup path.  
 **Next action:** prepare a minimal strict-writer prototype in an isolated test branch only after explicit code-change approval; first confirm the supported production platforms.
+
+
+### RE-020 — Encrypted-backup KDF validation differs between Bun CI and Node runtime
+- **Evidence:** backupManager.ts validates scrypt N/r/p only with independent numeric ranges and key_len=32. It does not require integer values, power-of-two N, or a combined memory/CPU budget. deriveScryptKey calls crypto.scryptSync with maxmem=64 MiB. The call occurs before the AES-GCM try/catch. previewEncryptedBackupImport has try/finally but no catch around decryptAndVerifyEncryptedBackupInIsolation, so a thrown KDF error can escape as an exception instead of a structured rejection. package.json starts the server with tsx (Node) but the CI test script is executed with bun run test.
+- **Independent runtime evidence:** Node v22.16.0 returned ERR_CRYPTO_INVALID_SCRYPT_PARAMS for N=20000, fractional N/r/p produced ERR_OUT_OF_RANGE, and N=131072/r=16/p=8 exceeded the configured 64 MiB maxmem. The PR #34 CI test run passed under Bun, but that does not establish equivalent Node runtime behavior.
+- **Root cause:** manifest validation checks individual ranges rather than the actual scrypt constraints/resource budget, and the KDF call is outside the structured error boundary. CI runtime differs from the deployed Node runtime.
+- **Solution:** for schema v1, accept only the exact tested exporter profile (N=32768, r=8, p=1, key_len=32), or define a rigorously calculated combined resource budget and validate integer/power-of-two constraints before KDF execution. Require exact salt/IV/tag lengths and aad_bound=true for this schema version. Catch KDF errors and return a structured failed verification report. Add Node-runtime CI tests; keep Bun tests only if Bun is also a supported runtime.
+- **Alternative:** move expensive KDF work to asynchronous crypto/worker execution after strict bounds are established, to avoid blocking the Node event loop during Owner import.
+- **Verification:** run the malformed KDF matrix under Node v22 and all supported Node versions; test non-power-of-two N, fractional values, maximum memory parameters, short/long salt, IV/tag length, missing/false AAD flag, wrong passphrase, tampered ciphertext, and valid exporter profile. Every invalid case must return a structured rejection without uncaught exception or state change.
+- **Approval:** Owner approval required before changing backup format, KDF profile, or restore code.
+- **Next action:** define a versioned KDF profile and Node CI job; do not import or restore any backup.
