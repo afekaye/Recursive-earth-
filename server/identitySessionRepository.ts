@@ -167,12 +167,17 @@ export class IdentitySessionRepository {
   }
 
   upsertCredential(account: IdentityAccountCredential): void {
+    const normalizedEmail = account.email.trim().toLowerCase();
+    const emailOwner = this.document.accounts.find((item) =>
+      item.email === normalizedEmail && item.user_id !== account.user_id);
+    if (emailOwner) {
+      throw new Error('Email is already bound to a different local identity.');
+    }
     const candidate = validateDocument({
       ...this.document,
       accounts: [
-        ...this.document.accounts.filter((item) => item.user_id !== account.user_id &&
-          item.email !== account.email.trim().toLowerCase()),
-        { ...account, email: account.email.trim().toLowerCase() },
+        ...this.document.accounts.filter((item) => item.user_id !== account.user_id),
+        { ...account, email: normalizedEmail },
       ],
     });
     this.persist(candidate);
