@@ -68,3 +68,29 @@ test('production signing refuses missing or weak SESSION_SECRET', () => {
     else process.env.NODE_ENV = previousEnv;
   }
 });
+
+test('signed application tokens preserve verified Supabase session binding', () => {
+  const previousSecret = process.env.SESSION_SECRET;
+  const previousEnv = process.env.NODE_ENV;
+  process.env.SESSION_SECRET = 'test-only-session-secret-with-more-than-32-characters';
+  process.env.NODE_ENV = 'test';
+  try {
+    const claims = {
+      ...validClaims(),
+      authProvider: 'supabase' as const,
+      externalAuthUserId: crypto.randomUUID(),
+      externalAuthSessionId: crypto.randomUUID(),
+    };
+    const verified = verifySessionToken(signSessionToken(claims));
+    assert.equal(verified?.authProvider, 'supabase');
+    assert.equal(verified?.externalAuthUserId, claims.externalAuthUserId);
+    assert.equal(verified?.externalAuthSessionId, claims.externalAuthSessionId);
+    const invalid = signSessionToken({ ...claims, externalAuthSessionId: null });
+    assert.equal(verifySessionToken(invalid), null);
+  } finally {
+    if (previousSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = previousSecret;
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  }
+});
