@@ -492,3 +492,80 @@ A focused comparison of the proposed SQL, TypeScript adapter and Express authent
 - The SQL authorization function uses a normal statement snapshot and does not lock the session row. A request whose authorization statement has already observed an active row may proceed if a concurrent revoke commits immediately afterward; subsequent authorization statements observe the revocation and deny. This is ordinary in-flight request behavior, not instantaneous cancellation. Existing cross-connection tests are sequential and prove post-commit denial, not a deterministic simultaneous authorize/revoke race. Add a controlled concurrency test before claiming stronger race semantics.
 
 No production code or SQL was changed during this follow-up. The proposed SQL remains unapplied, the Supabase adapter remains unwired, and the local JSON adapter remains single-instance only. The above are design/compatibility findings to resolve before any production adapter switch. General application-state repository work remains paused.
+
+
+## Controlled concurrency repair and fresh verification (2026-12-06)
+
+The local file-backed `SessionRepository` was upgraded from per-instance in-memory state to a serialized file-backed boundary:
+- A shared exclusive lock directory serializes repository operations across Node processes sharing the same filesystem.
+- Each read, authorization, issue, and revocation reloads the authoritative session file while holding the lock.
+- Session mutations remain atomic via temporary-file write, fsync, and rename; the containing directory is fsynced where supported.
+- Stale locks are reclaimed only when the recorded owner process is demonstrably absent and the lock is older than the recovery threshold. Lock timeout and integrity errors fail closed.
+- This is cross-process protection on one shared filesystem. It is **not** a distributed lock for multiple hosts, containers with separate filesystems, or a horizontally scaled deployment.
+
+The controlled test suite now includes:
+- A stale repository instance attempting authorization after another instance has completed revocation.
+- Competing repository instances issuing independent sessions without lost updates.
+- Two independent Node processes started behind a barrier, concurrently revoking one session and issuing another; both updates must survive and the revoked session must remain unauthorized.
+
+Verified current head `cf4fcfb8b38f0464c49d688e7a71bdddceced788`:
+- Recursive Earth verification run #954 — passed existing hardening regression tests, TypeScript validation, focused server/registry validation, and production build.
+- Recursive Earth verification run #521 — passed full configured persistence/authorization suite, canonical application/server TypeScript validation, server/test TypeScript validation, and production build. The suite reported 137 tests, 135 passed, 0 failed, 2 skipped; all three controlled concurrency tests passed, including the separate-Node-process test.
+- Identity and session PostgreSQL integration run #53 — passed the disposable PostgreSQL schema/RPC privilege and independent-connection session lifecycle checks, including transaction rollback visibility.
+- Supabase Auth GoTrue integration run #27 — passed actual disposable GoTrue password login, two independent sessions, local-scope sign-out, revoked refresh-token rejection, and preservation of the other session.
+
+These are repository CI and disposable-service results. They do not verify the live Recursive Earth Supabase project, hosted production credentials, production deployment, multi-host file sharing, or live schema installation. The Supabase-backed application-session adapter remains unwired; the active runtime continues to use local file persistence.
+
+## Provider capability review (read-only)
+
+The current implemented sign-in paths are:
+1. Local Recursive Earth owner-claim/login, with HMAC-signed Recursive Earth sessions.
+2. Supabase password login as a credential-verification step. The server verifies the returned Auth JWT and identity, revokes the temporary upstream session with server-side local-scope Admin sign-out, and only then issues an independent Recursive Earth application session.
+3. A legacy direct Supabase bearer-JWT fallback in `requireAuth`. It verifies the upstream JWT, resolves the canonical internal identity, and requires a matching persisted app-session authorization record. Keep legacy adoption disabled in production; this path does not establish that new OAuth/SSO/magic-link sessions are supported.
+
+OAuth authorization-code exchange, SSO/SAML, magic-link/OTP, phone OTP, and MFA enrollment/challenge flows are not implemented as complete Recursive Earth sign-in paths in this boundary. Do not advertise or enable them through this repository until each has a documented provider exchange, verified identity mapping, upstream session termination/retention decision, app-session issuance, revocation, refresh/replay, outage, and recovery test. MFA support at the Supabase project level is not evidence that the Recursive Earth server implements MFA challenge enforcement.
+
+The disposable GoTrue integration verifies the password flow and local-scope refresh-token revocation only. It does not test hosted Supabase project settings, OAuth providers, SSO, MFA assurance levels, magic links, or production Auth rate limits. Leaked Password Protection remains disabled in the live project and is a separate Owner-approved Auth configuration follow-up.
+
+The direct bearer-JWT fallback is materially different from the password flow: it can bind an app session to the verified Supabase Auth `session_id`; logout revokes the Recursive Earth app-session records associated with that ID. It does not itself terminate the upstream Supabase refresh-token family. Do not claim global upstream logout for this legacy path. Retain this distinction until the fallback is retired or its upstream lifecycle is separately completed.
+
+## Expanded live domain-schema review (read-only, 2026-12-06)
+
+A fresh catalog inspection of project `nekhagvhliunivnqyeje` confirmed 40 public tables, all with RLS enabled and one policy each. Thirty-eight? Correction: 39 tables use the Owner-gated `ALL` policy; `recursive_earth_root_registry` is Owner-only `SELECT`; `resource_loans` uses the dedicated `is_recursive_network_loan_owner(allocation_id)` predicate. No policy was changed.
+
+### Identity and authority domains
+- `identities.external_auth_id` is unique; internal identity UUID remains distinct from Supabase Auth UUID. `identities.status` and `identity_type` are unconstrained text.
+- `app_owners` uses composite primary key `(app_id, identity_id)`, not a synthetic `id`; its `identity_id` foreign key cascades on identity deletion. `ownership_level` is unconstrained text.
+- `app_access` has a UUID primary key, but `app_id` and `identity_id` are nullable; `status` and `access_level` are unconstrained text; `expires_at` is nullable. Both app and identity foreign keys cascade on delete. Authorization must reject incomplete scope, inactive status, and expired grants in application/RPC logic.
+- `app_owners.granted_by` and `app_access.granted_by` use SET NULL on identity deletion. Identity deletion also cascades to `identity_events`, so identity removal is not a safe substitute for suspension/deactivation. Use status changes and preserve audit/ownership history.
+
+### App, lineage and version domains
+- `app_instances.parent_id` and `root_id` use SET NULL on parent/root deletion; many child domain rows instead cascade when an app instance is deleted.
+- `app_versions` has unique `(app_id, version_number)`, but `app_id` is nullable. `generation_lineage` has unique `(parent_app_id, child_app_id)`, but both endpoints are nullable. Future mapping must validate non-null complete lineage at the application boundary.
+- The root registry uses unique `root_id`, role and canonical/historical consistency checks, and RESTRICT foreign keys for both root references and approving identity. The three root-registry records remain untouched.
+- Cascading relationships span ownership/access, versions, lineage, experiments, reverse engineering, intelligence, tasks and other app domains. No deletion or cascade test against live app data is authorized in this review.
+
+### Sector and specialist domains
+- Capabilities are represented by `capabilities` and per-app `app_capabilities`; this is not a full governed-sector registry. Sector ownership, global policy scope, policy precedence, and descendant sector inheritance still require an explicit domain contract.
+- Quantum experiment data resides in `experiments` and related evolution/learning tables. Typed reproducibility mapping (circuit, qubit count, shots, seed, source, hashes, provenance) remains required.
+- Reverse engineering has `reverse_engineering_operations`; its source authorization, analyst clearance, reference attestation, and Owner approval are not encoded as a complete FK-backed authorization model.
+- `intelligence_sessions`, `system_blueprints`, `intelligence_evaluations`, and `problem_components` are AI/work-session domains. They are distinct from authentication sessions and must not be merged into the auth-session repository.
+- No dedicated live domain schema was established in this inventory for medical/hospital/pharma, OS interoperability, social connectivity, or a general sponsorship marketplace. These remain separate future domain designs, not fields to squeeze into existing generic JSON blobs.
+
+### RECOIN/resource boundary
+- `resource_requests`, `resource_allocations`, and `resource_loans` govern compute/storage/API resources. They have nonnegative amount checks and status checks; `resource_loans` also prevents lending to the same app.
+- These tables are not a RECOIN wallet, monetary transaction ledger, balance journal, or payment settlement schema. No mapping from resource units to currency is approved. Monetary ledger work needs separate double-entry, idempotency, currency precision, reconciliation, dispute, and audit contracts.
+
+### Referential integrity and performance observations
+- The catalog contains 74 foreign-key constraints; 61 do not have a matching valid leading child-side index according to a catalog index check. This is a performance-review candidate list, not an instruction to add 61 indexes blindly. Prioritize using actual join, cascade, and filter workloads, table growth, and query plans; preserve existing unique/composite index coverage.
+- Many domain status/type/role columns are text without CHECK constraints. The app and service layer must validate allowed values and transitions until a versioned schema-hardening proposal is reviewed.
+- RLS enabled does not by itself prove correct authorization semantics. The current broad Owner-only policies are restrictive; the resource-loan policy has its own network-owner predicate and needs separate predicate review before any future delegated lending feature.
+- The live security advisor still reports Leaked Password Protection disabled and four SECURITY DEFINER functions callable by `authenticated` (`create_child_app`, `is_recursive_earth_owner`, `is_recursive_network_loan_owner`, `is_recursive_network_owner`). These findings were inspected, not changed. The delegated-access expiry omission in `create_child_app` remains a separate live RPC hardening item.
+
+### Activation blockers after this review
+- File locking is safe only for processes sharing the same local filesystem. A horizontally scaled deployment requires a transactional shared database/Redis lock or the separately reviewed Supabase session adapter; do not treat a shared-volume deployment as automatically safe without filesystem lock semantics testing.
+- Session backup/restore must coordinate the session file with signing-key state. The existing general application-state backup manager is not evidence that auth-session records are backed up/restored safely. Missing session state fails closed and requires reauthentication; restoring stale session hashes must not revive revoked credentials.
+- Verify the lock implementation on the actual production OS/filesystem and test crash recovery, permissions, disk-full, read-only filesystem, and process termination while holding a lock.
+- Review all provider paths and direct Supabase JWT fallback separately before selecting the production auth mode.
+- Complete applied DDL, trigger, index, grant, and policy inventory for each domain before authorizing a general application-state repository.
+- Keep PR #33 Draft. No live migration, deployment, merge, Supabase adapter activation, root-record modification, or `re_descendants` write is part of this review.
