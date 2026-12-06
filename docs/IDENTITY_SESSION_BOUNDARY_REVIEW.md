@@ -35,7 +35,7 @@ The checked-in compatibility SQL is a proposal and supplies a required-column re
 
 ## Verification still outstanding
 
-- Execute unit/integration tests in a real checkout; GitHub currently reports no workflow runs/status checks for the draft branch.
+- Execute unit/integration tests in a real checkout; the first PR workflow found and exposed compile/test failures, which have been repaired; a fresh workflow run is still required.
 - Review actual applied schema DDL for all domains above, including constraints, indexes, grants, and RLS.
 - Decide the authoritative multi-instance session persistence strategy before production activation. The current file-backed repository is a local durable boundary, not a distributed lock/transaction service. Supabase access-token refreshes are grouped by the verified JWT `session_id`, so app logout revokes all local app records for that Auth session, not only one access-token fingerprint.
 - Define backup/restore and key-rotation procedures; never restore session records without coordinating signing-key state.
