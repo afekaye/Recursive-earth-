@@ -739,6 +739,7 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
   assert.match(restore, /persistToDisk\(restoredCandidate, \{ allowRestoreCommit: true \}\)/);
   assert.match(restore, /sha256Hex\(lastGoodRaw\) !== expectedDiskSha256/);
+  assert.doesNotMatch(restore, /atomicWriteFile\(this\.lastGoodFile, diskRaw\)/);
 });
 
 
@@ -801,8 +802,8 @@ test('Stage 1A-2: injected post-journaled-commit failure restores exact pre-rest
       owner,
     });
 
-    assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
-    assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
+    assert.equal(injectedFailure, true, 'failure must be injected after the journaled two-file commit completes');
+    assert.equal(restored.ok, false, 'restore must report failure when the post-commit verification phase fails');
     assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
     assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
     assert.equal(fs.existsSync(`${dataFile}.commit-journal`), false, 'completed commit journal must be reconciled after rollback');
