@@ -137,40 +137,41 @@ export class IdentitySessionRepository {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     recoverStateCommit(this.filePath, this.lastGoodPath);
     if (fs.existsSync(this.filePath)) {
+      let primary: IdentitySessionDocument | null = null;
+      let primaryError: unknown = null;
       try {
-        this.document = validateDocument(JSON.parse(fs.readFileSync(this.filePath, 'utf8')));
+        primary = validateDocument(JSON.parse(fs.readFileSync(this.filePath, 'utf8')));
+      } catch (error) {
+        primaryError = error;
+      }
+
+      if (primary) {
+        this.document = primary;
         if (fs.existsSync(this.lastGoodPath)) {
+          let lastGood: IdentitySessionDocument | null = null;
           try {
-            const lastGood = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
-            if (JSON.stringify(lastGood) !== JSON.stringify(this.document)) {
-              throw new Error('Identity primary and last-good generations do not match; authentication startup is blocked.');
-            }
-          } catch (lastGoodError) {
-            if (lastGoodError instanceof Error &&
-                lastGoodError.message.includes('generations do not match')) throw lastGoodError;
-            // The validated primary is authoritative when only the mirror is damaged.
-            this.persist(this.document);
+            lastGood = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
+          } catch {
+            // A validated primary can safely regenerate a damaged mirror.
           }
+          if (lastGood && JSON.stringify(lastGood) !== JSON.stringify(primary)) {
+            throw new Error('Identity primary and last-good generations do not match; authentication startup is blocked.');
+          }
+          if (!lastGood) this.persist(primary);
         } else {
-          this.persist(this.document);
+          this.persist(primary);
         }
-      } catch (primaryError) {
+      } else {
         if (!fs.existsSync(this.lastGoodPath)) throw primaryError;
-        try {
-          const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
-          this.persist(recovered);
-          this.document = recovered;
-        } catch (lastGoodError) {
-          throw new Error(
-            `Identity primary and last-good records are both unusable; authentication startup is blocked. Primary: ${primaryError instanceof Error ? primaryError.message : 'invalid primary'}. Last-good: ${lastGoodError instanceof Error ? lastGoodError.message : 'invalid last-good'}.`,
-          );
-        }
+        const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
+        this.persist(recovered);
+        this.document = recovered;
       }
     } else if (fs.existsSync(this.lastGoodPath)) {
       const recovered = validateDocument(JSON.parse(fs.readFileSync(this.lastGoodPath, 'utf8')));
       this.persist(recovered);
       this.document = recovered;
-    } else {
+    } else { else {
       if (!options.legacy || !Array.isArray(options.legacy.users) ||
           options.legacy.users.length === 0 || !options.legacy.users.some((u) => u.id && u.email)) {
         throw new Error('Identity persistence is missing and no verified legacy identity source is available.');
