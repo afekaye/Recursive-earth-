@@ -33,7 +33,7 @@ function validRecord(value: unknown): value is SessionRecord {
     (r.revokedAt === null || typeof r.revokedAt === 'string') &&
     (r.authProvider === 'local' || r.authProvider === 'supabase') &&
     (r.externalAuthUserId === null || (typeof r.externalAuthUserId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthUserId))) &&
-    ((r.authProvider === 'local' && r.externalAuthUserId === null && r.externalAuthSessionId === null) || (r.authProvider === 'supabase' && r.externalAuthUserId !== null && typeof r.externalAuthSessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthSessionId)));
+    ((r.authProvider === 'local' && r.externalAuthUserId === null && r.externalAuthSessionId === null) || (r.authProvider === 'supabase' && r.externalAuthUserId !== null && (r.externalAuthSessionId === null || (typeof r.externalAuthSessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.externalAuthSessionId)))));
 }
 
 /**
@@ -120,7 +120,7 @@ export class SessionRepository {
     const authProvider = input.authProvider ?? 'local';
     const externalAuthUserId = input.externalAuthUserId ?? null;
     const externalAuthSessionId = input.externalAuthSessionId ?? null;
-    if (authProvider === 'supabase' && (!externalAuthUserId || !externalAuthSessionId || this.isExternalAuthSessionRevoked(externalAuthSessionId))) return false;
+    if (authProvider === 'supabase' && (!externalAuthUserId || (externalAuthSessionId !== null && this.isExternalAuthSessionRevoked(externalAuthSessionId)))) return false;
     const tokenSha256 = crypto.createHash('sha256').update(input.token).digest('hex');
     try {
       this.create({
