@@ -2569,21 +2569,50 @@ export class RecursiveEarthStore {
 
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
-    options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+    options?: {
+      skipLastGood?: boolean;
+      allowRestoreCommit?: boolean;
+      sessionRevocationLockHeld?: boolean;
+    }
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
+    const lockPath = `${this.dataFile}.session-revocation.lock`;
+    let lockFd: number | null = null;
+    let primaryPersisted = false;
     try {
+      // Every state writer shares the revocation lock. A stale store snapshot must
+      // never erase a logout committed by another process/store instance.
+      if (!options?.sessionRevocationLockHeld) {
+        lockFd = fs.openSync(lockPath, 'wx', 0o600);
+      }
+
+      if (fs.existsSync(this.dataFile)) {
+        const currentRaw = fs.readFileSync(this.dataFile, 'utf-8');
+        const currentState: unknown = JSON.parse(currentRaw);
+        if (!isValidLoadedState(currentState)) {
+          throw new Error('Authoritative state is invalid; refusing to overwrite it.');
+        }
+        const currentRevocations = Array.isArray(currentState.revoked_session_ids)
+          ? currentState.revoked_session_ids
+          : [];
+        targetState.revoked_session_ids = [
+          ...new Set([...currentRevocations, ...(targetState.revoked_session_ids || [])]),
+        ];
+      }
+
       const serialized = JSON.stringify(targetState, null, 2);
       atomicWriteFile(this.dataFile, serialized);
+      primaryPersisted = true;
       if (!options?.skipLastGood) {
         atomicWriteFile(this.lastGoodFile, serialized);
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       this.lastPersistError = msg;
@@ -2600,6 +2629,14 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      // The primary state file is authoritative. If it was atomically replaced,
+      // the mutation is durable even when refreshing the secondary .last-good copy fails.
+      return primaryPersisted;
+    } finally {
+      if (lockFd !== null) {
+        try { fs.closeSync(lockFd); } catch { /* best effort close */ }
+        try { fs.rmSync(lockPath, { force: true }); } catch { /* fail closed on next attempt */ }
+      }
     }
   }
 
@@ -2826,13 +2863,61 @@ export class RecursiveEarthStore {
   }
 
   public isSessionRevoked(sid: string): boolean {
-    return this.state.revoked_session_ids.includes(sid);
+    if (typeof sid !== 'string' || !sid.trim()) return true;
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.dataFile, 'utf-8'));
+      if (!isValidLoadedState(parsed) || !Array.isArray(parsed.revoked_session_ids)) return true;
+      this.state.revoked_session_ids = [
+        ...new Set([...this.state.revoked_session_ids, ...parsed.revoked_session_ids]),
+      ];
+      return parsed.revoked_session_ids.includes(sid);
+    } catch {
+      // If the authoritative revocation state cannot be read, deny the session.
+      return true;
+    }
   }
 
-  public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
+  public revokeSession(sid: string): boolean {
+    if (typeof sid !== 'string' || !sid.trim()) return false;
+    const lockPath = `${this.dataFile}.session-revocation.lock`;
+    let lockFd: number | null = null;
+
+    try {
+      // Exclusive creation serializes revocations across processes sharing this
+      // state file. Contention fails closed (HTTP layer returns 503); it never
+      // falls back to writing a stale snapshot.
+      lockFd = fs.openSync(lockPath, 'wx', 0o600);
+
+      let persistedState: RecursiveEarthState;
+      try {
+        const raw = fs.readFileSync(this.dataFile, 'utf-8');
+        const parsed: unknown = JSON.parse(raw);
+        if (!isValidLoadedState(parsed)) return false;
+        persistedState = parsed;
+      } catch {
+        return false;
+      }
+
+      const persistedRevocations = Array.isArray(persistedState.revoked_session_ids)
+        ? persistedState.revoked_session_ids
+        : [];
+      if (!persistedRevocations.includes(sid)) {
+        persistedState.revoked_session_ids = [...new Set([...persistedRevocations, sid])];
+        if (!this.persistToDisk(persistedState, { sessionRevocationLockHeld: true })) return false;
+      }
+
+      this.state.revoked_session_ids = [
+        ...new Set([...this.state.revoked_session_ids, ...persistedState.revoked_session_ids]),
+      ];
+      return true;
+    } catch {
+      // Includes lock contention, permission errors, and unavailable storage.
+      return false;
+    } finally {
+      if (lockFd !== null) {
+        try { fs.closeSync(lockFd); } catch { /* best effort close */ }
+        try { fs.rmSync(lockPath, { force: true }); } catch { /* fail closed on next attempt */ }
+      }
     }
   }
 

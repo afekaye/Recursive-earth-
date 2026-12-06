@@ -815,3 +815,96 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('session revocation is idempotent under concurrent calls and survives store restart', async () => {
+  const { dir, dataFile, backupRoot, store } = createIsolatedStore('re-session-revoke-');
+  try {
+    const sessionId = 'concurrent-session-revocation';
+    const results = await Promise.all(
+      Array.from({ length: 32 }, () => Promise.resolve().then(() => store.revokeSession(sessionId)))
+    );
+    assert.equal(results.every(Boolean), true, 'every concurrent caller should observe successful idempotent revocation');
+    assert.equal(store.isSessionRevoked(sessionId), true, 'session must be revoked in memory');
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(reloaded.isSessionRevoked(sessionId), true, 'revocation must survive process/store reconstruction');
+    assert.equal(reloaded.revokeSession(sessionId), true, 'repeated revocation must remain successful');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session revocation fails closed when persistence is blocked', () => {
+  const { dir, store } = createIsolatedStore('re-session-revoke-blocked-');
+  try {
+    // Trigger the store's existing corruption-protection gate without touching
+    // any repository or canonical data files.
+    const internal = store as unknown as { persistenceBlockedOnCorruption: boolean };
+    internal.persistenceBlockedOnCorruption = true;
+    assert.equal(store.revokeSession('blocked-session'), false, 'logout must not claim success when persistence is blocked');
+    assert.equal(store.isSessionRevoked('blocked-session'), false, 'failed revocation must roll back its in-memory mutation');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('session revocations from two store instances sharing one state file are not lost', async () => {
+  const { dir, dataFile, backupRoot, store: firstStore } = createIsolatedStore('re-session-multi-store-');
+  try {
+    const secondStore = new RecursiveEarthStore({ dataFile, backupRoot });
+    const outcomes = await Promise.all([
+      Promise.resolve().then(() => firstStore.revokeSession('session-from-first-store')),
+      Promise.resolve().then(() => secondStore.revokeSession('session-from-second-store')),
+    ]);
+    assert.equal(outcomes.every(Boolean), true, 'both store instances should durably accept their revocation');
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(reloaded.isSessionRevoked('session-from-first-store'), true);
+    assert.equal(reloaded.isSessionRevoked('session-from-second-store'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('ordinary stale state writes preserve revocations committed by another store', () => {
+  const { dir, dataFile, backupRoot, store: revokingStore } = createIsolatedStore('re-session-stale-writer-');
+  try {
+    // This instance deliberately holds a snapshot from before the logout.
+    const staleWriter = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(revokingStore.revokeSession('durable-before-stale-write'), true);
+
+    const persisted = (staleWriter as unknown as {
+      persistToDisk: (state?: unknown) => boolean;
+      state: unknown;
+    }).persistToDisk();
+    assert.equal(persisted, true, 'ordinary state write should complete after acquiring the shared lock');
+
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(
+      reloaded.isSessionRevoked('durable-before-stale-write'),
+      true,
+      'ordinary persistence must merge authoritative revocations instead of restoring a stale list'
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('session revocation fails closed on cross-process lock contention and refreshes revocation reads', () => {
+  const { dir, dataFile, backupRoot, store } = createIsolatedStore('re-session-lock-');
+  const lockPath = `${dataFile}.session-revocation.lock`;
+  try {
+    fs.writeFileSync(lockPath, 'held-by-another-process', { flag: 'wx', mode: 0o600 });
+    assert.equal(store.revokeSession('contended-session'), false, 'a contended lock must not permit an unlocked write');
+    fs.rmSync(lockPath, { force: true });
+
+    assert.equal(store.revokeSession('revoked-by-first-store'), true);
+    const secondStore = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(secondStore.isSessionRevoked('revoked-by-first-store'), true,
+      'session checks must observe revocations written by another store instance');
+  } finally {
+    fs.rmSync(lockPath, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

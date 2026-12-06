@@ -67,7 +67,13 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as SessionTokenPayload;
-    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) {
+    if (
+      typeof parsed.uid !== 'string' || !parsed.uid ||
+      typeof parsed.email !== 'string' || !parsed.email ||
+      typeof parsed.role !== 'string' || !parsed.role ||
+      typeof parsed.sid !== 'string' || !parsed.sid ||
+      !Number.isSafeInteger(parsed.exp) || parsed.exp <= Date.now()
+    ) {
       return null;
     }
     return parsed;
