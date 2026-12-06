@@ -36,8 +36,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 18 | Audited PR #32 RECOIN transaction flow, client idempotency, local/cloud rollback, snapshot validation, and mutation journal. Found retry-key lifecycle, local rollback failure, weak financial bounds, and cloud ledger immutability gaps. | Pre-activation blockers documented; feature gate remains off; no financial or database changes |
 | 19 | Audited local RECOIN mutation persistence across rewards, pending-award review, login rewards, LOVE approval, wallet transfers, policy updates, and value/contribution registration. Several paths ignore persistToDisk failure and still return success; newer loan/relationship paths use rollback-aware persistence. | Cross-path durability inconsistency confirmed; no code or financial state changed |
 | 20 | Designed a unified RECOIN mutation transaction boundary that stages a candidate, validates financial invariants, commits once, preserves stable idempotency, and fails closed on local/cloud reconciliation errors. Mapped nested LOVE/reward/login operations to one atomic unit. | Architecture and failure-injection matrix documented; no implementation or financial activity |
+| 21 | Audited RECOIN accounting and regression coverage. Success-path tests cover Treasury-funded double-entry rewards, transfers, login caps/idempotency, Loved Ones consent, loans, reserve coverage, and offline replay. Only one explicit persistence-failure test covers relationship/loan paths; reward, transfer, login, pending approval, and nested LOVE persistence failures remain untested. | Invariant and test-coverage gap documented; no financial state changed |
 
-**Meaningful cycles completed:** 20  
+**Meaningful cycles completed:** 21  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -101,7 +102,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 21: inspect and reconcile RECOIN accounting invariants across all local transaction methods and existing tests, then produce the append-only event-ledger migration design and safe legacy reconciliation plan. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 22: design the append-only RECOIN event-ledger schema and safe legacy reconciliation plan, including per-event identity, immutable hashes, transaction-leg pairing, and balance derivation. Keep cloud sync disabled and all financial state untouched. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -349,3 +350,29 @@ Do not infer success from an HTTP status alone. Preserve mutation ID, idempotenc
 
 **Approval:** Owner approval is required before implementing the transaction refactor, changing financial behavior, or enabling cloud sync.  
 **Next action:** complete the invariant catalogue and append-only ledger design before any code changes.
+
+
+## Cycle 21 — RECOIN accounting invariants and regression-coverage audit
+
+The current success-path test suite covers Treasury-funded double-entry awards, transfers, login rewards and cooldowns, Owner approval thresholds, LOVE evidence review, Verified Loved Ones consent, zero-interest loans, reserve coverage, duplicate controls, and offline replay blocking.
+
+The explicit durable-persistence failure test in tests/economyAndAtomicAccess.test.ts covers Loved Ones relationship and loan mutation rollback. It does not provide equivalent failure injection for reward issuance, pending-award approval/rejection, login reward/session guard, wallet transfer, policy update, LOVE contribution approval, value registration, or the nested reward/ULVEES settlement path. Those methods include direct persistToDisk calls that do not consistently check the result.
+
+### Required RECOIN invariant catalogue
+
+1. **Wallet safety:** all balance buckets are finite, non-negative safe integers; no debit exceeds the eligible spendable bucket; generosity remains ring-fenced; frozen wallets cannot move value.
+2. **Double-entry:** every transfer, loan funding, loan repayment, and Treasury-funded reward has balanced debit/credit legs sharing one transaction ID, amount, category, and committed status.
+3. **Treasury/reserve:** Treasury and reserve never become negative; reserve coverage policy is satisfied after every debit; no reward or loan creates new RECOIN unless a separately approved issuance rule explicitly permits it.
+4. **Loan lifecycle:** request requires active Owner-authorized relationship and borrower membership; lender consent precedes Owner funding; principal is positive; outstanding balance stays between zero and principal; interest remains zero; repayment is borrower-only and cannot exceed outstanding balance.
+5. **Loved Ones:** activation requires both participants' consent and Owner verification; limits are enforced; revocation blocks new transfers/loans while existing repayment obligations remain enforceable.
+6. **Reward provenance:** each reward has a verified source, unique event ID, anti-farming/daily-cap checks, correct Owner approval state, and matching Treasury debit.
+7. **Login replay:** reward, session ID, cooldown timestamp, and ledger event commit atomically; one authorized session cannot be rewarded twice.
+8. **LOVE settlement:** contribution, evidence score, value-registry approval, ULVEES state, reward, and ledger legs commit or roll back as one unit.
+9. **Append-only history:** no prior financial event is altered, removed, or silently replaced by a new cloud snapshot.
+10. **Durability and sync:** no API reports success before durable local or remote commit; retries reuse the same operation ID; offline replay cannot create financial effects.
+
+### Required persistence-failure regression suite
+
+For every mutator, inject a durable write failure and assert: exact previous state retained; no debit/credit leg; no false success; no missing replay guard; audit outcome does not say committed; and the same logical operation can be safely retried. Include reward issuance, pending approval and rejection, login reward, transfer, policy update, LOVE submission/review, value registration, loan funding/repayment, and nested contribution settlement.
+
+**Assessment:** existing success-path accounting coverage is useful, but it does not close the durability gap identified in RE-014. No code or financial records were changed.
