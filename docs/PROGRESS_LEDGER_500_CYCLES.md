@@ -40,8 +40,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 22 | Designed an append-only RECOIN event-ledger architecture and non-destructive legacy reconciliation procedure. It separates immutable financial events from mutable materialized snapshots, preserves provenance, and prevents automatic balancing or rewriting of historical entries. | Architecture and migration/reconciliation plan documented; no DDL, seed, or financial data changes |
 | 23 | Mapped the current RECOIN ledger categories, optional fields, statuses, loan/relationship lifecycles, and LOVE/ULVEES/value-registry records to the proposed event model. Confirmed pending award entries are mutated in place when approved/rejected; reinvestment records are planning allocations, not financial transactions. | Legacy mapping and non-inferable fields documented; no records changed |
 | 24 | Traced all in-place RECOIN ledger mutations and startup wallet initialization on `main` and PR #32. Confirmed reviewPendingRecoin rewrites pending ledger entries; initialization can override a zero generosity policy with 100,000, seeds all users including restricted users, and the PR #32 opening-balance migration labels current balances as awarded without independent provenance. | Initialization/immutability defects documented; no local wallet, ledger, or live database state changed |
+| 25 | Designed a fail-closed RECOIN wallet bootstrap policy: startup must not issue value; eligible wallets are created with zero confirmed balance; allocations require explicit Owner-authorized reserve debit/credit events; restricted/suspended recipients are blocked by default; zero allocation remains zero. | Bootstrap policy and regression matrix documented; no wallet creation or funding performed |
 
-**Meaningful cycles completed:** 24  
+**Meaningful cycles completed:** 25  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -105,7 +106,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 25: audit all RECOIN wallet creation, recipient access, reserve funding, and initial supply paths against Owner permissions and explicit issuance policy. Define the safest bootstrap behavior without creating or funding wallets. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 26: review the exact PR #32 RECOIN commit RPC and PostgREST tests for replay, concurrency, payload validation, and ledger-history preservation; identify any missing database-level enforcement before cloud activation. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -493,3 +494,33 @@ The current RecoinLedgerEntry contract has optional event_id, issuance_category,
 - **Verification:** test legacy state with positive balances but no ledger, partial ledger, mismatched ledger, and corrupt ledger. Confirm no automatic awarded status, no synthetic transaction legs, no increase in spendable confirmed value, and exact preservation of original bytes.
 - **Approval:** Owner approval required before migration or balance reclassification.
 - **Next action:** include this case in the legacy event-ledger migration design; do not run the startup migration against live state.
+
+
+## Cycle 25 — Fail-closed wallet bootstrap policy
+
+Proposed policy, not implementation:
+
+1. App startup and ordinary state hydration must not create, fund, or reclassify RECOIN value. Startup may validate and report missing wallet state, but must not silently issue funds.
+2. A missing wallet for an eligible user may be created with zero confirmed balance. Eligibility is checked server-side against current Owner-controlled permissions.
+3. Restricted and suspended users are not allocated spendable wallets. Existing wallets are frozen on access revocation according to an Owner-approved policy. Default behavior blocks new transfers to recipients without RECOIN access; any receive-only exception requires explicit Owner approval.
+4. A generosity allocation is a separate financial transaction, not a side effect of wallet creation. It requires an enabled Owner policy, a non-zero approved amount, sufficient reserve, an explicit allocation event, and balanced reserve-debit/user-credit legs.
+5. A configured allocation of zero remains zero. Unset configuration may use a documented default only during an explicit bootstrap decision; zero must never be treated as missing.
+6. Initial Treasury and reserve balances must be explicitly approved internal issuance amounts with provenance. They must not be silently recreated from hard-coded defaults after a missing/corrupt wallet array.
+7. A failed transfer must not create or fund either participant wallet. Validate actor, recipient eligibility, relationship, consent, limits, and spendable balance before staging any wallet creation or balance change.
+8. Any ambiguous legacy balance remains unverified and non-spendable until reconciled; never auto-create ledger counterpart legs.
+
+### Bootstrap regression matrix
+
+- Empty wallets + empty ledger + generosity policy 0: no user allocation.
+- Empty wallets + unset policy: require explicit bootstrap approval; no silent issuance.
+- Existing wallets + missing active eligible user: create zero-balance wallet only; no reserve debit.
+- Restricted/suspended/no-permission user: no funded wallet and no transfer receipt by default.
+- Active user with explicit Owner-approved allocation: one reserve debit and one user credit, same transaction ID, one idempotency key.
+- Insufficient reserve: no partial wallet or ledger change.
+- Retry same allocation key: return prior result; no second debit/credit.
+- Failed transfer to unknown/restricted/unverified recipient: no wallet creation, no allocation, no balance change.
+- Role downgrade after wallet creation: apply approved freeze/receive policy and preserve historical events.
+- Startup after interrupted bootstrap: recover exactly once; never duplicate issuance.
+
+**Approval:** Owner approval required before changing bootstrap behavior, initial supply, recipient policy, or allocation amounts.  
+**Next action:** review this policy against the Owner's intended RECOIN distribution model before any code or data operation.
