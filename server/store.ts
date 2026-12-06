@@ -3072,6 +3072,7 @@ export class RecursiveEarthStore {
     } catch (err) {
       return { ok: false, error: `Account credentials could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     this.state.users.push(newUser);
     this.ensureWallet(
       `wallet-user-${newUser.id}`,
@@ -3080,7 +3081,7 @@ export class RecursiveEarthStore {
       `${newUser.display_name} (${newUser.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: params.actor.id,
       actor_email: params.actor.email,
       event_type: 'LOVE_PROVISIONED',
@@ -3090,7 +3091,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner provisioned ${newUser.email} with role ${newUser.role}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.state = previousState;
+      try {
+        this.identityRepository!.removeCredential(newUser.id);
+      } catch (err) {
+        return { ok: false, error: `Profile persistence failed and identity cleanup needs Owner review: ${err instanceof Error ? err.message : 'identity cleanup failed'}` };
+      }
+      return { ok: false, error: 'Profile persistence failed; the new profile and its credentials were rolled back.' };
+    }
+    void syncAuditLogToSupabase(audit);
     void syncProfileToSupabase(this.sanitizeUser(newUser));
     return { ok: true, user: this.sanitizeUser(newUser) };
   }
