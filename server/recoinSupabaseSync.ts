@@ -125,6 +125,73 @@ export function validateRecoinCloudSnapshot(value: unknown): RecoinCloudSnapshot
         !isFiniteNumber(loan.principal) || !isFiniteNumber(loan.outstanding_balance)) return null;
   }
 
+  const nonEmpty = (item: unknown, max = 512): item is string =>
+    typeof item === 'string' && item.trim().length > 0 && item.length <= max;
+  const nullableString = (item: unknown, max = 512): boolean =>
+    item === null || (typeof item === 'string' && item.length <= max);
+  const timestamp = (item: unknown): item is string =>
+    typeof item === 'string' && item.length <= 64 && Number.isFinite(Date.parse(item));
+  const nonNegative = (item: unknown): item is number => isFiniteNumber(item) && item >= 0;
+
+  const loveCategories = [
+    'question', 'problem', 'idea', 'information', 'invention', 'discovery',
+    'knowledge', 'creation', 'solution', 'cooperation',
+  ];
+  for (const item of value.love_contributions as Record<string, unknown>[]) {
+    if (!nonEmpty(item.id) || !nonEmpty(item.contributor_id) ||
+        !nonEmpty(item.contributor_email, 320) || !loveCategories.includes(String(item.love_category)) ||
+        !nonEmpty(item.title, 240) || typeof item.description !== 'string' || item.description.length > 4000 ||
+        !nonNegative(item.verified_value_score) || !nonNegative(item.recoin_awarded) ||
+        !nullableString(item.ulvees_record_id, 128) ||
+        !['verified', 'pending_review', 'rejected_spam'].includes(String(item.status)) ||
+        !timestamp(item.created_at)) return null;
+  }
+
+  const assetKinds = ['creation', 'love_input', 'exchange_rule', 'project_valuation', 'reinvestment_pool'];
+  for (const item of value.value_registry as Record<string, unknown>[]) {
+    if (!nonEmpty(item.id) || !nonEmpty(item.title, 240) || !assetKinds.includes(String(item.asset_kind)) ||
+        !nullableString(item.ucre_id, 128) || !nonNegative(item.valuation_units) ||
+        !nonEmpty(item.valuation_method, 500) || !Array.isArray(item.evidence) ||
+        item.evidence.length > 20 || !item.evidence.every((entry) => nonEmpty(entry, 2048)) ||
+        !nonEmpty(item.attribution, 512) || !nonEmpty(item.provenance_hash, 256) ||
+        typeof item.owner_approved !== 'boolean' || item.external_market_claim !== false ||
+        !['internal_unit_only', 'pending_legal_review'].includes(String(item.legal_review_status)) ||
+        !timestamp(item.created_at)) return null;
+  }
+
+  for (const item of value.ulvees_exchanges as Record<string, unknown>[]) {
+    if (!nonEmpty(item.id) || !nonEmpty(item.source_type, 128) || !nonEmpty(item.source_id, 128) ||
+        !nullableString(item.love_input_id, 128) || !nonEmpty(item.value_registry_id, 128) ||
+        !nonEmpty(item.from_wallet_id, 128) || !nonEmpty(item.to_wallet_id, 128) ||
+        item.from_wallet_id === item.to_wallet_id || !nonNegative(item.recoin_amount) ||
+        !nonEmpty(item.multiplier_note, 1000) ||
+        !['settled', 'blocked_policy', 'pending_review', 'rejected'].includes(String(item.status)) ||
+        !timestamp(item.created_at)) return null;
+  }
+
+  for (const item of value.negative_challenges as Record<string, unknown>[]) {
+    if (!nonEmpty(item.id) || !nonEmpty(item.target_scope, 240) ||
+        !nonEmpty(item.target_title, 240) || !nonEmpty(item.challenge_thesis, 4000) ||
+        !Array.isArray(item.hidden_weaknesses) || item.hidden_weaknesses.length > 100 ||
+        !item.hidden_weaknesses.every((entry) => nonEmpty(entry, 1000)) ||
+        !Array.isArray(item.contradictions) || item.contradictions.length > 100 ||
+        !item.contradictions.every((entry) => nonEmpty(entry, 1000)) ||
+        !nonEmpty(item.alternative_proposal, 4000) ||
+        !['verified_genuine', 'rejected_manufactured'].includes(String(item.manufactured_risk_check)) ||
+        !['medium', 'high', 'critical'].includes(String(item.severity)) ||
+        !nonNegative(item.recoin_awarded) || !nonEmpty(item.challenged_by, 128) ||
+        !timestamp(item.created_at)) return null;
+  }
+
+  for (const item of value.reinvestments as Record<string, unknown>[]) {
+    if (!nonEmpty(item.id) || !nonEmpty(item.source_creation, 256) ||
+        (item.created_by !== undefined && !nonEmpty(item.created_by, 128)) ||
+        !nonNegative(item.income_units) || !nonEmpty(item.reinvestment_target, 256) ||
+        !isFiniteNumber(item.allocation_pct) || item.allocation_pct < 0 || item.allocation_pct > 100 ||
+        typeof item.owner_approved !== 'boolean' || !nullableString(item.approved_by, 128) ||
+        typeof item.notes !== 'string' || item.notes.length > 4000 || !timestamp(item.created_at)) return null;
+  }
+
   return structuredClone(value) as unknown as RecoinCloudSnapshot;
 }
 
