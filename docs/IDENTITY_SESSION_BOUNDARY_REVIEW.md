@@ -650,3 +650,17 @@ New regression coverage includes:
 The local adapter remains Linux/Ubuntu-tested only. Its filesystem durability guarantees must still be validated on the intended production host and filesystem. This work does not enable multi-host locking, alter Supabase, deploy, merge PR #33, modify canonical roots, or write to `re_descendants`. The PR remains Draft and unmerged until the full CI suite for this exact head passes and the operator recovery procedure is reviewed.
 
 A final conservative refinement treats any thrown atomic-rename call as an ambiguous commit boundary: once rename has been attempted, the marker is retained and restart remains quarantined even if an injected local test shows the old file bytes unchanged. This avoids assuming that an error from an underlying filesystem proves the rename did not take effect. The regression test now asserts unchanged prior bytes for the injected case while also asserting that the marker prevents automatic restart authorization. CI on executable code/test head `be5dcb97d12fc2d9e23e96851d4e3dc51c80ca9c` passed the main suite, regression workflow, disposable PostgreSQL integration and GoTrue integration. The subsequent PR head `56d0fdd0fc086d51389d40746c0a5e36a3f6c37d` changes documentation only; no executable code or tests changed after the verified code/test head.
+
+## Recovery-marker fsync failure coverage and final verification (2026-12-06)
+
+The final recovery-test addition injects failure of the marker file's own fsync, before any session-data rename. It verifies that the prior session bytes remain unchanged and that marker cleanup is accepted only after the parent directory can be synchronized.
+
+At executable code/test head `0004c4b71c6f7902df9d005b6d423b2e5a8dbf14`, all four GitHub Actions workflows passed:
+- Main verification #549: 151 tests, 149 passed, 0 failed, 2 intentionally skipped; both TypeScript validation jobs and production build passed.
+- Additional hardening regression #982 passed.
+- Disposable PostgreSQL identity/session integration #81 passed.
+- Disposable GoTrue Auth refresh-token lifecycle #55 passed.
+
+The final test set includes marker-file fsync failure, unsupported directory fsync before rename, post-rename directory-fsync failure, marker-removal failure, process termination after durable marker creation, and ambiguous atomic-rename failure. These results validate the tested code on the GitHub Ubuntu runner only; they do not establish support on an unselected production OS/filesystem or multi-host deployment.
+
+PR #33 remains Draft and unmerged. No live Supabase migration, database change, deployment, general application-state synchronization, canonical-root modification, or `re_descendants` write occurred.
