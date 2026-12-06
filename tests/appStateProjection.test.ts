@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   buildAppStateProjection,
   validateAppStateProjection,
+  APP_STATE_INCLUDED_DOMAINS,
+  APP_STATE_EXCLUDED_DOMAINS,
 } from '../server/appStateProjection.ts';
 
 test('projection includes only reviewed generic domains and is deterministic', () => {
@@ -61,4 +64,19 @@ test('projection validator detects tampering and unknown domains', () => {
     ...projection,
     domains: { ...projection.domains, users: [{ password_hash: 'x' }] },
   }), null);
+});
+
+test('every current RecursiveEarthState top-level field has an explicit serialization classification', () => {
+  const source = fs.readFileSync('server/store.ts', 'utf8');
+  const match = source.match(/interface RecursiveEarthState\\s*\\{([\\s\\S]*?)^\\}/m);
+  assert.ok(match, 'RecursiveEarthState interface must be found');
+  const fields = [...match[1].matchAll(/^  ([a-z][a-z0-9_]*)\\??:/gm)].map((item) => item[1]);
+  const included = new Set<string>(APP_STATE_INCLUDED_DOMAINS);
+  const excluded = APP_STATE_EXCLUDED_DOMAINS;
+  assert.ok(fields.length >= 40, 'guard against accidentally parsing an incomplete interface');
+  for (const field of fields) {
+    assert.ok(included.has(field) || excluded.has(field), `Unclassified RecursiveEarthState field: ${field}`);
+  }
+  assert.equal(new Set([...included, ...excluded]).size, included.size + excluded.size,
+    'a state field cannot be both included and excluded');
 });
