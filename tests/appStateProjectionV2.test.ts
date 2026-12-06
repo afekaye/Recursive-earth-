@@ -50,3 +50,41 @@ test('v2 validator rejects tampering and never accepts v1 envelopes', () => {
     domains: { sectors: [{ ...result.domains.sectors![0], access_policy: 'public_read' }] },
   }), null);
 });
+
+const policies = {
+  id: 'platform-policy',
+  allow_new_descendants: true,
+  allow_external_integrations: false,
+  allow_commercialization: false,
+  allow_protected_exports: false,
+  allow_cross_user_sharing: false,
+  allow_quantum_hardware_connectors: false,
+  require_owner_approval_for_re: true,
+  allow_afekaye_collective_answer: false,
+  allow_will_assistant: true,
+  allow_social_external_bridges: false,
+  allow_sponsorship_intelligence: false,
+  allow_os_interoperability: false,
+  architecture_release_channel: '2.4.0-sovereign',
+  updated_at: '2026-12-06T00:00:00.000Z',
+};
+
+test('governance projection exposes release metadata but never policy switches or IDs', () => {
+  const result = buildAppStateProjectionV2({ policies });
+  assert.deepEqual(result.domains.governance, {
+    architecture_release_channel: '2.4.0-sovereign',
+    updated_at: '2026-12-06T00:00:00.000Z',
+  });
+  assert.equal(JSON.stringify(result).includes('allow_commercialization'), false);
+  assert.equal(JSON.stringify(result).includes('platform-policy'), false);
+  assert.equal(validateAppStateProjectionV2(result)?.source_sha256, result.source_sha256);
+});
+
+test('governance projection rejects malformed switches and injected fields', () => {
+  assert.throws(() => buildAppStateProjectionV2({
+    policies: { ...policies, allow_cross_user_sharing: 'true' },
+  }), /governance switch/);
+  assert.throws(() => buildAppStateProjectionV2({
+    policies: { ...policies, owner_email: 'owner@example.test' },
+  }), /Unknown governance field/);
+});
