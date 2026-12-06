@@ -10388,8 +10388,7 @@ export class RecursiveEarthStore {
         throw new Error('Post-restore disk verification count mismatch.');
       }
 
-      // Phase 3: Promote verified state to .last-good and commit in-memory state
-      atomicWriteFile(this.lastGoodFile, diskRaw);
+      // Phase 3: Both durable files are verified; now commit the in-memory state.
       this.state = restoredCandidate;
       this.persistenceBlockedOnCorruption = false;
       this.descendantSeals.clear();
