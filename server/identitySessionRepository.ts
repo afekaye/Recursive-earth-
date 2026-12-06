@@ -115,6 +115,14 @@ export class IdentitySessionRepository {
   private document: IdentitySessionDocument;
 
   constructor(options: { filePath: string; legacy?: LegacyIdentityState }) {
+    if (process.env.NODE_ENV === 'production' &&
+        process.env.RECURSIVE_EARTH_IDENTITY_STORE_MODE !== 'local-persistent') {
+      throw new Error(
+        'Production startup is blocked: configure a durable shared identity/session adapter. ' +
+        'The local file adapter requires explicit RECURSIVE_EARTH_IDENTITY_STORE_MODE=local-persistent ' +
+        'and is not suitable for ephemeral or multi-instance hosting.',
+      );
+    }
     this.filePath = path.resolve(options.filePath);
     this.lastGoodPath = `${this.filePath}.last-good`;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
