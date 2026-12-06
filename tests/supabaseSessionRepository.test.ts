@@ -78,11 +78,17 @@ test('Supabase-origin app session accepts a verified user UUID without retaining
   assert.equal(calls[0].args.p_external_auth_session_id, null);
 });
 
-test('revoke by verified Auth session returns the database affected-row count', async () => {
+test('revoke by verified Auth session uses the external Auth UUID, not the internal identity UUID', async () => {
   const { client, calls } = mockClient(() => ({ data: 3, error: null }));
   const repo = new SupabaseSessionRepository(client);
+  assert.notEqual(identityId, authUserId, 'fixture must model distinct internal and external identities');
   assert.equal(await repo.revokeExternalAuthSession(authUserId, authSessionId), 3);
   assert.equal(calls[0].name, 're_recursive_earth_session_revoke_auth_session');
+  assert.deepEqual(calls[0].args, {
+    p_external_auth_user_id: authUserId,
+    p_external_auth_session_id: authSessionId,
+  });
+  assert.equal(calls[0].args.p_external_auth_user_id === identityId, false);
   assert.equal(await repo.revokeExternalAuthSession('bad', authSessionId), 0);
   assert.equal(calls.length, 1);
 });
