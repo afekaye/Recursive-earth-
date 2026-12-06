@@ -15,6 +15,7 @@ import {
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { SessionRepository } from './server/sessionRepository.ts';
+import { asyncHandler } from './server/asyncHandler.ts';
 import { LocalSessionPersistence } from './server/localSessionPersistence.ts';
 import type { SessionPersistence } from './server/sessionPersistence.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
@@ -180,7 +181,7 @@ function clearArchiveSessionCookie(res: Response): void {
   );
 }
 
-async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+async function requireAuthInternal(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const clientIp = getClientIp(req);
   const ipIsolation = store.getActiveActorIsolation(`ip:${clientIp}`);
   if (ipIsolation) {
@@ -291,6 +292,8 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   });
   res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
 }
+
+const requireAuth = asyncHandler(requireAuthInternal);
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.authUser) {
@@ -512,7 +515,7 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Authentication Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/auth/claim-owner', async (req, res) => {
+  app.post('/api/auth/claim-owner', asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
     const claimSecret = typeof req.body?.claim_secret === 'string' ? req.body.claim_secret : '';
     if (typeof email !== 'string' || typeof password !== 'string') {
@@ -543,9 +546,9 @@ async function startServer() {
     const login_coin = store.awardLoginCoin(result.user, sid);
     setArchiveSessionCookie(req, res, token);
     res.json({ token, user: result.user, policies: store.getPolicies(), login_coin });
-  });
+  }));
 
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
     if (typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -662,9 +665,9 @@ async function startServer() {
       return;
     }
     res.status(401).json({ error: result.error || 'Authentication failed.' });
-  });
+  }));
 
-  app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/auth/logout', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     if (!req.sessionId || !req.authUser) {
       res.status(401).json({ error: 'An active application session is required to sign out.' });
       return;
@@ -696,7 +699,7 @@ async function startServer() {
     } catch {
       res.status(503).json({ error: 'Session revocation could not be persisted. Sign-out is not confirmed; please retry.' });
     }
-  });
+  }));
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json({
@@ -1351,7 +1354,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/quantum/advise', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/quantum/advise', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (
       user.role !== 'owner' &&
@@ -1371,12 +1374,12 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Authorized Reverse Engineering Department Routes
   // ---------------------------------------------------------------------------
-  app.post('/api/reverse-engineering/analyze', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/reverse-engineering/analyze', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const policies = store.getPolicies();
 
@@ -1548,7 +1551,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Offline Synchronization Reconciliation Route
@@ -1695,12 +1698,12 @@ async function startServer() {
     res.json({ sector: updated });
   });
 
-  app.get('/api/owner/supabase-status', requireAuth, requireOwner, async (_req, res) => {
+  app.get('/api/owner/supabase-status', requireAuth, requireOwner, asyncHandler(async (_req, res) => {
     const status = await store.getSupabaseStatus();
     res.json({ status });
-  });
+  }));
 
-  app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/supabase-sync', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
     store.recordAudit({
@@ -1716,9 +1719,9 @@ async function startServer() {
         : `Supabase sync checked (configured=${out.status.configured}, connected=${out.status.connected}).`,
     });
     res.json(out);
-  });
+  }));
 
-  app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/supabase-verify', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const [result, rls, status] = await Promise.all([
       verifySupabaseReadWrite(actor.email),
@@ -1737,7 +1740,7 @@ async function startServer() {
       rls,
     };
     res.json({ verification: result, rls, status });
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // Stage 1A: Owner-Exclusive Local Crash-Safety, Backups & Verification
@@ -1903,7 +1906,7 @@ async function startServer() {
     res.json({ ok: true, conflict: out.conflict, current_revision: store.getCurrentDescendantSyncRevision() });
   });
 
-  app.get('/api/owner/project-archive', async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/owner/project-archive', asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const clientIp = getClientIp(req);
     const ipIsolation = store.getActiveActorIsolation(`ip:${clientIp}`);
     if (ipIsolation) {
@@ -2013,7 +2016,7 @@ async function startServer() {
         error: getSafeErrorMessage(err),
       });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // AFEKAYE — PERMANENT OWNER-EXCLUSIVE AI ASSISTANT
@@ -2022,7 +2025,7 @@ async function startServer() {
     res.json({ sessions: store.listAfekayeSessions() });
   });
 
-  app.post('/api/afekaye/investigate', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/afekaye/investigate', requireAuth, requireOwner, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const { query, sector_focus, enable_collective_answer, voice_language } = req.body ?? {};
     if (typeof query !== 'string' || query.trim().length < 8) {
@@ -2080,7 +2083,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // OWNER-EXCLUSIVE ANTI-REVERSE-ENGINEERING & IP PROTECTION GOVERNANCE
@@ -2429,7 +2432,7 @@ async function startServer() {
     res.json({ sessions: store.listWillSessions(user) });
   });
 
-  app.post('/api/will/ask', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/will/ask', requireAuth, asyncHandler(async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasWillAccess(user)) {
       store.recordAudit({
@@ -2498,7 +2501,7 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
-  });
+  }));
 
   // ---------------------------------------------------------------------------
   // GAME-SECTOR Routes
