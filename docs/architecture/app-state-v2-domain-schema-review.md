@@ -1,6 +1,6 @@
 # Recursive Earth — Domain Schema Review and Identity/Session Boundary
 
-**Status:** Domain inventory extended; isolated identity/session persistence module and unit tests added. The module is not yet wired into RecursiveEarthStore or authentication routes. No app-state repository wiring, live SQL, cloud writes, merge, deployment or feature-gate activation is included.
+**Status:** Domain inventory extended. The isolated identity/session repository is integrated into the local store and local-token authentication paths. Integration tests are authored. Production shared persistence is deliberately not enabled. General application-state repository construction remains blocked pending the production identity adapter and final verification.
 
 ## Domain-by-domain review (2026-12-06)
 
@@ -28,29 +28,41 @@
 
 The three dedicated V1 validators are isolated validation components, not a unified or activated repository. Their current safe projection contracts do not authorize synchronization by themselves.
 
-## Identity/session persistence module added
+## Identity/session persistence — integrated local boundary
 
-Added server/identitySessionRepository.ts and tests/identitySessionRepository.test.ts.
+Added and integrated:
+- `server/identitySessionRepository.ts`
+- `tests/identitySessionRepository.test.ts`
+- `tests/identitySessionStoreIntegration.test.ts`
 
-The module provides a separate versioned authentication persistence document containing:
-- Owner email and claim status.
-- Stable local user ID, normalized email and scrypt password hash.
-- Issued authentication session ID, bound user ID, issue/expiry timestamps and revocation timestamp.
+The repository is stored separately at `<application-state-file>.identity.json`, with its own last-good mirror and commit journal. It stores Owner claim state, local account IDs, normalized emails, scrypt password hashes, verified Supabase Auth UUID mappings, and issued session records. Password hashes, Owner claim authority and revoked-session state are scrubbed from ordinary application-state writes; compatibility-shaped fields remain null/false/empty for legacy readers.
 
-It does not store application sectors, descendants, RECOIN state, preferences, audit history, connector credentials, passkeys or application payloads. It uses the existing two-file durable commit journal, validates exact record shapes, rejects duplicate/orphaned records and fails closed on corrupt identity data. Its one-time migration constructor can seed the separate file from a verified legacy local identity source.
+Integration now:
+1. Migrates existing local credentials once into the separate repository before scrubbing the in-memory application state.
+2. Reads local credentials from the identity repository for Owner and Love/Steward authentication.
+3. Persists Owner claim and password credentials in the identity repository before reporting success.
+4. Persists local sessions before issuing local signed tokens; every local signed token must map to an active, unexpired, non-revoked session bound to the token's user ID.
+5. Persists logout revocation; password rotation atomically changes the credential and revokes that identity's existing sessions; suspension revokes sessions before applying the role change.
+6. Keeps Supabase Auth as the authority for Supabase JWT sessions. Verified Supabase Auth UUIDs are explicitly linked to the local identity record; the local repository does not copy Supabase access or refresh tokens.
+7. Rejects malformed, duplicate, orphaned and corrupt identity/session records and refuses to recreate identities from legacy application state when the separate identity file is corrupt.
 
-The adapter is a local persistent-single-host implementation. It is not suitable as a production shared store on ephemeral or multi-instance hosting.
+**Legacy token transition:** pre-boundary local stateless tokens have no session record and are rejected. Affected users must authenticate again to receive a registered session. Supabase JWT verification remains a separate path.
 
-## Required integration gates — not yet complete
+**Backup preservation:** pre-migration backups are not rewritten or deleted. Historical backups created before this boundary may still contain legacy password-hash and session fields. New application-state backups are created from scrubbed state; the identity repository has its own journal and last-good copy.
 
-1. Wire the repository into RecursiveEarthStore; remove credential hashes, Owner claim state and session revocation data from application-state serialization while preserving read compatibility for one-time migration.
-2. Make Owner claim, user creation and password changes persist identity records first and fail closed if that write fails.
-3. Persist each locally issued session before returning its token; require active, user-bound, unexpired and non-revoked session state on every local-token request; persist logout/revocation before returning success.
-4. Keep Supabase Auth sessions managed by Supabase. Do not mirror or mutate auth.sessions; map verified Supabase Auth UUIDs to local opaque IDs explicitly.
-5. Resolve the legacy stateless-token transition. Existing tokens have no server-side active-session row, so strict enforcement requires reauthentication unless a bounded compatibility window is separately designed and tested.
-6. Provide a durable shared production adapter before deployment. The local journaled file adapter is not sufficient for ephemeral/multi-instance runtime.
-7. Add process-restart, multi-process, write-failure, crash-recovery, concurrent-login, logout, revocation, account-suspension and identity-mapping tests.
-8. Only after those gates pass, design the general application-state repository. Keep domain allowlists independently gated.
+## Production boundary — deliberately fail-closed
+
+The current identity repository is a local file adapter. It is suitable for development and a persistent, single-process host only. In `NODE_ENV=production`, startup is blocked unless `RECURSIVE_EARTH_IDENTITY_STORE_MODE=local-persistent` is explicitly set. That opt-in does not make the file adapter suitable for ephemeral or multi-instance hosting.
+
+Before production deployment, implement and test a durable shared identity/session adapter using a private server-only store. Do not mirror or mutate Supabase `auth.sessions`; do not grant anonymous/client access to identity credentials or session records. No live Supabase identity schema has been created or changed by this work.
+
+## Integration gates still required
+
+1. Add a durable shared production identity/session adapter and choose its private schema/RPC contract; require service-side authorization and deny anonymous/client access.
+2. Test multi-process concurrency, crash recovery, write failure, session expiry, logout, revocation, account suspension, Supabase identity mapping conflicts and credential rotation against the production adapter.
+3. Reconcile pre-migration backup contents under the existing preservation policy without deleting or rewriting historical backups.
+4. Complete CI on the latest PR head and review all changed-file patches.
+5. Only after these gates pass, design the general application-state repository. Keep each domain allowlist independently gated.
 
 ## Non-actions
 
