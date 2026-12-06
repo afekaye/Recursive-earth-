@@ -33,8 +33,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 15 | Designed a full disposable PostgreSQL 17 integration matrix for the complete create_child_app function, including Owner/delegated/service-role paths, canonical-root and autonomy checks, five-table atomicity, grant/identity races, parent-row concurrency, and exact function ACLs. | Test plan documented; not executed; no live database changes |
 | 16 | Independently enumerated live public foreign keys and checked whether each has a valid, non-partial covering index. Confirmed 74 total FKs, 51 uncovered across 30 tables, but only about 10 estimated rows across all affected tables; most affected tables are empty. | Read-only performance ranking completed; no indexes added or removed |
 | 17 | Inspected PostgreSQL index-usage statistics. The statistics reset dates to 13 November 2026; 13 advisory-listed secondary indexes show zero scans, but most associated tables are empty or contain only a few rows. Some are important future authorization/lineage indexes. | Low-usage status verified; no index deletion or DDL justified |
+| 18 | Audited PR #32 RECOIN transaction flow, client idempotency, local/cloud rollback, snapshot validation, and mutation journal. Found retry-key lifecycle, local rollback failure, weak financial bounds, and cloud ledger immutability gaps. | Pre-activation blockers documented; feature gate remains off; no financial or database changes |
 
-**Meaningful cycles completed:** 17  
+**Meaningful cycles completed:** 18  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -98,7 +99,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 18: audit the RECOIN transaction coordinator and server-side RPC path for atomicity, idempotency, revision conflicts, replay protection, and append-only financial history. Keep cloud sync disabled and do not seed data. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 19: inspect the remaining RECOIN transaction paths and local accounting invariants, then prepare a complete remediation and regression plan covering retry-safe transfers, loan funding/repayment, append-only ledger enforcement, and cloud/local recovery. Keep cloud sync disabled and do not seed data. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -245,3 +246,38 @@ Read-only PostgreSQL statistics show the database statistics were last reset on 
 The unused secondary indexes include access/Owner identity lookup, parent/status lookup, autonomy profile lookup, descendant-event lookup, evolution-event lookup, generation-lineage lookup, and the RECOIN mutation timestamp index. Several directly support planned authorization, audit, lineage, or sync workloads.
 
 **Assessment:** no index is proven redundant. Keep all indexes. Reassess after representative application traffic and workload-specific query plans exist. No DDL was performed.
+
+
+### RE-010 — Stable idempotency key lifecycle across retries
+- **Evidence:** src/lib/api.ts generates a new UUID for every non-GET request when no explicit key is supplied, but does not return or retain that key. RECOIN UI call sites use apiRequest without an explicit idempotencyKey. ApiError retains only message/status and discards structured response fields such as committed=true. The server can return 503 with committed=true after the remote commit succeeds but the local cache update fails. transferRecoin generates a new transaction_id on each invocation.
+- **Root cause:** idempotency is scoped to an HTTP attempt rather than the logical user action; the client cannot reliably replay the same key after an ambiguous response.
+- **Solution:** create one stable key per financial user action, retain it in a pending-operation record until the result is definitive, and reuse it for every retry. Preserve committed/revision/mutation metadata in ApiError and responses. Add a reconciliation/status path so the client can query the existing mutation result before submitting a new action. Recheck the mutation journal after acquiring the singleton row lock so a concurrent same-key retry can return the committed result rather than a misleading revision conflict.
+- **Security/data implications:** a retry must never create a second transfer, reward, loan funding, or repayment. The key is an idempotency identifier, not an authentication credential.
+- **Verification:** simulate response loss after database commit, local cache write failure after commit, browser retry, concurrent same-key requests on separate server processes, and restart between attempts. Assert exactly one committed mutation and identical returned revision/result.
+- **Approval:** Owner approval required before changing financial mutation code or activating cloud sync.
+- **Next action:** design a durable pending-mutation lifecycle and tests; no production transaction has been attempted.
+
+### RE-011 — Local/cloud commit ordering and fail-closed recovery
+- **Evidence:** runRecoinCloudMutation invokes the mutator before remote CAS; store methods persist the candidate locally, then the wrapper tries to restore the pre-mutation snapshot. If applyRecoinCloudSnapshot(before, revision) fails, that method restores its own previous in-memory snapshot (the candidate) and returns false, so an uncommitted candidate can remain visible in memory. In the conflict branch, the return value from applying the latest remote snapshot is ignored, yet the response says the latest state was refreshed.
+- **Root cause:** the coordinator uses mutate-then-revert rather than staging an isolated candidate; error paths do not always establish the final local state.
+- **Solution:** stage mutations on a detached candidate without publishing/persisting them; perform remote CAS as the commit point; then atomically apply the committed snapshot locally. If local application fails after remote commit, freeze further RECOIN mutations and reconcile using the same idempotency key. If pre-commit restoration or conflict refresh fails, fail closed and report that refresh/rollback was not verified; never claim it succeeded.
+- **Verification:** inject persistence failure during candidate staging, pre-commit restore, remote commit, post-commit local apply, and conflict refresh. Assert uncommitted candidate balances are never served as confirmed, remote-committed mutations are not duplicated, and failed refresh blocks further financial writes.
+- **Approval:** Owner approval required before changing the transaction coordinator.
+- **Next action:** prepare a staged-state design and failure-injection suite; keep cloud sync disabled.
+
+### RE-012 — Financial snapshot validation bounds
+- **Evidence:** validateRecoinCloudSnapshot currently checks wallet balance/earned/generosity values and ledger amount for finiteness, but not non-negativity or safe-integer constraints. Loan principal/outstanding balance are checked for finiteness but not non-negativity or outstanding-balance bounds. The SQL RPC validates JSON object shape/size but relies on server-side validation for domain invariants.
+- **Root cause:** snapshot validation checks field types but does not enforce the full financial domain invariants at the cloud boundary.
+- **Solution:** define authoritative RECOIN invariants from existing store accounting rules; reject negative, non-integer, unsafe, duplicate, orphaned, or inconsistent values. Validate wallet references, transaction/event IDs, ledger direction/status, loan bounds, and all relevant cross-record relationships. Add database-side constraints or RPC checks for invariants that must survive server bugs or compromise.
+- **Verification:** test negative/overflow/fractional wallet balances, negative ledger entries, invalid loan balances, duplicate event/transaction IDs, orphan wallet references, inconsistent debit/credit legs, and invalid state transitions. Valid legacy snapshots must remain readable without silently changing financial values.
+- **Approval:** Owner approval required before code or schema changes.
+- **Next action:** derive the invariant catalogue from existing transaction methods and test fixtures before writing validators.
+
+### RE-013 — Cloud financial ledger immutability
+- **Evidence:** the live cloud state stores the full financial ledger inside a replaceable JSONB snapshot. The append-only recoin_sync_mutations table records snapshot hashes and mutation metadata, but the commit RPC replaces the whole snapshot and does not compare the previous ledger with the new one. validateRecoinCloudSnapshot checks basic entry fields but does not prove that historical entries are unchanged or only appended.
+- **Root cause:** the snapshot mutation journal is append-only, but the financial ledger itself is not independently append-only at the database boundary.
+- **Solution:** preferred design is a normalized append-only RECOIN ledger-event table with unique event IDs, immutable event payload/hash, service-role INSERT only, and no UPDATE/DELETE grants; derive or reconcile wallet snapshots against those events in the same transaction. Alternative: enforce exact prior-ledger prefix preservation and append-only event uniqueness inside the commit RPC, with a documented migration path.
+- **Security/data implications:** historical financial evidence must not be silently rewritten or removed, even by an ordinary snapshot replacement. Do not seed or migrate existing financial records until source counts and hashes are reconciled.
+- **Verification:** attempt to edit/remove an existing ledger event, reuse an event ID with altered content, omit a prior event, and commit duplicate debit/credit legs; all must be rejected. Valid new events must append atomically with corresponding balances and mutation journal.
+- **Approval:** Owner approval required before database schema or RPC changes.
+- **Next action:** prepare the append-only event-store proposal and backward-compatible reconciliation plan; do not apply DDL.
