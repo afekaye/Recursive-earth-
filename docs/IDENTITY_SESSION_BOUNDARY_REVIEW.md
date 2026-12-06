@@ -366,3 +366,21 @@ Verification at exact head `98af98c07774d283b0d9d35e8cac2c33dffa6915`:
 An earlier intermediate workflow on commit `97185b5` failed because a static test still expected the resolver implementation to remain inside `supabaseBridge.ts`. The test was corrected to assert the new dedicated module and import boundaries; the final runs above passed. The intermediate failure is retained in CI history and is not represented as a passing run.
 
 This closes the code-level module-isolation check only. Hosted Supabase Auth sign-out against a disposable hosted Auth project, live migration, production activation, multi-instance local-file limitations, and runtime secret rollout remain separate gates. No live database mutation, deployment, paid resource creation, PR merge, canonical-root modification, or `re_descendants` write occurred.
+
+
+
+## Supabase Auth SDK logout request-contract verification (2026-12-06)
+
+Added `tests/supabaseAuthLogoutSdkContract.test.ts`, which exercises the repository's pinned `@supabase/supabase-js` / `@supabase/auth-js` version (2.119.2) with an injected in-memory fetch transport. This is not a mocked `auth.admin.signOut` method: the installed SDK constructs and sends the request through the injected transport. The test verifies:
+- HTTP POST to `/auth/v1/logout?scope=local`;
+- the verified access JWT is sent as the Bearer authorization;
+- the configured service-role key is sent as the API key;
+- a provider rejection is surfaced as failed revocation.
+
+The test uses a reserved `.invalid` hostname and fake test key, so it makes no network request and cannot affect a Supabase project. The wrapper continues to fail closed on SDK/provider errors. This verifies the pinned SDK's request construction and wrapper behavior, not the hosted GoTrue server's behavior or a real refresh-token revocation. Hosted disposable Auth lifecycle verification remains open.
+
+Verification at exact code/test head `fc58c4e0afd485b661cbeed47f1690f93dad42b7`:
+- [Recursive Earth verification run 47623754949](https://github.com/afekaye/Recursive-earth-/actions/runs/47623754949): success; production build, all 130 tests (128 passed, 2 intentionally skipped), server/test TypeScript and canonical application/server TypeScript all passed.
+- [Disposable PostgreSQL identity/session integration run 47623754930](https://github.com/afekaye/Recursive-earth-/actions/runs/47623754930): success.
+
+No live Supabase SQL, hosted Auth user, project setting, deployment, paid resource, PR merge, canonical root, or `re_descendants` record was changed.
