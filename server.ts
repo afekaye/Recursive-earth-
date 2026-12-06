@@ -13,7 +13,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
-import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { SessionRepository } from './server/sessionRepository.ts';
 import { IdentityRepository } from './server/identityRepository.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
@@ -70,6 +70,17 @@ const identityRepository = new IdentityRepository(
   },
   (internalIdentityId) => store.getUserById(internalIdentityId)
 );
+
+function deriveSupabaseApplicationSessionId(token: string): string {
+  const bytes = Buffer.from(
+    crypto.createHash('sha256').update(`recursive-earth-app-session:${token}`).digest('hex').slice(0, 32),
+    'hex'
+  );
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function issueApplicationSession(
   user: EcosystemUser,
@@ -243,7 +254,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
         return;
       }
     }
-    const externalSessionId = `sb_${crypto.createHash('sha256').update(token).digest('hex').slice(0, 32)}`;
+    const externalSessionId = deriveSupabaseApplicationSessionId(token);
     if (!sessionRepository.authorize({
       sid: externalSessionId,
       userId: user.id,
