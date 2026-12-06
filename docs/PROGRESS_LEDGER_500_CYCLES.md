@@ -34,8 +34,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 16 | Independently enumerated live public foreign keys and checked whether each has a valid, non-partial covering index. Confirmed 74 total FKs, 51 uncovered across 30 tables, but only about 10 estimated rows across all affected tables; most affected tables are empty. | Read-only performance ranking completed; no indexes added or removed |
 | 17 | Inspected PostgreSQL index-usage statistics. The statistics reset dates to 13 November 2026; 13 advisory-listed secondary indexes show zero scans, but most associated tables are empty or contain only a few rows. Some are important future authorization/lineage indexes. | Low-usage status verified; no index deletion or DDL justified |
 | 18 | Audited PR #32 RECOIN transaction flow, client idempotency, local/cloud rollback, snapshot validation, and mutation journal. Found retry-key lifecycle, local rollback failure, weak financial bounds, and cloud ledger immutability gaps. | Pre-activation blockers documented; feature gate remains off; no financial or database changes |
+| 19 | Audited local RECOIN mutation persistence across rewards, pending-award review, login rewards, LOVE approval, wallet transfers, policy updates, and value/contribution registration. Several paths ignore persistToDisk failure and still return success; newer loan/relationship paths use rollback-aware persistence. | Cross-path durability inconsistency confirmed; no code or financial state changed |
 
-**Meaningful cycles completed:** 18  
+**Meaningful cycles completed:** 19  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -99,7 +100,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 19: inspect the remaining RECOIN transaction paths and local accounting invariants, then prepare a complete remediation and regression plan covering retry-safe transfers, loan funding/repayment, append-only ledger enforcement, and cloud/local recovery. Keep cloud sync disabled and do not seed data. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 20: prepare the unified RECOIN mutation transaction design, including one commit boundary for nested rewards/LOVE approvals/login awards and a full persistence-failure matrix. Then continue the append-only ledger and cloud idempotency remediation design. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -281,3 +282,13 @@ The unused secondary indexes include access/Owner identity lookup, parent/status
 - **Verification:** attempt to edit/remove an existing ledger event, reuse an event ID with altered content, omit a prior event, and commit duplicate debit/credit legs; all must be rejected. Valid new events must append atomically with corresponding balances and mutation journal.
 - **Approval:** Owner approval required before database schema or RPC changes.
 - **Next action:** prepare the append-only event-store proposal and backward-compatible reconciliation plan; do not apply DDL.
+
+
+### RE-014 — Local RECOIN mutations can report success after persistence failure
+- **Evidence:** on PR #32, awardVerifiedRecoin(), reviewPendingRecoin(), awardLoginCoin(), updateRecoinPolicy(), reviewLoveContribution(), submitLoveContribution(), registerValueAsset(), and transferRecoin() call persistToDisk() but do not consistently check its boolean/error result or restore a pre-mutation snapshot before returning success. By contrast, newer Loved Ones/loan methods use persistRecoinMutation(snapshotBeforeJson) and return an error after restoring the previous in-memory state. Existing explicit RECOIN persistence-failure coverage focuses on loan repayment, not the older reward/transfer/login/LOVE paths.
+- **Root cause:** RECOIN mutations evolved through multiple persistence patterns; some older financial methods bypass the rollback-aware helper, and nested methods persist separately.
+- **Security/data implications:** a reward, transfer, policy update, or contribution review can be reported as successful even though the durable write failed. A login reward may be funded without durable persistence of its session replay guard. Nested LOVE approval can persist a Treasury-funded reward separately from the final contribution/ULVEES status, creating partial economic state.
+- **Solution:** standardize every financial and RECOIN-governance mutation on a single transaction boundary: capture a complete pre-state, perform all nested changes without intermediate persistence, validate invariants, persist once, and on failure restore the exact pre-state and return a structured failure. Convert awardVerifiedRecoin/reviewPendingRecoin into non-persisting internal mutation primitives or transaction-aware helpers. Make login award plus session ID/timestamp one atomic commit. Ensure audit records distinguish attempted from durably committed outcomes.
+- **Verification:** inject durable-write failure into policy update, award issuance, pending award approve/reject, login reward, LOVE submission/review, transfer, value registration, loan funding/repayment, and competition payout. Assert exact pre-state restoration, no debit/credit legs, no false success, no missing replay guard, and safe retry with the same logical operation ID. Test nested LOVE approval so contribution, value registry, ULVEES, wallet, and ledger all commit or all roll back.
+- **Approval:** Owner approval required before changing production code or financial behavior.
+- **Next action:** prepare a transaction-boundary refactor proposal and a parameterized failure-injection test suite; do not implement until approved.
