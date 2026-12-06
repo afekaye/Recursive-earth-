@@ -242,3 +242,31 @@ test('repository recovers after a separate process is killed during a locked ses
     box.cleanup();
   }
 });
+
+test('failed file fsync does not commit a session or damage the prior repository', () => {
+  const box = fixture();
+  const originalFsync = fs.fsyncSync;
+  try {
+    const repo = new SessionRepository(box.file);
+    const existing = issue(repo);
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = () => {
+      const error = new Error('simulated storage flush failure') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      throw error;
+    };
+
+    const next = {
+      sid: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      token: 'fsync-failure-token-' + crypto.randomUUID(),
+      expiresAt: Date.now() + 60_000,
+      authProvider: 'local' as const,
+    };
+    assert.equal(repo.issue(next), false, 'a failed durable flush must not report a successful session issue');
+    assert.equal(new SessionRepository(box.file).authorize(existing), true, 'the last committed session must remain intact');
+    assert.equal(new SessionRepository(box.file).authorize(next), false, 'the unflushed session must not become visible');
+  } finally {
+    (fs as unknown as Record<string, (...args: any[]) => any>).fsyncSync = originalFsync;
+    box.cleanup();
+  }
+});
