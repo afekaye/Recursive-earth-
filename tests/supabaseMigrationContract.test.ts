@@ -10,6 +10,7 @@ const bridgeSource = read('server/supabaseBridge.ts');
 const serverSource = read('server.ts');
 const supabaseChecks = read('src/lib/supabaseCheck.ts');
 const quantumEngine = read('server/quantumEngine.ts');
+const quantumUi = read('src/components/QuantumSectorView.tsx');
 const mappingDoc = read('docs/SUPABASE_LIVE_SCHEMA_MAPPING.md');
 const proposedSql = read('docs/SUPABASE_COMPATIBILITY_BRIDGE.proposed.sql');
 
@@ -105,8 +106,8 @@ test('physical QPU requests fail closed until a verified provider adapter exists
   assert.match(quantumEngine, /disabled_no_verified_connector/);
   assert.match(quantumEngine, /ownerPolicyEnabled\s*\?\s*'disabled_no_verified_connector'/);
   assert.doesNotMatch(quantumEngine, /disabled_missing_credentials/);
-  assert.match(ui, /No Verified Connector/);
-  assert.doesNotMatch(ui, /Awaiting Secret|authorized_adapter_ready/);
+  assert.match(quantumUi, /No Verified Connector/);
+  assert.doesNotMatch(quantumUi, /Awaiting Secret|authorized_adapter_ready/);
   const start = serverSource.indexOf("app.post('/api/quantum/simulate'");
   const end = serverSource.indexOf("const nQubits", start);
   const routeGate = serverSource.slice(start, end);
