@@ -47,8 +47,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 29 | Reviewed RECOIN cloud/local reconciliation and failure handling. The current coordinator mutates/persists a local candidate before remote CAS, then attempts a local restore; a failed restore can leave the candidate in memory. Conflict refresh ignores the apply result, and tests do not cover these failure branches. | Reconciliation state-machine gap documented; no cloud activation or financial change |
 | 30 | Audited offline queue storage, replay, descendant creation/evolution endpoints, and IndexedDB helpers. The queue stores transaction_id/base_revision but replay does not send them; the server endpoints do not deduplicate by operation ID or enforce the queued base revision. A lost response can cause duplicate descendant creation/evolution. | Offline replay integrity defect confirmed; no queued or project data changed |
 | 31 | Designed the offline mutation replay correction: stable idempotency key and payload hash per logical action, server-side receipt/deduplication, base-revision compare-and-swap, explicit queue states, and restart-safe retry. | Remediation and regression matrix documented; no code or queued records changed |
+| 32 | Re-inspected Stage 1A-2 recovery on `main` and PR #34. Confirmed the skipLastGood/allowRestoreCommit pairing is correct; confirmed atomicWriteFile swallows all directory-fsync errors, so byte read-back can falsely imply durable rollback. PR #34 runtime tests cover interrupted restore but not directory-fsync failure. | Recovery path reviewed; durability defect confirmed; no source changes |
 
-**Meaningful cycles completed:** 31  
+**Meaningful cycles completed:** 32  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -61,8 +62,8 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 ### RE-001 — Commit-journal crash durability and journal integrity
 - **Evidence:** PR #32 `server/backupManager.ts` lines 48–81 swallow all parent-directory fsync errors. `server/stateCommitJournal.ts` records previous images without per-image digests; `recoverStateCommit()` restores them and removes the journal without verifying the restored bytes.
 - **Root cause:** the general atomic writer treats directory fsync as best-effort, but the journal protocol depends on durable ordering; the journal authenticates the target image but not the saved prior images.
-- **Solution:** create a strict durable-write path for journal/state transactions; tolerate only explicitly supported unsupported-operation codes where the target platform policy permits; retain the journal and block writes on genuine I/O or uncertain durability; store and verify SHA-256 digests for both prior images; validate base64 strictly; verify recovery bytes before journal removal.
-- **Tests:** inject journal-file fsync failure, directory-fsync EIO, primary/mirror rename failures, valid-JSON journal tampering, invalid base64, process termination at every commit boundary, and startup recovery. Assert no mixed generation is loaded and no journal is removed before verified recovery.
+- **Solution:** create a strict durable-write path for primary state, .last-good, journal, and rollback transactions; propagate genuine I/O failures; tolerate only an explicit, tested unsupported-operation allowlist under a documented platform policy; return a durability status rather than silently treating best-effort directory sync as durable. Retain the journal and block writes on genuine I/O or uncertain durability; store and verify SHA-256 digests for both prior images; validate base64 strictly; verify recovery bytes before journal removal.
+- **Tests:** inject temporary-file fsync failure, directory-fsync EIO/ENOSPC/unsupported-operation, primary/mirror rename failures, last-good promotion failure, rollback directory-fsync failure, valid-JSON journal tampering, invalid base64, process termination at every commit boundary, and startup recovery. Assert no mixed generation is loaded, no rollback is marked durable after an unhandled fsync failure, and no journal is removed before verified recovery.
 - **Approval:** Owner approval required before production code changes.
 - **Next action:** prepare a narrowly scoped implementation and test plan for Owner review; do not edit the source before approval.
 
@@ -112,7 +113,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 32: return to the Stage 1A-2 data-preservation checkpoint and inspect the exact current main/PR #34 rollback implementation, test coverage, and remaining failure boundaries. Keep all changes read-only until Owner approval. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 33: design a strict durable-write primitive and platform-specific directory-fsync policy for primary state, last-good, journal, and rollback paths. Define failure injection and acceptance tests before proposing any code change. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -724,3 +725,27 @@ Add stable idempotency_key and canonical payload_hash to each logical operation.
 
 **Approval:** Owner approval required before changing queue schema, server endpoints, or store mutation contracts.  
 **Next action:** prepare an additive API/store migration proposal and run the full matrix in disposable tests; do not modify existing queue data.
+
+
+## Cycle 32 — Stage 1A-2 rollback implementation and test-scope review
+
+### Verified source state
+- main server/store.ts and PR #34 use the same source-file SHA at this checkpoint. PR #34 does not contain a production store.ts change; it adds the root test file ws1_ws2_hardening.test.ts.
+- The current restore phase correctly calls persistToDisk with both skipLastGood=true and allowRestoreCommit=true. The earlier suspected missing allowRestoreCommit flag is not present in the inspected current code.
+- The restore rollback captures exact original primary and .last-good bytes and SHA-256 hashes, restores each file independently, and verifies read-back bytes. It avoids serializing a mutable in-memory candidate during rollback.
+- PR #34's injected last-good promotion failure and corruption-blocked rollback tests use isolated temporary stores and assert exact original bytes and in-memory state restoration. GitHub Actions run 47655917745 passed all four jobs on the test branch.
+
+### Remaining failure boundary
+The shared atomicWriteFile helper in root backupManager.ts writes/fsyncs a temporary file and renames it, then attempts parent-directory fsync inside a catch-all block. Every directory-fsync error is swallowed. This includes genuine EIO/ENOSPC errors, not only unsupported-operation errors.
+
+Consequently, restore/rollback can read back the correct bytes and mark rollbackVerified=true even though the directory entry's durability is uncertain. The same helper is used for normal primary state and .last-good writes, so the concern extends beyond encrypted restore.
+
+### Missing tests
+- Inject a directory-fsync EIO after the primary rename.
+- Inject a directory-fsync EIO after .last-good promotion.
+- Inject a directory-fsync EIO during primary rollback and during .last-good rollback.
+- Distinguish explicitly unsupported directory fsync from genuine I/O failure.
+- Verify the application remains persistence-blocked when durability cannot be established.
+- Verify restart recovery after a crash immediately after rename but before successful directory fsync.
+
+**Status:** the exact-byte rollback logic has useful isolated CI evidence, but durable directory-entry persistence is not independently verified. No production code or data was changed.
