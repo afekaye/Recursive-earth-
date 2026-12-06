@@ -228,3 +228,25 @@ Current status remains:
 - PR #33 remains open and Draft.
 - No live migration, deployment, canonical-root change, or `re_descendants` write was performed.
 - General application-state repository work remains paused until the identity/session cloud boundary and logout strategy are independently completed.
+
+
+## Upstream Supabase Auth lifecycle correction (2026-12-06)
+
+This section supersedes the earlier logout limitation notes above for the password-login path.
+
+The reviewed server flow uses Supabase Auth as a credential-verification provider, not as the long-lived Recursive Earth application-session provider:
+
+1. The server signs in with the submitted password using the anon client.
+2. It verifies the returned access JWT with Supabase Auth `getUser`, validates its expiry and `session_id`, and resolves the verified Auth user UUID to the active canonical internal identity.
+3. Before issuing any Recursive Earth application token, it calls the server-only Supabase Admin API `auth.admin.signOut(verifiedAccessToken, 'local')`. This revokes the temporary upstream session's refresh-token family without terminating other user devices/sessions.
+4. If upstream revocation fails or the Admin client is unavailable, the login fails closed with HTTP 503 and no Recursive Earth application session is issued.
+5. Only after successful upstream revocation does the server issue and persist the separate Recursive Earth app session. Its provenance records `auth_provider='supabase'` and the verified external Auth user UUID, but no upstream Auth session ID. The existing optional session-ID field and revoke-by-Auth-session RPC remain for legacy rows during migration.
+6. The Supabase access JWT and refresh token are neither returned to the browser nor persisted in the app session repository, file state, SQL table, or cookies. Recursive Earth logout therefore revokes only the independent Recursive Earth session; there is no live upstream Supabase session left from this password login to terminate.
+
+This avoids retaining a refresh token or relying on a short-lived access JWT at some later logout time. Supabase documents that server-side Admin sign-out accepts the user's JWT and supports the explicit `local` scope; it also documents that revoked access JWTs may remain cryptographically valid until `exp`. The app therefore discards the temporary JWT and never accepts it as a Recursive Earth credential. See [Supabase JavaScript Admin signOut](https://supabase.com/docs/reference/javascript/auth-admin-signout), [sign-out scopes](https://supabase.com/docs/guides/auth/signout), and [session/JWT lifetime](https://supabase.com/docs/guides/auth/sessions).
+
+The adapter and helper changes are code-only on the hardening branch. The private session table and RPCs remain proposal-only and absent from the live project. The local file-backed repository remains the active persistence path until separate migration approval and integration verification. This flow applies to the existing password-login fallback; other future Auth providers (OAuth, SSO, magic links, MFA) must use an equivalent verified credential exchange and upstream-session lifecycle, or explicitly define a different session model before activation.
+
+Operational limitation: if Supabase Auth is unavailable during sign-out, the login is rejected and no app token is issued, but Supabase may retain the temporary upstream session until it can be revoked by its own lifecycle controls. No refresh token is retained by Recursive Earth for later retry. This is safer than issuing an app session while silently leaving an unconfirmed upstream session, but it is not a guarantee of cleanup during a prolonged upstream outage.
+
+The app still needs an integration test against a disposable Supabase Auth user to confirm the deployed project's service-role Admin sign-out behavior and refresh-token revocation. No live user session was created or revoked during this code review.
