@@ -444,3 +444,18 @@ Current gates remain:
 5. The full live-schema inventory still needs authoritative applied-migration review for all domain constraints, indexes, grants, triggers and RLS details before general application-state repository design.
 
 No live Supabase migration, deployment, PR merge, paid resource creation, canonical-root change, or `re_descendants` write occurred. General application-state repository work remains paused.
+
+
+## Read-only schema recheck and nullable-domain-key findings (2026-12-06)
+
+A fresh Supabase MCP metadata read after the GoTrue CI pass returned 40 tables across the requested `public` and `private` schemas: all 40 are in `public`, all have RLS enabled, and no table exists in `private`. This independently reconfirms that `private.recursive_earth_auth_sessions` has not been installed. The three applied migrations remain the December 5 Owner/auth, child-creation scope, and RECOIN transactional-sync migrations; no migration was applied during this recheck.
+
+The verbose live table metadata adds several domain-level nullability findings that must be respected by any later mapper:
+- `app_instances.parent_id` and `root_id` are nullable self-references. Root/parent semantics must be validated from instance type and registry context; null cannot be treated as a broken row automatically.
+- `app_versions.app_id` is nullable even though version records are conceptually app-linked. A mapper must preserve and classify unattached/version-history records rather than inventing an app ID.
+- `generation_lineage.parent_app_id` and `child_app_id` are nullable. The mapper must not assume every lineage row has both endpoints; lineage integrity checks must distinguish incomplete historical/proposal records from valid committed lineage.
+- `experiments.app_id`, `reverse_engineering_operations.source_app_id`, `reverse_engineering_operations.analyst_app_id`, and `intelligence_sessions.app_id` are nullable. Domain ownership/provenance needs explicit rules before synchronization; do not infer it from a missing FK.
+- `app_access.app_id` and `identity_id` are nullable, reinforcing the earlier requirement that authorization adapters reject incomplete scope and require active status plus unexpired grants.
+- `app_owners` remains a non-null composite key `(app_id, identity_id)`; do not add or assume a synthetic `id` field.
+
+These are read-only observations, not proposed schema alterations. No attempt was made to fill nulls, tighten constraints, alter RLS, change root records, or write to descendant data. The field-level schema inventory remains incomplete for all 40 tables' triggers, check constraints, unique indexes and policy expressions; that full inventory is still a gate before general application-state repository design.
