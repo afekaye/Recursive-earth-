@@ -3148,6 +3148,24 @@ export class RecursiveEarthStore {
       actor.email,
       `updateUserGovernance(${target.email})`
     );
+    // Commit credential changes and any required session revocations before
+    // changing the profile's in-memory governance state.
+    if (typeof updates.new_password === 'string') {
+      try {
+        this.identityRepository!.upsertCredential({
+          user_id: target.id, email: target.email, password_hash: hashSecret(updates.new_password),
+        });
+        this.identityRepository!.revokeAllSessions(target.id);
+      } catch (err) {
+        return { ok: false, error: `Credential update could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+      }
+    } else if (updates.role === 'suspended') {
+      try {
+        this.identityRepository!.revokeAllSessions(target.id);
+      } catch (err) {
+        return { ok: false, error: `Account sessions could not be durably revoked: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
+      }
+    }
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
@@ -3158,21 +3176,7 @@ export class RecursiveEarthStore {
       target.permissions = { ...target.permissions, ...updates.permissions };
     }
     if (typeof updates.new_password === 'string') {
-      try {
-        this.identityRepository!.upsertCredential({
-          user_id: target.id, email: target.email, password_hash: hashSecret(updates.new_password),
-        });
-        this.identityRepository!.revokeAllSessions(target.id);
-      } catch (err) {
-        return { ok: false, error: `Credential update could not be durably saved: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
-      }
       target.password_hash = null;
-    } else if (updates.role === 'suspended') {
-      try {
-        this.identityRepository!.revokeAllSessions(target.id);
-      } catch (err) {
-        return { ok: false, error: `Account sessions could not be durably revoked: ${err instanceof Error ? err.message : 'identity persistence failed'}` };
-      }
     }
     target.updated_at = new Date().toISOString();
     this.recordAudit({
