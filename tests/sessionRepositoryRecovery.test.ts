@@ -79,9 +79,10 @@ test('repository fails closed rather than following a session-file symlink', () 
   const box = fixture();
   try {
     const target = path.join(box.dir, 'outside.json');
-    fs.writeFileSync(target, JSON.stringify({ schemaVersion: 1, sessions: [] }));
+    fs.writeFileSync(target, JSON.stringify({ schemaVersion: 1, sessions: [] }), { mode: 0o644 });
     fs.symlinkSync(target, box.file);
-    assert.throws(() => new SessionRepository(box.file), /unreadable|regular, non-symlink/i);
+    assert.throws(() => new SessionRepository(box.file), /unreadable|symlink/i);
+    assert.equal(fs.statSync(target).mode & 0o777, 0o644, 'rejected symlink target must not have its permissions changed');
   } finally {
     box.cleanup();
   }
