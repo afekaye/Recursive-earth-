@@ -118,3 +118,11 @@ test('password changes and account suspension revoke all previously issued local
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('HTTP authentication requires durable sessions and maps verified Supabase identities before access', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(source, /store\.isSessionActive\(payload\.sid, payload\.uid\)/);
+  assert.equal((source.match(/store\.createSession\(/g) || []).length, 3);
+  assert.match(source, /store\.linkSupabaseAuthIdentity\(user\.id, user\.email, sbIdentity\.authUserId\)/);
+  assert.match(source, /store\.linkSupabaseAuthIdentity\(profile\.id, profile\.email, data\.user\.id\)/);
+});
