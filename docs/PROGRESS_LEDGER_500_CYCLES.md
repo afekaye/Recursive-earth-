@@ -50,8 +50,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 32 | Re-inspected Stage 1A-2 recovery on `main` and PR #34. Confirmed the skipLastGood/allowRestoreCommit pairing is correct; confirmed atomicWriteFile swallows all directory-fsync errors, so byte read-back can falsely imply durable rollback. PR #34 runtime tests cover interrupted restore but not directory-fsync failure. | Recovery path reviewed; durability defect confirmed; no source changes |
 | 33 | Designed a strict atomic-write protocol for primary state, .last-good, journals, backups, and rollback, including platform-specific durability status, explicit unsupported-operation policy, read-back verification, and failure injection. | Design and acceptance matrix documented; no filesystem or source changes |
 | 34 | Audited encrypted backup export/import, manifest integrity, AES-GCM AAD, scrypt limits, decompression bounds, staging, and restore verification. Found KDF validation/runtime mismatch: Node v22.16.0 rejects malformed parameters that pass current range checks, while CI runs the test suite under Bun and the Node server path does not catch the scrypt exception. | Backup import reliability/security gap documented; no backup was imported or restored |
+| 35 | Audited encrypted-backup metadata authentication and post-restore verification. Found byte-count fields are not compared to actual lengths, exact salt/IV/tag sizes are not enforced, aad_bound is optional, and the successful restore path does not read back/hash-verify the new .last-good file. | Manifest and fallback-verification gaps documented; no backup or live state changed |
 
-**Meaningful cycles completed:** 34  
+**Meaningful cycles completed:** 35  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -115,7 +116,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 35: audit backup-manifest byte-count consistency, AAD requirements, cryptographic field lengths, staging-file verification, and restore post-write checks. Keep the inspection read-only. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 36: audit Owner backup inventory, retention, manifest verification, and quarantine/restore recovery reporting for silent failure paths. Do not create, delete, or restore backups. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -790,3 +791,13 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 - **Verification:** run the malformed KDF matrix under Node v22 and all supported Node versions; test non-power-of-two N, fractional values, maximum memory parameters, short/long salt, IV/tag length, missing/false AAD flag, wrong passphrase, tampered ciphertext, and valid exporter profile. Every invalid case must return a structured rejection without uncaught exception or state change.
 - **Approval:** Owner approval required before changing backup format, KDF profile, or restore code.
 - **Next action:** define a versioned KDF profile and Node CI job; do not import or restore any backup.
+
+
+### RE-021 — Backup manifest metadata and post-restore fallback are not fully verified
+- **Evidence:** the exporter writes a 32-byte salt, 12-byte IV, 16-byte GCM tag, and aad_bound=true. The importer checks that salt_hex/iv_hex/auth_tag_hex are non-empty but does not enforce exact decoded lengths. It only applies AAD when aad_bound is truthy, rather than requiring AAD for the current schema version. encrypted_bytes is checked only against a maximum, raw_bytes only against a maximum, and compressed_bytes is not checked against the actual decoded buffer lengths; no exact comparison is made between declared and actual byte counts. The successful restore Phase 3 writes the new .last-good file with atomicWriteFile but does not read it back or compare its hash before reporting post-restore verification.
+- **Root cause:** manifest validation focuses on required fields and payload hashes but does not fully authenticate/validate all metadata or verify every promoted recovery artifact.
+- **Security/data implications:** ciphertext/plaintext integrity checks still protect the payload, but byte-count metadata can be misleading or altered without affecting the current AAD. A successful primary restore can leave an unverified .last-good fallback, while the response describes the post-restore state as verified.
+- **Solution:** for the current schema, require aad_bound=true; validate exact salt/IV/tag lengths and strict hex; bind byte-count fields into AAD; compare encrypted_bytes to decoded ciphertext length, compressed_bytes to decrypted gzip length, and raw_bytes to decompressed plaintext length. After promoting .last-good, read it back, verify exact bytes/hash, and report primary and fallback verification separately. Do not return full recovery success unless both artifacts meet the defined policy.
+- **Verification:** tamper with each byte count, aad_bound, salt, IV, tag, and hashes; assert structured rejection before state mutation. Inject .last-good write/readback/hash mismatch and directory-fsync errors; assert exact rollback and persistence blocking. Verify a valid exported bundle remains import-compatible under Node.
+- **Approval:** Owner approval required before changing backup format or restore code.
+- **Next action:** prepare a versioned manifest-validation proposal and test matrix; do not modify or restore existing backups.
