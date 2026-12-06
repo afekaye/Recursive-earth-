@@ -29,6 +29,9 @@ test('store migrates credentials out of app state and authenticates from separat
     });
     assert.equal(provisioned.ok, true);
     const user = provisioned.user!;
+    const authUserId = '30000000-0000-4000-8000-000000000011';
+    first.linkSupabaseAuthIdentity(user.id, user.email, authUserId);
+    assert.throws(() => first.linkSupabaseAuthIdentity(steward.id, steward.email, authUserId));
     const sid = '20000000-0000-4000-8000-000000000011';
     first.createSession(user.id, sid);
 
@@ -40,6 +43,7 @@ test('store migrates credentials out of app state and authenticates from separat
     const identity = JSON.parse(readFileSync(join(root, 'state.json.identity.json'), 'utf8'));
     const account = identity.accounts.find((item: { user_id: string }) => item.user_id === user.id);
     assert.match(account.password_hash, /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/);
+    assert.equal(account.supabase_auth_user_id, authUserId);
     assert.equal(identity.sessions.length, 1);
 
     const restarted = makeStore(root);
