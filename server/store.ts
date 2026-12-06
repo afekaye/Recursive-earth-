@@ -2570,20 +2570,23 @@ export class RecursiveEarthStore {
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
+    let primaryPersisted = false;
     try {
       const serialized = JSON.stringify(targetState, null, 2);
       atomicWriteFile(this.dataFile, serialized);
+      primaryPersisted = true;
       if (!options?.skipLastGood) {
         atomicWriteFile(this.lastGoodFile, serialized);
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       this.lastPersistError = msg;
@@ -2600,6 +2603,9 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      // The primary state file is authoritative. If it was atomically replaced,
+      // the mutation is durable even when refreshing the secondary .last-good copy fails.
+      return primaryPersisted;
     }
   }
 
@@ -2829,11 +2835,18 @@ export class RecursiveEarthStore {
     return this.state.revoked_session_ids.includes(sid);
   }
 
-  public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
-    }
+  public revokeSession(sid: string): boolean {
+    if (typeof sid !== 'string' || !sid.trim()) return false;
+    if (this.state.revoked_session_ids.includes(sid)) return true;
+
+    // This mutation and its synchronous atomic persistence form one event-loop
+    // critical section: no competing request can interleave between check and write.
+    this.state.revoked_session_ids.push(sid);
+    if (this.persistToDisk()) return true;
+
+    // Never report logout success when the revocation was not durably recorded.
+    this.state.revoked_session_ids.pop();
+    return false;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
