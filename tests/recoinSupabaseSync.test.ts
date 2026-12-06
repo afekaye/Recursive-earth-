@@ -253,3 +253,55 @@ test('all RECOIN domain collections receive field-level validation', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { commitStateFiles, recoverStateCommit } from '../server/stateCommitJournal.ts';
+
+test('two-file state commit rolls back when the last-good replacement fails', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-state-commit-'));
+  const primary = path.join(dir, 'state.json');
+  const lastGood = `${primary}.last-good`;
+  fs.writeFileSync(primary, 'old-primary');
+  fs.writeFileSync(lastGood, 'old-last-good');
+  let writes = 0;
+  const failOnce: (filePath: string, content: string | Buffer) => void = (filePath, content) => {
+    writes += 1;
+    if (writes === 3) throw new Error('injected last-good failure');
+    const targetDir = path.dirname(filePath);
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(filePath, content);
+  };
+
+  assert.throws(() => commitStateFiles(primary, lastGood, 'new-generation', failOnce), /injected last-good failure/);
+  assert.equal(fs.readFileSync(primary, 'utf8'), 'old-primary');
+  assert.equal(fs.readFileSync(lastGood, 'utf8'), 'old-last-good');
+  assert.equal(fs.existsSync(`${primary}.commit-journal`), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('startup recovery restores prior generation after interrupted rollback', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-state-recover-'));
+  const primary = path.join(dir, 'state.json');
+  const lastGood = `${primary}.last-good`;
+  fs.writeFileSync(primary, 'old-primary');
+  fs.writeFileSync(lastGood, 'old-last-good');
+  let writes = 0;
+  const failCommitAndFirstRollback: (filePath: string, content: string | Buffer) => void = (filePath, content) => {
+    writes += 1;
+    if (writes === 3 || writes === 4) throw new Error('injected disk failure');
+    fs.writeFileSync(filePath, content);
+  };
+
+  assert.throws(
+    () => commitStateFiles(primary, lastGood, 'new-generation', failCommitAndFirstRollback),
+    /startup recovery is required/
+  );
+  assert.equal(fs.existsSync(`${primary}.commit-journal`), true);
+  assert.equal(recoverStateCommit(primary, lastGood), 'rolled_back');
+  assert.equal(fs.readFileSync(primary, 'utf8'), 'old-primary');
+  assert.equal(fs.readFileSync(lastGood, 'utf8'), 'old-last-good');
+  assert.equal(fs.existsSync(`${primary}.commit-journal`), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
