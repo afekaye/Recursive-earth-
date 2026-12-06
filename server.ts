@@ -2953,9 +2953,11 @@ async function startServer() {
       'validated',
       'production',
     ];
-    const nextStage: CreationLifecycleStage = validStages.includes(req.body?.next_stage)
-      ? req.body.next_stage
-      : 'simulated';
+    if (typeof req.body?.next_stage !== 'string' || !validStages.includes(req.body.next_stage)) {
+      res.status(400).json({ error: 'A valid next_stage is required.' });
+      return;
+    }
+    const nextStage: CreationLifecycleStage = req.body.next_stage;
     const out = store.advanceAtomicLifecycle(id, nextStage, user);
     if (!out.ok) {
       res
