@@ -40,3 +40,12 @@ The checked-in compatibility SQL is a proposal and supplies a required-column re
 - Decide the authoritative multi-instance session persistence strategy before production activation. The current file-backed repository is a local durable boundary, not a distributed lock/transaction service. Supabase access-token refreshes are grouped by the verified JWT `session_id`, so app logout revokes all local app records for that Auth session, not only one access-token fingerprint.
 - Define backup/restore and key-rotation procedures; never restore session records without coordinating signing-key state.
 - Only after identity/session verification passes should general application-state repository design begin.
+
+## CI feedback and repairs
+
+The first branch workflow completed its production build successfully and exposed the following compile/test defects:
+- The identity adapter's narrow return type discarded the full `EcosystemUser` shape. It is now generic and preserves the concrete canonical user type supplied by the application.
+- A direct session-record collision test fixture omitted the explicit null external Auth session ID for local sessions; the fixture now matches the schema.
+- The signed-token email validator had an over-escaped regular expression; it now uses the intended whitespace-aware email pattern.
+
+These are code repairs, not test-pass claims. A subsequent workflow run is still required to verify the fixes and discover any remaining failures.
