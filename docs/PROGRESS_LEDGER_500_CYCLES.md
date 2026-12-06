@@ -48,8 +48,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 30 | Audited offline queue storage, replay, descendant creation/evolution endpoints, and IndexedDB helpers. The queue stores transaction_id/base_revision but replay does not send them; the server endpoints do not deduplicate by operation ID or enforce the queued base revision. A lost response can cause duplicate descendant creation/evolution. | Offline replay integrity defect confirmed; no queued or project data changed |
 | 31 | Designed the offline mutation replay correction: stable idempotency key and payload hash per logical action, server-side receipt/deduplication, base-revision compare-and-swap, explicit queue states, and restart-safe retry. | Remediation and regression matrix documented; no code or queued records changed |
 | 32 | Re-inspected Stage 1A-2 recovery on `main` and PR #34. Confirmed the skipLastGood/allowRestoreCommit pairing is correct; confirmed atomicWriteFile swallows all directory-fsync errors, so byte read-back can falsely imply durable rollback. PR #34 runtime tests cover interrupted restore but not directory-fsync failure. | Recovery path reviewed; durability defect confirmed; no source changes |
+| 33 | Designed a strict atomic-write protocol for primary state, .last-good, journals, backups, and rollback, including platform-specific durability status, explicit unsupported-operation policy, read-back verification, and failure injection. | Design and acceptance matrix documented; no filesystem or source changes |
 
-**Meaningful cycles completed:** 32  
+**Meaningful cycles completed:** 33  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -113,7 +114,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 33: design a strict durable-write primitive and platform-specific directory-fsync policy for primary state, last-good, journal, and rollback paths. Define failure injection and acceptance tests before proposing any code change. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 34: audit the current encrypted backup restore and backup-manifest verification path for authentication, KDF limits, ciphertext/plaintext size bounds, hash checks, and failure-safe staging. Do not modify backups or restore data. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -749,3 +750,31 @@ Consequently, restore/rollback can read back the correct bytes and mark rollback
 - Verify restart recovery after a crash immediately after rename but before successful directory fsync.
 
 **Status:** the exact-byte rollback logic has useful isolated CI evidence, but durable directory-entry persistence is not independently verified. No production code or data was changed.
+
+
+## Cycle 33 — Strict durable-write protocol design
+
+### Proposed write protocol
+
+1. Create the temporary file in the target directory on the same filesystem, using owner-only permissions and exclusive creation. Use no-follow flags where supported.
+2. Write all bytes, handle partial writes, fsync the temporary file, and close it successfully.
+3. Atomically rename the temporary file to the target.
+4. Open and fsync the parent directory to make the rename durable. Do not suppress genuine I/O errors.
+5. Read back the target and verify exact byte length and SHA-256. Read-back is an additional integrity check; it does not replace successful directory fsync.
+6. Return an explicit durability result: fully durable, platform-degraded/unsupported, or failed/uncertain. Critical state, journal, and rollback writes require fully durable status.
+7. If the platform/filesystem cannot provide the required directory-entry durability, do not silently claim success. Use a separately verified platform adapter or block critical writes until a safe alternative is approved.
+8. Preserve recovery journals and temporary evidence when rename/fsync outcomes are uncertain. Never clean up the only recoverable copy after an ambiguous failure.
+9. Apply the same strict protocol to primary state, .last-good, commit journals, backup manifests, quarantine records, and rollback restoration. Keep best-effort writes only for explicitly non-critical artifacts.
+
+### Platform policy
+
+Do not use a catch-all around directory fsync. First establish the actual OS and filesystem. Maintain a narrow, documented allowlist of unsupported-operation codes only for platforms/filesystems where that behavior has been independently verified. EIO, ENOSPC, permission errors, and unknown errors must propagate. A platform with no verified durable rename strategy must report degraded durability and fail closed for critical financial/state writes.
+
+### Test design
+
+Inject failures at temporary-file creation, partial write, file fsync, close, rename, directory open, directory fsync, read-back, and cleanup. Cover successful writes, existing-target replacement, newly created directories, crash after file fsync, crash after rename, crash after directory fsync, and rollback of both existing and absent files. Repeat on each supported OS/filesystem and the actual production storage location.
+
+Use an injectable filesystem adapter for deterministic fault injection rather than relying only on monkeypatching global fs functions. Assert that no critical operation reports durable success after a directory-fsync failure and that recovery always preserves at least one verified original copy.
+
+**Approval:** Owner approval required before modifying the shared writer or any state/backup path.  
+**Next action:** prepare a minimal strict-writer prototype in an isolated test branch only after explicit code-change approval; first confirm the supported production platforms.
