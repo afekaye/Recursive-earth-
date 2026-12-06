@@ -97,8 +97,8 @@ function projectSector(value: unknown): AppStateV2Sector {
     throw new Error('Invalid sector governance_notes field.');
   }
   return {
-    id: boundedText(value.id, 'id', 128),
-    code: boundedText(value.code, 'code', 80),
+    id: opaqueReference(value.id, 'id'),
+    code: opaqueReference(value.code, 'code', 80),
     name: boundedText(value.name, 'name', 160),
     description: boundedText(value.description, 'description', 4_000),
     status: status as AppStateV2Sector['status'],
