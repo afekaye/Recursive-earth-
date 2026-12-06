@@ -867,6 +867,30 @@ test('session revocations from two store instances sharing one state file are no
 });
 
 
+test('ordinary stale state writes preserve revocations committed by another store', () => {
+  const { dir, dataFile, backupRoot, store: revokingStore } = createIsolatedStore('re-session-stale-writer-');
+  try {
+    // This instance deliberately holds a snapshot from before the logout.
+    const staleWriter = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(revokingStore.revokeSession('durable-before-stale-write'), true);
+
+    const persisted = (staleWriter as unknown as {
+      persistToDisk: (state?: unknown) => boolean;
+      state: unknown;
+    }).persistToDisk();
+    assert.equal(persisted, true, 'ordinary state write should complete after acquiring the shared lock');
+
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(
+      reloaded.isSessionRevoked('durable-before-stale-write'),
+      true,
+      'ordinary persistence must merge authoritative revocations instead of restoring a stale list'
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('session revocation fails closed on cross-process lock contention and refreshes revocation reads', () => {
   const { dir, dataFile, backupRoot, store } = createIsolatedStore('re-session-lock-');
   const lockPath = `${dataFile}.session-revocation.lock`;
