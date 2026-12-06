@@ -187,3 +187,69 @@ test('CI executes the migration and CAS contract against disposable PostgreSQL',
   assert.match(pgTest, /has_function_privilege/);
   assert.match(pgTest, /must have RLS enabled/);
 });
+
+
+test('all RECOIN domain collections receive field-level validation', () => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'recursive-earth-recoin-domain-validation-'));
+  try {
+    const localStore = new RecursiveEarthStore({
+      dataFile: path.join(root, 'state.json'),
+      backupRoot: path.join(root, 'backups'),
+    });
+    const owner = localStore.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const base = localStore.getRecoinCloudSnapshot();
+    const valid = {
+      ...base,
+      love_contributions: [{
+        id: 'love-1', contributor_id: owner.id, contributor_email: owner.email,
+        love_category: 'idea', title: 'Validated idea', description: 'A contribution',
+        verified_value_score: 1, recoin_awarded: 0, ulvees_record_id: null,
+        status: 'pending_review', created_at: new Date().toISOString(),
+      }],
+      value_registry: [{
+        id: 'value-1', title: 'Internal value', asset_kind: 'creation', ucre_id: null,
+        valuation_units: 10, valuation_method: 'Internal review', evidence: [],
+        attribution: owner.id, provenance_hash: 'sha256:test', owner_approved: false,
+        external_market_claim: false, legal_review_status: 'internal_unit_only',
+        created_at: new Date().toISOString(),
+      }],
+      ulvees_exchanges: [{
+        id: 'exchange-1', source_type: 'love_input', source_id: 'love-1',
+        love_input_id: 'love-1', value_registry_id: 'value-1', from_wallet_id: 'wallet-a',
+        to_wallet_id: 'wallet-b', recoin_amount: 1, multiplier_note: 'Test exchange',
+        status: 'pending_review', created_at: new Date().toISOString(),
+      }],
+      negative_challenges: [{
+        id: 'challenge-1', target_scope: 'sector', target_title: 'Test target',
+        challenge_thesis: 'Review the assumption', hidden_weaknesses: [],
+        contradictions: [], alternative_proposal: 'Use a tested alternative',
+        manufactured_risk_check: 'verified_genuine', severity: 'medium',
+        recoin_awarded: 0, challenged_by: owner.id, created_at: new Date().toISOString(),
+      }],
+      reinvestments: [{
+        id: 'reinvest-1', source_creation: 'creation-1', created_by: owner.id,
+        income_units: 10, reinvestment_target: 'reserve', allocation_pct: 25,
+        owner_approved: false, approved_by: null, notes: 'Test allocation',
+        created_at: new Date().toISOString(),
+      }],
+    };
+    assert.ok(validateRecoinCloudSnapshot(valid), 'well-formed domain records should validate');
+
+    const invalidCases: Array<[string, (snapshot: typeof valid) => void]> = [
+      ['love contribution category', (snapshot) => { snapshot.love_contributions[0].love_category = 'forged' as never; }],
+      ['value registry external claim', (snapshot) => { snapshot.value_registry[0].external_market_claim = true as never; }],
+      ['ULVEES self-transfer', (snapshot) => { snapshot.ulvees_exchanges[0].to_wallet_id = 'wallet-a'; }],
+      ['negative challenge severity', (snapshot) => { snapshot.negative_challenges[0].severity = 'extreme' as never; }],
+      ['reinvestment allocation bound', (snapshot) => { snapshot.reinvestments[0].allocation_pct = 101; }],
+      ['negative numeric amount', (snapshot) => { snapshot.love_contributions[0].recoin_awarded = -1; }],
+      ['invalid timestamp', (snapshot) => { snapshot.value_registry[0].created_at = 'not-a-date'; }],
+    ];
+    for (const [label, mutate] of invalidCases) {
+      const candidate = structuredClone(valid);
+      mutate(candidate);
+      assert.equal(validateRecoinCloudSnapshot(candidate), null, label);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
