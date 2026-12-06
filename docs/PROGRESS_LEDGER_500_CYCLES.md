@@ -29,8 +29,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 11 | Reconciled the seven live Supabase migration-history entries against `main`, PR #32, PR #33, and four Supabase-related repair branches. No matching migration source files were found for six entries; the RECOIN file in PR #32 has a different version prefix from the live history. | Migration provenance gap confirmed by read-only source and database inventory; no migration was reapplied |
 | 12 | Completed a read-only Supabase security/performance/health assessment and verified function/table privileges. Leaked Password Protection is disabled and unavailable on the current Free plan; four SECURITY DEFINER functions deny anon and use an empty search path; private RECOIN tables deny browser schema access and are service-role-only; 51 FK index candidates and 13 unused indexes require workload review. | Findings classified; no database or Auth settings changed; plan/cost and any application mitigation require Owner decision |
 | 13 | Updated the existing Recursive Earth Daily Continuation automation to read the durable ledger branch, resume from its latest checkpoint, append truthful additive updates, preserve Owner approval boundaries, and avoid duplicate jobs. The update succeeded; the next scheduled run is 7 December at approximately 08:00 Africa/Lagos; no run has completed yet. | Automation configuration updated and confirmed; unattended execution not yet verified |
+| 14 | Inspected PR #33's isolated child-creation lock fixture and workflow. The exact-head PostgreSQL lock-contract run passed, but the fixture uses a simplified test schema/function and does not exercise the complete live create_child_app function, service-role branch, canonical-root checks, generation limits, or all five inserts. The PR review document's statement that CI is pending is stale. | Test scope and documentation gap identified; full disposable function integration remains outstanding |
 
-**Meaningful cycles completed:** 13  
+**Meaningful cycles completed:** 14  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -52,9 +53,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 - **Evidence:** read-only `pg_get_functiondef` inspection of the live `public.create_child_app` shows unlocked authorization `EXISTS` checks. PR #33's proposed function adds row locks; isolated lock-contract CI passed.
 - **Root cause:** authorization grants and identity status are read without locking them against concurrent revocation/deactivation.
 - **Solution:** validate the complete replacement function in a disposable PostgreSQL schema; lock the qualifying Owner/delegated-access and identity rows using the reviewed pattern; preserve parent locking, canonical-root checks, service-role behavior, generation limits, inserts, and grants.
-- **Tests:** revocation-first, creation-first, Owner-grant deletion, identity deactivation, service-role path, rollback/no-partial-insert, and full function integration.
+- **Tests:** the existing isolated contract already covers revocation-first, creation-first, Owner-grant deletion, and identity deactivation in a simplified schema. The missing full-function suite must also cover service-role behavior, parent-lock ordering, canonical-root enforcement, active parent, autonomy/generation limits, all five inserts, rollback/no-partial-insert, and exact function grants. The latest exact-head workflow passed (run 47655052621), but it does not prove the complete live function.
 - **Approval:** Owner approval required before any live migration.
-- **Next action:** complete full disposable function-level validation, then submit the exact migration and rollback plan for review.
+- **Next action:** build and run the complete function-level disposable integration suite; correct the stale pending-status note in PR #33 documentation only after review. Then submit the exact migration and rollback plan for Owner review.
 
 ### RE-003 — Live migration/source-control reconciliation
 - **Evidence:** live migration history contains seven versions. Source inventory covered `main`, PR #32, PR #33, and four Supabase-related repair branches (`repair/supabase-live-schema-readiness-2026-12-05`, `repair/supabase-live-schema-bridge-proposal-2026-12-05`, `repair/supabase-canonical-schema-probe-2026-12-05`, and `repair/supabase-field-mapping-adapter-2026-12-05`). None contains a matching migration file for six of the seven live versions. PR #32 contains `supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql`, while live history records version `20261205200740`. PR #33 contains proposed SQL documentation, not the matching source migrations. Some PR #33 documentation still says no live migration occurred, which conflicts with the current read-only migration inventory.
@@ -94,7 +95,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 14: inspect the full live migration/function/privilege changes against the recovered source provenance, then prepare the complete disposable child-creation function test. Continue with branch protection and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 15: design the complete disposable child-creation function integration fixture, preserving the live function contract and all authorization paths. Continue migration provenance, branch protection, and RECOIN/session integration reviews. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -166,3 +167,12 @@ The journal duplicates prior application-state bytes in base64; base64 is not en
 - **Evidence:** four flagged functions (create_child_app, is_recursive_earth_owner, is_recursive_network_loan_owner, is_recursive_network_owner) have search_path set to empty; anon cannot execute them; authenticated execution is explicitly granted. The three helper functions bind authorization to auth.uid() and active Owner identity. create_child_app has the separately tracked authorization-row locking race in RE-002. The two private RECOIN tables have RLS enabled, no policies, no schema USAGE or SELECT for anon/authenticated, and required server-only service_role privileges; the mutation journal is not service-role-updatable.
 - **Assessment:** the generic linter warnings are not, by themselves, proof of an exposure. Current grants and function bodies support the intended authenticated/server-only design. Preserve the restricted ACLs and re-review after any migration.
 - **Next action:** keep as monitored controls; do not broaden grants or add RLS policies merely to silence advisories.
+
+
+## Cycle 14 — Child-creation lock-contract scope review
+
+The latest PR #33 head has a successful isolated PostgreSQL lock-contract workflow (run 47655052621). The test fixture correctly demonstrates four lock-ordering cases: revoke-first denies without a partial child write; creation-first holds delegated authorization and identity locks until commit; identity deactivation waits; and Owner-grant deletion waits.
+
+The fixture deliberately uses a simplified schema and a reduced test function. It does not execute the complete live public.create_child_app definition and therefore does not verify the service-role bypass, parent-row lock ordering, canonical-root registry checks, parent active status, autonomy profile/generation ceilings, active-child limits, or the complete five-table insert transaction. The PR #33 review document still says the new workflow is pending, but the exact-head Actions run is now successful; that documentation status is stale.
+
+**Conclusion:** the lock primitive and four concurrency scenarios have isolated CI evidence. The production function correction is not installed, and complete function-level validation is still required. No live database changes were made.
