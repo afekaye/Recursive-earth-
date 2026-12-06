@@ -137,9 +137,23 @@ export class SessionRepository {
       fs.renameSync(temp, this.filePath);
       try {
         const dirFd = fs.openSync(path.dirname(this.filePath), 'r');
-        try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
-      } catch { /* directory fsync is not supported on every platform */ }
-      try { fs.chmodSync(this.filePath, 0o600); } catch { /* platform may not support chmod */ }
+        try {
+          fs.fsyncSync(dirFd);
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // Only explicit "operation unsupported" errors may be tolerated.
+        // EIO, ENOSPC, permission errors and unknown failures leave commit
+        // durability uncertain and must block this repository instance.
+        if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(code ?? '')) {
+          this.blocked = true;
+          throw new Error('Session repository commit durability is uncertain; authentication is blocked.', { cause: error });
+        }
+      }
+      // The temporary file was created with mode 0600. Do not chmod by path
+      // after rename: that would reintroduce a path-replacement race.
       this.records = next;
     } catch (error) {
       try { fs.rmSync(temp, { force: true }); } catch { /* preserve original failure */ }
