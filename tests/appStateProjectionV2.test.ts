@@ -88,3 +88,24 @@ test('governance projection rejects malformed switches and injected fields', () 
     policies: { ...policies, owner_email: 'owner@example.test' },
   }), /Unknown governance field/);
 });
+
+test('v2 rejects invalid source access policies and malformed identity references', () => {
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, access_policy: 'unrestricted' }],
+  }), /access_policy/);
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, allowed_user_ids: ['user-1', 'user-1'] }],
+  }), /reference/);
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, allowed_user_ids: ['owner@example.test'] }],
+  }), /reference/);
+  assert.throws(() => buildAppStateProjectionV2({
+    sectors: [{ ...sector, allowed_user_ids: ['bad\\u0000id'] }],
+  }), /reference/);
+});
+
+test('v2 rejects empty governance identifiers', () => {
+  assert.throws(() => buildAppStateProjectionV2({
+    policies: { ...policies, id: '' },
+  }), /governance id/);
+});
