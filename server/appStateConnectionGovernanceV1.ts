@@ -158,7 +158,9 @@ export function buildAppStateConnectionProjectionV1(state: unknown): AppStateCon
   return { schema_version: 1, domains, source_sha256: digest(domains) };
 }
 export function validateAppStateConnectionProjectionV1(value: unknown): AppStateConnectionProjectionV1 | null {
-  if (!isRecord(value) || value.schema_version !== 1 || !isRecord(value.domains) ||
+  if (!isRecord(value) || Object.keys(value).some((key) =>
+      key !== 'schema_version' && key !== 'domains' && key !== 'source_sha256') ||
+      value.schema_version !== 1 || !isRecord(value.domains) ||
       Object.keys(value.domains).some((key) => key !== 'connection_channels') ||
       typeof value.source_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.source_sha256)) return null;
   try {
