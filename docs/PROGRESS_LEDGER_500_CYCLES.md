@@ -51,8 +51,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 33 | Designed a strict atomic-write protocol for primary state, .last-good, journals, backups, and rollback, including platform-specific durability status, explicit unsupported-operation policy, read-back verification, and failure injection. | Design and acceptance matrix documented; no filesystem or source changes |
 | 34 | Audited encrypted backup export/import, manifest integrity, AES-GCM AAD, scrypt limits, decompression bounds, staging, and restore verification. Found KDF validation/runtime mismatch: Node v22.16.0 rejects malformed parameters that pass current range checks, while CI runs the test suite under Bun and the Node server path does not catch the scrypt exception. | Backup import reliability/security gap documented; no backup was imported or restored |
 | 35 | Audited encrypted-backup metadata authentication and post-restore verification. Found byte-count fields are not compared to actual lengths, exact salt/IV/tag sizes are not enforced, aad_bound is optional, and the successful restore path does not read back/hash-verify the new .last-good file. | Manifest and fallback-verification gaps documented; no backup or live state changed |
+| 36 | Audited local backup retention, inventory, quarantine listing, and recovery verification. Confirmed automatic retention pruning deletes older archives/manifests, malformed manifests are silently skipped, and local gzip verification has no decompression output ceiling. | Backup preservation and recovery gaps documented; no backup was created, deleted, or restored |
 
-**Meaningful cycles completed:** 35  
+**Meaningful cycles completed:** 36  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -116,7 +117,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Next resumable task
 
-Cycle 36: audit Owner backup inventory, retention, manifest verification, and quarantine/restore recovery reporting for silent failure paths. Do not create, delete, or restore backups. Do not begin any Owner-reserved implementation until the required approval is explicit.
+Cycle 37: audit the Owner backup API and startup recovery integration for visibility of orphaned archives, corrupt quarantine records, retention behavior, and false success reporting. Do not create, delete, or restore backups. Do not begin any Owner-reserved implementation until the required approval is explicit.
 
 
 ## Cycle 10 — State-commit journal verification matrix
@@ -801,3 +802,31 @@ Use an injectable filesystem adapter for deterministic fault injection rather th
 - **Verification:** tamper with each byte count, aad_bound, salt, IV, tag, and hashes; assert structured rejection before state mutation. Inject .last-good write/readback/hash mismatch and directory-fsync errors; assert exact rollback and persistence blocking. Verify a valid exported bundle remains import-compatible under Node.
 - **Approval:** Owner approval required before changing backup format or restore code.
 - **Next action:** prepare a versioned manifest-validation proposal and test matrix; do not modify or restore existing backups.
+
+
+### RE-022 — Automatic retention pruning deletes existing backups
+- **Evidence:** backupManager.ts pruneBackups() removes archive and manifest files with fs.unlinkSync when manual backups exceed MAX_MANUAL_BACKUPS or pre-operation backups exceed MAX_PREOP_BACKUPS. createBackupBundle() calls pruneBackups() automatically after every new backup.
+- **Root cause:** a count-based retention policy is implemented as automatic deletion, without a current Owner confirmation gate.
+- **Security/data implications:** older backups can be irreversibly deleted as a side effect of creating a new backup. This directly conflicts with the current Owner instruction never to delete, overwrite, or discard existing backups.
+- **Solution:** disable automatic deletion. Retention may report counts, storage usage, and recommendations, but must preserve every archive and manifest. If storage pressure occurs, warn and request Owner direction; an approved alternative is verified export/copy to additional storage, not deletion.
+- **Verification:** create more than each historical retention threshold in a disposable directory and assert every archive/manifest remains present and hash-identical. Confirm ordinary backup creation performs no unlink/rm of historical backups.
+- **Approval:** Owner approval required before any retention/deletion policy change; current directive is preservation-only.
+- **Next action:** prepare a no-delete retention proposal and inventory existing backup counts; do not invoke pruneBackups or create backups.
+
+### RE-023 — Local backup verification has unbounded decompression and duplicate work
+- **Evidence:** verifyBackupRestorability() reads the full gzip archive and calls gunzipSync(gzBuf) without maxOutputLength or a declared raw-size ceiling. readVerifiedBackupState() then decompresses the same archive a second time, also without a ceiling, after verification has already decompressed and parsed it.
+- **Root cause:** local gzip verification predates the explicit bounded import controls added to encrypted backup import.
+- **Security/data implications:** a malformed or hostile archive can expand to excessive memory and cause process exhaustion during Owner verification or startup recovery. Repeated decompression increases CPU/memory pressure.
+- **Solution:** enforce archive-size and raw_bytes ceilings before decompression; use gunzipSync with maxOutputLength (or a streaming decompressor with a strict byte counter); compare actual compressed/raw lengths to manifest; decompress/parse once and pass the verified parsed state forward rather than rereading and decompressing.
+- **Verification:** test high-ratio gzip bombs, truncated archives, incorrect raw_bytes, huge manifest values, corrupted gzip streams, and maximum valid backups. Assert bounded memory/output and structured failure without process crash or state mutation.
+- **Approval:** Owner approval required before changing backup verification/recovery behavior.
+- **Next action:** define limits from actual state-size requirements and include them in the backup format policy; do not run recovery against live data.
+
+### RE-024 — Malformed/orphaned backups and quarantine records can be hidden
+- **Evidence:** listBackupManifests() catches malformed manifest parse errors and silently skips those sidecars. Recovery enumerates only listBackupManifests(), so an archive with a malformed/missing manifest is omitted from normal inventory and automatic recovery. createBackupBundle() writes the archive before the manifest; if manifest creation fails, the archive remains orphaned. Quarantine listing similarly relies on readable metadata sidecars and can omit a quarantined data file whose metadata is missing/corrupt.
+- **Root cause:** inventory is manifest-driven and treats malformed metadata as ignorable rather than reporting an unverified artifact.
+- **Security/data implications:** existing archive or quarantine data may remain on disk but be invisible to Owner inventory and recovery reports. This creates false impressions that no backup exists.
+- **Solution:** inventory archive files, manifest sidecars, and quarantine data independently. Report every item as verified, unverified/orphaned, corrupt, or missing counterpart; never silently skip. For orphaned archives, compute a raw archive hash and offer bounded isolated inspection, but do not treat as trusted/restorable without provenance and Owner approval. Preserve corrupt manifests and metadata for forensic review.
+- **Verification:** create archive-without-manifest, manifest-without-archive, malformed manifest, corrupt quarantine metadata, and orphaned quarantine data in a disposable directory. Assert every artifact appears in Owner inventory with an explicit status and none is deleted.
+- **Approval:** Owner approval required before changing backup inventory/recovery APIs or restoring an orphaned artifact.
+- **Next action:** prepare an additive preservation-first inventory report; do not alter existing artifacts.
