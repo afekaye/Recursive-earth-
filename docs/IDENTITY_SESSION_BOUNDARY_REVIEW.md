@@ -384,3 +384,17 @@ Verification at exact code/test head `fc58c4e0afd485b661cbeed47f1690f93dad42b7`:
 - [Disposable PostgreSQL identity/session integration run 47623754930](https://github.com/afekaye/Recursive-earth-/actions/runs/47623754930): success.
 
 No live Supabase SQL, hosted Auth user, project setting, deployment, paid resource, PR merge, canonical root, or `re_descendants` record was changed.
+
+
+
+## Final CI confirmation for the SDK logout-contract addition (2026-12-06)
+
+Documentation-only head `cf81eb38f3f345df2060a4a8948418553f2f9bf3` has completed CI successfully. The tested code/test parent is `fc58c4e0afd485b661cbeed47f1690f93dad42b7`; the documentation-only commit changes no runtime source.
+
+- [Persistence, authorization, TypeScript and production-build verification 47623809432](https://github.com/afekaye/Recursive-earth-/actions/runs/47623809432): success.
+- [Independent Recursive Earth verification 47623809430](https://github.com/afekaye/Recursive-earth-/actions/runs/47623809430): success.
+- [Disposable PostgreSQL identity/session integration 47623809453](https://github.com/afekaye/Recursive-earth-/actions/runs/47623809453): success.
+
+The full test job reported 130 tests: 128 passed, zero failed, and two intentionally skipped because protected local backup/keystore artifacts are not stored in GitHub CI. The SDK logout-contract tests passed. This does not close the hosted GoTrue lifecycle gate: no real hosted Auth session was created or revoked.
+
+The local JSON session repository remains explicitly single-instance. Its in-memory snapshot plus atomic file replacement does not provide cross-process serialization; do not run multiple server processes against the same session file. Do not claim multi-instance durability until a shared transactional persistence backend is separately approved and exercised. The Supabase session schema/RPCs remain unapplied and the cloud adapter remains inactive.
