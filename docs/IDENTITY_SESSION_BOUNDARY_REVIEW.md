@@ -398,3 +398,25 @@ Documentation-only head `cf81eb38f3f345df2060a4a8948418553f2f9bf3` has completed
 The full test job reported 130 tests: 128 passed, zero failed, and two intentionally skipped because protected local backup/keystore artifacts are not stored in GitHub CI. The SDK logout-contract tests passed. This does not close the hosted GoTrue lifecycle gate: no real hosted Auth session was created or revoked.
 
 The local JSON session repository remains explicitly single-instance. Its in-memory snapshot plus atomic file replacement does not provide cross-process serialization; do not run multiple server processes against the same session file. Do not claim multi-instance durability until a shared transactional persistence backend is separately approved and exercised. The Supabase session schema/RPCs remain unapplied and the cloud adapter remains inactive.
+
+## Branch-head verification reconciliation (2026-12-06)
+
+This is the latest status addendum and supersedes earlier pending-CI and upstream-logout statements in the historical notes above.
+
+The current branch head `a8a734901a482d306f6c4c413c433b13fdaa73c0` completed all three relevant GitHub Actions workflows successfully:
+- [Main CI run 47624047145](https://github.com/afekaye/Recursive-earth-/actions/runs/47624047145): canonical application/server lint, server/test TypeScript validation, persistence/authorization tests, and production build all passed.
+- [Recursive Earth verification run 47624046597](https://github.com/afekaye/Recursive-earth-/actions/runs/47624046597): success.
+- [Disposable PostgreSQL identity/session integration run 47624046609](https://github.com/afekaye/Recursive-earth-/actions/runs/47624046609): success. The workflow applies both proposal SQL files only to its ephemeral PostgreSQL service and verifies privileges, RLS, identity/session lifecycle, rollback, and independent-connection behavior.
+
+The password-login path's upstream Supabase lifecycle is now implemented as described in the later "Upstream Supabase Auth lifecycle correction" section: it verifies the temporary access JWT, calls server-only `auth.admin.signOut(verifiedAccessToken, 'local')`, and issues no Recursive Earth app session if that revocation fails. The older paragraph claiming upstream revocation was not implemented is historical and superseded. The SDK contract test exercises the pinned SDK request construction through an in-memory transport; it does not prove hosted GoTrue behavior or real refresh-token-family revocation.
+
+The cloud session SQL remains proposal-only in the live project, even though it has now been executed successfully against disposable PostgreSQL in CI. The Supabase adapter remains unwired; local file-backed persistence remains active and single-instance only. The local app-session revocation boundary is separate from upstream Auth revocation. The optional external Auth session ID/revoke-by-session path is for legacy records; new password-login app sessions do not retain that upstream session ID.
+
+The remaining gates are unchanged:
+1. No-cost hosted/disposable Supabase Auth integration that proves the actual hosted GoTrue Admin sign-out and refresh-token revocation behavior. Do not use paid branches or production users.
+2. Separate Owner authorization before any live private session table/RPC migration; no live SQL has been applied.
+3. A separately approved shared transactional persistence strategy before multi-instance operation or cloud adapter activation.
+4. Production secret rollout/rotation and runtime verification.
+5. Confirm and design equivalent verified credential-exchange/session lifecycle for any future OAuth, SSO, magic-link, or MFA provider before enabling it through this boundary.
+
+No live Supabase migration, deployment, PR merge, paid resource creation, canonical-root change, or `re_descendants` write occurred. General application-state repository work remains paused until the identity/session boundary gates are closed.
