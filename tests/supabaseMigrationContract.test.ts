@@ -177,7 +177,7 @@ test('identity/session RPC proposal is narrow, service-role gated, and token-min
   ]) {
     assert.match(authSessionRpcSql, new RegExp('create or replace function public\\.' + fn));
     assert.match(authSessionRpcSql, new RegExp('revoke all on function public\\.' + fn));
-    assert.match(authSessionRpcSql, new RegExp('grant execute on function public\\.' + fn + '[\s\\S]*?to service_role', 'i'));
+    assert.match(authSessionRpcSql, new RegExp('grant execute on function public\\.' + fn + '[\\s\\S]*?to service_role', 'i'));
   }
   assert.equal((authSessionRpcSql.match(/coalesce\(auth\.jwt\(\) ->> 'role', ''\) <> 'service_role'/g) ?? []).length, 5);
   assert.match(authSessionRpcSql, /set search_path = ''/);
