@@ -148,6 +148,67 @@ class InnovationJournalTests(unittest.TestCase):
         with self.assertRaisesRegex(JournalError, "Invalid restored quorum"):
             InnovationJournal.restore_json(json.dumps(data))
 
+
+    def test_checkpoint_snapshot_is_immutable_after_later_task_changes(self):
+        checkpoint = self.journal.checkpoint()
+        original_status = checkpoint["tasks"][0]["status"]
+        self.transition("QUEUED", "queue")
+        self.assertEqual(checkpoint["tasks"][0]["status"], original_status)
+        self.assertEqual(checkpoint["state_hash"], InnovationJournal.digest(
+            {k: v for k, v in checkpoint.items() if k != "state_hash"}))
+
+    def test_restore_validates_every_checkpoint_prefix(self):
+        self.journal.checkpoint()  # sequence 1: task creation
+        self.transition("QUEUED", "queue")
+        self.journal.checkpoint()  # sequence 2
+        self.transition("TRIAGED", "triage")
+        self.journal.checkpoint()  # sequence 3
+        restored = InnovationJournal.restore_json(self.journal.export_json())
+        self.assertEqual(len(restored.checkpoints), 3)
+        self.assertEqual(restored.tasks["task-1"]["status"], "TRIAGED")
+
+    def test_restore_rejects_checkpoint_ahead_of_truncated_event_stream(self):
+        self.transition("QUEUED", "queue")
+        self.journal.checkpoint()
+        data = json.loads(self.journal.export_json())
+        data["events"].pop()
+        with self.assertRaisesRegex(JournalError, "ahead of the event stream"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_checkpoint_state_not_matching_its_prefix(self):
+        self.journal.checkpoint()
+        self.transition("QUEUED", "queue")
+        data = json.loads(self.journal.export_json())
+        cp = data["checkpoints"][0]
+        cp["tasks"][0]["status"] = "QUEUED"
+        snapshot = {k: v for k, v in cp.items() if k != "state_hash"}
+        cp["state_hash"] = InnovationJournal.digest(snapshot)
+        with self.assertRaisesRegex(JournalError, "Checkpoint does not match"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_reordered_checkpoint_history(self):
+        self.journal.checkpoint()
+        self.transition("QUEUED", "queue")
+        self.journal.checkpoint()
+        data = json.loads(self.journal.export_json())
+        data["checkpoints"].reverse()
+        with self.assertRaisesRegex(JournalError, "Checkpoint history is reordered"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_accepts_valid_historical_checkpoint_before_final_event(self):
+        self.journal.checkpoint()
+        self.transition("QUEUED", "queue")
+        restored = InnovationJournal.restore_json(self.journal.export_json())
+        self.assertEqual(restored.tasks["task-1"]["status"], "QUEUED")
+        self.assertEqual(restored.checkpoints[0]["global_seq"], 1)
+
+    def test_restore_rejects_checkpoint_sequence_boolean(self):
+        self.journal.checkpoint()
+        data = json.loads(self.journal.export_json())
+        data["checkpoints"][0]["global_seq"] = True
+        with self.assertRaisesRegex(JournalError, "Invalid checkpoint sequence"):
+            InnovationJournal.restore_json(json.dumps(data))
+
     def test_restart_detects_tampered_event(self):
         self.transition("QUEUED", "queue")
         data = json.loads(self.journal.export_json())
