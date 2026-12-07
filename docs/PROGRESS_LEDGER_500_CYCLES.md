@@ -111,6 +111,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 93 | Inspected draft PR #32 validator tests (14 tests); found no focused wallet/ledger/policy/relationship/loan/cross-record/8 MiB preflight cases. Created full RECOIN snapshot invariant and verification matrix. | Test specification committed; existing tests not run; no code/cloud/DB changes |
 | 94 | Audited current-main RECOIN policy, awards, login rewards, wallet transfers and genesis balances. Identified RE-112 non-finite valuation input, RE-113 non-finite award/freeze inconsistency, RE-114 300-entry history truncation, RE-115 dedupe/daily-cap dependence on truncated history, RE-116 transfer lacks idempotency receipt, RE-117 genesis balances lack ledger postings. Corrected Cycle 92 branch mix-up. | Read-only findings and full remedies committed; no financial mutations |
 | 95 | Designed additive RECOIN full-history, double-entry, idempotency, genesis/opening-balance and versioned snapshot architecture, with phased read-only inventory, isolated rehearsal and approval-gated rollout. | Design-only artifact committed; no SQL, balances, ledgers, wallets or cloud sync changed |
+| 96 | Built source-defined wallet opening-balance model and audited startup loader. Identified RE-118: startup seeds wallets despite existing ledger history; RE-119: malformed ledger can be replaced with []; RE-120: startup migration persists even if pre-migration backup fails. | Read-only findings and full remediation paths committed; no wallet/backup/data changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -3043,3 +3044,37 @@ No SQL/DDL, Supabase schema, wallet, ledger, backup, permission, cloud gate, can
 **Cycle acceptance:** distinct accounting architecture deliverable committed with phased implementation and independent verification criteria.
 
 **Next cycle:** Cycle 96 — prepare a read-only RECOIN wallet-to-ledger reconciliation model from source semantics, identify opening balances and missing event provenance without reading or modifying live wallet records.
+
+
+## Cycle 96 — RECOIN wallet-to-ledger source reconciliation and startup recovery audit
+
+**Objective:** build a source-defined opening-balance model and inspect startup migration behavior for missing/malformed RECOIN wallet and ledger fields.
+
+### Source-defined balances (not live balances)
+- Treasury: 10,000,000 earned balance.
+- 15-Year reserve: 2,500,000 generosity balance.
+- POSITIVE/NEGATIVE/BALANCE/AFEKAYE/WILL pools: zero.
+- Each user wallet: default 100,000 generosity allocation.
+- Descendant wallets: zero.
+- No corresponding genesis ledger postings are created in createDefaultWallets/ensureWallet.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: createDefaultWallets lines ~340–478; ensureWallet around ~6165; loadFromDisk around ~1941–2457; isValidLoadedState around ~826.
+- ensureWallet contains a ledger-history guard, but startup backfill bypasses it.
+- isValidLoadedState checks users/Owner/policies/sectors/descendants but not RECOIN ledger/wallet structure.
+
+### Findings
+- **RE-118:** startup loadFromDisk seeds default wallets whenever recoin_wallets is missing/empty, even if recoin_ledger contains history; this bypasses ensureWallet's protection.
+- **RE-119:** a structurally accepted state with non-array recoin_ledger is reset to [] and marked dirty; malformed historical data may be lost.
+- **RE-120:** startup backfill attempts createBackupBundle; if it fails, catch records BACKUP_CREATE_FAILED but then unconditionally calls persistToDisk(parsed), allowing migration without verified pre-migration backup.
+- **RE-117 refinement:** code-defined opening balances exist without genesis postings; no live wallet values were inspected.
+
+### Deliverable
+Created `docs/RECOIN_STARTUP_WALLET_RECONCILIATION_AUDIT.md`, commit `3ee357c250d4be10f2fc1e43f05255c3c1373eb7`. It defines read-only reconciliation fields, fail-closed startup behavior and exact tests.
+
+### Approval and preservation
+Startup migration, RECOIN recovery and backup-gate changes require explicit Owner approval. No live wallet/balance/ledger/backup contents, DB rows, secrets or user data read. No startup, restore, backup, SQL or financial mutation executed.
+
+**Cycle acceptance:** three distinct startup/data-preservation issues have complete remediation paths.
+
+**Next cycle:** Cycle 97 — inspect all RECOIN transaction/award call sites and authorization routes; map each source to verification evidence and approval path; identify unverified issuance paths without issuing awards or transfers.
