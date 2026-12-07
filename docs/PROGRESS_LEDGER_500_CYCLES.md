@@ -3382,7 +3382,27 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup artifact integrity audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 59  
+**Meaningful cycles completed:** 60  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `667c48e971a074f53221926e905ac799fe71dd96`  
 **Next cycle:** Cycle 111 — inspect backup manifest schema/version compatibility, timestamp ordering, archive format evolution and recovery candidate selection; ensure older verified backups remain readable without mutation. No live backup access or migration.
+
+
+## Cycle 111 — Backup schema compatibility and recovery candidate ordering audit
+
+**Objective:** inspect local backup manifest versioning, state migration paths, timestamp ordering and record-count verification.
+
+**Evidence:** `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`.
+
+**Findings:** RE-172: local backup manifest/archive format is unversioned, unlike encrypted backup bundle; RE-173: recovered backup candidates pass a minimal validator but bypass the normal primary-load migration/defaulting pipeline; RE-174: recovery candidate ordering trusts unvalidated lexicographic `created_at` strings; RE-175: `BackupRecordCounts` defines 11 fields but verification compares only 9, omitting quantum experiments and AFEKAYE sessions.
+
+**Deliverable:** `docs/BACKUP_SCHEMA_COMPATIBILITY_RECOVERY_ORDER_AUDIT.md`, commit `d03515ceee2fe6df7cc2d1404e0da16462f512ad`. It includes root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next action for all four findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner approval required for backup schema and recovery migration changes. No backup, manifest, state file, migration, database, permission, canonical-root or protected-descendant operation occurred. No tests run.
+
+**Cycle acceptance:** distinct backup compatibility and recovery-selection audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 60  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `31f614cd8878411f8c2b394bd0c5a453f5fc0831`  
+**Next cycle:** Cycle 112 — inspect encrypted backup import/restore format validation, KDF/AEAD parameter bounds, staged import lifecycle and cleanup safeguards; verify no unapproved live restore can occur. No import, restore or cleanup operation.
