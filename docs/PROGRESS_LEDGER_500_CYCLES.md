@@ -4357,3 +4357,32 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** afcd29faabf41906c2da54f3c289ae1f857df738  
 **Next cycle:** Cycle 152 — inspect Express async error propagation, default error handling, parser/validation failures and direct out.error responses for any additional raw error disclosure path outside the five getSafeErrorMessage call sites. Do not trigger production errors.
+
+## Cycle 152 — Express async error propagation and default error boundary audit
+
+**Objective:** inspect async route promise handling, parser failures, final error middleware and direct backup error responses outside getSafeErrorMessage.
+
+**Evidence:**
+- package.json blob 29de41aeaaea5486b4556ac03e3149f699bc618f uses Express 4.21.2.
+- server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 250–270, installs JSON parsers; no custom four-argument error middleware was found.
+- Nine async routes exist; at least five have awaited operations outside local try/catch: auth login/Supabase sign-in, Owner Supabase status, sync, verify Promise.all, and project archive token verification.
+- No asyncHandler wrapper is imported or used in main server.ts. Express 4 does not automatically forward rejected promises from async handlers.
+- Server uses Vite middleware when NODE_ENV is not production and binds 0.0.0.0. Default development error handling can expose stack traces; parser errors have no safe JSON mapping.
+- Backup create/verify/export/import/restore routes also return store-provided out.error/report.errors directly. Store catch paths derive some backup messages from Error.message. This is a RE-238 revalidation, not a new finding.
+
+**Finding RE-239:** async route rejections and parser errors lack a centralized safe error boundary. Unwrapped rejected promises may become unhandled rejections/process failures under Node runtime policy; parser/forwarded errors fall to Express default handling, which may return inconsistent HTML and development stack details. No crash or disclosure was triggered.
+
+**Remediation:** add a shared async route wrapper (or carefully reviewed Express 5 migration), final four-argument error middleware, typed safe public error codes, correlation IDs, generic 400/413/500 JSON envelopes and restricted redacted diagnostics. Wrap all async handlers; remove reliance on process-level unhandled rejection behavior. Add direct backup out.error routes to the same safe envelope. Alternative: individually wrap the five unprotected async routes and install generic final middleware immediately.
+
+**Verification:** rejected promise/sync throw/non-Error rejection; each unwrapped route; malformed/oversized/aborted JSON; development and production modes; response-already-sent/streaming; assert process stays alive, no unhandled rejection, no stack/path/body/secret in response, and all auth/Owner tests pass.
+
+**Approval/status:** Owner approval required for Express error contract, wrapper/framework changes, dev binding changes, diagnostics and API response changes. Inspected; weakness confirmed statically; no runtime failure/disclosure demonstrated; solution/alternative designed; no source changes; no provider/malformed request triggered; not runtime-tested; not independently verified.
+
+**Deliverable:** docs/EXPRESS_ASYNC_ERROR_BOUNDARY_AUDIT.md, commit f7f3aba8163665a3ae30e728f6e6359514344d34.
+
+**Cycle acceptance:** distinct request/error propagation weakness with exact evidence, root cause, security/availability impact, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 94  
+**Target:** 500  
+**Last verified documentation checkpoint:** f7f3aba8163665a3ae30e728f6e6359514344d34  
+**Next cycle:** Cycle 153 — inspect the test and build/deploy configuration for whether Express 4 async errors and the new safe error policy are covered by CI; identify whether an existing branch already has an async wrapper or tests that should be reused rather than duplicated. No deployment.
