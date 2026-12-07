@@ -5741,3 +5741,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Last verified documentation checkpoint:** `d32f97f4e5f192dc1098d05d6cc2d58e419b01e5` (Cycle 199 audit report; ledger update follows).  
 **Next cycle:** Cycle 200 — read-only audit of restore rollback and post-restore seal/audit consistency, including failures after primary commit but before last-good promotion and mismatches between disk, memory and seal state. Do not execute restore or induce filesystem failures.
 
+
+
+## Cycle 198 — external connector credential, allowlist and endpoint-security audit
+
+**Objective:** inspect credential lifecycle, token storage, secret exposure, OAuth scopes, webhook verification, connector allowlist and SSRF/egress boundary. Read-only; no credential, token, connector, URL or webhook operation.
+
+**Positive controls:** catalog exposes configured booleans, not secret values; non-Owner channel requests require Owner review; only Owner approves/revokes; auth mechanism is enum-validated; scopes documented; probe does not reveal credentials; external calls are not currently executed.
+
+**Findings:**
+- **RE-318:** no OAuth callback/PKCE/token exchange/refresh/revoke, encrypted token vault, webhook HMAC verification/replay defense or actual connector adapter found. Catalog is descriptive only. Remedy: Owner-approved server-only credential broker and adapters; alternative keep external connectors disabled. Owner approval required.
+- **RE-319:** arbitrary connector_key string accepted without resolving against catalog or binding auth mechanism/scopes/adapter version. Remedy: closed immutable server registry and allowlisted dispatch; alternative internal_bus only. Owner approval required.
+- **RE-320:** authenticated GET /api/governance/connections returns connector secret_env_var names and credential_configured booleans to all authenticated users. No secret values returned. Remedy: role-filtered catalog; configuration diagnostics Owner-only. Owner approval required.
+- **RE-321:** external URI guard accepts HTTP and blocks only selected host patterns; no DNS resolution/pinning or comprehensive IPv6/reserved-range validation. No outbound fetch occurs in inspected path, so no current SSRF demonstrated. Remedy: HTTPS-only DNS-pinned egress allowlist or fixed Owner-maintained endpoint IDs. Owner approval required.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; full report `docs/EXTERNAL_CONNECTOR_CREDENTIAL_AND_EGRESS_AUDIT.md`, commit `7fb81dc6c895cd7b81f87076a7f35d52e474da1e`, verified fetched blob `55b7e5a1a2224a8da5c799c7dcfa717ad725c19a`.
+
+**Status:** inspected; RE-318/319/320/321 confirmed statically; solutions designed; no credentials/tokens/external URL/webhook/connector/source/state/database/Supabase/production operation or runtime tests.
+
+**Cycle acceptance:** four distinct connector credential/registry/metadata/egress weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. No connector lifecycle is claimed as operational.
+
+**Meaningful cycles completed:** 153  
+**Target:** 500  
+**Last verified documentation checkpoint:** `7fb81dc6c895cd7b81f87076a7f35d52e474da1e` (Cycle 198 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 199 — audit security incident persistence, append-only archive integrity, alerting, retention and owner recovery paths. Read-only; do not generate test incidents or alter security records.
