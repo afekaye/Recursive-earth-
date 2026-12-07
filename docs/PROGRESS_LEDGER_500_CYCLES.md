@@ -5442,3 +5442,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `c015d0038058639f88586b83adaf68bb7e3a1e1b` (Cycle 190 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 191 — audit local offline queue identity isolation, persistence limits, queue corruption/recovery, payload size and logout/account-switch behavior. Read-only; do not enqueue or clear user queue data.
+
+
+## Cycle 191 — offline queue identity isolation, capacity and corruption-recovery audit
+
+**Objective:** inspect IndexedDB queue ownership, account switching/logout, payload validation/size, retention, malformed-record handling and tests. Read-only; no queue/account/token operation.
+
+**Positive controls:** IndexedDB writes wait for transaction completion; unavailable storage is distinct from empty; queue sorted by timestamp/ID; bearer token is not part of the mutation record. No active enqueue call site was found, so queue helper appears unintegrated.
+
+**Findings:**
+- **RE-300:** queue DB/store is origin-wide and keyed only by mutation ID; `OfflineMutation` lacks creator/user ID; list returns all records; server applies queued mutations under the current authenticated actor. If populated and shared across accounts, User B could see/replay User A's mutation under B's authority. Latent risk, not evidence of live cross-account queue data. Remedy: mandatory creator identity, per-user namespace, server actor binding, preserve-but-isolate old queues on account switch. Owner approval required.
+- **RE-301:** enqueue has no schema/payload/queue-size/retention bounds; one malformed record can throw during sort and make the entire queue return null; no quarantine/recovery. Tests cover only unavailable storage and sorting. Remedy: strict validation, byte/count quotas, non-destructive quarantine, per-record recovery; online-only alternative. Owner approval required.
+- **Revalidations:** RE-299 no active RECOIN offline queue; RE-160 durable commit before queue acknowledgement; RE-287 transfer idempotency prerequisite.
+
+**Evidence:** `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `src/components/AuthGate.tsx` blob `95ddd11385f7f5ba41172dfbd048d36ae825df26`; full report `docs/OFFLINE_QUEUE_IDENTITY_AND_RECOVERY_AUDIT.md`, commit `c0bade356634bb5fb8104ffe9d5d880f95021636`, verified fetched blob `fd4403ff1de03469c6dc602135d14b88cb191b70`.
+
+**Status:** inspected; RE-300/301 confirmed statically; solutions designed; RE-299/160/287 revalidated; no queue/account/token/state/source/database/Supabase changes or browser runtime tests.
+
+**Cycle acceptance:** two distinct offline queue identity/capacity weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Latent risks are not misrepresented as active.
+
+**Meaningful cycles completed:** 133  
+**Target:** 500  
+**Last verified documentation checkpoint:** `c0bade356634bb5fb8104ffe9d5d880f95021636` (Cycle 191 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 192 — audit offline snapshot freshness/version binding, stale-read fallback, cache invalidation and whether restored snapshots can overwrite newer server state. Read-only; do not restore or overwrite snapshots.
