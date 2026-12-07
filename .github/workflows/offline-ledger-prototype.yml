@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "prototype/cycle-248-durable-offline-idempotency-2026-12-07"
+      - "prototype/cycle-250-offline-grant-state-validation-2026-12-07"
     paths:
       - "docs/prototypes/durable_offline_idempotency.py"
       - "docs/prototypes/test_durable_offline_idempotency.py"
