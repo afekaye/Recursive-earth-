@@ -64,6 +64,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 46 | Designed a unified Owner mutation transaction boundary: verified pre-operation backup, candidate-state validation, strict journaled primary/last-good commit, atomic audit receipt, session invalidation, action-bound step-up, and separately approved outbox-based external sync. | Transaction architecture and failure matrix documented; no code or external systems changed |
 | 47 | Audited current-main RECOIN wallets, issuance, ledger, rewards, transfers, reporting, and policy. Confirmed ledger truncation, missing double-entry debits, non-atomic success responses, auto-verified LOVE rewards, unledgered opening balances, circulation double-counting, missing approval workflow, and absent borrow/lend implementation. | Critical financial-integrity and programme-completeness gaps documented; no balances or transactions changed |
 | 48 | Audited current-main runtime topology, local persistence, offline queue, OS profile coverage, and AFEKAYE/WILL interfaces; documented the Owner-approved three-layer resilience, portable-runtime, governed-upgrade and standby architecture with remediation paths RE-052–RE-054. | Source-level findings and design deliverable recorded; no production code or tests changed/run; implementation remains separately approval-gated |
+| 49 | Designed workload consistency classes, a quorum/fencing-based three-node state machine, safe degraded-mode rules, rotational scheduling gates, candidate RTO/RPO targets, and a deterministic fault-injection acceptance matrix. | Design artifact committed on ledger branch; candidate targets explicitly unapproved; no production changes or runtime tests |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1380,3 +1381,56 @@ Design only; no code, credentials, user records, backups, Supabase data, or prod
 **Cycle acceptance:** meaningful source-level finding and design deliverable recorded; each newly discovered gap has root cause, evidence, solution, alternative, dependencies, security/data implications, implementation/verification path, approval status and exact next action. Cycle 48 is documented, not an implementation milestone.
 
 **Next cycle:** Cycle 49 — define workload consistency classes, critical/noncritical task classes, three-layer state machine, quorum/fencing assumptions, and measurable RTO/RPO targets; keep design isolated and production unchanged.
+
+
+## Cycle 49 — Workload consistency classes, failover state machine and recovery objectives
+
+**Objective:** continue the Owner-approved resilience design by resolving a critical architecture ambiguity: how the three layers can share work and rotate without creating conflicting authoritative writers or unsafe financial replay.
+
+### Finding
+A three-layer design that lets all layers independently commit the same authoritative operations would create split-brain, stale-write and duplicate-transaction risks. Rotational scheduling must therefore be separated from write authority. Each authoritative data domain requires one quorum-elected writer at a time, with the other nodes ready for continuity/recovery.
+
+### Solution designed
+Created `docs/THREE_LAYER_CONSISTENCY_STATE_MACHINE_RTO_RPO.md` on the existing documentation branch. It defines:
+- Five operation consistency classes: authoritative security/financial; core user work; sector artefacts/collaboration; derived/cache; and low-priority telemetry/standby intelligence.
+- A proposed 2-of-3 durable quorum and monotonically increasing fencing epochs for strong commits.
+- Safe degraded/read-only mode when quorum is unavailable; offline actions remain pending and cannot be reported as committed.
+- Node lifecycle states from bootstrapping/catching-up through standby/active, degraded/fenced/quarantined, diagnosis, isolated repair, verification and controlled rejoin.
+- Health-aware role rotation with stable handoff, checkpoint, lease transfer, cooldown and rotation suspension during incidents.
+- Candidate RTO/RPO targets, clearly marked as engineering proposals requiring feasibility benchmarking and Owner approval.
+- Fourteen fault-injection acceptance scenarios, including split-brain, lost response after commit, stale leader, two-node failure, storage failure, duplicate replay, schema mismatch and repaired-node rejoin.
+
+### Mandatory Fix-or-Solution register
+- **RE-055 — Uncontrolled multi-writer rotation could cause split-brain and duplicate financial effects.**
+  - Root cause: rotation was described without an explicit authoritative-writer and consensus contract.
+  - Evidence: three-layer requirements plus the existing single-process/local-store topology audited in Cycle 48; no current three-node quorum/fencing implementation was found.
+  - Solution: one quorum-elected writer per authoritative domain, 2-of-3 durable commit, monotonic fencing epochs, actor-bound idempotency and fail-closed minority behavior.
+  - Alternative: single-writer managed database with independently failed-over application nodes; less distributed complexity but still requires tested storage failover and fencing.
+  - Dependencies: independent nodes, quorum/lease service, durable replicated journal, clock/lease safety assumptions, monitoring and fault-injection harness.
+  - Security/data implications: no acknowledged Class A financial/security mutation without durable quorum; minority partition remains read-only for strong consistency; no replay of uncertain non-idempotent work.
+  - Implementation: simulator first; verify election/fencing and replay; then infrastructure feasibility and reversible migration proposal.
+  - Verification: 1-vs-2 partition, stale leader, leader crash at each commit boundary, duplicate/reordered replay and two-node outage; prove no split-brain or duplicate RECOIN effect.
+  - Approval: architecture approved; simulator is isolated design/test work; infrastructure, production, financial and database changes require separate approval.
+  - Exact next action: build a deterministic, dependency-free simulator for node transitions, quorum, fencing and failover fault cases.
+
+- **RE-056 — Recovery objectives and consistency requirements were previously unspecified.**
+  - Root cause: “instant takeover/no data loss” had no measurable workload-specific definitions.
+  - Evidence: current source audit identified local state and browser queue; no RTO/RPO or consistency class contract was found in inspected source/docs.
+  - Solution: define operation classes and candidate RTO/RPO by class; require quorum durability for acknowledged critical operations and explicit pending status for offline actions.
+  - Alternative: defer numeric targets and specify only relative priority until infrastructure is costed; this delays measurable service acceptance.
+  - Dependencies: deployment topology, storage/replication latency, workload profiles, recovery metrics and Owner-approved cost envelope.
+  - Security/data implications: targets must not incentivize bypassing quorum, weakening authentication, or accepting unverified financial writes.
+  - Implementation: benchmark fault-injection simulator and candidate topologies; set final service objectives only after evidence.
+  - Verification: measure p50/p95/p99 detection, election, replay and recovery; test no-loss of acknowledged critical commits and correct pending/committed UI.
+  - Approval: candidate targets are not approved commitments; final targets/infrastructure require Owner review.
+  - Exact next action: implement the isolated simulator and record reproducible timing/fault results.
+
+### Deliverable and verification
+- Created `docs/THREE_LAYER_CONSISTENCY_STATE_MACHINE_RTO_RPO.md`.
+- Documentation commit: `fa892351e567c74893e493d7291053c7499e8d60`.
+- No production code, database, Supabase, permissions, secrets, backups, user data, canonical roots, protected descendants, deployment or external systems were changed.
+- No runtime tests or simulator execution were performed in this cycle; none are claimed.
+
+**Cycle acceptance:** distinct design deliverable and two new remediation entries recorded with root cause, evidence, alternatives, dependencies, security/data implications, implementation/verification path, approval status and exact next action.
+
+**Next cycle:** Cycle 50 — build a deterministic isolated three-node simulator covering election, quorum, fencing, role rotation and crash/partition/replay cases; do not connect production data or credentials.
