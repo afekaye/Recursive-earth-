@@ -9,12 +9,12 @@
 
 The existing audit subsystem provides useful operational logging and accidental-corruption checks: active logs are capped at 500 when archival succeeds, archive chunks are read back and hashed, and the index records each chunk hash. It is not a tamper-evident security ledger and must not be reused as the session recovery journal.
 
-Three separate gaps were found:
+Two new gaps and one revalidation of a previously recorded persistence finding were identified:
 - RE-231: recordAudit returns an entry even when durable application-state persistence failed.
 - RE-232: audit archive integrity is hash-only and the index/chunks are not externally signed; an actor able to rewrite both can forge a consistent archive.
 - RE-233: archived audit chunks have no enforced retention/pruning policy in the inspected path, so the archive and personal/operational details can grow indefinitely.
 
-## Finding RE-231 — audit event API does not report persistence failure
+## Revalidation of RE-160 — audit event API shares the existing persistence false-success defect
 
 ### Evidence
 
@@ -25,7 +25,7 @@ Three separate gaps were found:
 
 ### Root cause and impact
 
-Audit creation, archive retention and durable state persistence have no shared success contract. A filesystem error can leave the new audit event only in memory while the caller receives a normal AuditLogEntry. After restart, that event may be absent. The failure event itself is also only pushed in memory after the failed persistence attempt. This can create gaps in security/audit history without the caller knowing.
+This is not a new root cause or a new finding ID. It is a concrete audit-log call-site manifestation of RE-160, already recorded in the historical ledger: the shared void persistToDisk() API suppresses write failure outcomes and mutation callers can report success without a durable commit. Audit creation inherits that same defect. A filesystem error can leave the new audit event only in memory while the caller receives a normal AuditLogEntry. After restart, that event may be absent. The failure event itself is also only pushed in memory after the failed persistence attempt. This can create gaps in security/audit history without the caller knowing.
 
 ### Remediation
 
@@ -100,6 +100,10 @@ Alternative: keep all current archives untouched and introduce only disk-usage m
 
 Generate multiple archive chunks in a disposable directory; verify no deletion occurs without an explicit policy/hold decision; test held and expired entries, audit evidence export, archive hash/signature verification, retention scheduler crash/restart, and disk quota alerts. Assert no open incident evidence is removed and no sensitive secret enters archive content.
 
+## Cross-reference and non-duplication
+
+The audit-write false-success behavior described above is already covered by RE-160 in the historical ledger (void persistence writer and mutation APIs returning success without a durable commit). It is retained here as route-level evidence for the audit subsystem, not assigned a new finding ID and not counted as a separate defect.
+
 ## Recovery-journal separation decision
 
 The existing audit archive must **not** be used as the session recovery journal:
@@ -116,6 +120,6 @@ The recovery journal must use the dedicated integrity/privacy design from Cycle 
 
 **Owner approval required:** audit result API changes, critical-operation gating, signed archive format, external audit sink, retention classes, redaction, archive migration and deletion policy.
 
-**Status:** three findings inspected and investigated; solutions and alternatives designed; no code changes; no tests executed in this session; not independently verified. Existing active-log retention and hash read-back controls are preserved. No audit entries, archives, backup, database, session, secret, RECOIN balance or deployment changed.
+**Status:** two new findings (RE-232 and RE-233) inspected and investigated, plus RE-160 revalidated; solutions and alternatives designed; no code changes; no tests executed in this session; not independently verified. Existing active-log retention and hash read-back controls are preserved. No audit entries, archives, backup, database, session, secret, RECOIN balance or deployment changed.
 
 **Exact next action:** Owner review of durable audit result semantics, signed security-event stream and retention classes. After approval, implement the result contract and fault-injection tests first; do not prune or rewrite existing archives.
