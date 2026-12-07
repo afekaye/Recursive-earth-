@@ -90,6 +90,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 72 | Audited AFEKAYE/WILL session persistence. Identified RE-077: WILL history truncates at 100 with no archive found; RE-078: AFEKAYE session append path has no visible retention ceiling. Designed separate consent-aware durable standby job queue with leases, fencing, idempotency and privacy controls. | Read-only findings/design committed; standby not enabled; Owner retention policy required |
 | 73 | Audited existing WILL/AFEKAYE consent and privacy model. Identified RE-079: assistant access permission is not separate opt-in for proactive standby; RE-080: no user-controlled session export/pin/clear/expiry workflow found. Defined consent, quiet-hours, context, retention and privacy gates. | Read-only findings/design committed; no standby/data collection enabled; Owner policy approval required |
 | 74 | Audited Owner claim, logout/session revocation and user-governance persistence. Identified RE-081: logout always returns success although durable revocation may fail; RE-082: Owner claim/governance continue when pre-operation backup returns null. Documented remedies. | Read-only security findings and full remediation paths committed; no auth/permission/backup changes |
+| 75 | Inspected custom HMAC and Supabase JWT auth paths. Identified RE-083: Supabase fallback skips local revocation lookup and uses user ID as session ID; RE-084: ephemeral HMAC signing key invalidates custom sessions after restart when SESSION_SECRET is absent. Documented safe fixes and test matrix. | Read-only security findings committed; no tokens/secrets/auth settings changed; approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2370,3 +2371,42 @@ Created `docs/AUTH_SESSION_REVOCATION_PERSISTENCE_AUDIT.md`, commit `318ca73d9fe
 **Cycle acceptance:** two distinct security-sensitive false-success/backup-gate findings have complete remediation paths.
 
 **Next cycle:** Cycle 75 — inspect session token verification, expiry, signature, revocation lookup and restart behavior using source only and synthetic fixtures.
+
+
+## Cycle 75 — Supabase session revocation and token lifecycle audit
+
+**Objective:** inspect custom HMAC and Supabase JWT authentication paths, token expiry and revocation semantics.
+
+### Evidence
+- `server/security.ts`, blob `56a6032d9ed2dad5121737139d649e19261c70ae`: custom HMAC token has 12-hour expiry and timing-safe signature check; ephemeral key generated at process startup if SESSION_SECRET absent.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: requireAuth checks revoked sid for custom token path; Supabase fallback sets namespaced session ID from authUserId and proceeds without checking local revocation.
+- `server/supabaseSync.ts`, blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`: verifySupabaseAccessToken uses `sb.auth.getUser(token)` but returns only authUserId/email, no session ID.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: local revokeSession/isSessionRevoked methods.
+
+### RE-083 — Supabase fallback bypasses local session revocation lookup
+- **Root cause/evidence:** custom HMAC path checks isSessionRevoked(payload.sid); Supabase fallback does not check after verification and assigns `sb_<authUserId>`.
+- **Impact:** a Supabase JWT may remain accepted after logout until provider expiry/revocation. This is a confirmed code-path gap; no compromise observed.
+- **Solution:** extract a stable session identifier only from a Supabase-verified JWT (prefer session_id claim); use that session identifier in the revocation index and check it in fallback. Make revocation durable.
+- **Critical caution:** do not check a revoked user ID as if it were a session ID; that would block every future session for that user.
+- **Alternative:** dedicated server-side session table keyed by verified Supabase session ID and provider-supported sign-out.
+- **Dependencies/security/data:** verified claim contract, durable revocation, expiry/retention and disposable Supabase integration tests; never log raw tokens.
+- **Verification:** two sessions for one user; revoke one; only that session rejected after restart; other session remains valid; persistence failure does not report success.
+- **Approval:** auth/provider/schema changes require Owner approval.
+- **Next action:** define verified session-ID extraction and disposable tests.
+
+### RE-084 — Ephemeral signing key invalidates custom sessions after restart
+- **Root cause/evidence:** security.ts generates a random key at boot and getSigningKey uses SESSION_SECRET or that ephemeral value.
+- **Impact:** secure fail-closed behavior but all custom sessions become invalid after process restart if SESSION_SECRET is unset; multi-layer instances with different ephemeral keys cannot validate each other's tokens.
+- **Solution:** require stable high-entropy SESSION_SECRET in production and fail readiness/startup if missing; ephemeral fallback only in explicitly identified dev/test; provision approved shared key to layers through a secret manager.
+- **Alternative:** asymmetric signing via managed key service with key IDs/rotation.
+- **Dependencies/security/data:** deployment-mode inventory, secret manager, rotation policy, readiness check and multi-layer key provisioning.
+- **Verification:** production missing secret fails readiness; configured secret survives restart; key rotation behavior tested; no secret logged or committed.
+- **Approval:** production configuration/secret changes require Owner approval.
+- **Next action:** inventory deployment modes and confirm presence without exposing secret value.
+
+### Deliverable and preservation
+Created `docs/SUPABASE_SESSION_REVOCATION_TOKEN_LIFECYCLE_AUDIT.md`, commit `f426ad135af59e12fc04a1fd27ae82d9fc5a3adb`. Read-only review; no live auth, tokens, secrets, sessions, environment variables, source, database, permissions, backup, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** two distinct auth lifecycle issues have complete remediation paths and exact next actions.
+
+**Next cycle:** Cycle 76 — inspect login/claim rate limiting and security-incident persistence, including restart behavior.
