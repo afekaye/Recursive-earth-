@@ -4204,9 +4204,15 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Deliverable:** `docs/SECURITY_AUDIT_LOG_DURABILITY_INTEGRITY_RETENTION_AUDIT.md`, commit `cde1107f8b2bdb794df603de2cfb1332785e6ae7`.
 
-**Cycle acceptance:** three distinct audit subsystem weaknesses with exact evidence, root causes, alternatives, security/privacy implications, implementation steps and measurable verification criteria.
+**Cycle acceptance:** two distinct new audit subsystem weaknesses (RE-232/RE-233) with exact evidence, root causes, alternatives, security/privacy implications, implementation steps and measurable verification criteria; RE-160 was revalidated but not recounted.
 
 **Meaningful cycles completed:** 88  
 **Target:** 500  
 **Last verified documentation checkpoint:** `cde1107f8b2bdb794df603de2cfb1332785e6ae7`  
-**Next cycle:** Cycle 147 — inspect how critical security/Owner operations consume recordAudit() and decide which must require durable audit receipts versus which can remain best-effort; build a route-level impact map without invoking any production operation.
+**Next cycle:** Cycle 147 — inspect audit archive chunk/index failure and retry behavior; determine whether a committed chunk with a failed index update can become orphaned or duplicated on retry, and document the safe reconciliation path. No archive mutation.
+
+## Non-counted revalidation — Cycle 147 route-level impact map for RE-160
+
+Inspected the main-branch critical call sites without invoking any route or mutating state. The RECOIN transfer route (server.ts around line 2854) returns HTTP success when transferRecoin() returns ok. transferRecoin() mutates both wallets and ledger, calls recordAudit(), calls void persistToDisk() again, and returns {ok:true} without a durable commit receipt. Owner credential claim, user governance and global policy update follow the same shared void persistence pattern. This is a concrete route-level confirmation of RE-160 already documented in the historical ledger; it is not a new finding and is not counted. No production operation or financial transaction was executed.
+
+**Next meaningful task:** Cycle 147 — inspect audit archive chunk/index failure and retry behavior; determine whether a committed chunk with a failed index update can become orphaned or duplicated on retry. No archive mutation.
