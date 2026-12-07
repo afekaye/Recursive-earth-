@@ -8,6 +8,7 @@ on:
       - "docs/prototypes/recoin_love_transaction_model.py"
       - "docs/prototypes/recoin_immutable_history_model.py"
       - "docs/prototypes/typed_persistence_result_model.py"
+      - "docs/prototypes/single_writer_offline_replay_model.py"
       - "docs/RECOIN_LOVE_TRANSACTION_STATE_MACHINE_RECEIPTS.md"
       - "docs/RECOIN_APPROVAL_SETTLEMENT_FIELD_CONSUMERS.md"
       - ".github/workflows/recoin-love-model.yml"
@@ -31,11 +32,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile isolated persistence and RECOIN contract models
-        run: python -m py_compile docs/prototypes/recoin_love_transaction_model.py docs/prototypes/recoin_immutable_history_model.py docs/prototypes/typed_persistence_result_model.py
+      - name: Compile isolated persistence, replay and RECOIN contract models
+        run: python -m py_compile docs/prototypes/recoin_love_transaction_model.py docs/prototypes/recoin_immutable_history_model.py docs/prototypes/typed_persistence_result_model.py docs/prototypes/single_writer_offline_replay_model.py
       - name: Run typed persistence outcome tests
         run: python -m unittest discover -s docs/prototypes -p "typed_persistence_result_model.py" -v
       - name: Run isolated RECOIN transaction contract tests
         run: python -m unittest discover -s docs/prototypes -p "recoin_love_transaction_model.py" -v
       - name: Run immutable history and archive tests
         run: python -m unittest discover -s docs/prototypes -p "recoin_immutable_history_model.py" -v
+      - name: Run single-writer and offline replay tests
+        run: python -m unittest discover -s docs/prototypes -p "single_writer_offline_replay_model.py" -v
