@@ -14,7 +14,7 @@
 
 These controls are not per-field or cumulative descendant-data limits. A 10 MB request ceiling still permits large repeated mutations, and the inspected state validator does not enforce array depth/count or serialized descendant size.
 
-## Finding RE-314 — descendant version history and changelog data grow without bounds
+## Finding RE-317 — descendant version history and changelog data grow without bounds
 
 **Root cause/evidence:** `evolveDescendantVersion()` trims but does not length-limit `new_version` or `changelog`, then unshifts a new `version_history` entry on every call. There is no maximum entry count, cumulative byte budget, duplicate-version rule, or archival policy in the inspected method. The HTTP route checks only that `new_version` is a non-empty string and passes the changelog through. The type defines unrestricted strings. Backup validation checks only that `version_history` is a non-empty array.
 
@@ -32,7 +32,7 @@ These controls are not per-field or cumulative descendant-data limits. A 10 MB r
 
 **Status:** inspected; unbounded history and field lengths confirmed statically; preferred/alternative remedies designed; no oversized input or runtime test; not independently verified; Owner approval required.
 
-## Finding RE-315 — descendant metadata arrays and lineage depth have no cumulative bounds
+## Finding RE-318 — descendant metadata arrays and lineage depth have no cumulative bounds
 
 **Root cause/evidence:**
 - `createDescendant()` accepts `protected_resources` and `modules` arrays without count/byte limits; name, purpose and runtime are trimmed or defaulted but not length-limited. The route filters array element types but does not cap array length or individual string size.
@@ -68,8 +68,8 @@ These controls are not per-field or cumulative descendant-data limits. A 10 MB r
 
 ## Remediation register and acceptance
 
-- **RE-314:** unbounded version-history count and version/changelog lengths; immutable version archive, strict byte limits and release-volume controls designed; Owner approval required.
-- **RE-315:** unbounded descendant metadata arrays and copied lineage depth; shared schema/byte validator and parent-ID lineage registry designed; Owner approval required.
+- **RE-317:** unbounded version-history count and version/changelog lengths; immutable version archive, strict byte limits and release-volume controls designed; Owner approval required.
+- **RE-318:** unbounded descendant metadata arrays and copied lineage depth; shared schema/byte validator and parent-ID lineage registry designed; Owner approval required.
 - RE-271, RE-312/313 remain open; no duplicate IDs.
 - No source/state/descendant/lineage/version/backup/database/Supabase/production changes occurred.
 - **Next task:** Cycle 199 — read-only audit of backup and restore handling for descendant histories/lineage, including whether restore validation verifies referenced parents, generation continuity, version ordering and total resource budgets. Do not import, restore, or modify backups.
