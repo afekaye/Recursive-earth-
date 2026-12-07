@@ -6245,3 +6245,41 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **PR #37:** Draft/open/unmerged; current main still has automatic pruning.
 - **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 215 Owner backup status route/UI audit, read-only.
+
+
+## Cycle 215 — Owner backup status route and UI audit
+
+**Objective:** Map the existing Owner backup status route, response contract, backing store methods and Owner UI; identify where capacity, full-inventory and degraded-durability states can be surfaced without exposing paths or secrets.
+
+**Baseline:** application main `b26e12c1ec15377759ac540bac60be9c15c77473`; ledger branch before this update `3477d761ba2cc72b82f5faf6e57e71a1b6d59040`.
+
+**Deliverable:** `docs/BACKUP_OWNER_STATUS_ROUTE_UI_AUDIT_CYCLE_215.md`. Static mapping of `GET /api/owner/backups`, its `requireAuth` + `requireOwner` guard, `BackupSystemStatus`, `getBackupStatusSnapshot()`, manifest/quarantine inventory functions and Owner UI insertion points.
+
+**Evidence:** `server.ts:1613–1617`; `server/store.ts:8552–8574`; `src/types/recursiveEarth.ts:1259–1325`; `src/components/OwnerAuthorityView.tsx:721–920`; `server/backupManager.ts:246 onward, 348 onward`. These locations refer to the inspected source baseline and must be refreshed after source changes.
+
+**Findings:** the existing Owner route is server-side Owner-gated. Its status response provides primary/last-good sizes, persistence error/lock, recovery event, parseable backup manifests and quarantine metadata, encrypted export/restore timestamps, staged import count, audit archive status and unresolved sync-conflict count. The status contract has no capacity metrics/states, reserve/pause reason, growth forecast, full artifact inventory, scan ID/hash, orphan/malformed/temp/collision/symlink classifications or typed durability result. `listBackupManifests()` skips malformed sidecars and does not inventory orphan archives or all directory entries; `listQuarantinedFiles()` skips malformed metadata and is not a full quarantine inventory. The Owner UI already has a suitable Owner-only status panel but does not render the missing Cycle 214 capacity/inventory/durability fields.
+
+**Existing findings revalidated:** RE-261, RE-329, RE-331, RE-356 and RE-160. No new primary issue ID was created. The path/secret boundary remains Owner-only; the inspected response types have filenames and diagnostic metadata but no explicit absolute-root field. Any future public/non-Owner DTO must exclude raw paths, filesystem errors, actor emails, hashes and quarantine diagnostics.
+
+**Resolution status:** read-only audit complete. Remedies, alternatives, dependencies, data/security implications, Owner approval gates and measurable acceptance criteria are recorded in the linked report. Capacity adapter, read-only complete-inventory scanner and typed durability adapter remain proposed/approval-gated; no UI, route or source implementation was made.
+
+**Tests and operations:** static source/document inspection only. Route authorization confirmed from source. No tests run, no live API request, no filesystem scan, no backup operation, no source/UI/test/database/Supabase/financial/permission/production mutation.
+
+**Cycle acceptance:** route, authorization boundary, response contract, inventory implementation, UI insertion points and missing capacity/inventory/durability fields are mapped. Existing findings have concrete remediation paths. Accepted as a distinct read-only implementation-planning deliverable.
+
+**Accepted cycle records:** 158 / 500.
+
+**Next cycle:** Cycle 216 — inspect Owner policy-mutation and pre-operation backup call sites to determine whether required-backup failures can be ignored before protected state changes. Read-only; do not invoke routes, create backups or change policy/state.
+
+## Current continuation checkpoint — Cycle 215
+
+- **Canonical accepted-cycle records:** 158/500.
+- **Numbered cycle headings:** 186 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 174, with 174 unique IDs; Cycle 215 adds no new primary finding.
+- **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **Ledger branch head before this checkpoint update:** `3477d761ba2cc72b82f5faf6e57e71a1b6d59040`.
+- **PR #37:** Draft/open/unmerged; existing capacity, inventory and durability gates remain unresolved.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.
+- **Next action:** Cycle 216 required-backup call-site audit, read-only.
