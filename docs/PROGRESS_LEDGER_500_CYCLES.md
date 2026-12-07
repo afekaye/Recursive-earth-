@@ -87,6 +87,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 69 | Enumerated 99 API route registrations and reviewed auth/Owner boundaries plus selected RECOIN, Game, OS, Atomic and Negative routes. Identified RE-076: authenticated Negative challenge endpoint returns hidden weaknesses/contradictions without role/sector filtering; visibility policy requires Owner decision. | Read-only finding and complete remediation path committed; no access/permission changes; awaiting Owner policy clarification |
 | 70 | Compared Negative, Social, UCRE and Sponsorship API/store visibility controls. Confirmed role-aware filtering for Social, actor-aware UCRE filtering, and explicit sponsorship permission gates; narrowed RE-076 to Negative challenge read endpoint. | Read-only cross-sector visibility matrix committed; no permission changes or runtime tests |
 | 71 | Audited AFEKAYE/WILL API and session access. Confirmed Owner-only AFEKAYE routes, explicit per-user WILL permission, user-scoped WILL sessions, and manual push-to-talk UI; no standby scheduler/joke queue found. Documented governed standby design and 100-session retention consideration. | Read-only review and architecture requirements committed; standby not enabled; no permissions/data changed |
+| 72 | Audited AFEKAYE/WILL session persistence. Identified RE-077: WILL history truncates at 100 with no archive found; RE-078: AFEKAYE session append path has no visible retention ceiling. Designed separate consent-aware durable standby job queue with leases, fencing, idempotency and privacy controls. | Read-only findings/design committed; standby not enabled; Owner retention policy required |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2275,3 +2276,32 @@ Standby execution, notifications, new data collection and additional autonomy re
 **Cycle acceptance:** distinct access verification and missing-capability assessment with a technically credible standby implementation and verification path.
 
 **Next cycle:** Cycle 72 — inspect AFEKAYE/WILL session persistence/retention against the global persistence findings and design a durable privacy-preserving standby queue without enabling it.
+
+
+## Cycle 72 — AFEKAYE/WILL session retention and durable standby queue design
+
+**Objective:** inspect session persistence/retention and specify a separate durable queue for future standby jobs.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: `addAfekayeSession()` appends and persists without a visible retention cap around line 3623; `addWillSession()` truncates `will_sessions` to 100 before persisting around line 6453.
+- WILL session listing is Owner-all / other users-own; AFEKAYE session routes remain Owner-only.
+- Both session writers rely on the void persistence contract (RE-073).
+
+### Findings
+- **RE-077:** WILL sessions are capped at 100; no WILL-specific archive/index found in inspected store path. Could be intentional recent-only policy; retention semantics need Owner decision.
+- **RE-078:** AFEKAYE session append path has no visible retention ceiling; potential state-file, memory, backup and restore growth risk. No current resource exhaustion observed.
+
+### Deliverable
+Created `docs/AFEKAYE_WILL_SESSION_RETENTION_STANDBY_QUEUE.md`, commit `0921140914be530013241dcc6d74273b31ccf8d0`.
+
+The document defines separate retention classes and a durable standby job record with stable IDs, consent/settings version, authorized context, priority, expiry, states, leases, fencing epoch, attempts, idempotency and result receipt. It specifies no background microphone capture, per-user isolation, Owner-only AFEKAYE, WILL per-user permissions, pause/mute/hide/undo, resource quotas and no consequential autonomous actions.
+
+### Mandatory Fix-or-Solution
+RE-077/RE-078 have full remediation paths and exact next actions. Standby remains proposed, not enabled; session retention policy requires Owner review.
+
+### Preservation
+Read-only inspection/design only. No sessions, jobs, microphone, permissions, code, data, database, backups, canonical roots or protected descendants changed. No tests run.
+
+**Cycle acceptance:** distinct session-retention findings and a durable, privacy-preserving standby queue specification committed.
+
+**Next cycle:** Cycle 73 — review existing privacy, consent, data export and user deletion capabilities relevant to standby/session retention; identify missing safeguards before implementation.
