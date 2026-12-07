@@ -77,6 +77,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 59 | Reconciled RECOIN history against the complete current-main occurrence inventory and backup/archive mechanisms. Confirmed no RECOIN-specific archive/index for truncated ledger; identified RE-067: backupManager automatically unlinks archives/manifests beyond 50 manual and 80 pre-op backups, conflicting with preservation requirements. | Read-only findings confirmed and full remedies documented; no live backups or records changed; code change awaits Owner review |
 | 60 | Prepared a review-only minimal diff proposal to disable automatic backup pruning and replace it with non-destructive capacity monitoring/export; designed >50 manual and >80 pre-op regression tests. No backupManager source or backup files changed. | Proposal committed for Owner review; awaiting explicit approval before source implementation |
 | 61 | Audited backup verification/restore paths. Identified RE-068: verification rewrites the existing manifest sidecar; RE-069: local gzip verification has no explicit decompressed-size ceiling. Documented read-only verification and bounded-decompression remedies. | Read-only findings and solutions documented; no backup, code or production state changed; source changes await Owner review |
+| 62 | Audited startup recovery, last-good integrity and migration backup gating. Identified RE-070: startup migration persists even when pre-migration backup creation fails; RE-071: last-good recovery has no independent content-integrity proof; RE-072: primary state acceptance predicate is weaker than backup structural validation. | Read-only findings and complete remediation paths documented; no startup/restore/migration or data changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1943,3 +1944,46 @@ Created `docs/BACKUP_VERIFICATION_RESTORE_SAFETY_AUDIT.md`, commit `f3cf3f763ef3
 **Cycle acceptance:** two distinct findings have full remediation paths and exact next actions; neither is marked fixed.
 
 **Next cycle:** Cycle 62 — inspect recovery ordering, last-good integrity and rollback behavior, then consolidate backup-preservation changes into one approval-ready proposal; keep production untouched.
+
+
+## Cycle 62 — Startup recovery, last-good integrity and migration backup gate audit
+
+**Objective:** inspect current-main recovery ordering, state validation and startup migration rollback safety.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: `isValidLoadedState()` around line 826; `loadFromDisk()` around line 1941; pre-migration backup/migration persistence around lines 2415–2448; `persistToDisk()` around line 2570.
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: `hasValidBackupStructure()` around lines 129–206 and `recoverStateFromBackups()` around lines 663–729.
+
+### RE-070 — Startup migration continues after pre-migration backup failure
+- **Root cause/evidence:** loadFromDisk() catches createBackupBundle() failure and records BACKUP_CREATE_FAILED, but then still calls persistToDisk(parsed).
+- **Solution:** verified pre-migration backup is a hard gate for persistent startup backfill; if backup creation/verification fails, preserve original primary bytes and do not commit migration.
+- **Alternative:** durable versioned migration journal capable of reconstructing exact pre-migration bytes.
+- **Dependencies/security/data:** RE-067 non-destructive retention, RE-068 immutable verification, RE-060 persistence error propagation.
+- **Verification:** inject archive/manifest/verification/primary-write failures; assert original primary bytes remain unchanged and migration does not commit.
+- **Approval:** production source changes require Owner review. No change made.
+- **Next action:** include fail-closed backup gate in the proposed migration patch.
+
+### RE-071 — Last-good recovery has no independent content-integrity proof
+- **Root cause/evidence:** recoverStateFromBackups() accepts .last-good after JSON parsing, structural check and validateState; unlike backup archives, it does not verify an independent expected hash/MAC/signature.
+- **Solution:** versioned single-file integrity envelope containing payload and hash/MAC, verified before recovery; legacy files fall back to verified archives when integrity cannot be proven.
+- **Alternative:** separate hash sidecar with a crash-safe commit protocol.
+- **Dependencies/security/data:** envelope schema, key threat model, compatibility and atomic write tests.
+- **Verification:** tampered valid JSON, wrong/missing hash, legacy format and crash-during-write must reject/fallback without mutating source files.
+- **Approval:** source/recovery format changes require Owner review. No change made.
+- **Next action:** specify envelope and compatibility behavior.
+
+### RE-072 — Primary state validator is weaker than backup structural validation
+- **Root cause/evidence:** isValidLoadedState() checks only users/Owner, policies, sectors and descendants. loadFromDisk() accepts it before calling hasValidBackupStructure(); the latter additionally checks audit_logs and descendant identity/version/history/lineage invariants.
+- **Solution:** version-aware validator for required durable collections; candidate migrations only after verified backup; reject unknown/incomplete states into quarantine/recovery rather than silently defaulting historical collections.
+- **Alternative:** require full backup structural validation plus explicit schema-specific legacy migration validators.
+- **Dependencies/security/data:** historical schema fixtures, schema manifest and verified backup gate.
+- **Verification:** current, supported legacy and syntactically valid incomplete fixtures; prove no silent overwrite/default of missing historical collections.
+- **Approval:** production source/schema changes require Owner review. No change made.
+- **Next action:** inventory historical schema versions and required/optional fields.
+
+### Deliverable and preservation
+Created `docs/STARTUP_RECOVERY_INTEGRITY_AUDIT.md`, commit `a51ae9dd856331732bb6ab6a54a75552755e24b1`. Read-only source audit; no startup, migration, restore or backup operation executed; no tests run; no source/data/backup/database/permission/canonical-root/protected-descendant changes.
+
+**Cycle acceptance:** three distinct recovery/data-preservation weaknesses each have complete remediation paths. None is marked fixed.
+
+**Next cycle:** Cycle 63 — consolidate RE-067–RE-072 into one ordered backup/persistence remediation proposal with dependencies, approvals and staged test sequence; keep main and all data untouched.
