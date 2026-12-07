@@ -11,14 +11,14 @@
 - Storage unavailability is distinguished from a genuinely empty queue.
 - Queue entries are sorted by creation time and stable ID.
 - The queue helper does not store the in-memory bearer token in its mutation record.
-- The current UI search found no active `enqueueOfflineMutation()` call sites; the queue helper appears to be a library capability rather than an integrated workflow.
+- The application actively calls `enqueueOfflineMutation()` from `DescendantForgeView` for offline descendant create/evolve operations. `App.tsx` loads the entire queue and reconciles it under the current authenticated session; see Cycle 193 correction.
 - The existing test file covers unavailable storage and deterministic ordering.
 
 ## Finding RE-300 — offline mutation queue is not bound to the user who created the mutation
 
 **Root cause:** the IndexedDB database/store is origin-wide (`recursive_earth_offline_v1` / `mutation_queue`) and uses only `id` as its key. `OfflineMutation` has no creator/user ID, account namespace, or authenticated identity binding. `listOfflineMutations()` returns every record; `clearOfflineMutation()` deletes by ID only. The server reconciliation route executes queued mutations under the currently authenticated `req.authUser`, not an identity recorded when the mutation was created. No queue isolation or cleanup hook was found in the inspected authentication flow.
 
-**Impact/evidence:** if the queue is integrated or populated by a future caller on a shared browser, User B can see/replay User A's queued mutation after account switching, and the server will evaluate it under User B's current authority. This can cause cross-account data disclosure, misattribution or unintended execution under a different permission set. Because no active queue enqueue call site was found, this is a latent design vulnerability, not evidence that a live queue currently contains cross-user data.
+**Impact/evidence:** if the queue is integrated or populated by a future caller on a shared browser, User B can see/replay User A's queued mutation after account switching, and the server will evaluate it under User B's current authority. This can cause cross-account data disclosure, misattribution or unintended execution under a different permission set. This is an active cross-account replay/misattribution risk: `DescendantForgeView` enqueues mutations, `App.tsx` loads all entries and submits them under the current session on reconnect. No real browser queue was inspected, so no claim is made that a cross-user item currently exists.
 
 **Preferred solution:** add a mandatory immutable `created_by_user_id` and account-scoped queue namespace. The client must never return another user's queue entries; the server must compare each mutation's bound creator to the authenticated actor and reject mismatches. On logout/account switch, keep the previous user's queue preserved but inaccessible to the next account; require reauthentication as the original user to resume it. Never silently clear another user's queued work.
 
@@ -60,7 +60,7 @@
 
 - RE-300: inspected; no creator identity binding or account namespace; latent cross-account replay/misattribution risk; identity-scoped queue and server binding designed; Owner approval required.
 - RE-301: inspected; no app-level capacity/schema validation and no per-record corruption recovery; bounded validation/quarantine alternative designed; Owner approval required.
-- Existing queue helper remains unintegrated; no claim of active offline queue usage is made.
+- Queue integration is active for descendant create/evolve; the cross-account identity issue is active in the code path. No live browser queue contents were inspected.
 - No queue, account, token, state, source, database/Supabase or production operation occurred; no browser runtime tests were run.
 - **Exact next action:** Cycle 192 — audit offline snapshot freshness/version binding, stale-read fallback, cache invalidation and whether restored snapshots can overwrite newer server state. Read-only; do not restore or overwrite snapshots.
 - **Meaningful cycles completed:** 133
