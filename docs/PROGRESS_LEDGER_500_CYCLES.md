@@ -94,6 +94,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 76 | Audited rate-limit and security-incident resilience. Identified RE-085: per-key timestamp Maps have no global key/idle bound; RE-086: rate-limit counters are process-local and reset/diverge across layers; RE-087: security incident/isolation writes inherit void persistence failure. Documented remedies. | Read-only findings and full remediation paths committed; no probes/config changes |
 | 77 | Audited audit-log archival failure and integrity. Verified active audit logs are retained when archive fails; identified RE-088: orphan chunks can duplicate after index failure/retry; RE-089: archive index has structural but no independent integrity anchor; dedupe only scans 25 recent chunks. | Read-only findings and complete remedies committed; no archive files touched |
 | 78 | Verified backend exposes audit archive status/errors and keeps active logs on archive failure, but OwnerAuthorityView does not render archive health or call archived-audit endpoint. Identified RE-090: audit archive degradation is not visible in primary Owner UI. | Read-only UI/API finding and complete remediation path committed; no archive operations |
+| 79 | Audited backup Owner panel and pre-operation backup gates. Identified RE-091: UI shows archive count but not automatic-pruning policy/deletion or capacity warnings; RE-092: pre-op backup failures return null but critical callers ignore and continue. Confirmed RE-068 manifest mutation occurs during Owner verification workflow. | Read-only findings and remedies committed; no backup operation or source changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2499,3 +2500,28 @@ Created `docs/AUDIT_ARCHIVE_OWNER_HEALTH_VISIBILITY.md`, commit `67293da574bcf69
 **Cycle acceptance:** distinct Owner observability gap documented with complete remedy and verification criteria.
 
 **Next cycle:** Cycle 79 — audit backup status/Owner UI for automatic pruning visibility, pre-operation backup failures and manifest mutation; consolidate recovery health indicators.
+
+
+## Cycle 79 — Backup Owner UI, pre-operation gates and verification semantics review
+
+**Objective:** assess whether Owner-facing backup status exposes retention/deletion risks and whether critical pre-operation backup failures block security mutations.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: prune constants/helper and invocation; verifyBackupRestorability updates manifest metadata.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: createPreOperationBackup returns null on failure; getBackupStatusSnapshot returns backup manifests/status.
+- `src/components/OwnerAuthorityView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: backup panel shows current archive count, persistence error/recovery event and verification report; does not expose retention policy/deletion events or capacity warnings.
+
+### Findings
+- **RE-091:** Owner panel does not show automatic-pruning policy, impending deletion or backup capacity. It shows only current archive count; compounds RE-067.
+- **RE-092:** createPreOperationBackup catches and returns null; critical callers such as claimOwnerPassword and updateUserGovernance ignore the result and proceed; confirms RE-082 cross-call risk.
+- **RE-068 refinement:** ordinary Owner verification workflow calls verifier that rewrites manifest metadata; make verification read-only and reports separate.
+
+### Deliverable
+Created `docs/BACKUP_OWNER_VISIBILITY_AND_PREOP_GATES.md`, commit `f73a260b1b1a4ebfd1d1e695f8dfd5f82d1175dc`.
+
+### Approval and preservation
+Source/UI changes require explicit Owner approval. No backup creation, verification, pruning, restore, live file listing, code, database, permissions, secrets, canonical-root or protected-descendant changes; no tests run.
+
+**Cycle acceptance:** two distinct Owner observability/pre-operation gate findings documented with full remediation paths; existing issues cross-referenced.
+
+**Next cycle:** Cycle 80 — review encrypted backup restore confirmation and rollback paths for exact-byte preservation and failures after primary restore commit.
