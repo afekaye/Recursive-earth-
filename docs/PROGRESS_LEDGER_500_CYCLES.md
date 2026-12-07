@@ -101,6 +101,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 83 | Scanned six server source files for persisted credential field names and process.env references without reading values. Identified RE-097: runtime secret scan omits DATABASE_URL, IBM_QUANTUM_TOKEN, IONQ_API_KEY and RECURSIVE_EARTH_OWNER_CLAIM_SECRET. Documented field classifications needed. | Source-only inventory committed; no secrets/values accessed; Owner classification required |
 | 84 | Classified persisted credential fields: password_hash is a salted verifier needed for restore; api_key_secret is an auth-mechanism enum; secret_env_var is metadata; credential_configured is boolean; credentials are request/local handling. Identified RE-098: local gzip snapshots are unencrypted and contain full state, relying on file ACLs/volume encryption. | Read-only classification and full remediation path committed; no backup/hash/secret values accessed |
 | 85 | Audited backup path validation, symlink handling and ACLs. Identified RE-099: readVerifiedBackupState re-reads manifest/archive after verification without rechecking containment/hash, creating local TOCTOU risk; RE-100: directory ACL/mode not explicitly enforced across OSes. | Read-only findings and full remediation paths committed; no live paths/files accessed |
+| 86 | Audited shared atomicWriteFile durability semantics. Confirmed file fsync and same-directory rename, but all directory-open/fsync errors are swallowed after rename. Reopened Cycle 2 issue as RE-101 with OS-specific error classification and typed durability outcomes. | Read-only finding and full remedy committed; no fault injection or writes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2714,3 +2715,30 @@ Filesystem adapter/restore/ACL changes require Owner review. No live backup path
 **Cycle acceptance:** two distinct filesystem security findings have full remediation paths and exact next actions.
 
 **Next cycle:** Cycle 86 — inspect file/directory fsync, rename and cross-device semantics and reconcile the prior directory-fsync finding with the universal OS adapter design.
+
+
+## Cycle 86 — Filesystem durability and atomic commit portability audit
+
+**Objective:** inspect file fsync, rename and directory fsync semantics for the shared atomic writer across operating systems.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: shared `atomicWriteFile()` around line 48.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: imports the shared writer for primary state, .last-good and rollback.
+- Writer creates same-directory unique temp file, opens 0600, writes bytes, fsyncs file, renames target, then attempts directory fsync.
+
+### RE-101 — Directory-fsync errors are all swallowed
+- **Root cause/evidence:** the directory open/fsync block catches every error and ignores it, without distinguishing expected unsupported-operation codes from EIO/storage faults.
+- **Impact:** rename may be reported successful without proof that the directory entry is durable on platforms/filesystems requiring directory flush; sudden power loss may lose the rename.
+- **Solution:** platform-aware durability adapter with typed outcomes for file data sync, rename, directory entry sync, documented unsupported fallback and uncertain/error; never swallow unexpected I/O errors.
+- **Alternative:** transactional storage engine with documented crash consistency; larger Owner-approved migration.
+- **Dependencies/security/data:** OS/filesystem matrix, Node version, error classification, typed persistence (RE-060/073), monitoring.
+- **Verification:** inject file fsync, rename and directory fsync EIO/unsupported failures; test Linux/Windows/macOS independently and crash recovery.
+- **Approval:** persistence/backup source and platform support changes require Owner review.
+- **Exact next action:** define supported OS/filesystem durability matrix and error classification.
+
+### Deliverable and preservation
+Created `docs/FILESYSTEM_DURABILITY_ATOMIC_COMMIT_AUDIT.md`, commit `06323a8713d79b8dfc72164533ea2b19c40eed1e`. Read-only source review; no writes, fault injection, restore, backup or process restart; no code/data/backup/database/permission/secret/canonical-root/protected-descendant changes.
+
+**Cycle acceptance:** distinct durability finding with complete remediation path; Cycle 2 issue is accurately reopened, not marked fixed.
+
+**Next cycle:** Cycle 87 — inspect primary/.last-good two-file commit ordering and rollback under failure between the two renames; define a single-file envelope or journal protocol.
