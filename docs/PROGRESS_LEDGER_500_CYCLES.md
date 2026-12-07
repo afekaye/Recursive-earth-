@@ -5693,3 +5693,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Last verified documentation checkpoint:** `5e1215565ac10d9ee81659bee5caac09375cce81` (Cycle 198 audit report; ledger update follows).  
 **Next cycle:** Cycle 199 — read-only audit of backup/restore handling for descendant histories and lineage: parent references, generation continuity, version ordering and total resource budgets. Do not import, restore or modify backups.
 
+
+
+## Cycle 197 — descendant runtime, communication and external gateway boundary audit
+
+**Objective:** inspect contained runtime isolation, execution permissions, inter-descendant communication, external connector boundary and quota/rate enforcement. Read-only; no launch/compute/connector/channel/bridge operation.
+
+**Positive controls:** launch checks visibility/sector/role/integrity; UI states no public hosting; descendant compute is server-mediated, bounded to 2–6 qubits and marks hardware_verified=false; non-Owner channels require Owner review; only Owner approves/revokes; probes enforce allowlists, permissions, status, expiry, quota and RPM; inter-descendant calls check visibility and Owner-approved channel; source internals require Owner/IP exception.
+
+**Findings:**
+- **RE-314:** launch returns a policy-validated metadata/workspace object; no descendant process/container/VM/WASM runner or arbitrary descendant code execution was found. Compute bridge runs a bounded server-side experiment, not descendant modules. Remedy: relabel as workspace preview until a real isolated sandbox is independently tested; design sandbox only with Owner approval.
+- **RE-315:** connection probe performs local policy checks, increments usage and sets last_connected_at but does not call an external connector/remote API. Remedy: separate policy-probe from actual connector status; only set connected after authenticated remote handshake. Owner approval required.
+- **RE-316:** inter-descendant bridge returns sanitized metadata/status only; no message payload, target-module invocation or command exchange. Remedy: typed, allowlisted, idempotent internal message bus or keep explicitly status-only. Owner approval required.
+- **RE-317:** daily_usage_quota compares cumulative persisted usage_count with no daily reset; RPM timestamps are in-memory and reset on process restart. Remedy: persistent daily-window counters and shared rolling RPM limiter, or rename to lifetime quota. Owner approval required.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/components/desktop/ContainedDescendantAppView.tsx` blob `99d01bfdb49fba153624dbbb38ae9e03ab482e20`; full report `docs/DESCENDANT_RUNTIME_AND_CONNECTION_GATEWAY_AUDIT.md`, commit `729910e5da9d32be7e41b157161e4ca2b8e615e5`, verified fetched blob `54c989a954569fee586c3077c776a26fd312f5d5`.
+
+**Status:** inspected; RE-314/315/316/317 confirmed statically; solutions designed; no descendant launch/compute, connector call, channel registration/probe, bridge call, source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** four distinct runtime/connector/communication/quota defects or capability gaps have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. No actual sandbox, connector or messaging capability is claimed as verified.
+
+**Meaningful cycles completed:** 149  
+**Target:** 500  
+**Last verified documentation checkpoint:** `729910e5da9d32be7e41b157161e4ca2b8e615e5` (Cycle 197 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 198 — audit external connector credential lifecycle, token storage, secret exposure, OAuth scope enforcement, webhook verification and connector allowlist integrity. Read-only; do not connect or rotate credentials.
