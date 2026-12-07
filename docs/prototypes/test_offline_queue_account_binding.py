@@ -1,24 +1,40 @@
 import unittest
+from dataclasses import replace
 
 from offline_queue_account_binding import (
-    AccountPartitionedQueue, OfflineGrant, QueuedMutation, ReplayAuthority, issue_grant,
+    AccountPartitionedQueue, QueuedMutation, ReplayAuthority, issue_grant,
 )
 
 KEY = b"cycle-247-test-only-key"
 NOW = 10_000
-CREATE = "POST:/api/descendants"
+CREATE_ENDPOINT = "/api/descendants"
+CREATE = f"POST:{CREATE_ENDPOINT}"
+PAYLOAD = {"name": "Offline item"}
+BASE_REVISION = 7
 
 
 def grant(subject="account-A", scopes=(CREATE,), grant_id="grant-A",
-          issued_at=9_000, expires_at=11_000):
-    return issue_grant(grant_id=grant_id, subject_id=subject, scopes=scopes,
-                       issued_at=issued_at, expires_at=expires_at, signing_key=KEY)
+          issued_at=9_000, expires_at=11_000, mid="mutation-1",
+          tx="tx-1", endpoint=CREATE_ENDPOINT, method="POST",
+          payload=PAYLOAD, base_revision=BASE_REVISION):
+    return issue_grant(
+        grant_id=grant_id, subject_id=subject, scopes=scopes,
+        mutation_id=mid, transaction_id=tx, endpoint=endpoint, method=method,
+        payload=payload, base_revision=base_revision, issued_at=issued_at,
+        expires_at=expires_at, signing_key=KEY,
+    )
 
 
 def mutation(*, subject="account-A", auth=None, tx="tx-1", mid="mutation-1",
-             endpoint="/api/descendants", method="POST"):
-    return QueuedMutation(mid, tx, subject, auth or grant(subject=subject),
-                          endpoint, method, {"name": "Offline item"})
+             endpoint=CREATE_ENDPOINT, method="POST", payload=None,
+             base_revision=BASE_REVISION):
+    body = dict(PAYLOAD if payload is None else payload)
+    return QueuedMutation(
+        mid, tx, subject,
+        auth or grant(subject=subject, mid=mid, tx=tx, endpoint=endpoint,
+                      method=method, payload=body, base_revision=base_revision),
+        endpoint, method, body, base_revision,
+    )
 
 
 class OfflineQueueAccountBindingTests(unittest.TestCase):
@@ -28,8 +44,8 @@ class OfflineQueueAccountBindingTests(unittest.TestCase):
     def test_queue_reads_are_partitioned_by_account(self):
         queue = AccountPartitionedQueue()
         a = mutation()
-        b = mutation(subject="account-B", auth=grant("account-B", grant_id="grant-B"),
-                     tx="tx-B", mid="mutation-B")
+        b = mutation(subject="account-B", auth=grant("account-B", grant_id="grant-B",
+                     mid="mutation-B", tx="tx-B"))
         queue.put(a)
         queue.put(b)
         self.assertEqual([a], queue.list_for_account("account-A"))
@@ -69,24 +85,47 @@ class OfflineQueueAccountBindingTests(unittest.TestCase):
 
     def test_tampered_grant_scope_is_rejected(self):
         original = grant()
-        tampered = OfflineGrant(original.grant_id, original.subject_id,
-                                ("POST:/api/owner/users",), original.issued_at,
-                                original.expires_at, original.signature)
+        tampered = replace(original, scopes=("POST:/api/owner/users",))
         result = self.authority.replay("account-A", mutation(auth=tampered), now=NOW)
         self.assertEqual("rejected_unauthorized", result.status)
         self.assertIn("signature", result.message)
 
     def test_grant_must_authorize_exact_method_and_endpoint(self):
-        narrow = grant(scopes=("POST:/api/descendants",))
+        narrow = grant()
         unauthorized = mutation(auth=narrow, endpoint="/api/owner/users")
         result = self.authority.replay("account-A", unauthorized, now=NOW)
         self.assertEqual("rejected_unauthorized", result.status)
-        self.assertIn("does not permit", result.message)
+
+    def test_payload_tampering_is_rejected(self):
+        original = mutation()
+        tampered = replace(original, payload={"name": "Altered offline action"})
+        result = self.authority.replay("account-A", tampered, now=NOW)
+        self.assertEqual("rejected_unauthorized", result.status)
+        self.assertIn("signed one-use", result.message)
+
+    def test_transaction_id_substitution_is_rejected(self):
+        original = mutation()
+        tampered = replace(original, transaction_id="different-tx")
+        result = self.authority.replay("account-A", tampered, now=NOW)
+        self.assertEqual("rejected_unauthorized", result.status)
+
+    def test_endpoint_substitution_is_rejected(self):
+        original = mutation()
+        tampered = replace(original, endpoint="/api/descendants/desc-A/evolve")
+        result = self.authority.replay("account-A", tampered, now=NOW)
+        self.assertEqual("rejected_unauthorized", result.status)
+
+    def test_base_revision_substitution_is_rejected(self):
+        original = mutation()
+        tampered = replace(original, base_revision=BASE_REVISION + 1)
+        result = self.authority.replay("account-A", tampered, now=NOW)
+        self.assertEqual("rejected_unauthorized", result.status)
 
     def test_idempotency_is_scoped_to_authenticated_account(self):
         a = mutation()
         self.assertEqual("applied", self.authority.replay("account-A", a, now=NOW).status)
-        b = mutation(subject="account-B", auth=grant("account-B", grant_id="grant-B"))
+        b = mutation(subject="account-B", auth=grant("account-B", grant_id="grant-B",
+                     mid="mutation-1", tx="tx-1"))
         self.assertEqual("applied", self.authority.replay("account-B", b, now=NOW).status)
 
     def test_same_account_retry_is_idempotent(self):
@@ -102,9 +141,11 @@ class OfflineQueueAccountBindingTests(unittest.TestCase):
         self.assertEqual("rejected_unauthorized", result.status)
 
     def test_evolution_requires_descendant_owner(self):
+        endpoint = "/api/descendants/desc-A/evolve"
+        auth = grant(scopes=(f"POST:{endpoint}",), mid="evolve-1", tx="evolve-tx",
+                     endpoint=endpoint)
+        item = mutation(auth=auth, mid="evolve-1", tx="evolve-tx", endpoint=endpoint)
         self.authority.descendant_owners["desc-A"] = "account-A"
-        auth = grant(scopes=("POST:/api/descendants/desc-A/evolve",))
-        item = mutation(auth=auth, endpoint="/api/descendants/desc-A/evolve")
         self.assertEqual("applied", self.authority.replay("account-A", item, now=NOW).status)
         self.assertEqual("rejected_unauthorized",
                          self.authority.replay("account-B", item, now=NOW).status)
