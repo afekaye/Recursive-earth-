@@ -6452,3 +6452,43 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Existing daily continuation automation remains the sole scheduled continuation. No duplicate automation was created.
 
 **Next action:** independently verify the Cycle 249 prototype and its regression tests; then audit and reconcile the open Cycle 220–248 draft queue against the canonical ledger. Do not count any draft as accepted until its exact files, test evidence, approval status and ledger entry have been reviewed and recorded. Do not create duplicate numbered cycles while the existing work remains unresolved.
+
+
+## Continuation review addendum — 2026-12-07 (supplemental audit; NOT a cycle acceptance)
+
+**Checkpoint revalidation**
+- Canonical accepted count remains **162/500**; last accepted numbered cycle remains **219**.
+- Ledger branch re-fetched immediately before this additive update: head `e2def7477066dbf04e12745f33bf2d9234a3ad44`; ledger blob `88a6877a3f3a2d6f709ee04826a7daea4796b736`. Branch metadata reported `protected=false`; no production branch was changed.
+- This addendum records review evidence and remediation paths only. It does not accept or count Cycles 220–249, merge PRs, or authorize production integration.
+
+**Finding-ID collision correction**
+- `RE-004` already records main-branch protection/governance; current branch metadata revalidates `protected=false`, and the repository rulesets endpoint returned an empty list. This is revalidation of RE-004, not a new finding.
+- `RE-092` already covers ignored pre-operation backup failures across critical callers, including the Supabase hydration path. The hydration backup failure is supplemental evidence/scope, not a new RE-259.
+- `RE-255` already covers Owner-claim pre-operation backup and persistence-success handling.
+- `RE-259` is already assigned to repository ignore protection; `RE-260` to archive/export security; `RE-261` to destructive backup pruning.
+- Earlier continuation text that proposed new RE-259/RE-260 assignments was incorrect. Do not reuse those IDs. Preserve the original entries and reconcile references additively. No new RE identifier is assigned by this addendum.
+
+**Prototype-chain CI qualification**
+- PRs #45–#48 each have successful `Recursive Earth verification` runs with four application jobs: persistence/authorization tests, TypeScript validation, canonical app/server validation, and production build. These runs did **not** execute the new Python prototype suites. Python test totals in those PR descriptions are not independently established by those application CI runs.
+- PR #70 (Cycle 245) current head `eb6a7630495fe86e323b5c3bcf7d2553fee38d23` has no workflow run on that exact SHA. Its cited successful prototype run `47852684136` ran on earlier commit `69336bbdb6664cd7293532d17a60315ed1fa0b6f`. PR #71 (Cycle 246) uses that earlier commit as its base, not PR #70's current head. This is a sequential-base/review-chain reconciliation blocker; do not rebase, retarget, or merge without explicit Owner authorization.
+- PR #71 current head `ce5e2223afcce00522e4107ad5490622d3fa129b` has successful prototype run `47855964024` and application run `47855964220`; its report identifies the tested source/test commit and later documentation-only commits.
+- PR #72 current head `385311027d90c8a28a22f3c7e52d3687396c3417` has successful prototype run `47855666308` and application runs `47855666482` / `47855666416`.
+- PR #73 current head `c957fde5a922c20a481f4db46c7ec0af7e3afa60` has successful focused SQLite prototype run `47863524865` and application runs `47863524789` / `47863524947`.
+- PR #74 (Cycle 249) inspected head `b45e4ad4b0f8b482633d8b65f53cfd94ebad212a` has no workflow runs. Its initial 15-test suite reported 11 pass, 2 fail and 2 errors before corrections; a passing rerun on the final inspected head has not been evidenced. Keep pending and uncounted.
+- No local Python test runner was executed in this continuation. Source review is not a test result.
+
+**Additional prototype review findings requiring remedies**
+1. Cycle 228 `SyntheticKeyTrustLedger.verify_history()` validates the event hash chain but does not replay the events to reconstruct and compare the current key-state projection. The mutable current key state can diverge from the hash-chained history. Remedy: make state private/immutable, rebuild state from genesis on verification, compare all key fields and event coordinates, and quarantine on any projection mismatch. Add tampering tests for status, owner, version, sequence and event hash.
+2. Cycles 229–230 accept ordinary caller-provided permit dictionaries rather than proving the permit was issued by the signed approval verifier. Their test doubles are not cryptographically or durably bound to the receipt/nonce/key-trust history. Remedy: use an opaque verifier-produced permit or verify the signed receipt inside the final fence; bind Owner, candidate digest, migration ID, key version, nonce and trust-event head. Add forged/malformed/expired/replayed-permit tests. Production remains disabled.
+3. Cycle 236 `SnapshotInstaller.commit()` checks the active manifest digest against the marker but does not independently hash the current active bytes immediately before commit. A mutation after swap but before commit may therefore escape the normal commit check. Remedy: re-hash active bytes and validate the full active manifest/marker at commit; add a post-swap active-byte mutation regression test.
+4. Cycle 237 filesystem recovery validates a marker's snapshot filename only by basename and `snapshot-` prefix before deleting a candidate path. It does not bind that filename to the exact transaction sequence and digest. A syntactically valid but altered marker could name a retained historical snapshot for deletion. Remedy: validate the canonical filename against sequence+digest, restrict cleanup to provably transaction-owned temporary/candidate files, preserve every committed/historical snapshot, and quarantine ambiguous markers without deletion. Add a test proving a marker cannot delete any committed snapshot.
+5. Cycle 243's broad `docs/prototypes/**` workflow path filter runs only `test_atomic_fenced_commit_authority.py`. Changes to other prototype suites could receive a green workflow without those suites running. Remedy: use full prototype test discovery or an explicit changed-suite matrix, and verify the workflow against multiple independent prototype files.
+6. Cycle 248's SQLite reference model uses caller-supplied `grant_valid` and `grant_revoked` booleans. It allows a prior-result lookup whenever `grant_revoked=false`, even if `grant_valid=false`; the model does not distinguish an authentic expired grant from an invalid signature, wrong subject, wrong scope or malformed grant. Remedy: pass a validated grant-state object; permit prior-result lookup only for a cryptographically authentic, principal/mutation-bound, non-revoked grant whose only failure is expiry under explicit policy. Reject all other invalid states before receipt lookup. Add tests for invalid signature, wrong subject/scope, malformed grant, expired authentic grant and revoked grant.
+7. Cycle 245's final inspected head lacks a matching successful prototype workflow run, and its sequential successor PR #71 is based on an earlier Cycle 245 commit. Remedy: reconcile the exact source/test commit graph, obtain CI on the final intended Cycle 245 head, and establish a clean sequential base before any Owner review or merge.
+
+**Resolution status and next work**
+- The above are source-review findings, not claims of production exploitation. Each has a concrete isolated-prototype remedy and test plan; none is marked fixed.
+- Revisit these findings in the next independent review cycle. Do not alter production, SQL/Supabase, credentials, deployment, permissions, backups, canonical roots, or protected descendants. Any production/backend selection or integration remains Owner-approval gated.
+- Next immediate task: re-fetch the exact heads and test/workflow commits for PRs #70–#74; resolve the Cycle 245 base/CI gap; prepare isolated tests for the Cycle 228/229/230/236/237/243/248 review findings; then continue to the next independent issue without duplicating numbered cycles.
+- The existing daily continuation automation remains the sole scheduled job. No duplicate automation was created.
+
