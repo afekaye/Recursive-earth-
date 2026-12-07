@@ -6,6 +6,7 @@ Candidate bytes are immutable and durably staged before this operation.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+import re
 from threading import RLock
 from typing import Dict
 
@@ -76,7 +77,7 @@ class AtomicCommitAuthorityModel:
                 raise CommitRejected("candidate object is not confirmed durable")
             if candidate_epoch != current.epoch + 1:
                 raise CommitRejected("candidate epoch must advance exactly one")
-            if not isinstance(candidate_digest, str) or len(candidate_digest) != 64:
+            if not isinstance(candidate_digest, str) or re.fullmatch(r"[0-9a-f]{64}", candidate_digest) is None:
                 raise CommitRejected("candidate digest invalid")
             updated = CommitState(current.generation + 1, candidate_epoch,
                                   candidate_digest, current.manifest_version + 1)
