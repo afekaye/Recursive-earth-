@@ -98,6 +98,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 80 | Audited encrypted restore commit/rollback. Verified exact primary/.last-good byte snapshots, independent SHA-256 rollback, pre-restore backup gate and fail-closed rollback. Identified RE-093: failed restore audit is not durably recorded locally after exact-byte rollback and status flags may reset. | Read-only finding and complete remedy committed; no restore or file operation |
 | 81 | Audited encrypted backup crypto envelope. Verified AES-256-GCM, scrypt, AAD, hashes, size limits and key zeroing; identified RE-094: AAD optional within current schema; RE-095: synchronous scrypt accepts broad attacker-controlled cost range and can block event loop. | Read-only crypto findings and remedies committed; no bundles/secrets used |
 | 82 | Audited encrypted export sanitization. Verified recursive key stripping and runtime-secret value scan, but identified RE-096: narrow exact-key denylist and partial env inventory may miss compound auth/bearer/JWT/cookie/credential fields and encoded values. | Read-only finding and schema-aware export policy documented; no secrets/exports accessed |
+| 83 | Scanned six server source files for persisted credential field names and process.env references without reading values. Identified RE-097: runtime secret scan omits DATABASE_URL, IBM_QUANTUM_TOKEN, IONQ_API_KEY and RECURSIVE_EARTH_OWNER_CLAIM_SECRET. Documented field classifications needed. | Source-only inventory committed; no secrets/values accessed; Owner classification required |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2616,3 +2617,37 @@ Created `docs/ENCRYPTED_EXPORT_SECRET_SANITIZATION_AUDIT.md`, commit `b2bd91a697
 **Cycle acceptance:** distinct sanitizer coverage gap has full remediation path and exact next action.
 
 **Next cycle:** Cycle 83 — inventory persisted credential field names and environment-secret references from source only; build synthetic sanitizer tests without reading runtime values.
+
+
+## Cycle 83 — Persisted credential field and runtime secret inventory
+
+**Objective:** identify credential-bearing persisted field names and compare all source-referenced runtime secrets against the encrypted-export scan registry without reading environment values.
+
+### Evidence
+Static scan of current-main:
+- `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`;
+- `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`;
+- `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`;
+- `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`;
+- `server/gemini.ts` blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`;
+- `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`.
+
+### RE-097 — Runtime secret scan list omits source-referenced credential variables
+- **Root cause/evidence:** RUNTIME_ENV_SECRET_NAMES lacks DATABASE_URL, IBM_QUANTUM_TOKEN, IONQ_API_KEY and RECURSIVE_EARTH_OWNER_CLAIM_SECRET, although source references these environment names.
+- **Impact:** if an omitted credential is accidentally copied into state under an unrecognized field, current value scan will not detect it. No actual value was read or found.
+- **Solution:** central typed secret registry shared by runtime config and export sanitizer; static CI scan requires all secret-classified env names to be registered.
+- **Alternative:** keep fixed list plus automated source scan that fails on unregistered secret names.
+- **Dependencies/security/data:** classify variables; distinguish secrets from endpoints/identifiers (e.g. AWS_BRAKET_ROLE_ARN); no values logged.
+- **Verification:** scan all process.env names, ensure classified secrets registered, synthetic values trigger export abort/removal, non-secret identifiers retained according to policy.
+- **Approval:** sanitizer changes require Owner review.
+- **Next action:** confirm classification for the four omitted names and add registry/test coverage.
+
+### Persisted field inventory
+Found password_hash, api_key_secret, secret_env_var, credential_configured and credentials names, plus request-only password/new_password/claim_secret fields. Document distinguishes password hashes as credential verifiers that may be required for encrypted restore; secret_env_var as likely metadata; and request-only secrets that must never be persisted/logged.
+
+### Deliverable and preservation
+Created `docs/PERSISTED_CREDENTIAL_AND_ENV_SECRET_INVENTORY.md`, commit `82981d659a354f2ce9451249631f8fe4741a156d`. Source-only scan; no environment values, secrets, tokens, credentials, state payloads or encrypted exports accessed. No tests or code/data/backup/permission/database changes.
+
+**Cycle acceptance:** distinct env/field inventory and a full remediation path for RE-097 committed.
+
+**Next cycle:** Cycle 84 — inspect type/assignment paths for password_hash, api_key_secret, secret_env_var and credentials; classify persisted fields versus request-only and required-for-restore versus forbidden.
