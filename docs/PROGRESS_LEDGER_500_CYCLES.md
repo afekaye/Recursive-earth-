@@ -86,6 +86,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 68 | Built isolated file-writer CAS/fencing and offline replay models. Demonstrated stale-snapshot lost update, tested version-CAS and stale epoch rejection, and verified idempotency beyond 2,000 IDs with actor/payload binding. CI run 47765912196 passed; exact model blob 378a0ba9c88d2a680426a47f5d31e1778d9c54ca; 7 tests. | Isolated concurrency/replay contract verified by successful CI; production file-store concurrency remains unimplemented and approval-gated |
 | 69 | Enumerated 99 API route registrations and reviewed auth/Owner boundaries plus selected RECOIN, Game, OS, Atomic and Negative routes. Identified RE-076: authenticated Negative challenge endpoint returns hidden weaknesses/contradictions without role/sector filtering; visibility policy requires Owner decision. | Read-only finding and complete remediation path committed; no access/permission changes; awaiting Owner policy clarification |
 | 70 | Compared Negative, Social, UCRE and Sponsorship API/store visibility controls. Confirmed role-aware filtering for Social, actor-aware UCRE filtering, and explicit sponsorship permission gates; narrowed RE-076 to Negative challenge read endpoint. | Read-only cross-sector visibility matrix committed; no permission changes or runtime tests |
+| 71 | Audited AFEKAYE/WILL API and session access. Confirmed Owner-only AFEKAYE routes, explicit per-user WILL permission, user-scoped WILL sessions, and manual push-to-talk UI; no standby scheduler/joke queue found. Documented governed standby design and 100-session retention consideration. | Read-only review and architecture requirements committed; standby not enabled; no permissions/data changed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2248,3 +2249,29 @@ Static source inspection only; no runtime HTTP or role-impersonation tests. No s
 **Cycle acceptance:** distinct cross-sector visibility matrix verifies several positive controls and narrows one unresolved access issue. RE-076 remains open with its full remediation path.
 
 **Next cycle:** Cycle 71 — inspect AFEKAYE/WILL API access and standby-related capabilities, preserving Owner/user boundaries and not enabling background execution.
+
+
+## Cycle 71 — AFEKAYE/WILL access and standby readiness review
+
+**Objective:** verify Owner/user access boundaries and determine whether the approved standby intelligence, jokes and discovery behavior exists in current main.
+
+### Evidence
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: AFEKAYE sessions/investigation use requireAuth + requireOwner; WILL sessions/ask use requireAuth plus explicit hasWillAccess.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: WILL session listing is Owner-all / other-users-own; hasWillAccess is explicit permission; WILL sessions are capped to 100.
+- `src/components/AfekayeView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: manual investigation and push-to-talk; no timer-driven standby scheduler/joke generator found in inspected component.
+- Cycle 48 had already established request-driven Gemini reasoning interfaces and no autonomous standby scheduler in inspected server interface.
+
+### Findings
+- Existing access boundaries are positive controls: AFEKAYE remains Owner-exclusive; WILL requires explicit per-user permission and session isolation.
+- **RE-054 remains open:** low-priority opt-in standby discovery, culturally appropriate joke generation, quiet hours, quotas and pause/mute/hide controls are not established in current implementation.
+- Session retention: WILL list keeps 100 recent sessions. This may be an intentional recent-history limit, but it is not a permanent knowledge archive; retention semantics must be decided before standby runs continuously.
+
+### Deliverable
+Created `docs/AFEKAYE_WILL_ACCESS_STANDBY_READINESS.md`, commit `1c65519b3d56a5181f93672499d4846d499f351d`. It defines standby service requirements, permission scopes, no-background-microphone rule, user controls, resource priority, verification and session-retention considerations.
+
+### Approval and preservation
+Standby execution, notifications, new data collection and additional autonomy require separate Owner review. No scheduler, microphone capture, permission, session, source, database, backup, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** distinct access verification and missing-capability assessment with a technically credible standby implementation and verification path.
+
+**Next cycle:** Cycle 72 — inspect AFEKAYE/WILL session persistence/retention against the global persistence findings and design a durable privacy-preserving standby queue without enabling it.
