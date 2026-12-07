@@ -69,6 +69,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 51 | Evaluated consensus/HA options and hardened the isolated quorum-certificate model: acknowledgements must be distinct, members of the fixed voter set, bound to the operation ID, and carry a positive epoch. Added four negative regression cases and a dedicated GitHub Actions workflow. Run 47764481422 completed successfully against exact simulator blob cd06a8cc5f6aba38db21b91a5ad46d7842b77aa6 at commit 8b5152bc9672e20d6d48030e77c3771d34edd835. | Correction and 11-test suite verified by successful GitHub Actions job; production consensus remains unimplemented and approval-gated |
 | 52 | Read-only audit of current-main RECOIN persistence, transfer idempotency and financial-history retention. Identified RE-060–RE-062: swallowed persistence failures can still return success; transfers have no caller-stable idempotency key; financial/idempotency history is bounded. Full remediation paths recorded. | Findings investigated and solutions designed; production fixes require explicit Owner approval; no financial operation or live data changed |
 | 53 | Audited LOVE/ULVEES approval semantics and multi-record settlement. Identified RE-063–RE-065: reward amount can set owner_approved; reward and contribution provenance are persisted in separate writes; contribution may show verified while reward is pending Owner approval. Documented remediation paths. | Read-only findings investigated and solutions designed; production changes require explicit Owner approval; no records or balances changed |
+| 54 | Mapped RECOIN Owner-approval, contribution-review, reward and ULVEES settlement fields to their producers and UI consumers. Confirmed no downstream authorization use of owner_approved in the inspected files; narrowed RE-063 to approval metadata integrity and identified RE-066: LOVE UI omits review/settlement states. | Read-only consumer audit and remediation design; no code/data changes; Owner approval required for production UI/API/type changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1667,3 +1668,35 @@ Created `docs/LOVE_ULVEES_APPROVAL_AND_ATOMICITY_AUDIT.md`, commit `9a3d38cee1a8
 **Cycle acceptance:** three distinct findings have complete remediation paths and exact next actions; none is marked fixed.
 
 **Next cycle:** Cycle 54 — inspect every consumer of `owner_approved`, contribution status, ULVEES status and financial reporting; prepare a field-consumer matrix and migration-safe patch proposal for RE-063–RE-065.
+
+
+## Cycle 54 — RECOIN approval and settlement field-consumer audit
+
+**Objective:** resolve uncertainty in RE-063–RE-065 by inspecting all identified field producers and consumers in current-main types, store, routes and the RECOIN view.
+
+### Files and exact evidence
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: LoveContributionRecord.status is `verified | pending_review | rejected_spam` (around line 1101); UniversalValueRegistryItem.owner_approved is boolean (around line 1111); RecoinLedgerEntry.status includes `awarded | blocked_anti_gaming | pending_owner_approval` (around line 859); UlveesExchangeRecord.status is `settled | blocked_policy` (around line 1117).
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: LOVE path sets owner_approved around line 8007 and contribution status around line 8045; direct registerValueAsset sets owner_approved based only on actor.role === owner around line 8100.
+- `src/components/desktop/RecoinEconomyView.tsx`, blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`: LOVE list around lines 580–600 renders title, description, contributor, score and ULVEES ID, but does not render contribution status, owner_approved or ULVEES status. The inspected view does not use the owner_approved field.
+- `tests/economyAndAtomicAccess.test.ts`, blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`: access/privacy and transfer guard tests exist; no complete matrix for approval/settlement status combinations was found in this file.
+
+### Findings
+- **RE-063 refinement:** no downstream authorization-gate use of owner_approved was found in the inspected store/routes/view. Classify as approval-metadata integrity/reporting defect, not a demonstrated privilege escalation. It remains incorrect for a reward to imply Owner approval.
+- **RE-065 refinement:** contribution, reward and ULVEES have separate state fields, but the contribution enum cannot express reward pending Owner approval and the view hides the statuses.
+- **RE-066 — LOVE UI omits review/settlement states.**
+  - Root cause: contribution list renders descriptive fields but not contribution status, reward status, Owner approval or ULVEES settlement state.
+  - Evidence: RecoinEconomyView around lines 580–600; type definitions above.
+  - Solution: expose separate authoritative status dimensions: contribution review, Owner approval, reward authorization/settlement and ULVEES exchange. Derive them from the server's committed records, never infer one from another. Mark internal unit valuation as non-market.
+  - Alternative: a dedicated transaction receipt/detail view, preserving equivalent status clarity.
+  - Dependencies: RE-060 durable receipt contract; RE-063–RE-065 status model; API/UI types, translations and accessibility.
+  - Security/data implications: preserve role-based record visibility; no cross-user financial disclosure; no change to permissions.
+  - Verification: matrix-test every status combination, prove no false “settled/awarded” display, and test personal versus Owner views.
+  - Approval: production UI/API/type changes require explicit Owner approval.
+  - Exact next action: design backward-compatible status model and UI fixtures in isolation.
+
+### Deliverable and verification
+Created `docs/RECOIN_APPROVAL_SETTLEMENT_FIELD_CONSUMERS.md`, commit `5908fb34b605f4f664a53388118cd7c693b192c6`. Read-only audit; no tests run; no code, data, database, permissions, financial operation, backups, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** distinct consumer audit clarified actual enforcement scope and added a new UI-status issue with a full remediation path. No issue is marked fixed.
+
+**Next cycle:** Cycle 55 — design a backward-compatible RECOIN/LOVE status state machine and transaction receipt contract; do not change production code or data.
