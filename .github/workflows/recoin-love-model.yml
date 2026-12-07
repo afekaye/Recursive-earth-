@@ -29,5 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Compile isolated RECOIN transaction model
+        run: python -m py_compile docs/prototypes/recoin_love_transaction_model.py
       - name: Run isolated RECOIN transaction contract tests
         run: python -m unittest discover -s docs/prototypes -p "recoin_love_transaction_model.py" -v
