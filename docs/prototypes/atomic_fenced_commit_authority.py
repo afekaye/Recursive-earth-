@@ -57,14 +57,15 @@ class AtomicCommitAuthorityModel:
         if not isinstance(idempotency_key, str) or not idempotency_key:
             raise CommitRejected("idempotency key required")
         with self._lock:
+            # Validate current writer authority before even returning an idempotent receipt.
+            if not self._lease.active or lease_epoch != self._lease.epoch or lease_token != self._lease.token:
+                raise CommitRejected("writer lease is stale or revoked")
             prior = self._receipts.get(idempotency_key)
             if prior is not None:
                 if (prior.epoch == candidate_epoch and prior.state_digest == candidate_digest):
                     return prior
                 raise CommitConflict("idempotency key reused for different commit")
             # Every condition and the state transition share one serializable lock.
-            if not self._lease.active or lease_epoch != self._lease.epoch or lease_token != self._lease.token:
-                raise CommitRejected("writer lease is stale or revoked")
             current = self._state
             if (expected_generation != current.generation
                     or expected_manifest_version != current.manifest_version
