@@ -5879,3 +5879,18 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** `129b65be80f4ab4d075372f684e7a00a7277a6bf` (Cycle 203 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design; prepare a minimal Owner-review patch and isolated tests, but do not change production/main or create/delete backups.
+
+
+## Supplemental evidence attached to Cycle 203 — no additional cycle count
+
+The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOVERY_AUDIT.md (RE-340–RE-342). The following supplemental reports add distinct findings without creating another numbered cycle:
+
+- **RE-343:** malformed isolation expiry can remain active indefinitely while being omitted from the Owner snapshot; strict timestamp/schema validation and visible Owner recovery are required.
+- **RE-344:** automatic isolation expiry is persisted without a dedicated expiry audit event; an idempotent atomic lifecycle event is required.
+- **RE-345:** no Owner UI consumer for the IP-protection snapshot was found in the inspected App/OwnerAuthorityView/DesktopEnvironment; an Owner-only dashboard and complete pagination are required.
+- Source report: docs/SECURITY_INCIDENT_AND_ACTOR_ISOLATION_EXPIRY_AUDIT.md, commit 447e70f72aaf38cda3d052044751bb6a3ef5e4c9.
+
+**Supplemental RECOIN finding — not a numbered cycle:** **RE-346** records that getRecoinState() and RecoinEconomyView silently expose at most 80 ledger entries with no cursor, total count or load-more control. The source revalidation report is docs/RECOIN_LEDGER_HISTORY_PAGINATION_AND_DURABILITY_REVALIDATION.md, commit bfc8afda2679f1ae98be5f61810fa4cf92f92b94. This is not Cycle 204 and does not increment the tally.
+
+**Tally:** 149 raw reported meaningful cycles, provisional and not independently reconciled.  
+**Next cycle:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design. Do not change production/main or create/delete/restore backups.
