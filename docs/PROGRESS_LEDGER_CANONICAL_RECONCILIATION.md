@@ -152,9 +152,9 @@ The reconciliation is committed on a dedicated review branch and must be reviewe
 This correction preserves the original reconciliation text above as the historical proposal/status at the time it was authored.
 
 - The Owner-approved reconciliation pull request **#38** was merged into this ledger branch on 7 December 2026 at 11:45:50 UTC.
-- Merge commit: \`55a380eca55577330dc8c900df28bf2c9235523f\`.
+- Merge commit: `55a380eca55577330dc8c900df28bf2c9235523f`.
 - The reconciliation hold described in Section 6 is therefore **cleared**; it must not be treated as a current blocker.
 - The 151/500 count above is the reconciliation-time count, not the current count. Subsequent accepted ledger entries through Cycle 219 bring the current canonical accepted-cycle count to **162/500**.
-- The canonical ledger's current continuation status is recorded in \`docs/PROGRESS_LEDGER_500_CYCLES.md\`. Cycles 220–249 remain prototype/draft work pending the individual review, verification and canonical ledger acceptance recorded there.
+- The canonical ledger's current continuation status is recorded in `docs/PROGRESS_LEDGER_500_CYCLES.md`. Cycles 220–249 remain prototype/draft work pending the individual review, verification and canonical ledger acceptance recorded there.
 
 No historical report, source record or prior reconciliation evidence was deleted or rewritten.
