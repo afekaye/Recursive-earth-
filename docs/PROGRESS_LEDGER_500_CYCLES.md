@@ -3210,7 +3210,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct recovery/session-takeover review independently verified and reconciled into the ledger. No finding is marked fixed.
 
-**Meaningful cycles completed:** 51  
+**Meaningful cycles completed:** 52  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `9df363eec5add3e2ac5ee62e263da8fb1eb66bfd`  
 **Next cycle:** Cycle 103 — inspect session token storage, cookie attributes, CORS/CSRF, proxy trust and origin validation; verify bearer/cookie handling across browsers and future OS layers. No configuration changes.
+
+
+## Cycle 103 — Session transport, archive cookie, CSRF and proxy trust audit
+
+**Objective:** inspect browser token storage, archive cookie scope, authentication transport, CORS/CSRF handling, proxy trust and HTTPS classification.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/lib/api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`; `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/components/ProjectArchiveDownloadGate.tsx` blob `0bbda06eb93f407c6e600fb2edd3a4b91d2048a6`.
+
+**Positive controls verified:** ordinary API auth is Bearer-header-only; token is held in memory, not localStorage/sessionStorage; archive cookie is HttpOnly, SameSite=Lax, path-limited and not accepted by general requireAuth; no permissive CORS headers found; proxy trust defaults to 0 and is explicitly bounded when enabled.
+
+**Findings:** RE-143: archive GET accepts a SameSite=Lax cookie fallback without Origin/Fetch-Metadata validation; cross-site top-level navigation may trigger unwanted archive generation/download and resource use, though cross-origin reading and application-state mutation were not demonstrated. RE-144: cookie Secure depends on req.secure; if TLS terminates at a proxy while trusted-hop configuration is absent/mismatched, production cookie may lack Secure. Actual deployment ingress was not available for verification.
+
+**Deliverable:** `docs/SESSION_TRANSPORT_COOKIE_CSRF_PROXY_AUDIT.md`, commit `f4f5e7ff8b076a7c9ebd6e62f8455601a0027a0d`. It contains evidence, positive controls, root causes, solutions, alternatives, dependencies, security/data implications, browser/proxy verification matrix, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed; awaiting Owner review for archive authentication and production TLS/proxy changes. No cookies, sessions, credentials, code, CORS, configuration, database, backups, permissions or protected records changed. No browser or live HTTP tests run.
+
+**Cycle acceptance:** distinct session transport and cross-site archive trigger audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 52  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `df5e394879590890d6b07975c76645f5470c56e2`  
+**Next cycle:** Cycle 104 — inspect production-build/runtime security headers, archive inclusion/exclusion and deployment ingress assumptions; verify secret files and runtime state cannot enter project exports. No archive generation or deployment.
