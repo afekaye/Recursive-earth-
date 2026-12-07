@@ -185,5 +185,13 @@ class DurableOfflineLedgerTests(unittest.TestCase):
         self.assertEqual(result["status"], "rejected_unauthorized")
 
 
+    def test_non_string_or_unknown_grant_state_is_rejected(self):
+        self.apply("account-A", mutation())
+        for state in ([], "unknown"):
+            result = self.ledger.apply("account-A", mutation(),
+                grant=verified_grant("account-A", mutation(), status=state))
+            self.assertEqual(result["status"], "rejected_unauthorized")
+
+
 if __name__ == "__main__":
     unittest.main()
