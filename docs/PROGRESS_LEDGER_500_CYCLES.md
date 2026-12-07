@@ -3675,3 +3675,27 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Previous verified documentation checkpoint:** `9186baeb860db09d49b476a93879aa7e3abe32a7`  
 **Next cycle:** Cycle 124 — inspect RECOIN schema evolution and legacy backup compatibility: determine whether state version is explicit, migrations are deterministic/lossless, and old backup candidates are migrated consistently across startup and restore. No live migration or restore.
+
+
+## Cycle 124 — RECOIN payload schema versioning and migration compatibility audit
+
+**Objective:** determine whether encrypted-backup version metadata identifies the serialized Recursive Earth state schema and whether imports select a deterministic compatibility/migration path.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3` (`RecursiveEarthState` interface around lines 134–190); `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216` (`EncryptedBackupBundle` and `BackupManifest`); `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` (encrypted export, AAD and import version gate).
+
+**Finding:** RE-217 — encrypted envelope version is not a serialized state-schema version. Export sets the outer envelope's `schema_version` to constant `1.0.0`, but the serialized `RecursiveEarthState` has no `state_schema_version`; import validates only the envelope version and does not select a payload migration from an inner schema identifier. Thus cryptographically valid payloads can lack an explicit schema compatibility contract. No incompatible backup was observed or imported.
+
+**Remediation:** separate envelope/crypto version from payload state schema; bind the payload schema version in authenticated metadata; create a compatibility registry and explicit deterministic/idempotent/lossless migration graph; preserve old backup bytes; fail closed on unknown/future/downgraded versions; use the same migration planner across primary startup, .last-good, local archive, encrypted import and final restore. Existing RE-172/173 and RE-216 remain open and are not recounted.
+
+**Approval:** Owner approval required before changing state/backup formats, migration logic, startup/import/restore behavior or production code. No code, backup, database, user state or financial record changed.
+
+**Tests:** no runtime tests executed; static source inspection only. Independent fixture and migration-path verification remains outstanding.
+
+**Deliverable:** `docs/RECOIN_PAYLOAD_SCHEMA_VERSIONING_AUDIT.md`, commit `701212d36b40389a62f995a12299aaff154bc3e5`.
+
+**Status:** Inspected; investigated; solution designed; awaiting Owner approval; not implemented; not runtime-tested; not independently runtime-verified.
+
+**Meaningful cycles completed:** 73  
+**Target:** 500  
+**Previous verified documentation checkpoint:** `fa8e0a6ffe9b7d10dafd4aae6ee4974196e8390f`  
+**Next cycle:** Cycle 125 — audit RECOIN numeric boundaries and conversion semantics end-to-end, including API parsing, integer rounding, overflow, negative/fractional values, wallet bucket arithmetic and report aggregation. No financial operations or balance changes.
