@@ -4191,24 +4191,25 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 - Active audit_logs are capped at 500, while archived chunks/index append without a retention/pruning policy in the inspected path. Archived entries include actor email/resource/details.
 - The audit archive path is under general backupRoot and is not suitable as the recovery journal authority.
 
-**Findings:**
-- **RE-231:** recordAudit() returns an AuditLogEntry even when persistToDisk() failed; persistence returns void and the caller has no durable receipt. Critical audit events may be lost after restart without the caller knowing.
+**Revalidation:** recordAudit() false-success behavior is already covered by historical RE-160 (void persistence API and mutation callers returning success without durable commit); it is not a new finding or count.
+
+**New findings:**
 - **RE-232:** chunk/index SHA checks detect accidental corruption but not malicious rewriting of both files; current archive is not tamper-evident.
 - **RE-233:** archived audit chunks are not pruned/expired in the inspected path, creating unbounded storage and indefinite retention of personal/operational details.
 
-**Remediation:** for RE-231, add a durable AuditWriteResult and propagate persistence/archive status; critical operations must not claim durable audit success without a durable receipt; use an independent error channel for persistence failures. For RE-232, retain SHA checks for corruption detection but add a separate signed append-only security event stream with a dedicated external signing key or independent append-only sink. For RE-233, define Owner-approved retention classes, incident/legal holds, encrypted signed archival, redaction/minimization, capacity monitoring and an audited disposal scheduler; never auto-prune without policy.
+**Remediation:** RE-160's existing typed durable-persistence remediation applies to audit events as well: add a durable AuditWriteResult and propagate persistence/archive status; critical operations must not claim durable audit success without a durable receipt; use an independent error channel for persistence failures. For RE-232, retain SHA checks for corruption detection but add a separate signed append-only security event stream with a dedicated external signing key or independent append-only sink. For RE-233, define Owner-approved retention classes, incident/legal holds, encrypted signed archival, redaction/minimization, capacity monitoring and an audited disposal scheduler; never auto-prune without policy.
 
 **Recovery-journal decision:** do not reuse the general audit archive. It is mutable, hash-only, shares the application backup root, has no durable write receipt and lacks bounded archive retention. The recovery journal must remain separate with the Cycle 145 signer/trust-anchor/privacy model. A non-secret incident reference may be recorded in the app audit log after recovery completes.
 
-**Approval/status:** Owner approval required for audit API changes, critical-operation gating, signed archive format, external sink, retention classes, redaction, migration and deletion policy. Inspected; three findings investigated; solutions and alternatives designed; no code changes; no tests executed in this session; not independently verified. No audit entries, archives, backups, database, session, secret, RECOIN balance or deployment changed.
+**Approval/status:** Owner approval required for audit API changes, critical-operation gating, signed archive format, external sink, retention classes, redaction, migration and deletion policy. Inspected; two new findings (RE-232/RE-233) investigated and RE-160 revalidated; solutions and alternatives designed; no code changes; no tests executed in this session; not independently verified. No audit entries, archives, backups, database, session, secret, RECOIN balance or deployment changed.
 
-**Deliverable:** `docs/SECURITY_AUDIT_LOG_DURABILITY_INTEGRITY_RETENTION_AUDIT.md`, commit `cde1107f8b2bdb794df603de2cfb1332785e6ae7`.
+**Deliverable:** `docs/SECURITY_AUDIT_LOG_DURABILITY_INTEGRITY_RETENTION_AUDIT.md`, commit `9190ea796b33e5d9a56d6057188f7356d3309db2` (corrected to cross-reference RE-160).
 
 **Cycle acceptance:** two distinct new audit subsystem weaknesses (RE-232/RE-233) with exact evidence, root causes, alternatives, security/privacy implications, implementation steps and measurable verification criteria; RE-160 was revalidated but not recounted.
 
 **Meaningful cycles completed:** 88  
 **Target:** 500  
-**Last verified documentation checkpoint:** `cde1107f8b2bdb794df603de2cfb1332785e6ae7`  
+**Last verified documentation checkpoint:** `9190ea796b33e5d9a56d6057188f7356d3309db2`  
 **Next cycle:** Cycle 147 — inspect audit archive chunk/index failure and retry behavior; determine whether a committed chunk with a failed index update can become orphaned or duplicated on retry, and document the safe reconciliation path. No archive mutation.
 
 ## Non-counted revalidation — Cycle 147 route-level impact map for RE-160
@@ -4216,3 +4217,28 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 Inspected the main-branch critical call sites without invoking any route or mutating state. The RECOIN transfer route (server.ts around line 2854) returns HTTP success when transferRecoin() returns ok. transferRecoin() mutates both wallets and ledger, calls recordAudit(), calls void persistToDisk() again, and returns {ok:true} without a durable commit receipt. Owner credential claim, user governance and global policy update follow the same shared void persistence pattern. This is a concrete route-level confirmation of RE-160 already documented in the historical ledger; it is not a new finding and is not counted. No production operation or financial transaction was executed.
 
 **Next meaningful task:** Cycle 147 — inspect audit archive chunk/index failure and retry behavior; determine whether a committed chunk with a failed index update can become orphaned or duplicated on retry. No archive mutation.
+
+## Cycle 147 — Audit archive chunk/index atomicity and retry audit
+
+**Objective:** inspect the two-file commit sequence for audit overflow chunks and audit-index.json, including index-write failure and subsequent retry behavior.
+
+**Evidence:** server/backupManager.ts blob 9d104e748da7a49322f725c874537427a22600b8, lines 1495–1623: chunk is atomically written and hash-verified before index is separately written and verified; failure catch returns ok:false but does not reconcile an already-written chunk. Dedup scans only chunk metadata referenced by the existing index. server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3, lines 1856–1880, retains active overflow logs when archival fails. readArchivedAuditEntries() reads only index-referenced chunks.
+
+**Finding RE-234:** if the chunk write commits but index update fails, the chunk can remain orphaned and invisible to archive readers. A retry cannot discover it through the index and may write a duplicate chunk for the same event IDs. Active audit_logs are retained on failure, so no event data loss was established; the issue is index consistency, duplicate storage and incomplete forensic discoverability.
+
+**Remediation:** add a durable per-chunk pending manifest/write-ahead record; fsync and verify the chunk; idempotently update the index; mark commit complete. On retry, scan pending manifests and unindexed chunk files, verify structure/hash, and reconcile exactly once. Invalid chunks remain preserved and are reported, never silently deleted. Keep active overflow until indexed archive read-back succeeds. Alternative: transactional local SQLite metadata, subject to platform and migration approval.
+
+**Verification:** inject failures before/during chunk write, after chunk fsync, before/during index rename, after index rename before readback and before manifest completion; restart/retry each point; assert each event ID appears once in indexed results, all orphan files are discovered/reconciled or explicitly quarantined, active logs are not truncated early, and no archive is deleted/overwritten.
+
+**Cross-reference:** RE-233 is unbounded retention; RE-234 is the distinct chunk/index commit/retry consistency defect. RE-232 is hash-only tamper evidence. RE-160 covers persistence false-success and is not recounted.
+
+**Approval/status:** Owner approval required for archive format/index migration, pending manifests, reconciliation/quarantine behavior and lock adapter. Inspected; solution and alternative designed; no code/archive mutation; no fault-injection test run; not independently verified.
+
+**Deliverable:** docs/AUDIT_ARCHIVE_CHUNK_INDEX_ATOMICITY_AUDIT.md, commit 4de510d61d051da6b88c803632960d2675049d93.
+
+**Cycle acceptance:** distinct archive transaction/retry failure with exact evidence, root cause, safe remediation, alternative, data-preservation controls and deterministic verification criteria.
+
+**Meaningful cycles completed:** 89  
+**Target:** 500  
+**Last verified documentation checkpoint:** 4de510d61d051da6b88c803632960d2675049d93  
+**Next cycle:** Cycle 148 — inspect audit archive read-side structural validation and integrity handling for malformed but hash-matching chunks/index metadata; identify any unsafe trust in parsed archive content. No archive mutation.
