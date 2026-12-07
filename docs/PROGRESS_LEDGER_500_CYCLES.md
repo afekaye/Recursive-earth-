@@ -6283,3 +6283,40 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **PR #37:** Draft/open/unmerged; existing capacity, inventory and durability gates remain unresolved.
 - **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 216 required-backup call-site audit, read-only.
+
+
+## Cycle 216 — pre-operation backup guard call-site audit
+
+**Objective:** Inspect the Owner policy-mutation and pre-operation backup call sites to determine whether a backup failure can be ignored before protected state changes.
+
+**Baseline:** application main `b26e12c1ec15377759ac540bac60be9c15c77473`; ledger branch before this update `8b159bd183399da4c85f90b8917dbee5c656f71c`.
+
+**Deliverable:** `docs/PRE_OPERATION_BACKUP_GUARD_CALLSITE_AUDIT_CYCLE_216.md`. It maps the nullable `createPreOperationBackup()` helper, all nine call sites, seven ignored results, two checked results, affected Owner routes, existing test coverage and common fail-closed remediation.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`; `package.json` blob `29de41aeaaea5486b4556ac03e3149f699bc618f`.
+
+**Finding:** `createPreOperationBackup()` returns `BackupManifest | null` and catches failures. Seven callers ignore the nullable result before mutating Owner authentication, user governance/permissions, global policies, sector governance, conditional Supabase hydration, RECOIN policy or creation lifecycle state. Two restore callers check for null and abort. This expands the affected scope of RE-354 from `updateRecoinPolicy()` to the six additional callers; no duplicate primary ID is created. The current `createBackupBundle()` also invokes `pruneBackups()`, revalidating the separate RE-261 preservation blocker.
+
+**Test coverage:** all 14 files in the current package test script were inspected. No dedicated injected pre-operation backup-failure test was found for the seven ignored callers. The existing audit-archive failure fixture is not a pre-operation backup failure test; current RECOIN policy/lifecycle tests exercise normal paths only.
+
+**Resolution status:** RE-354 remains open and is expanded. The preferred remedy is a central typed, independently verified pre-operation backup receipt required before any protected mutation; null, malformed/missing archive, hash mismatch, ENOSPC, EACCES or uncertain durability must abort before in-memory mutation. A safe alternative is to block the operation and report the exact failure until an approved verified destination is available. Source changes require separate Owner approval. RE-261 no-pruning, RE-356 durability, RE-329/331 inventory and RE-160 durable commit receipt remain dependencies.
+
+**Tests and operations:** static source/test inspection only; no tests run, no routes invoked, no backups created/verified/deleted/restored, no financial operation, no Supabase/database request, and no source/test/permission/project/production state changed.
+
+**Cycle acceptance:** all affected call sites, route boundaries, positive controls, test gaps, root cause and actionable remediation/verification criteria are documented. Accepted as a distinct read-only cross-sector safety audit.
+
+**Accepted cycle records:** 159 / 500.
+
+**Next cycle:** Cycle 217 — read-only audit of the current `createBackupBundle()` publication and retention sequence against no-pruning, partial manifest publication and verified-backup receipt requirements. Do not create, delete, prune, restore or modify backups.
+
+## Current continuation checkpoint — Cycle 216
+
+- **Canonical accepted-cycle records:** 159/500.
+- **Numbered cycle headings:** 187 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 174, with 174 unique IDs; Cycle 216 expands RE-354 and adds no primary ID.
+- **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **Ledger branch head before this checkpoint update:** `8b159bd183399da4c85f90b8917dbee5c656f71c`.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 217 backup publication/retention audit, read-only.
