@@ -3603,7 +3603,29 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct offline replay input/resource-exhaustion findings with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 69  
+**Meaningful cycles completed:** 70  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `852da19236c94fb17eeb76cc3db1ef2f6743aaca`  
 **Next cycle:** Cycle 121 — inspect RECOIN reward eligibility, value verification, approval state, ledger posting and contribution lifecycle; determine whether any unverified or automatically self-approved value can create spendable balance. No rewards, balances or transactions changed.
+
+
+## Cycle 121 — RECOIN reward evidence, eligibility and settlement audit
+
+**Objective:** inspect reward issuance callsites, validation/approval states, contribution scoring, UCRE lifecycle claims, financial settlement reporting and spendable balance effects.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/components/desktop/RecoinEconomyView.tsx` blob `9f2bbac77c84b6d85e02b5d7a2c15d4b5a1c`.
+
+**Findings:** RE-208: negative challenges are labelled verified_genuine and rewarded using a 15-character/keyword-blacklist/retained-duplicate heuristic without reproducible evidence or independent validation. RE-209: positive descendant creation automatically issues spendable RECOIN and marks UCRE lifecycle/testing as tested without executing tests or attaching evidence. RE-210: LOVE contribution score is description-length heuristic; contribution may say verified while reward is pending, owner_approved is inferred from reward issuance, and UI says ULVEES settled even when reward is zero. RE-211: awardVerifiedRecoin trusts internal caller amount/source metadata without validating an immutable source record or validation/Owner approval receipt.
+
+**Revalidated:** RE-062 ledger truncation weakens daily anti-farming calculations; RE-060/063/064/065/125 remain unresolved. No reward, balance or ledger changes.
+
+**Deliverable:** `docs/RECOIN_REWARD_EVIDENCE_SETTLEMENT_AUDIT.md`, commit `e9993e66395437fbf2278e4bdb48e0264cfd172b`. Includes root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for evidence validation, reward issuance and settlement state-machine changes. No rewards, wallets, contributions, valuations, challenges, UCRE records, transfers, database, backups, permissions, canonical roots or protected descendants changed. No tests run.
+
+**Cycle acceptance:** distinct reward eligibility and financial-state misrepresentation audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 70  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `de6494e95b65713b7ca1055cfd5caddbe569899f`  
+**Next cycle:** Cycle 122 — inspect wallet issuance/debit accounting, transfer posting, treasury reconciliation, ledger retention and balance recomputation; verify that every balance change has a matched immutable journal event and that reports can be independently reconciled. No RECOIN transaction or balance change.
