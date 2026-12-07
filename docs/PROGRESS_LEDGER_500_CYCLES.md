@@ -67,6 +67,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 49 | Designed workload consistency classes, a quorum/fencing-based three-node state machine, safe degraded-mode rules, rotational scheduling gates, candidate RTO/RPO targets, and a deterministic fault-injection acceptance matrix. | Design artifact committed on ledger branch; candidate targets explicitly unapproved; no production changes or runtime tests |
 | 50 | Built and tested an isolated three-node failover simulator covering quorum commits, leader crash, minority fencing, two-node outage, idempotent retry, uncommitted append recovery, rotation and rejoin. Fixed two initial model/test defects plus a rotated-leader replication defect. | Exact committed simulator blob matches locally executed source; 7/7 tests passed; explicitly non-production model |
 | 51 | Evaluated consensus/HA options and hardened the isolated quorum-certificate model: acknowledgements must be distinct, members of the fixed voter set, bound to the operation ID, and carry a positive epoch. Added four negative regression cases and a dedicated GitHub Actions workflow. Run 47764481422 completed successfully against exact simulator blob cd06a8cc5f6aba38db21b91a5ad46d7842b77aa6 at commit 8b5152bc9672e20d6d48030e77c3771d34edd835. | Correction and 11-test suite verified by successful GitHub Actions job; production consensus remains unimplemented and approval-gated |
+| 52 | Read-only audit of current-main RECOIN persistence, transfer idempotency and financial-history retention. Identified RE-060–RE-062: swallowed persistence failures can still return success; transfers have no caller-stable idempotency key; financial/idempotency history is bounded. Full remediation paths recorded. | Findings investigated and solutions designed; production fixes require explicit Owner approval; no financial operation or live data changed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1554,3 +1555,63 @@ Only the documentation branch was changed. No main branch, application runtime, 
 **Cycle acceptance:** a distinct simulator weakness was identified with exact source evidence, corrected within the isolated approved prototype, and negative regression tests plus a dedicated CI workflow were added. CI verification remains pending and is not represented as passed.
 
 **Next cycle:** Cycle 52 — audit current-main RECOIN transaction, wallet and reward mutation paths for atomicity, idempotency, authorization consistency and offline replay; preserve all live data and do not execute financial operations.
+
+
+## Cycle 52 — RECOIN persistence, transfer idempotency and financial-history audit
+
+**Objective:** prioritize financial integrity and inspect current-main RECOIN mutation paths, persistence semantics and test coverage without executing financial operations or changing data.
+
+### Baseline and files inspected
+- Main remains `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: persistence method, reward issuance, login rewards, LOVE/ULVEES and transfer logic.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: authenticated RECOIN API routes, including POST `/api/economy/transfer`.
+- `src/components/desktop/RecoinEconomyView.tsx`, blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`: transfer request and user success message.
+- `tests/economyAndAtomicAccess.test.ts`, blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`: existing access/privacy/Treasury/peer-transfer tests; no persistence-failure or stable transfer-idempotency test found in this inspected file.
+- `src/lib/offlineSync.ts`, blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`: IndexedDB snapshots and generic offline mutation queue; this alone does not provide RECOIN transfer idempotency or authoritative commit receipts.
+
+### Findings and remediation
+
+#### RE-060 — Financial mutation may return success despite failed persistence
+- **Root cause:** `persistToDisk()` is void and catches write failures without propagating failure to its callers. It also returns early when persistence is blocked by corruption without signaling a failed financial commit.
+- **Evidence:** `server/store.ts` around line 2570; `awardVerifiedRecoin()` around 6230; `awardLoginCoin()` around 6339; `submitLoveContribution()` around 7953; `transferRecoin()` around 8111. Each mutation calls persistence and returns a success-shaped result. The API transfer route returns success if `transferRecoin()` returns `ok`; the UI then displays a successful transfer.
+- **Impact:** client may be told a financial operation succeeded although primary state was not durably saved, creating restart loss or balance/ledger divergence.
+- **Solution:** introduce a typed durable-commit contract for financial mutations; prepare candidate state and journal/idempotency record; propagate primary-write errors; verify committed version/hash; return a committed receipt only after durable primary commit. Treat last-good replication failure separately as committed-but-degraded, with appropriate restrictions/alerting. Never retain a failed candidate as authoritative in memory.
+- **Alternative:** transactional database with append-only double-entry journal and unique idempotency constraints, subject to separate migration approval.
+- **Dependencies:** typed persistence result, candidate-state transaction boundary, durable journal, read-back/hash verification, fault injection and clear degraded mode.
+- **Security/data implications:** no false financial success; preserve all current files, backups and history; fail closed on uncertain commit.
+- **Implementation:** map all mutation call sites; design wrapper; test primary/last-good/fsync/rename/corruption-blocked failures and crash boundaries; implement only after approval; canary and reconcile wallet totals.
+- **Verification:** inject write failures and restarts; assert no success receipt without durable commit; assert balances and ledger remain consistent; verify recovery and degraded redundancy.
+- **Approval:** explicit Owner approval required for production source and financial-state changes. No change made.
+- **Exact next action:** prepare a minimal patch proposal and isolated persistence-failure fixture; do not alter main.
+
+#### RE-061 — Transfers lack stable request idempotency
+- **Root cause:** transfer input has no caller-stable request key; event ID is newly generated inside each call.
+- **Evidence:** `transferRecoin()` around line 8111 generates a fresh random `xfer:` event ID; API route around server.ts line 2843 forwards only destination, amount and note; UI around line 222 sends no stable request ID.
+- **Solution:** require a stable idempotency key bound to authenticated actor, source, destination, amount and canonical note hash; persist key and original result atomically with both wallet postings and ledger event. Same key/same payload returns original receipt; changed payload with same key is rejected.
+- **Alternative:** server-issued transfer-intent ID persisted before confirmation and consumed once.
+- **Dependencies/security/data:** API/UI contract, durable unique index, persistent key retention and concurrent retry protection; bind key to authenticated actor, never client-supplied identity.
+- **Verification:** retry same request after timeout/restart and concurrently; prove exactly one debit/credit/event. Same key with changed payload must reject. Test failure and replay paths.
+- **Approval:** explicit Owner approval required for production changes. No change made.
+- **Exact next action:** draft API contract and regression test plan; no live transfer.
+
+#### RE-062 — Financial and idempotency history is bounded
+- **Root cause:** reward/login paths truncate the financial ledger and session-id replay guard.
+- **Evidence:** `server/store.ts` around lines 6334 and 6411 truncates `recoin_ledger` to 300; around 6413 truncates `awarded_login_session_ids` to 500. Reward dedupe checks the retained ledger, so older keys may no longer be present. No archival counterpart was established in the inspected call paths.
+- **Solution:** separate immutable authoritative journal and persistent idempotency index from bounded UI projections. Archive with stable IDs, manifests and verifiable integrity; never prune dedupe keys across archive boundaries.
+- **Alternative:** append-only transactional financial database with verified local checkpoints and exports.
+- **Dependencies/security/data:** approved retention policy, archive format, integrity proofs, pagination, backup/restore and full-history reconciliation.
+- **Verification:** isolated test with more than 300 rewards and 500 login sessions; prove full history and dedupe survive restart, archive and restore; reconcile wallet balances to full journal.
+- **Approval:** Owner approval required for retention and storage architecture changes. No change made.
+- **Exact next action:** inventory every financial history truncation and identify archive counterpart before proposing migration.
+
+### Existing safeguards retained
+Server-side RECOIN access checks, paused peer-to-peer transfers pending Loved Ones verification/recipient consent/Owner authorization, frozen-wallet checks, and earned-versus-ring-fenced balance checks were observed. The new remediation must preserve these protections.
+
+### Verification and preservation
+This cycle was read-only. No tests were run; no financial operation, live database, Supabase, SQL, production state, permissions, backups, canonical roots or protected descendants were changed. No fix is claimed.
+
+**Cycle acceptance:** three distinct high-priority source findings each have root cause, evidence, solution, alternative, dependencies, security/data implications, implementation and verification steps, approval status and exact next action. All remain open, not fixed.
+
+**Deliverable:** `docs/RECOIN_PERSISTENCE_IDEMPOTENCY_LEDGER_AUDIT.md`, commit `61746669067a904faae0f644abdfa29eecd20938`.
+
+**Next cycle:** Cycle 53 — enumerate all RECOIN history truncation/archive paths and persistence call sites; prepare the smallest safe patch and tests for Owner review. Continue with other safe independent audits if implementation approval is not available.
