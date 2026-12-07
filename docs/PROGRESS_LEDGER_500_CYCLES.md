@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records as of Cycle 211: 154 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–211 add three distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 212: 155 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–212 add four distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 182 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–211 reports added (191 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 183 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–212 reports added (192 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6137,3 +6137,41 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 212 local journal/snapshot adapter boundary and dependency graph, read-only.
+
+## Cycle 212 — RECOIN migration-free local journal/snapshot adapter boundary
+
+**Objective:** Compare the Cycle 208 deterministic snapshot contract with current-main RECOIN types, state hydration, persistence, backup creation, backup validation, import preview and restore confirmation. Define a migration-free local adapter boundary and ordered dependency graph.
+
+**Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.
+
+**Source evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; Cycle 208 contract blob `684f398b565a3533f6673ad243bc8c47e050a8ba`.
+
+**Deliverable:** `docs/RECOIN_LOCAL_JOURNAL_SNAPSHOT_ADAPTER_BOUNDARY.md`. Recommends an optional versioned local accounting envelope inside the existing state JSON, a read-only legacy reader, pure validator, candidate-state commit API with typed durable receipt, and backup validation at verification/import-preview/restore-confirmation. No SQL/Supabase migration is required by the proposal.
+
+**Critical blocker revalidated:** current-main `createBackupBundle()` still calls `pruneBackups()`, which deletes older archive and manifest files. PR #37 (`safety/preserve-all-backups-no-auto-pruning`) remains open Draft/unmerged. Do not create backups or integrate the accounting envelope into backup flows until the preservation change, platform compatibility and non-destructive capacity controls are Owner-reviewed and verified. No backup operation was invoked.
+
+**Startup migration hazard revalidated:** `loadFromDisk()` seeds wallets when `recoin_wallets` is absent/empty and appends missing seeded IDs; the path uses `generosity_allocation_per_user || 100000`. This revalidates RE-284/285. The proposed adapter must never auto-seed, repair, round or infer legacy financial history.
+
+**Existing findings revalidated:** RE-045, RE-049, RE-067, RE-114, RE-126, RE-160, RE-164, RE-203, RE-261, RE-284, RE-285, RE-286, RE-287, RE-296, RE-326, RE-327, RE-328, RE-351, RE-353, RE-354 and RE-355. No new primary finding ID was needed.
+
+**Resolution status:** a migration-free adapter boundary, commit protocol, backup validator insertion points, option assessment and ordered dependency graph are documented. The design is blocked on Owner approval of accounting semantics and resolution of backup preservation. No source, database, backup or financial state was changed.
+
+**Tests and operations:** static source/document inspection only. No tests were run; no API route was called; no backup was created, pruned, restored or deleted; no wallet, RECOIN ledger, database/Supabase or production state was changed.
+
+**Cycle acceptance:** the current state types, load/hydration, persistence, backup bundle, backup validator, encrypted import preview and restore-confirmation paths are mapped. The recommended envelope preserves all legacy records and requires no database migration. The automatic-pruning and startup-seeding blockers are explicit. This is accepted as a read-only architecture deliverable.
+
+**Accepted cycle records:** 155 / 500.
+
+**Next cycle:** Cycle 213 — read-only compatibility audit of PR #37's no-overwrite publication approach and non-destructive capacity-management design, including Android/Termux, Windows and network-filesystem limitations. Do not merge, deploy, create or delete backups.
+
+## Current continuation checkpoint — Cycle 212
+
+- **Canonical accepted-cycle records:** 155/500.
+- **Numbered cycle headings:** 183 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 173, with 173 unique IDs; Cycle 212 adds no new primary finding.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **Backup preservation blocker:** PR #37 remains Draft/open/unmerged; current main still contains automatic backup pruning.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 213 PR #37 compatibility and capacity-control audit, read-only.
