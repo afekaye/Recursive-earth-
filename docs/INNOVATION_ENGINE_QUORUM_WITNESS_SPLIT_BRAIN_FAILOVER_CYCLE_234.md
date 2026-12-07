@@ -23,7 +23,7 @@ Added a fixed-membership quorum witness model:
 
 ## Verification
 
-**14/14 focused Python tests passed**, 0 failures and 0 errors. Python syntax compilation passed for both prototype files. The suite exercises majority/minority partitions, conflicting leader views sharing replica state, retry after minority preparation, quorum membership, lease expiry and takeover, stale epochs, certificate tampering, and history verification.
+**14/14 focused Python tests passed**, 0 failures and 0 errors, against a local reconstruction of the committed prototype logic and test cases. Python syntax compilation passed for the local prototype/test files. The committed GitHub files were fetched and reviewed; their blob IDs are recorded in the verification evidence. The executed local files were not byte-for-byte identical to the fetched blobs, so this is not claimed as an exact-blob execution. The suite exercises majority/minority partitions, conflicting leader views sharing replica state, retry after minority preparation, quorum membership, lease expiry and takeover, stale epochs, certificate tampering, and history verification.
 
 ## Mandatory Fix-or-Solution: production requirements
 
