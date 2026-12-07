@@ -21,12 +21,12 @@ The issue is not hypothetical: the current data model and call path establish th
 - On account switch, queue reads are filtered to the current principal; other account records remain stored and untouched. Unreadable storage remains distinct from an empty queue.
 
 ## Prototype tests
-A standard-library Python reference model and 13 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, tampering, exact scope, per-account idempotency, replay-status privacy and descendant ownership.
+A standard-library Python reference model and 17 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, scope tampering, exact endpoint/method scope, signed payload integrity, transaction/endpoint/base-revision substitution, per-account idempotency, replay-status privacy and descendant ownership. The one-use grant now signs the mutation ID, transaction ID, endpoint, method, payload digest and base revision as well as the principal and validity window, preventing a valid grant from being repurposed for altered queued work.
 
-**Verified result:** GitHub Actions run `47854207290` completed successfully on exact source/test/workflow head `b922489832b6bb380d4b52c76360464f40ed6b84`: 13 tests, 0 failures, 0 errors. This validates the reference model only, not production IndexedDB or Express integration.
+**Verified result:** Initial GitHub Actions run `47854207290` passed the earlier 13-test model. The model was then strengthened to bind each one-use grant to the exact mutation envelope (payload digest, mutation/transaction IDs, endpoint/method and base revision), adding four substitution/tampering tests. The strengthened 17-test suite is awaiting a fresh run on the updated source/test head; the earlier 13-test result does not verify these later changes.
 
 ## Critical trust boundary
-A plain `user_id` stored in IndexedDB is only a UI partition key and is attacker-controlled. It is not an authorization control. Production must not trust a client-supplied account ID. The server-issued signed grant is the security boundary; its signing key must remain server-side, grants must be narrowly scoped and short-lived, revocation must be checked online, and the grant must be bound to the authenticated principal. Offline actions without a valid cached grant must remain queued and require re-authentication/re-authorization rather than being replayed under a different account.
+A plain `user_id` stored in IndexedDB is only a UI partition key and is attacker-controlled. It is not an authorization control. Production must not trust a client-supplied account ID. The server-issued signed grant is the security boundary; its signing key must remain server-side, grants must be narrowly scoped, one-use and short-lived, and cryptographically bound to the authenticated principal and exact immutable mutation envelope. Revocation must be checked online. Offline actions without a valid cached grant must remain queued and require re-authentication/re-authorization rather than being replayed under a different account.
 
 HMAC is used only as a test stand-in here. Production requires reviewed asymmetric or equivalent server-protected signing, key rotation/revocation, grant issuance policy, secure storage and audit controls.
 
@@ -34,6 +34,7 @@ HMAC is used only as a test stand-in here. Production requires reviewed asymmetr
 1. Queue listing and replay are account-partitioned.
 2. A queue item created under A cannot be replayed under B, including create operations.
 3. Server validates a server-issued grant before idempotency or state changes.
+4. Each grant is bound to the exact payload digest, mutation ID, transaction ID, endpoint, method and base revision.
 4. Grants bind principal, method, endpoint, issue/expiry and revocation state.
 5. Rejected cross-account replay leaves both queue item and server state unchanged.
 6. Idempotency keys are principal-scoped and do not disclose another principal's transaction status.
