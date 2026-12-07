@@ -3490,7 +3490,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct query-secret persistence and revocation-retention audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 64  
+**Meaningful cycles completed:** 65  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `b161e976c487671d4e4dd8dc751441ba9e8fd7a1`  
 **Next cycle:** Cycle 116 — inspect authorization freshness, role/permission changes, suspension, descendant access and cross-user data isolation; verify every request uses current server-side permissions rather than stale client/token claims. No user permissions or records changed.
+
+
+## Cycle 116 — Authorization freshness and cross-user data isolation audit
+
+**Objective:** inspect server-side role freshness, suspension/restriction, sector access, descendant visibility, and unfiltered data returned by the general authenticated overview.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`.
+
+**Positive controls:** current user/permissions are loaded from server state each request; token role claims are not used for authorization; suspended users are rejected; descendants, reverse-engineering cases, RECOIN personal data, economy records, WILL/game sessions and preferences have server-side filters.
+
+**Findings:** RE-193: authenticated general overview exposes Owner-only system telemetry and Owner-managed ecosystem policy_notes to all roles; RE-194: quantum experiment list ignores can_run_quantum_sim and exposes Owner experiments to users without permission; RE-195: hardware profiles are returned without sector/capability filtering. RE-076 unfiltered negative challenge list revalidated as still unresolved, not counted as new.
+
+**Deliverable:** `docs/AUTHORIZATION_FRESHNESS_CROSS_USER_ISOLATION_AUDIT.md`, commit `66d52e60d4e1c1117b944673023dd39dc6997035`. It includes root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next action for each new finding.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for overview DTO, quantum visibility and hardware metadata policy changes. No users, roles, permissions, descendants, experiments, UCRE, RECOIN, social data, database, backups or protected records were changed. No tests run.
+
+**Cycle acceptance:** distinct role-boundary and cross-user data exposure audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 65  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `744b90fa54eff674e707fefc4cffb64e7ccf48f4`  
+**Next cycle:** Cycle 117 — inspect all write-side authorization checks and Owner approval boundaries for user governance, descendant mutation, quantum hardware, external sharing, commercialization and RECOIN transfer/lending; verify client-supplied role/owner flags cannot override server authority. No permissions or financial operations changed.
