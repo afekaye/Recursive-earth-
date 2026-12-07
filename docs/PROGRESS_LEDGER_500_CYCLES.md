@@ -63,6 +63,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 45 | Audited high-impact Owner routes for backup gates, durable commit checks, session invalidation, and audit records. Found Supabase hydration sync proceeds after unchecked backup/local-persist results, hydration conflict resolution overwrites local state without pre-backup/commit verification, user password/role changes do not revoke existing sessions, and generic governance permits Owner-role promotion. | Owner mutation and session lifecycle gaps documented; no credentials, policies, Supabase, or user records changed |
 | 46 | Designed a unified Owner mutation transaction boundary: verified pre-operation backup, candidate-state validation, strict journaled primary/last-good commit, atomic audit receipt, session invalidation, action-bound step-up, and separately approved outbox-based external sync. | Transaction architecture and failure matrix documented; no code or external systems changed |
 | 47 | Audited current-main RECOIN wallets, issuance, ledger, rewards, transfers, reporting, and policy. Confirmed ledger truncation, missing double-entry debits, non-atomic success responses, auto-verified LOVE rewards, unledgered opening balances, circulation double-counting, missing approval workflow, and absent borrow/lend implementation. | Critical financial-integrity and programme-completeness gaps documented; no balances or transactions changed |
+| 48 | Audited current-main runtime topology, local persistence, offline queue, OS profile coverage, and AFEKAYE/WILL interfaces; documented the Owner-approved three-layer resilience, portable-runtime, governed-upgrade and standby architecture with remediation paths RE-052–RE-054. | Source-level findings and design deliverable recorded; no production code or tests changed/run; implementation remains separately approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1319,3 +1320,63 @@ Design only; no code, credentials, user records, backups, Supabase data, or prod
 - **Verification:** model and simulate full loan lifecycle in isolated test data; test consent withdrawal, over-limit requests, replay, missed payments, early repayment, dispute, and ledger conservation.
 - **Approval:** explicit Owner approval required before implementing or enabling borrowing/lending.
 - **Next action:** create a design-only loan lifecycle and accounting specification; do not issue loans or move funds.
+
+
+## Cycle 48 — Three-layer resilience, universal runtime and AFEKAYE/WILL standby architecture
+
+**Objective:** translate the Owner's 7 December approval into an additive, evidence-based architecture and inspect the current implementation before proposing runtime changes.
+
+### Repository checkpoint and files inspected
+- Repository: `afekaye/Recursive-earth-`; default branch `main`.
+- Baseline: `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- Existing ledger branch: `docs/recursive-earth-500-cycle-ledger-2026-12-06`; no merge to `main`.
+- `server.ts` — blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: one Express app is created in `startServer()`, `PORT = 3000`, and one `app.listen(...)` starts it. No independent three-layer orchestration, cluster/worker failover controller or signal-driven recovery coordinator was found in the inspected entry point.
+- `server/store.ts` — blob `030aee399229c5a0a5975eac80343fec101173f3`: one exported `RecursiveEarthStore` singleton; default primary `.recursive-earth-state.json`, sibling `.last-good`, and local backup directories. This is useful local recovery, not independent multi-host replication or a shared three-layer journal.
+- `src/lib/offlineSync.ts` — blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`: browser IndexedDB snapshots and mutation queue. No cross-device replicated journal is established by this adapter alone.
+- `src/types/recursiveEarth.ts` — blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: OS architecture categories include desktop/mobile/server/cloud/embedded/virtualized/hardware and an interoperability profile. Types/catalogue do not prove a portable runtime or tested adapters.
+- `src/components/AfekayeView.tsx` — blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: Owner-exclusive investigation console; continuous listening is OFF/manual push-to-talk. No standby joke/discovery scheduler found in this view.
+- `server/gemini.ts` — blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`: request-driven AFEKAYE and WILL reasoning functions; no autonomous standby scheduler found in this file.
+- `package.json` — blob `29de41aeaaea5486b4556ac03e3149f699bc618f`: build, lint/type-check and test scripts are defined. They were not executed in this cycle.
+
+### Findings and mandatory remediation
+
+#### RE-052 — No verified three-layer runtime, failover controller or shared recovery journal
+- **Root cause:** the inspected deployment is a single Express process with a singleton local state store and browser-local offline queue; no independent failure domains, replicated journal, leader election/fencing, role rotation or isolated repair controller were established.
+- **Evidence:** source paths and exact blobs listed above; single `app.listen`, singleton store and local primary/last-good paths.
+- **Solution:** implement the platform-neutral three-layer design in `docs/THREE_LAYER_RESILIENCE_UNIVERSAL_RUNTIME_STANDBY_SPEC.md`, then prototype independently with durable journals, checkpoints, idempotent task IDs, health-aware failover, fencing epochs, replay protection, isolated repair and verified rejoin.
+- **Alternative:** managed HA app instances plus strongly consistent managed storage; or interim watchdog/restart and durable outbox. The interim option must not be called three-layer resilience.
+- **Dependencies/resources:** independent compute/failure domains, replicated storage, quorum/lease/fencing, monitoring, signing, fault-injection harness and recovery operations.
+- **Security/data implications:** split-brain, stale writers, replay/duplicate RECOIN effects, secret replication, consistency and data-residency risks. Preserve Owner gates and current data/backups.
+- **Implementation:** inventory workload classes; define state machine and RTO/RPO; prototype failover in isolation; inject process/host/network/storage faults; design reversible migration; request separate infrastructure/cost and production approval.
+- **Verification:** crash/partition/stale-leader/storage/two-layer-failure/replay/schema-mismatch tests; prove no split-brain, no lost acknowledged critical transaction, no duplicate financial effect, verified recovery and bounded RTO/RPO.
+- **Approval:** architectural direction approved; production code, infrastructure, cost, secrets, database, permissions and deployment require separate explicit approval.
+- **Exact next action:** define workload consistency classes and failure-state/RTO/RPO matrix in an isolated design artifact.
+
+#### RE-053 — OS profile types are not a tested portable runtime
+- **Root cause/evidence:** OS/device categories are represented in types, while the inspected server/client remain Node.js/Express and React/Vite; no tested adapter matrix was established.
+- **Solution:** define portable core contracts and platform adapters for storage, process supervision, networking, cryptography, background tasks, notifications, updates and hardware capabilities; publish a per-OS/device support matrix.
+- **Alternative:** keep the web app as the first supported client and add native shells only when each has a validated security and maintenance case.
+- **Dependencies/security/data:** native toolchains, device CI, secure storage, signing, sandbox and platform background-execution rules. Do not bypass OS controls.
+- **Verification:** build/run contract suites per OS/device/version; test offline, restart, upgrade/rollback, secure storage and permission behavior.
+- **Approval:** architecture approved; each platform implementation/release requires separate review.
+- **Exact next action:** inventory current OS-profile consumers and draft adapter contracts without runtime changes.
+
+#### RE-054 — AFEKAYE/WILL standby activity is not established by current on-demand interfaces
+- **Root cause/evidence:** AFEKAYE UI is an Owner-exclusive investigation console with manual push-to-talk and continuous listening OFF; inspected Gemini functions are request-driven; no low-priority standby scheduler was found.
+- **Solution:** specify opt-in, low-priority standby jobs for discoveries, useful suggestions and original culturally appropriate jokes, with quiet hours, quotas, deduplication, pause/mute/hide controls and authorized context only. No background microphone capture or consequential autonomous actions.
+- **Alternative:** user-triggered standby digest where OS background restrictions prevent reliable scheduling.
+- **Dependencies/security/data:** consent/settings, scheduler, scoped context selection, language/culture support, content safety, resource limits and audit.
+- **Verification:** test opt-in/out, quiet hours, pause/mute, repetition, language/context suitability, permission denial, resource limits, offline behavior and absence of unauthorized background capture.
+- **Approval:** architecture approved; background execution, notifications and any new data collection require separate review.
+- **Exact next action:** map existing AFEKAYE/WILL permissions and sessions to the standby design; do not enable background activity.
+
+### Deliverable and verification
+- Created `docs/THREE_LAYER_RESILIENCE_UNIVERSAL_RUNTIME_STANDBY_SPEC.md` on the existing documentation branch.
+- Documentation commit: `223da5fe6f26a08f25e152ccd48b5c4a28adca60`.
+- The architecture document includes layer responsibilities, failover/repair protocol, shared-state contracts, rotation, universal OS adapters, governed self-upgrade, AFEKAYE/WILL standby safeguards, evidence and RE-052–RE-054 remediation paths.
+- This was a read-only source audit plus additive documentation. No application code, SQL/DDL, Supabase, production settings, permissions, secrets, backups, user data, canonical roots or protected descendants were changed.
+- No tests were run; no test success is claimed. Static source inspection is not runtime failover verification.
+
+**Cycle acceptance:** meaningful source-level finding and design deliverable recorded; each newly discovered gap has root cause, evidence, solution, alternative, dependencies, security/data implications, implementation/verification path, approval status and exact next action. Cycle 48 is documented, not an implementation milestone.
+
+**Next cycle:** Cycle 49 — define workload consistency classes, critical/noncritical task classes, three-layer state machine, quorum/fencing assumptions, and measurable RTO/RPO targets; keep design isolated and production unchanged.
