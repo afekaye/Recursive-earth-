@@ -23,7 +23,9 @@ Three regression tests cover post-swap active-byte tampering, post-swap manifest
 
 ## Verification
 
-The inherited Cycle 236 suite contained 16 tests. Three new adversarial tests were added. Exact-head CI and strict syntax compilation are pending; no passing result is claimed yet.
+The inherited Cycle 236 suite contained 16 tests. Three new adversarial tests were added.
+
+**Exact-head verification:** GitHub Actions PR run `47915896976` on final PR head `3ec0060ed2791c19243b0872b3f0bb4ddaffd4ce` passed **19/19 tests, 0 failures, 0 errors**; strict `py_compile` passed. The corresponding application verification run `47915896972` on the same head passed persistence/authorization tests (**88 passed, 0 failed, 2 skipped**), both TypeScript validation jobs, and production build. A separate push workflow run `47915771050` also passed 19/19 on the earlier workflow commit. The exact PR-head run is the verification evidence of record.
 
 ## Security and data-preservation boundaries
 
@@ -33,4 +35,4 @@ Production still requires durable write-ahead markers, fsync ordering, atomic po
 
 ## Next action
 
-Run the updated suite on the exact branch head; inspect CI logs and the full diff; independently review rollback behavior after each injected commit-boundary mutation. Keep the PR Draft/unmerged until sequential review and Owner authorization.
+Exact-head CI and the three commit-boundary regressions pass. Next: independently review rollback behavior after each injected commit-boundary mutation and reconcile with Cycle 237's historical-snapshot preservation gate. Keep the PR Draft/unmerged until sequential review and Owner authorization.
