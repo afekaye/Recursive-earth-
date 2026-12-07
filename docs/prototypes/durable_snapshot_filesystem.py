@@ -108,16 +108,25 @@ class DurableSnapshotStore:
         manifest_bytes = _canonical_json(manifest)
         manifest_tmp = self.root / "CURRENT.json.tmp"
         txn_bytes = _canonical_json(unsigned)
-        if self.txn_path.exists() or snapshot_tmp.exists() or manifest_tmp.exists() or any(self.root.glob("snapshot-*.bin.tmp")):
-            raise SnapshotError("unfinished transaction exists; recover before installing")
+        if (self.txn_path.exists() or snapshot_tmp.exists() or manifest_tmp.exists()
+                or snapshot_final.exists() or any(self.root.glob("snapshot-*.bin.tmp"))):
+            raise SnapshotError("unfinished transaction or pre-existing snapshot artifact exists; preserve and review before installing")
         _write_fsynced(self.txn_path, txn_bytes)
         self._point("after_transaction_fsync")
         _fsync_dir(self.root)
         self._point("after_transaction_directory_fsync")
         _write_fsynced(snapshot_tmp, data)
         self._point("after_snapshot_file_fsync")
-        os.replace(snapshot_tmp, snapshot_final)
+        # Hard-link publication is atomic and no-clobber: unlike os.replace(), it
+        # cannot overwrite an existing immutable snapshot if one appears after
+        # the preflight check. Unsupported filesystems fail closed.
+        try:
+            os.link(snapshot_tmp, snapshot_final)
+        except FileExistsError as exc:
+            raise SnapshotError("snapshot destination already exists; refusing to overwrite preserved artifact") from exc
         self._point("after_snapshot_replace")
+        _fsync_dir(self.root)
+        snapshot_tmp.unlink()
         _fsync_dir(self.root)
         self._point("after_snapshot_directory_fsync")
         _write_fsynced(manifest_tmp, manifest_bytes)

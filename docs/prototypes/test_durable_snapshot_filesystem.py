@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -10,6 +11,14 @@ class CrashAt:
     def __call__(self, point):
         if point == self.target:
             raise RuntimeError("simulated process interruption at " + point)
+
+class CreateDestinationAt:
+    def __init__(self, destination, payload):
+        self.destination = destination
+        self.payload = payload
+    def __call__(self, point):
+        if point == "after_snapshot_file_fsync":
+            self.destination.write_bytes(self.payload)
 
 class DurableSnapshotFilesystemTests(unittest.TestCase):
     def setUp(self):
@@ -143,7 +152,6 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         self.assertTrue((self.root / "INSTALLING.json").exists())
 
     def test_uncommitted_candidate_is_preserved_and_store_quarantined(self):
-        import hashlib
         candidate_data = b"uncommitted-candidate"
         candidate_digest = hashlib.sha256(candidate_data).hexdigest()
         candidate_name = f"snapshot-2-{candidate_digest}.bin"
@@ -173,6 +181,28 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         self.assertEqual(data, b"committed-v1")
         self.assertTrue(temp_path.exists())
 
+    def test_existing_candidate_path_is_never_overwritten(self):
+        payload = b"candidate-v1"
+        digest = hashlib.sha256(payload).hexdigest()
+        destination = self.root / f"snapshot-1-{digest}.bin"
+        preserved = b"pre-existing unowned snapshot evidence"
+        destination.write_bytes(preserved)
+        with self.assertRaisesRegex(SnapshotError, "pre-existing snapshot artifact"):
+            self.store.install(payload, 1)
+        self.assertEqual(destination.read_bytes(), preserved)
+        self.assertFalse((self.root / "INSTALLING.json").exists())
+
+    def test_destination_created_after_preflight_is_never_overwritten(self):
+        payload = b"candidate-race"
+        digest = hashlib.sha256(payload).hexdigest()
+        destination = self.root / f"snapshot-1-{digest}.bin"
+        preserved = b"racing unowned artifact"
+        store = DurableSnapshotStore(self.root, CreateDestinationAt(destination, preserved))
+        with self.assertRaisesRegex(SnapshotError, "refusing to overwrite"):
+            store.install(payload, 1)
+        self.assertEqual(destination.read_bytes(), preserved)
+        self.assertTrue((self.root / "INSTALLING.json").exists())
+        self.assertTrue((self.root / (destination.name + ".tmp")).exists())
 
 if __name__ == "__main__":
     unittest.main()
