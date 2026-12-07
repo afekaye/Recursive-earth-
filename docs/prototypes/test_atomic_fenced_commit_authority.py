@@ -66,6 +66,12 @@ class AtomicFencedCommitTests(unittest.TestCase):
         with self.assertRaises(CommitConflict):
             self.request("same-key", digest=D2)
 
+    def test_revoked_writer_cannot_replay_old_idempotency_receipt(self):
+        self.request("committed")
+        self.authority.replace_lease(WriterLease(10, "lease-token-B", True))
+        with self.assertRaises(CommitRejected):
+            self.request("committed")
+
     def test_two_concurrent_writers_cannot_both_commit_same_expected_state(self):
         barrier = threading.Barrier(2)
         results = []
