@@ -3342,7 +3342,27 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct recovery failure-path audit with three evidence-backed remediation records. No issue marked fixed solely from a proposal.
 
-**Meaningful cycles completed:** 57  
+**Meaningful cycles completed:** 58  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `2eaa6eff57dd796a96e8d1c012236fc5ed93ce02`  
 **Next cycle:** Cycle 109 — inspect quarantine copy fallback, backup-manifest verification, retention and candidate ordering for any remaining path that can overwrite or discard unverified recovery evidence. No live backup/recovery operation.
+
+
+## Cycle 109 — Backup retention, manifest integrity and quarantine verification audit
+
+**Objective:** inspect backup pruning, manifest validation, archive path safety, verification mutability and quarantine copy ordering.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`.
+
+**Findings:** RE-164: automatic retention pruning deletes existing backups after 50 manual/80 pre-operation entries, directly conflicting with the Owner's no-delete/no-discard requirement; RE-165: verification rewrites the original manifest with last_verified_at/last_verification; RE-166: manifest listing accepts unvalidated ID/archive filename strings and pruning joins/unlinks them without backup-root containment checks, creating path-traversal deletion risk; RE-167: verified backup reader re-reads manifest after validation and uses second archive_filename without repeating path checks; RE-168: quarantine copy fallback unlinks source without read-back SHA verification.
+
+**Deliverable:** `docs/BACKUP_MANIFEST_RETENTION_IMMUTABILITY_AUDIT.md`, commit `d5bebde81eb174b8ab48bf71c19042528ebf5b02`. It includes complete root-cause, alternative, dependency, security/data, verification, approval and next-action records for all five findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for backup-manager and quarantine code changes. No backup listing against live directories, verification, creation, pruning, quarantine, restore, deletion, code, database, permissions or protected-record operation was executed.
+
+**Cycle acceptance:** distinct backup-preservation and manifest-path safety audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 58  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `de1cf2a47ef6e7b0ee491197f4790d212277e64d`  
+**Next cycle:** Cycle 110 — inspect backup creation/manifest generation for immutable artifact identity, unique naming, write ordering and verification-before-advertisement; propose safe additive improvements without creating backups. No live backup creation.
