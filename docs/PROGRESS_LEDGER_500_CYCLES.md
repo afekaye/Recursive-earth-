@@ -74,6 +74,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 56 | Built an isolated RECOIN/LOVE transaction contract model for atomic composite records, Owner approval, durable receipt/idempotency and degraded redundancy. Initial test review found pending-approval key substitution; fixed the model and added a regression. GitHub Actions run 47765019579 passed against exact model blob 5934baf3f1d7c3a38f4dca53002cdc57f994c759; 14 test methods present. | Isolated model and regression suite verified by successful CI; production RECOIN code remains unchanged and approval-gated |
 | 57 | Extended the isolated RECOIN model with durable snapshot/restart behavior, pending Owner-approval recovery, and crash-after-primary-commit-before-response recovery. CI run 47765107669 passed against exact model blob 03c63de06f0013be7aeef0a9a00ca60297601825; 17 test methods present. | Isolated crash/retry model verified by successful CI; production persistence and transaction recovery remain unimplemented and approval-gated |
 | 58 | Built an isolated immutable-history/idempotency/archive model covering 350 rewards, 510 login sessions, archive rotation, hash-chain verification, tamper/reorder detection and replay after archival. Combined CI run 47765202439 passed; 17 transaction-model and 10 history-model tests present; exact blobs verified. | Isolated models verified by successful CI; production history retention/archive remains unimplemented and approval-gated |
+| 59 | Reconciled RECOIN history against the complete current-main occurrence inventory and backup/archive mechanisms. Confirmed no RECOIN-specific archive/index for truncated ledger; identified RE-067: backupManager automatically unlinks archives/manifests beyond 50 manual and 80 pre-op backups, conflicting with preservation requirements. | Read-only findings confirmed and full remedies documented; no live backups or records changed; code change awaits Owner review |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1833,3 +1834,37 @@ No production code, live financial data, SQL/Supabase/database, permissions, sec
 **Cycle acceptance:** distinct isolated model, 10 history tests plus 17 transaction tests, compile and test steps passed in CI, and exact source blobs matched to the CI head.
 
 **Next cycle:** Cycle 59 — inspect the complete current-main RECOIN history truncation and backup/archive inventory, including any archive mechanisms not yet examined, and reconcile the proposed model with the actual retention architecture.
+
+
+## Cycle 59 — RECOIN history/archive and backup retention inventory
+
+**Objective:** confirm whether RECOIN has an archive counterpart to the bounded ledger and inspect whether backup retention behavior matches the Owner's explicit preservation rule.
+
+### Files inspected
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: all occurrences of `recoin_ledger` and `awarded_login_session_ids`, including initialization, hydration, read views, rewards, login issuance and transfers.
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: backup retention, archive creation, manifest writing and audit-log archival.
+- Existing source inventory found audit-log overflow archival through `archiveOverflowAuditEntries`, but no RECOIN-specific archive/index in the inspected store paths.
+
+### RE-062 confirmation — bounded RECOIN history without a matching archive
+- Reward/login paths truncate `recoin_ledger` to 300 entries (around lines 6334 and 6411); login session IDs truncate to 500 (around line 6413).
+- The audit-log archive is not a RECOIN journal archive.
+- Full-state backup snapshots capture only the current state and cannot reconstruct ledger events already truncated before the snapshot.
+- **Status:** source-level gap confirmed; no production fix. Remediation remains append-only journal + permanent idempotency index + verified archive and restore.
+
+### RE-067 — automatic backup pruning conflicts with the preservation requirement
+- **Root cause/evidence:** `backupManager.ts` defines `MAX_MANUAL_BACKUPS = 50` and `MAX_PREOP_BACKUPS = 80` around lines 26–27. `pruneBackups()` around lines 274–300 calls `fs.unlinkSync` on stale archive and manifest files beyond those limits. `createBackupBundle()` invokes pruning after every new backup around line 344.
+- **Impact:** existing older backup archives/manifests can be automatically deleted as new backups are created. This directly conflicts with the explicit instruction not to delete, overwrite or discard existing backups.
+- **Solution:** disable automatic deletion and replace it with non-destructive storage monitoring, capacity warnings, Owner-approved export/secondary copy, and separately authenticated explicit Owner-directed retention actions only after replacement-copy verification.
+- **Alternative:** when storage is constrained, pause noncritical new backup creation and alert the Owner rather than deleting older backups; optional secondary encrypted archival requires separate approval.
+- **Dependencies/security/data:** inventory and hash verification, capacity metrics, Owner alerting, approved storage target, encryption/access control and restore policy.
+- **Implementation:** read-only inventory; design minimal diff removing prune invocation/deletion; add temp-directory tests above both thresholds and low-disk/write-failure tests; seek Owner approval; stage only after separate release approval.
+- **Verification:** create >50 manual and >80 pre-op fixture backups and prove all earlier archive/manifest files remain; compare pre/post hashes; test low disk and write failure without touching existing backups.
+- **Approval:** source change/release requires Owner review under current change control. No code or backup changed.
+- **Exact next action:** prepare review-only diff for non-destructive retention and capacity warnings.
+
+### Deliverable and preservation
+Created `docs/RECOIN_HISTORY_AND_BACKUP_RETENTION_AUDIT.md`, commit `060561a186e27b578d1a3294264942648e56d456`. This was a read-only source audit. No live backup inventory/content was accessed or mutated; no financial state, SQL/Supabase/database, permissions, secrets, canonical roots or protected descendants changed. No tests run.
+
+**Cycle acceptance:** RE-062 confirmed and RE-067 newly identified; both have root cause, evidence, solution, alternative, dependencies, security/data implications, implementation and verification criteria, approval status and exact next action. Neither is marked fixed.
+
+**Next cycle:** Cycle 60 — prepare a minimal review-only diff for non-destructive backup retention and an isolated test plan; continue read-only audits of backup verification/restore and persistence error propagation.
