@@ -4711,3 +4711,16 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** 5101404dc5b1d34f07c06c9989d5586e11aa5144  
 **Next cycle:** Cycle 163 — inspect the same Supabase endpoint URL handling across every other server-side client factory and auth resolver; determine whether the unsafe host/scheme policy is isolated to supabaseCheck or shared across login, sync and diagnostics. No network calls or environment reads.
+
+## Non-counted revalidation — Cycle 163: RE-249 shared Supabase client factory scope
+
+A read-only inventory of the remaining server-side Supabase clients confirms RE-249 affects the primary shared factory, not only the separate read/write probe:
+- server/security.ts blob 56a6032d9ed2dad5121737139d649e19261c70ae, lines 81–97, getNormalizedSupabaseUrl() accepts any syntactically valid URL and does not enforce HTTPS/exact project host/allowlist.
+- Lines 99–115 pass that URL plus SUPABASE_SERVICE_ROLE_KEY to createClient() in getSupabaseAdmin(); lines 118–129 use it for getSupabaseAnon().
+- server/supabaseSync.ts blob 5f69a4d45e490a9fe3b1f8289e4c3bf438cee363 uses getSupabaseAdmin() for sync, schema status and verifySupabaseAccessToken(), so a wrong endpoint could receive both service-role key and a user's supplied Supabase access token.
+- server/supabaseBridge.ts blob e0262457e7831f35c006178b128b34ae54e23cb2 receives an already-created client; it is not an endpoint validator.
+- Legacy root supabaseCheck.ts/supabaseSync.ts also use the permissive factory, while the active server imports src/lib/supabaseCheck.ts and server/supabaseSync.ts.
+
+The central validator must gate getSupabaseAdmin, getSupabaseAnon, verifySupabaseReadWrite and verifySupabaseRlsProtection. Fixing only src/lib/supabaseCheck.ts would leave auth/sync exposed. This is the same RE-249 root cause, not a second finding and not counted. No env values, keys or network calls were used. The Cycle 162 audit document was updated in commit ac0220ae7245af47dd921964813b57883e9ad4fa.
+
+**Next meaningful task:** Cycle 163 — audit the client integrity telemetry endpoint's authentication, rate limiting, input validation and audit persistence; determine whether an untrusted browser can forge/spam security signals or inject unbounded details. No telemetry event will be submitted.
