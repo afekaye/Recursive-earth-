@@ -72,3 +72,7 @@ If the frontend must know whether first-run claim is possible, expose only a sin
 **Status:** public metadata disclosure confirmed by source; raw secret value not exposed in inspected API; secret lifecycle documented; no configuration or authentication operation; no code changes or runtime tests; not independently verified.
 
 **Exact next action:** Owner review of the minimal public bootstrap response and approved secret-manager/rotation/recovery procedure. After approval, add tests for response minimization and secret rotation using disposable test secrets.
+
+## Supersession and reconciliation
+
+This document is supplemental parallel review material and is not a separate accepted progress cycle. Parallel Cycle 168 draft; canonical cycle covers RE-256/257/258. Use docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AUDIT.md (5cc51e283fa951ef3b527ae72551d783df625ccf) and the latest canonical progress ledger for authoritative findings, cycle count and next task. Do not increment the accepted cycle tally for this document.
