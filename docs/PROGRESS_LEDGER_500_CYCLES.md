@@ -3625,7 +3625,29 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct reward eligibility and financial-state misrepresentation audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 70  
+**Meaningful cycles completed:** 71  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `de6494e95b65713b7ca1055cfd5caddbe569899f`  
 **Next cycle:** Cycle 122 — inspect wallet issuance/debit accounting, transfer posting, treasury reconciliation, ledger retention and balance recomputation; verify that every balance change has a matched immutable journal event and that reports can be independently reconciled. No RECOIN transaction or balance change.
+
+
+## Cycle 122 — RECOIN wallet issuance, debit posting and reconciliation audit
+
+**Objective:** inspect lazy wallet creation, genesis allocation, transfer debit/credit posting, Owner balance projection, Treasury reconciliation and ledger input bounds.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`.
+
+**Findings:** RE-212: GET economy overview and rejected transfer paths can lazily create an in-memory generosity wallet without genesis posting/persistence; overview computes recoin_state before provisioning, so returned balance fields can disagree. RE-213: Owner balances map sums awarded credits but does not subtract transfer source debits; Owner/non-Owner balance semantics differ. RE-214: transfer note is unbounded persistent input (10mb body limit). RE-215: generosity_issued reports current generosity_balance outstanding, not cumulative issuance.
+
+**Revalidated:** RE-117 genesis postings, RE-126 intelligence double-credit/counting, RE-127 ULVEES Treasury debit omission, RE-128 login issuance funding, RE-131 wallet bucket invariant, RE-132 truncated metrics, RE-133 one-sided transfer/no stable receipt, RE-060/073/154 persistence result.
+
+**Deliverable:** `docs/RECOIN_WALLET_ISSUANCE_DEBIT_RECONCILIATION_AUDIT.md`, commit `62dd6ff6dbe6710336a7527bfe1033a3cdf9509c`. Full root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions included.
+
+**Status:** Inspected; investigated; remediation designed; Owner approval required for wallet provisioning/genesis, double-entry journal, bounded transfer schema and accounting metric changes. No wallet, balance, issuance, transfer, Treasury/reserve, ledger, database, backup, permission, canonical root or protected descendant was changed. No tests or financial transactions were run.
+
+**Cycle acceptance:** distinct read-side wallet mutation and Owner reconciliation defects with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 71  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `76294a174a3421c672ff1ad5f041d358e27c2f52`  
+**Next cycle:** Cycle 123 — inspect wallet and ledger validation on startup/import/restore, numeric invariants, schema versioning and reconciliation; determine whether corrupted or malformed RECOIN records can be loaded or silently normalized. No import, restore, database or balance mutation.
