@@ -5152,3 +5152,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `70ada2b4d2787bc8b8179b9568130bc6d7a9bfdc` (Cycle 177 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 178 — inspect anomaly-monitor counters, per-IP/per-account rate windows, expiry/cleanup, spoofing boundaries and memory growth. Read-only; do not generate suspicious probes or change rate-limit policy.
+
+
+## Cycle 178 — anomaly-monitor rate windows, expiry and memory-bound audit
+
+**Objective:** inspect per-IP API request windows, per-actor suspicious-probe windows, TTL cleanup, map cardinality and proxy-derived keys. Read-only; no suspicious probes, load traffic, policy or IP changes.
+
+**Positive controls:** each updated key filters timestamps to a 60-second window; API rate ceiling is 240/minute; suspicious threshold/cooldown settings are bounded by Owner policy validation; forwarded IP headers are trusted only when explicit proxy hops 1–3 are configured. These controls bound timestamps per key, not total key count.
+
+**Finding RE-275:** process-wide `SecurityAnomalyMonitor` keeps `apiRouteHits` and `suspiciousHits` Maps. Each request/probe filters only the current key; no global TTL sweep, maximum key count, LRU or cleanup exists. A single request from each unique IP can leave an indefinitely retained Map entry, creating high-cardinality memory exhaustion risk. Remedy: bounded TTL sweep, strict map capacity, and observable safe overflow behavior that does not silently evict active counters. Owner approval required.
+
+**Revalidations:** RE-265 trusted-proxy hop correctness; RE-254/RE-171 pre-parser admission ordering; RE-273 persistent expired-isolation map; RE-272 security-incident truncation. No duplicate IDs.
+
+**Evidence:** `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/ANOMALY_MONITOR_MEMORY_BOUND_AUDIT.md`, commit `43e3bcecc63c30261e21471ce0817de2a8f683d5`, verified fetched blob `5bb6cbc11f566df629be24d1ae6b61d12db9c30b`.
+
+**Status:** inspected; RE-275 confirmed statically; solution designed; RE-265/254/171/273/272 revalidated; no source/configuration changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct process-memory exhaustion weakness has root cause, evidence, alternatives, dependencies, security implications, approval status and measurable verification criteria. Related issues are not double-counted.
+
+**Meaningful cycles completed:** 119  
+**Target:** 500  
+**Last verified documentation checkpoint:** `43e3bcecc63c30261e21471ce0817de2a8f683d5` (Cycle 178 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 179 — audit anomaly policy defaults, enable/disable semantics, threshold enforcement, isolation cooldown transitions and Owner release behavior; read-only source review. Do not change policy or trigger isolation.
