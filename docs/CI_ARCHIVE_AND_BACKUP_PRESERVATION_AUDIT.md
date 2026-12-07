@@ -79,3 +79,19 @@
 - **Last verified documentation checkpoint:** pending ledger update after this audit commit.
 
 **Cycle acceptance:** distinct source-control, export-boundary and backup-preservation weaknesses have root causes, source evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria. No artificial closure.
+
+## RE-261 implementation update — 2026-12-07
+
+The explicit Owner preservation instruction authorizes a non-destructive code correction in an isolated draft PR:
+
+- **PR:** https://github.com/afekaye/Recursive-earth-/pull/37
+- **Branch:** safety/preserve-all-backups-no-auto-pruning
+- **Head:** 30cf28527afc5c7db99e9dba1b5a0ad6fdf8c40e
+- **Changes:** removed automatic pruning from active server/backupManager.ts; removed the 50-manual/80-pre-operation deletion thresholds; added atomicCreateFile() using an exclusive same-directory hard link so an existing backup/manifest path fails with EEXIST instead of being replaced; increased new backup IDs to 128-bit random suffixes.
+- **Regression tests:** 51 manual and 81 pre-operation backup pairs remain present; existing file collision returns EEXIST and original bytes remain unchanged; new atomic file leaves no temp residue. Tests use temporary fixtures only.
+- **CI:** latest PR workflows passed, including persistence/authorization tests, hardening regression tests, TypeScript checks and production build. The package test script includes tests/backupRetentionPreservation.test.ts.
+- **Diff review:** only package.json, active server/backupManager.ts and the new regression test file changed. No backup data was read or modified.
+- **Legacy duplicate:** root backupManager.ts/store.ts remain unchanged to preserve historical files. Active server.ts imports ./server/store.ts, which imports ./server/backupManager.ts. The root-level duplicate is not used by the active server bootstrap and must not be reactivated without equivalent safeguards.
+- **Status:** implemented in isolated branch; CI-tested; not merged, not deployed and not independently verified on Android/Windows/network filesystems. PR remains Draft pending Owner review. The main branch still contains the old pruning behavior until an approved merge, so do not treat RE-261 as resolved in production.
+- **Follow-up:** design non-destructive capacity monitoring and pause-new-backup behavior; determine safe hard-link support or platform-specific exclusive-create adapters; ensure backup-required operations fail closed when backup creation fails (RE-255).
+- **Exact next action:** Owner review of PR #37 and storage-capacity policy. Do not merge or deploy without explicit approval.
