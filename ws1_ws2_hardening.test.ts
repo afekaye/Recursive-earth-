@@ -423,7 +423,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay',
         },
@@ -441,7 +441,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay after restart',
         },
@@ -449,6 +449,23 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       owner
     );
     assert.equal(replayAfterRestart.results[0].status, 'already_applied_idempotent');
+
+    const changedPayloadReplay = reloadedStore.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-1-changed-payload',
+          transaction_id: txId,
+          base_revision: startRev,
+          endpoint: '/api/descendants',
+          method: 'POST',
+          payload: { name: 'Different payload under same transaction ID', purpose: 'Test offline sync', ecosystem_face: 'positive' },
+          created_at: new Date().toISOString(),
+          label: 'Changed payload replay',
+        },
+      ],
+      owner
+    );
+    assert.equal(changedPayloadReplay.results[0].status, 'conflict_review');
 
     // Stale base_revision returns conflict_review
     const conflictOut = reloadedStore.reconcileOfflineMutations(
