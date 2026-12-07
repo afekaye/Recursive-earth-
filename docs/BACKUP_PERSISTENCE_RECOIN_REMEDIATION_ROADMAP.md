@@ -152,3 +152,24 @@ This update is additive. It preserves earlier entries and does not mark any sour
 **Cycle 153 status:** documentation only; no code/workflow/dependency changes; no tests/build/deployment executed. The separate branch is a reuse candidate, not a merged or production fix.
 
 **Next read-only task:** Cycle 154 — inspect offline mutation account ownership, queue replay identity and server idempotency scope without touching the queue.
+
+## 9. Active remediation register addendum — Cycle 154
+
+This update is additive; it does not authorize queue migration, replay, deletion or source changes.
+
+| Issue | Finding / root cause | Current state | Required resolution | Approval gate | Next action |
+|---|---|---|---|---|---|
+| RE-241 | Offline mutations have no originating account field; one shared IndexedDB queue is replayed under the currently authenticated actor; server idempotency keys are not actor/payload-bound | Identified in Cycle 154; read-only inspection; no incident reproduced; open | Account-scoped queue and server actor verification; preserve/quarantine legacy untagged records; actor + transaction + canonical-payload-bound receipts; optional scoped offline grants | Owner approval for queue schema, legacy handling, offline grants, idempotency semantics and source/API changes | Review a minimal non-destructive account-isolation design and cross-account test matrix |
+
+### RE-241 acceptance and closure
+
+- A's pending mutations remain preserved and cannot be listed or replayed as B's work after account switching.
+- Only the matching authenticated account can replay its queue; server independently checks actor binding or a valid scoped offline grant.
+- Idempotency receipts are scoped to actor, transaction ID and canonical payload; cross-actor/key reuse cannot clear another account's queue item.
+- Creation ownership, audit attribution and any reward recipient match the verified originating actor; unauthorized evolution remains denied.
+- Legacy untagged records remain intact and are quarantined for explicit review; no automatic reassignment or deletion.
+- Tests cover two accounts in one browser, sign-out/sign-in, replay, duplicate IDs, changed payloads, restart and persistence failure.
+
+**Cycle 154 status:** documentation only; queue contents were not accessed, replayed, changed or cleared. No code, database, SQL, permission or deployment changes.
+
+**Next read-only task:** Cycle 155 — examine offline revision/conflict semantics and client queue acknowledgement behavior without touching live queue data.
