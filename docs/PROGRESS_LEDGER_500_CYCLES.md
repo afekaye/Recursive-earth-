@@ -104,6 +104,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 86 | Audited shared atomicWriteFile durability semantics. Confirmed file fsync and same-directory rename, but all directory-open/fsync errors are swallowed after rename. Reopened Cycle 2 issue as RE-101 with OS-specific error classification and typed durability outcomes. | Read-only finding and full remedy committed; no fault injection or writes |
 | 87 | Audited primary/.last-good sequential commit. Identified RE-102: primary can commit while last-good fails, with no typed committed-degraded result; RE-103: persistence failure audit is only in memory/console and may disappear after restart. Documented journaled commit and independent failure log. | Read-only findings and full remedies committed; no writes/fault injection |
 | 88 | Built isolated journaled primary/last-good commit simulator with phase fault injection, restart recovery, degraded commit classification, replay receipts and fail-closed ambiguous journal handling. CI run 47767503535 passed; exact model blob aebf336013ad49653dcd2aa1cd5ea2c92e66c1c5; 13 tests. | Isolated commit/recovery contract verified by CI; production persistence unchanged and approval-gated |
+| 89 | Read-only reconciled live Supabase project and seven migration-history entries against main, six Supabase repair/audit branches, PR #1 and draft PR #32. Main/inspected branches have no migration SQL; PR #32 has one RECOIN migration with version 20261205200000 vs live 20261205200740. Two private RECOIN tables exist, RLS enabled, zero rows. | Provenance gap RE-104 documented; no SQL/schema/data/grant/RLS changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2815,3 +2816,44 @@ No Recursive Earth production state, backup, .last-good, database, permissions, 
 **Cycle acceptance:** distinct simulator, 13 tests and exact source-to-CI verification completed successfully.
 
 **Next cycle:** Cycle 89 — audit the Supabase migration history and current-main migration source provenance again in read-only mode, then map missing migration sources to safe recovery options without applying SQL.
+
+
+## Cycle 89 — Supabase migration provenance and live schema reconciliation
+
+**Objective:** compare live migration history and private RECOIN schema with current-main source and related repair branches, without applying SQL or changing the database.
+
+### Live project evidence
+- Project nekhagvhliunivnqyeje, status ACTIVE_HEALTHY, PostgreSQL 17.12.
+- list_migrations returned seven applied records:
+  - 20261205091402 recursive_earth_owner_auth_and_rpc_hardening_20261205
+  - 20261205091437 recursive_earth_child_creation_owner_scope_20261205
+  - 20261205200740 recursive_earth_recoin_transactional_sync_20261205
+  - 20261206130613 fix_child_app_delegated_access_expiry
+  - 20261206130935 index_child_creation_authorization_and_audit_fks
+  - 20261206131037 modernize_child_app_jwt_role_claim
+  - 20261206131355 complete_child_creation_foreign_key_indexes
+- Read-only table inventory found recursive_earth_private.recoin_sync_state and recoin_sync_mutations, both RLS-enabled with zero rows.
+
+### Repository evidence
+- Main recursive tree at b26e12c1ec15377759ac540bac60be9c15c77473 has no supabase/migrations directory or migration SQL.
+- Six related Supabase audit/repair branch trees also contain no migration SQL.
+- PR #1 contains docs/application files but no migration SQL.
+- Draft PR #32 contains one RECOIN migration file at `supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql`, blob `ffbf96ea45eab80e67892b29b950507c3d8e5e30`.
+- Live history records the same migration name with version 20261205200740, not 20261205200000. Draft PR #32 is not proof of exact applied SQL and remains Draft.
+
+### RE-104 — Six applied migration sources missing; one migration version mismatch
+- **Root cause/evidence:** seven live migration records; no migration SQL in main or six inspected branches; only one draft PR migration with timestamp mismatch.
+- **Impact:** exact SQL provenance/checksums/review history cannot be reconstructed; future migrations risk duplicating or diverging from live schema.
+- **Solution:** recover exact historical files/artifacts; compare checksums and catalog objects; resolve RECOIN timestamp from authoritative deployment evidence; if impossible, label reconstructed SQL explicitly and keep it separate; never guess/reapply.
+- **Alternative:** immutable schema snapshot/object-level provenance report as a recovery baseline while missing sources remain unresolved.
+- **Dependencies/security/data:** authoring/CI/deployment artifacts, schema diff, DBA review and Owner approval.
+- **Verification:** every version maps to exact SQL/checksum or labelled unrecovered; object-by-object diff for tables/columns/constraints/indexes/functions/grants/RLS; no production schema/data writes.
+- **Approval:** migration-history repair, DDL, grants, RLS and application require separate explicit Owner approval.
+- **Exact next action:** recover six source files and authoritative RECOIN timestamp evidence; otherwise prepare labelled reconstruction report.
+
+### Deliverable and preservation
+Created `docs/SUPABASE_MIGRATION_PROVENANCE_RECONCILIATION.md`, commit `a31894a4a5f2e767639e3770850065c43abd89a8`. Read-only project status/migration/table inventory and GitHub branch/PR inspection. No SQL, migration, schema, rows, grants, RLS, deployment, service-role credential, root registry or protected descendant changed.
+
+**Cycle acceptance:** live migration records and repository sources reconciled; RE-104 has full remediation path and exact next action.
+
+**Next cycle:** Cycle 90 — inspect the draft RECOIN migration and live private-schema contract side-by-side (read-only); document inferred versus unverified details and missing tests; do not apply or repair migrations.
