@@ -86,7 +86,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         bad = StorageDurabilityReceipt(
             valid.object_id, valid.object_version, valid.digest, valid.size_bytes + 1,
-            valid.retained_until, valid.issuer, valid.key_id, valid.signature,
+            valid.retained_until, valid.issuer, valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "byte length"):
             self.request("size-mismatch", receipt=bad)
@@ -220,7 +220,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         tampered = StorageDurabilityReceipt(valid.object_id, valid.object_version, valid.digest,
             valid.size_bytes, valid.retained_until, valid.issuer, valid.key_id,
-            valid.issued_at + 1, valid.signature)
+            valid.issued_at - 1, valid.signature)
         with self.assertRaisesRegex(CommitRejected, "signature invalid"):
             self.request("tampered-issued-at", receipt=tampered)
 
