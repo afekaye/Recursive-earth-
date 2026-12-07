@@ -1,6 +1,13 @@
 name: Offline idempotency reference-model verification
 
 on:
+  push:
+    branches:
+      - "prototype/cycle-248-durable-offline-idempotency-2026-12-07"
+    paths:
+      - "docs/prototypes/durable_offline_idempotency.py"
+      - "docs/prototypes/test_durable_offline_idempotency.py"
+      - ".github/workflows/offline-ledger-prototype.yml"
   pull_request:
     paths:
       - "docs/prototypes/durable_offline_idempotency.py"
