@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records as of Cycle 212: 155 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–212 add four distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 213: 156 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–213 add five distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 183 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–212 reports added (192 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 184 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–213 reports added (193 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6175,3 +6175,41 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Backup preservation blocker:** PR #37 remains Draft/open/unmerged; current main still contains automatic backup pruning.
 - **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 213 PR #37 compatibility and capacity-control audit, read-only.
+
+## Cycle 213 — backup no-overwrite publication and platform compatibility audit
+
+**Objective:** Review PR #37's backup-preservation patch, exclusive hard-link publication, no-overwrite semantics, test coverage, CI evidence, platform compatibility and non-destructive capacity-management gaps.
+
+**Baseline:** current main `b26e12c1ec15377759ac540bac60be9c15c77473`; PR #37 head `30cf28527afc5c7db99e9dba1b5a0ad6fdf8c40e`.
+
+**Evidence:** current-main `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; PR #37 `server/backupManager.ts` blob `f901545fae710c4b3a761c655ea7de5a4392bdc9`; `tests/backupRetentionPreservation.test.ts` blob `520649650120b5abeb462db264feec4114bd770b`; PR #37 `package.json` blob `c07aefc683ba9dc99f7723890f94b6177a13405e`. CI run `47795891816`, `typecheck-and-build` job, completed successfully.
+
+**PR #37 status:** open, Draft, mergeable, unmerged. No code change or backup operation was made.
+
+**Positive control:** the proposed `atomicCreateFile()` writes/fsyncs an exclusive same-directory temporary file and uses `fs.linkSync` to publish only when the target does not exist; it has no overwrite-capable rename fallback. The PR removes `pruneBackups()` and adds retention/no-overwrite tests for 51 manual and 81 pre-operation backup pairs.
+
+**Finding RE-356:** the new `atomicCreateFile()` catches and suppresses every directory-fsync error at `server/backupManager.ts:140–149`, including genuine `EIO`, `ENOSPC`, permission and unknown errors. This can report successful publication without established directory-entry durability. Remedy: distinguish only verified unsupported-operation codes for known platform adapters; propagate real/unknown I/O failures; return explicit durability status; fail closed for critical backups when durability is uncertain. Required tests inject unsupported, EIO, ENOSPC, permission and unknown errors and verify restart/read-back. Owner approval is required before source changes.
+
+**Additional blockers:** hard-link/directory-sync compatibility is untested on Android/Termux, Windows and network filesystems; archive and manifest are published separately, so manifest failure can leave an invisible orphan archive; temp-link cleanup failure can leave an alias; no non-destructive capacity monitor/pause-new-backup exists. Revalidates RE-261, RE-329, RE-331 and the earlier strict durable-write/persistence finding. Do not merge PR #37 as-is.
+
+**Resolution status:** PR #37's no-pruning/no-overwrite direction is technically valuable, but RE-356, platform validation, backup-pair reconciliation and capacity controls remain unresolved. No backup was created, deleted, pruned or restored.
+
+**Tests and operations:** inspected PR test cases and CI job only. No tests were run locally, no platform compatibility test was performed, and no backup operation was invoked.
+
+**Cycle acceptance:** the PR diff, atomic-create algorithm, publication sequence, test coverage, CI evidence and platform limitations are documented. RE-356 has root cause, evidence, impact, remedy, safe alternative, approval blocker and measurable acceptance criteria. This cycle is accepted as a read-only compatibility audit.
+
+**Accepted cycle records:** 156 / 500.
+
+**Next cycle:** Cycle 214 — read-only design of a non-destructive backup-capacity monitor and archive/manifest/temp reconciler, including exact pause thresholds, required-backup fail-closed behaviour and Owner-visible status. Do not implement, create, delete or restore backups.
+
+## Current continuation checkpoint — Cycle 213
+
+- **Canonical accepted-cycle records:** 156/500.
+- **Numbered cycle headings:** 184 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 174, with 174 unique IDs; RE-356 is the new declaration.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **PR #37:** Draft/open/unmerged; current main still has automatic pruning.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 214 backup-capacity monitor and archive-pair reconciler design, read-only.
