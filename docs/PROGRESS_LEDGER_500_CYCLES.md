@@ -76,6 +76,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 58 | Built an isolated immutable-history/idempotency/archive model covering 350 rewards, 510 login sessions, archive rotation, hash-chain verification, tamper/reorder detection and replay after archival. Combined CI run 47765202439 passed; 17 transaction-model and 10 history-model tests present; exact blobs verified. | Isolated models verified by successful CI; production history retention/archive remains unimplemented and approval-gated |
 | 59 | Reconciled RECOIN history against the complete current-main occurrence inventory and backup/archive mechanisms. Confirmed no RECOIN-specific archive/index for truncated ledger; identified RE-067: backupManager automatically unlinks archives/manifests beyond 50 manual and 80 pre-op backups, conflicting with preservation requirements. | Read-only findings confirmed and full remedies documented; no live backups or records changed; code change awaits Owner review |
 | 60 | Prepared a review-only minimal diff proposal to disable automatic backup pruning and replace it with non-destructive capacity monitoring/export; designed >50 manual and >80 pre-op regression tests. No backupManager source or backup files changed. | Proposal committed for Owner review; awaiting explicit approval before source implementation |
+| 61 | Audited backup verification/restore paths. Identified RE-068: verification rewrites the existing manifest sidecar; RE-069: local gzip verification has no explicit decompressed-size ceiling. Documented read-only verification and bounded-decompression remedies. | Read-only findings and solutions documented; no backup, code or production state changed; source changes await Owner review |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1900,3 +1901,45 @@ This was a documentation-only cycle. No tests were run; no source code, live bac
 **Cycle acceptance:** review-ready patch proposal and regression plan delivered; issue remains accurately classified as awaiting approval, not fixed.
 
 **Next cycle:** Cycle 61 — continue read-only review of backup verification/restore and persistence failure propagation; do not apply the proposed source patch without Owner approval.
+
+
+## Cycle 61 — Backup verification and restore safety audit
+
+**Objective:** inspect local backup verification, restore and encrypted import paths for immutability and resource-exhaustion risks.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`.
+- `verifyBackupRestorability()` around lines 370–646.
+- `readVerifiedBackupState()` around lines 648–662.
+- `recoverStateFromBackups()` around lines 663–729.
+- `decryptAndVerifyEncryptedBackupInIsolation()` around line 943 onward.
+
+### RE-068 — Verification rewrites the backup manifest
+- **Root cause/evidence:** `verifyBackupRestorability()` writes last_verified_at and last_verification back to the existing manifest with atomicWriteFile after verifying the backup. If the write fails, the error is ignored.
+- **Impact:** a verification/read operation mutates the manifest sidecar that forms part of the recovery bundle.
+- **Solution:** make verification read-only and write reports to unique append-only sidecars/audit records. Keep archive and original manifest byte-identical.
+- **Alternative:** mutable separate catalog/index that is explicitly outside the immutable backup bundle.
+- **Dependencies/security/data:** versioned report schema, integrity hash, retention and clear separation between manifest and verification metadata.
+- **Verification:** compare archive/manifest hashes before and after; repeat verification and ensure each report is appended without overwriting prior reports; test report-write failure.
+- **Approval:** source changes require Owner review. No change made.
+- **Exact next action:** include read-only verification in the backup preservation patch proposal.
+
+### RE-069 — Local gzip verification has no explicit decompressed-size ceiling
+- **Root cause/evidence:** local verification reads the compressed archive into memory and calls `zlib.gunzipSync(gzBuf)` without maxOutputLength/streaming byte ceiling. Encrypted import has explicit size limits, but local archive verification does not apply them.
+- **Impact:** a malformed/high-expansion local archive could exhaust memory/CPU and disrupt recovery availability. No malicious archive or incident was observed.
+- **Solution:** enforce compressed-size and decompressed-byte ceilings using bounded streaming decompression; fail closed without modifying the rejected archive. Set limits based on measured legitimate state sizes plus an Owner-approved growth envelope.
+- **Alternative:** runtime-supported maxOutputLength with compressed-size checks, if Node compatibility is guaranteed.
+- **Dependencies/security/data:** Node version, fixture sizing, memory/storage budget and streaming parser.
+- **Verification:** normal large fixture, exact limit, one byte over, high-ratio gzip, truncated/corrupt gzip; assert rejected archive and manifest remain byte-identical.
+- **Approval:** source changes require Owner review. No change made.
+- **Exact next action:** add bounded decompression to the consolidated backup patch proposal and measure fixture sizes.
+
+### Existing controls
+Backup verification already checks manifest, archive/state hashes, gzip, JSON, temp-directory reconstruction, structural invariants and record counts. Encrypted import uses bounded sizes and AES-256-GCM authentication. Preserve these protections.
+
+### Deliverable and preservation
+Created `docs/BACKUP_VERIFICATION_RESTORE_SAFETY_AUDIT.md`, commit `f3cf3f763ef32c3e5375d88f0c35f8a9476d074d`. Read-only audit; no live backup files accessed or mutated, no tests run, no code/database/permissions/data changes.
+
+**Cycle acceptance:** two distinct findings have full remediation paths and exact next actions; neither is marked fixed.
+
+**Next cycle:** Cycle 62 — inspect recovery ordering, last-good integrity and rollback behavior, then consolidate backup-preservation changes into one approval-ready proposal; keep production untouched.
