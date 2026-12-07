@@ -25,7 +25,7 @@
 - Persisted `StoredUser.password_hash` is a salted scrypt verifier, not a plaintext password. It remains in the encrypted state to preserve account restoration. `owner_passkeys` currently stores metadata only, not credential private keys.
 - `ws1_ws2_hardening.test.ts`, blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`, contains project ZIP exclusions and encrypted backup import/restore tests, but no direct tests of `sanitizeStateForEncryptedExport`, the runtime secret inventory or nested secret false negatives.
 
-## 2. RE-181 — Runtime secret inventory omits credentials actually referenced by the application
+## 2. RE-181 — Runtime secret inventory still omits credentials (revalidation of earlier RE-097)
 
 ### Root cause and evidence
 
