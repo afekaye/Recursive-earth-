@@ -5516,3 +5516,27 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 **Target:** 500  
 **Last verified documentation checkpoint:** `92269bb998ee9ea27e1be14afe9ab2aca4d7c490` (Cycle 193 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 194 — audit local offline snapshot confidentiality, at-rest protection, shared-device exposure, retention and user-consent controls. Read-only; do not inspect real browser storage or alter cached records.
+
+
+## Cycle 193 — offline queue/snapshot integration and stale-data UI audit
+
+**Objective:** trace actual queue/snapshot call sites, reconnect execution identity, logout/account-switch behavior, stale snapshot presentation and UI status messaging. Read-only; no live queue/snapshot/account/sync operation.
+
+**Positive controls:** App saves/loads ecosystem snapshots with per-user keys; DesktopEnvironment uses per-user window-state keys, serializes writes by local revision and validates restored window state; offline mode displays an explicit snapshot banner; top sync indicator supports Retry Required/Conflict Review.
+
+**Correction to Cycle 191 / RE-300:** earlier statement that queue had no active enqueue call site was wrong. `DescendantForgeView` actively enqueues offline create/evolve mutations; `App.tsx` loads all queue items without user filtering, submits all under current auth token on reconnect, and `handleSignOut()` leaves the queue intact. Server applies under current authenticated actor without original creator binding. RE-300 is an active cross-account execution/misattribution risk in code path, not merely latent. No live browser queue contents inspected.
+
+**Correction to Cycle 192 / RE-302:** earlier statement that snapshot helper was unintegrated was wrong. App actively saves/loads ecosystem snapshots under `snapshot_<user.id>`; the current caller-level per-user key mitigates cross-account snapshot loading. Snapshot data includes RECOIN balances/economy. No schema/server revision/hash/maximum age/expiry; no direct snapshot-to-server write-back found.
+
+**Finding RE-303:** on API failure other than 401, App loads cached ecosystem snapshot, including RECOIN wallets/economy, into UI. On browser offline, explicit offline banner is shown; when browser is online but API fails, sync state is Retry Required, but overview panel uses browser `isOnline` and can say “Link Online”; `lastSyncedAt` is displayed as time-of-day only. No max age or wallet/ledger revision check. This can present stale financial data with insufficient age/authority indication; server-side financial actions remain API-authoritative. Remedy: explicit cached/stale authority states, full date/age/revision, dataset TTL and read-only stale RECOIN display. Owner approval required.
+
+**Evidence:** `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/components/DescendantForgeView.tsx` blob `643ebae0148ed8e9a3fbdbccd37faa23fd746d85`; `src/components/OverviewSectorsView.tsx` blob `288c7517d1911c721e9ade20516aa009609dc4ef`; `src/components/desktop/DesktopEnvironment.tsx` blob `edf0466e844272e5d5706a2acba6a3163c30c905`; `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; full report `docs/OFFLINE_INTEGRATION_AND_STALE_DATA_AUDIT.md`, commit `00af3fbaec1cb84e746e1540b95a711802794736`, verified fetched blob `3adde5397ef76e2a04332805ca2dad845b2c3f3b`.
+
+**Status:** inspected; RE-300 active queue path confirmed; RE-302 active snapshot path and per-user caller key confirmed; RE-303 stale-data UI gap confirmed statically; no live queue/snapshot/account/source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** new stale-data presentation issue has root cause, evidence, alternatives, dependencies, security/data implications, approval status and verification criteria. Two earlier findings corrected with direct evidence; no claim of live user data exposure or server overwrite.
+
+**Meaningful cycles completed:** 135  
+**Target:** 500  
+**Last verified documentation checkpoint:** `00af3fbaec1cb84e746e1540b95a711802794736` (Cycle 193 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 194 — audit descendant offline mutation actor authorization, server revision semantics, automatic reconnect retry behavior, conflict handling and whether a queued mutation can be applied after the creator's permissions change. Read-only; do not enqueue or replay mutations.
