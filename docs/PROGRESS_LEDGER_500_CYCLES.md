@@ -5563,3 +5563,27 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 **Target:** 500  
 **Last verified documentation checkpoint:** `c694ca10ef0b5e2fa87268361dddd2b459f06b25` (Cycle 194 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 195 — audit descendant creation/evolution mutation atomicity, lineage signing, post-commit audit logging and recovery if state persistence succeeds but secondary records or signatures fail. Read-only; do not create/evolve descendants.
+
+
+## Cycle 195 — descendant creation atomicity, lineage seal and verification-status audit
+
+**Objective:** inspect create/evolve persistence, offline commit ordering, HMAC seal storage/digest coverage, UCRE testing status and post-commit audit evidence. Read-only; no descendant create/evolve, signature test or persistence fault injection.
+
+**Positive controls:** create/evolve enforce current role/sector/ownership/policy; offline payload restricts export/reverse engineering/commercialization/external sharing; evolution refreshes in-memory seal; HMAC compare is constant-time; offline reconciliation snapshots state and rolls back in-memory on final persistence error.
+
+**Findings:**
+- **RE-306:** descendant HMAC seals live only in private in-memory `descendantSeals`; startup re-signs every loaded descendant instead of verifying a persisted historical seal. On-disk tampering before restart can be accepted and freshly signed. Remedy: persist immutable seal envelope and verify before trust; invalid/missing seals require Owner review, never auto re-sign. Owner approval required.
+- **RE-307:** canonical digest omits granular permission flags, parent ID, lineage path, version history, purpose and other fields. Changes to omitted permission/lineage fields do not alter digest. Remedy: complete versioned canonical manifest including every security-relevant field. Owner approval required.
+- **RE-308:** create path sets UCRE `lifecycle_stage='tested'` and `testing_status='tested'` without executing tests or attaching test receipts. Remedy: default pending/not-tested; transition only on evidence-bound isolated test result. Owner approval required.
+- **RE-309:** positive offline descendant creation calls `awardVerifiedRecoin()`, which persists internally despite outer `skipPersist:true`. This can write descendant/reward before `processed_tx_ids` and final `DESCENDANT_CREATED` audit event; failure/crash can leave partial disk commit and duplicate on retry. Remedy: one staged atomic commit or deterministic post-commit reward transaction. Owner approval required.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; full report `docs/DESCENDANT_LINEAGE_SEAL_AND_ATOMICITY_AUDIT.md`, commit `e83537e6ba0ea8e85700d193fa175070ece27112`, verified fetched blob `eafceee38e229766d9acd46c1d0dee12dcb5b9da`.
+
+**Status:** inspected; RE-306/307/308/309 confirmed statically; solutions designed; no descendant/signature/state/source/database/Supabase/production operation or runtime/fault-injection test.
+
+**Cycle acceptance:** four distinct descendant lineage, validation and transaction-integrity defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 141  
+**Target:** 500  
+**Last verified documentation checkpoint:** `e83537e6ba0ea8e85700d193fa175070ece27112` (Cycle 195 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 196 — audit descendant authorization changes, parent/child lineage invariants, ownership transfer, permission updates and export/reverse-engineering gates for complete enforcement and seal refresh. Read-only; do not change descendant permissions or ownership.
