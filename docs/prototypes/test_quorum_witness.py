@@ -20,10 +20,13 @@ class QuorumWitnessTests(unittest.TestCase):
         self.c.propose({"x":1},epoch=1,reachable=["a","b","c"])
         self.assertEqual(self.c.sequence,1)
 
-    def test_two_conflicting_quorums_cannot_form(self):
+    def test_two_conflicting_leader_views_cannot_form_quorums(self):
         self.c.propose({"x":"A"},epoch=1,reachable=["a","b","c"])
+        fork=QuorumWitnessCluster(["a","b","c","d","e"])
+        fork.replicas=self.c.replicas
+        fork.epoch=1
         with self.assertRaisesRegex(QuorumError,"prepare quorum"):
-            self.c.propose({"x":"B"},epoch=1,reachable=["c","d","e"])
+            fork.propose({"x":"B"},epoch=1,reachable=["c","d","e"])
 
     def test_retry_same_proposal_after_minority_prepare(self):
         with self.assertRaises(QuorumError):
@@ -68,7 +71,7 @@ class QuorumWitnessTests(unittest.TestCase):
 
     def test_history_tamper_detected(self):
         self.c.propose({"x":1},epoch=1)
-        self.c.history[0]["certificate"]["voters"]=("a","b","c","d","e")
+        self.c.history[0]["certificate"]["voters"]=("a","b")
         with self.assertRaises(QuorumError): self.c.verify_history()
 
     def test_old_epoch_cannot_obtain_new_lease(self):
