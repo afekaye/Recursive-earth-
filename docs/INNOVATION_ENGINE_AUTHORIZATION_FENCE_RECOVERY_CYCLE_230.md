@@ -19,9 +19,9 @@ Added an append-only simulated journal with hash-chained events:
 
 On restart, the prototype validates sequence, hash chain, unique intents, terminal-event ordering and exact commit-to-intent payload equality. An intent without a terminal record is deterministically recovered as aborted, never presumed committed. A committed operation is idempotent on retry. Corrupt or contradictory evidence quarantines the journal and disables authorization.
 
-## Verification
+## Verification status
 
-**12 tests passed, 0 failures, 0 errors.** Covered normal commit, crash after intent, crash after commit but before response, idempotent retry, aborted retry rejection, operation-ID reuse, revoked key, orphan intent, hash-chain corruption/quarantine, duplicate intent, commit-payload mismatch, stable repeated recovery and no-execution assertion.
+The test file contains **13 focused unittest cases**. This count was corrected after reviewing the committed test source. **Those 13 Python tests have not been executed in an available Python test runner, and syntax compilation has not been independently confirmed in this checkpoint.** The repository's GitHub Actions run #592 completed successfully (4/4 jobs: server/test TypeScript validation, production build, persistence/authorization tests, and canonical app/server TypeScript validation). Those jobs validate the existing application pipeline; they do **not** establish that the new Python prototype suite passed.
 
 ## Mandatory Fix-or-Solution: production requirements
 
@@ -39,4 +39,4 @@ If these guarantees cannot be demonstrated, migration execution remains disabled
 
 No migration execution, persistent file/database write, SQL/Supabase operation, deployment, permission change, key provisioning, backup mutation, protected-root/descendant change, or canonical-ledger update occurred.
 
-Cycle 230 focused suite: **12/12 passed**; syntax compilation passed. Parent full suite was not rerun. Submitted for sequential review only; canonical accepted count remains 162/500.
+Cycle 230 remains submitted for sequential review only; canonical accepted count remains 162/500.
