@@ -3554,7 +3554,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct expanded privileged-mutation inventory with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 67  
+**Meaningful cycles completed:** 68  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `59ae3b00731aab3cfde78d74aae44981f6bdd358`  
 **Next cycle:** Cycle 119 — inspect persistence commit/rollback semantics for every critical mutator; determine whether persistToDisk failure leaves in-memory changes, disk state and API success responses inconsistent, and design a typed durable commit outcome. No live state mutation or fault injection against production data.
@@ -3563,3 +3563,25 @@ Financial persistence, approval workflow and evidence schema changes require Own
 ### Cycle 118 correction — automatic backup pruning revalidated
 
 Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` confirmed `createBackupBundle` calls `pruneBackups`; `pruneBackups` uses `fs.unlinkSync` to delete both archive and manifest files beyond configured retention thresholds. This revalidates prior RE-164 and directly conflicts with the Owner's no-deletion rule. No backup creation/pruning was run. Added RE-203 to `docs/OWNER_POLICY_PREOP_VERIFIED_BACKUP_GATE_AUDIT.md`. This is a correction/extension of Cycle 118, not an additional counted cycle.
+
+
+## Cycle 119 — Persistence commit semantics and restore rollback audit
+
+**Objective:** inspect durable write outcome, primary/last-good sequencing, checkpoint restore commit behavior and encrypted restore read-back/rollback.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`.
+
+**Findings:** RE-204: restoreEcosystemCheckpoint mutates in-memory state, calls void persistToDisk and returns success without checking lastPersistError or rolling back on blocked/failed writes; reopens RE-073/154 with a destructive restore-specific path. RE-205: confirmEncryptedBackupRestore verifies primary state but does not read back/hash-check .last-good after promotion before returning verified_post_restore=true.
+
+**Revalidated:** RE-060/073/101/102/103/151/152/154/159/160 remain unresolved. Encrypted restore's exact-byte rollback is a positive control: both original primary and .last-good are independently restored and SHA-checked on failure. Automatic backup pruning remains prohibited; no backup operation occurred.
+
+**Deliverable:** `docs/PERSISTENCE_RESTORE_COMMIT_SEMANTICS_AUDIT.md`, commit `410cc11355d33b5c661d6aea3e42cee1d93b50f8`. Includes root cause, alternative, dependencies, security/data implications, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed; Owner approval required for typed commit and restore verification changes. No state writes, backups, restore, fault injection, database, permission, canonical root or protected descendant operation. No tests run.
+
+**Cycle acceptance:** distinct restore-commit and last-good verification audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 68  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `0474b6c83c2ef26665a3ea07b0fac09c2cc3279b`  
+**Next cycle:** Cycle 120 — inspect offline replay and nested mutation transaction boundaries, including RECOIN reward side effects, rollback failure handling and idempotency records; determine whether every replayed mutation commits atomically or can partially persist. No offline mutations or financial operations submitted.
