@@ -38,6 +38,11 @@ class RecoinContractModel:
             return dict(existing["receipt"])
         if not key or not actor or reward < 0:
             raise ValueError("invalid operation")
+        pending = self.state["approvals"].get(key)
+        if pending and (pending["actor"] != actor or pending["payload_hash"] != digest):
+            raise ValueError("pending approval key reused with different actor or payload")
+        if pending:
+            return {"status": "pending_owner_approval", "committed": False}
         if owner_approval_required and role != "owner":
             self.state["approvals"][key] = {
                 "status": "pending", "actor": actor, "payload_hash": digest,
@@ -126,6 +131,11 @@ class RecoinContractTests(unittest.TestCase):
         receipt = self.model.commit_approved("alice", "k2", self.payload, 10)
         self.assertTrue(receipt["committed"])
         self.assertTrue(self.model.state["registry"]["value-k2"]["owner_approved"])
+
+    def test_pending_approval_key_cannot_be_rebound_to_changed_payload(self):
+        self.model.submit("alice", "love", "k14", self.payload, owner_approval_required=True)
+        with self.assertRaises(ValueError):
+            self.model.submit("alice", "love", "k14", {"title": "substituted"}, owner_approval_required=True)
 
     def test_non_owner_cannot_approve(self):
         self.model.submit("alice", "love", "k3", self.payload, owner_approval_required=True)
