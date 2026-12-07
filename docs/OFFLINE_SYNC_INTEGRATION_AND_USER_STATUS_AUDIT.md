@@ -24,7 +24,7 @@ The Cycle 192 report's main freshness/schema concern remains valid. The suppleme
 - RECOIN write handlers use server API requests and surface request errors; they do not claim that a failed network request was settled.
 - Offline queue storage tests cover IndexedDB-unavailable behavior and deterministic ordering. No actual financial queue or transaction replay is tested.
 
-## Finding RE-310 — offline desktop preference edits are optimistic in-memory changes, not durable local mutations
+## Finding RE-318 — offline desktop preference edits are optimistic in-memory changes, not durable local mutations
 
 **Root cause:** `handleUpdatePreferences()` updates React state immediately, then returns early when `navigator.onLine` is false. It does not call `saveOfflineSnapshot()`, enqueue a mutation, or write the preference patch to IndexedDB. A subsequent reload loses the optimistic preference change. The UI can therefore show a preference change that was never durably saved.
 
@@ -42,7 +42,7 @@ The Cycle 192 report's main freshness/schema concern remains valid. The suppleme
 
 **Approval/status:** offline preference persistence and reconciliation require Owner approval before implementation. Inspected; optimistic-only path confirmed statically; preferred durable outbox and safe disabled-edit alternative designed; no source/state/cache change; no runtime test; not independently verified.
 
-## Finding RE-311 — offline status messaging overstates local mutation durability and does not contextualize cached RECOIN data
+## Finding RE-319 — offline status messaging overstates local mutation durability and does not contextualize cached RECOIN data
 
 **Root cause:** the desktop connectivity control's offline tooltip says “Offline snapshot active — local mutations saved locally”, although the inspected App does not import/call `enqueueOfflineMutation()` and the preference handler above does not persist offline changes. The RECOIN window receives neither `isOnline`, `syncStatus` nor `lastSyncedAt`; its balance and transaction panels can display cached state without a local freshness label, while contribution/value/transfer/Owner-policy controls remain enabled except for their ordinary `busy`/balance conditions. Their handlers issue direct API requests and only show an error after the attempt. In addition, when `navigator.onLine` is true but the overview API fails, App may hydrate a cached snapshot and set `retry_required` without a clear banner that the displayed data came from cache. The overview card reports “Link Online” from `navigator.onLine` and renders only the time-of-day for `lastSyncedAt`.
 
@@ -76,8 +76,8 @@ The Cycle 192 report's main freshness/schema concern remains valid. The suppleme
 
 ## Remediation register and cycle acceptance
 
-- RE-310: inspected; offline preference update is optimistic-only and not durable; durable actor-scoped preference outbox and disabled-edit alternative documented; Owner approval required.
-- RE-311: inspected; offline mutation tooltip and RECOIN cached-data context are insufficient; truthful status, cached balance labeling and online-only interim controls documented; Owner approval required.
+- RE-318: inspected; offline preference update is optimistic-only and not durable; durable actor-scoped preference outbox and disabled-edit alternative documented; Owner approval required.
+- RE-319: inspected; offline mutation tooltip and RECOIN cached-data context are insufficient; truthful status, cached balance labeling and online-only interim controls documented; Owner approval required.
 - RE-299 through RE-303 revalidated without duplicate IDs.
 - No browser cache, user account, queue, wallet, ledger, source state, database/Supabase or production operation occurred; no runtime tests were run.
 - **Exact next action:** Cycle 194 — audit local offline snapshot confidentiality, at-rest protection, shared-device exposure, retention and user-consent controls. Read-only; do not inspect real browser storage or alter cached records.
@@ -89,4 +89,4 @@ The Cycle 192 report's main freshness/schema concern remains valid. The suppleme
 **Cycle acceptance:** two distinct offline UX/durability defects have root causes, source evidence, preferred and alternative solutions, dependencies, security/data implications, Owner approval status and measurable verification criteria. Existing snapshot/RECOIN/queue issues are revalidated, not recounted.
 
 
-> **Supplemental record:** This document is an uncounted Cycle 193 supplement. The canonical Cycle 193 report is `docs/OFFLINE_INTEGRATION_AND_STALE_DATA_AUDIT.md`. Its findings are now numbered RE-310 (offline preference changes are not durable) and RE-311 (offline status/RECOIN context is misleading). Descendant create/evolve queue integration is active; no claim that the entire offline queue is unused is made.
+> **Supplemental record:** This document is an uncounted Cycle 193 supplement. The canonical Cycle 193 report is `docs/OFFLINE_INTEGRATION_AND_STALE_DATA_AUDIT.md`. Its findings are now numbered RE-318 (offline preference changes are not durable) and RE-319 (offline status/RECOIN context is misleading). Descendant create/evolve queue integration is active; no claim that the entire offline queue is unused is made.
