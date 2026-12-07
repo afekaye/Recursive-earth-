@@ -8,9 +8,33 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 from contextlib import closing
 from typing import Any
+
+
+@dataclass(frozen=True)
+class GrantValidation:
+    """Trusted-verifier decision bound to one authenticated mutation.
+
+    This is a verifier output contract, not a cryptographic signature. Never
+    accept a client-supplied instance as trusted evidence.
+    """
+    status: str
+    grant_id: str
+    subject: str
+    mutation_id: str
+    transaction_id: str
+    endpoint: str
+    method: str
+    mutation_fingerprint: str
+
+
+_GRANT_STATES = {
+    "valid", "expired", "revoked", "invalid_signature",
+    "wrong_subject", "wrong_scope", "malformed",
+}
 
 
 def canonical_fingerprint(mutation: dict[str, Any]) -> str:
@@ -60,13 +84,37 @@ class DurableOfflineLedger:
         db.execute("PRAGMA foreign_keys=ON")
         return db
 
+    @staticmethod
+    def _validate_grant(grant, principal, mutation, fingerprint):
+        if not isinstance(grant, GrantValidation):
+            return "missing or malformed verifier result"
+        if grant.status not in _GRANT_STATES:
+            return "unknown grant state"
+        if grant.status in {"revoked", "invalid_signature", "wrong_subject",
+                            "wrong_scope", "malformed"}:
+            return grant.status
+        expected = {
+            "grant_id": grant.grant_id,
+            "subject": principal,
+            "mutation_id": mutation["mutation_id"],
+            "transaction_id": mutation["transaction_id"],
+            "endpoint": mutation["endpoint"],
+            "method": mutation["method"],
+            "mutation_fingerprint": fingerprint,
+        }
+        for field, value in expected.items():
+            if not isinstance(value, str) or not value.strip():
+                return "malformed grant binding"
+            if getattr(grant, field) != value:
+                return "grant binding mismatch"
+        return None
+
     def apply(
         self,
         authenticated_principal: str,
         mutation: dict[str, Any],
         *,
-        grant_valid: bool,
-        grant_revoked: bool = False,
+        grant: GrantValidation | None,
     ) -> dict[str, Any]:
         if not authenticated_principal:
             return {"status": "rejected_unauthorized", "reason": "missing authenticated principal"}
@@ -78,15 +126,16 @@ class DurableOfflineLedger:
         if not isinstance(txid, str) or not txid.strip():
             return {"status": "rejected_invalid", "reason": "invalid transaction ID"}
 
-        # BEGIN IMMEDIATE serializes writers; uniqueness is enforced by SQLite,
-        # not by an application-level check-then-write sequence.
-        with self._connect() as db:
+        denial = self._validate_grant(grant, authenticated_principal, mutation, fingerprint)
+        if denial:
+            return {"status": "rejected_unauthorized", "reason": denial}
+
+        # Only a trusted, exactly bound verifier decision reaches receipt lookup.
+        # An authentic expired grant may retrieve its exact prior result only.
+        # It cannot authorize a new mutation effect.
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                if grant_revoked:
-                    db.rollback()
-                    return {"status": "rejected_unauthorized", "reason": "grant revoked"}
-
                 prior = db.execute(
                     """SELECT fingerprint, result_json FROM offline_receipts
                        WHERE principal_id=? AND transaction_id=?""",
@@ -97,15 +146,18 @@ class DurableOfflineLedger:
                         db.rollback()
                         return {"status": "rejected_conflicting_reuse",
                                 "reason": "transaction ID is already bound to different content"}
+                    if grant.status not in {"valid", "expired"}:
+                        db.rollback()
+                        return {"status": "rejected_unauthorized", "reason": "grant not valid for receipt lookup"}
                     result = json.loads(prior["result_json"])
                     db.commit()
                     return {"status": "already_applied_idempotent",
                             "original_result": result}
 
-                if not grant_valid:
+                if grant.status != "valid":
                     db.rollback()
                     return {"status": "rejected_unauthorized",
-                            "reason": "grant invalid or expired for new execution"}
+                            "reason": "expired grant cannot authorize new execution"}
 
                 effect = {
                     "principal_id": authenticated_principal,
@@ -137,7 +189,7 @@ class DurableOfflineLedger:
                 raise
 
     def counts(self) -> tuple[int, int]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             receipts = db.execute("SELECT COUNT(*) FROM offline_receipts").fetchone()[0]
             effects = db.execute("SELECT COUNT(*) FROM applied_effects").fetchone()[0]
             return receipts, effects
