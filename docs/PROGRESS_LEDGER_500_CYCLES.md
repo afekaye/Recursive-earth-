@@ -5069,3 +5069,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `10e8e075cf7ed5ddde6ce123ff09c26856357784` (Cycle 174 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 175 — audit authentication and Owner-claim password input validation, Unicode/byte-length limits, hash cost bounds and malformed credential handling; read-only source review and isolated test design. Do not submit credentials or run scrypt load tests.
+
+
+## Cycle 175 — authentication password input and password-hash format audit
+
+**Objective:** inspect password/Owner-claim input validation, Unicode/UTF-8 byte bounds, synchronous scrypt cost, stored hash format and migration compatibility. Read-only; no credentials were submitted/read and no KDF load test was run.
+
+**Positive controls:** random 16-byte salt; 64-byte scrypt derived key; algorithm marker and timing-safe comparison; Owner claim secret verified before password hashing; HTTP password fields type-checked as strings.
+
+**Revalidation (not new IDs):** RE-253 — synchronous `scryptSync` and no maximum UTF-8 password byte length across claim/login/user creation/password reset; minimum uses JS string length. RE-254/RE-171 — global 10 MB parser and pre-auth/rate-limit ordering increase the input-resource exposure. No duplicate finding IDs.
+
+**Finding RE-269:** persisted password hashes use `scrypt$<salt>$<derived>` and rely on implicit Node default KDF parameters; no version/work-factor metadata is stored. Future work-factor changes cannot be selected per hash without a hard-coded legacy verifier. Remedy: versioned hash envelope with explicit validated parameters, preserve legacy verification and rehash on successful login after durable commit. Owner approval required.
+
+**Evidence:** `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`. Full report `docs/AUTH_PASSWORD_INPUT_AND_HASH_FORMAT_AUDIT.md`, commit `ab68158cef4490fc25eaf90e6428df99f43a1e5a`, verified fetched blob `158e184251c61843cc97dd30383c89d7c9297156`.
+
+**Status:** inspected; RE-269 confirmed statically; RE-253/RE-254 revalidated; solutions designed; no source/credential/state changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct password-hash lifecycle weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria; related findings are not double-counted.
+
+**Meaningful cycles completed:** 116  
+**Target:** 500  
+**Last verified documentation checkpoint:** `ab68158cef4490fc25eaf90e6428df99f43a1e5a` (Cycle 175 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 176 — audit authentication failure logging, error messages, audit-event privacy and sensitive-field redaction across local and Supabase login/claim flows. Read-only source review; do not submit credentials or inspect logs containing personal data.
