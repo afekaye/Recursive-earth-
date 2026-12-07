@@ -1051,7 +1051,7 @@ test('offline descendant reconciliation treats primary commit as applied despite
     assert.ok(persisted.recoin_ledger.some((entry: any) =>
       entry.verified_source_id === descendant.id && entry.issuance_category === 'positive_intelligence'
     ));
-    assert.ok(persisted.processed_tx_ids.includes('offline-descendant-tx-1'));
+    assert.ok(persisted.processed_tx_receipts.some((receipt: any) => receipt.transaction_id === 'offline-descendant-tx-1' && receipt.actor_id === owner.id));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1101,6 +1101,83 @@ test('offline descendant reconciliation rolls back all staged state when the pri
     internal.lastPersistError = null;
     assert.equal(result.results[0].status, 'error');
     assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('offline transaction receipts bind actor and canonical payload across restarts without a 2,000-entry eviction window', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-offline-receipt-binding-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const mutation = {
+      id: 'offline-fingerprint-1',
+      transaction_id: 'offline-fingerprint-tx-1',
+      base_revision: store.getCurrentDescendantSyncRevision(),
+      endpoint: '/api/descendants',
+      method: 'POST' as const,
+      payload: {
+        name: 'Fingerprint descendant',
+        purpose: 'Test canonical request fingerprints.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        permissions: { allow_fork: false, allow_export: false },
+      },
+      created_at: new Date().toISOString(),
+      label: 'Create fingerprint descendant',
+    };
+    const first = store.reconcileOfflineMutations([mutation], owner);
+    assert.equal(first.results[0].status, 'applied');
+
+    const internal = store as unknown as {
+      state: { processed_tx_receipts: any[] };
+      persistToDisk: () => void;
+    };
+    const originalReceipt = internal.state.processed_tx_receipts.find(
+      receipt => receipt.transaction_id === mutation.transaction_id
+    )!;
+    for (let i = 0; i < 2050; i++) {
+      internal.state.processed_tx_receipts.push({
+        transaction_id: `older-receipt-${i}`,
+        actor_id: owner.id,
+        request_fingerprint: `fingerprint-${i}`,
+        endpoint: '/api/descendants',
+        method: 'POST',
+        applied_at: new Date(Date.now() - (i + 1) * 1000).toISOString(),
+        current_revision: 1,
+      });
+    }
+    internal.persistToDisk();
+
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    const reorderedReplay = {
+      ...mutation,
+      payload: {
+        permissions: { allow_export: false, allow_fork: false },
+        ecosystem_face: 'positive',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        purpose: 'Test canonical request fingerprints.',
+        name: 'Fingerprint descendant',
+      },
+    };
+    const replay = restarted.reconcileOfflineMutations([reorderedReplay], restartedOwner);
+    assert.equal(replay.results[0].status, 'already_applied_idempotent',
+      'stable key ordering and restart must preserve the original receipt');
+    const changedPayload = {
+      ...reorderedReplay,
+      payload: { ...reorderedReplay.payload, name: 'Changed payload under same transaction ID' },
+    };
+    const conflict = restarted.reconcileOfflineMutations([changedPayload], restartedOwner);
+    assert.equal(conflict.results[0].status, 'conflict_review',
+      'same actor and transaction ID with a different payload must not be treated as a successful replay');
+    const state = restarted as unknown as { state: { descendants: any[]; processed_tx_receipts: any[] } };
+    assert.equal(state.state.descendants.filter(d => d.name === 'Fingerprint descendant').length, 1);
+    assert.ok(state.state.processed_tx_receipts.some(receipt => receipt.transaction_id === originalReceipt.transaction_id));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
