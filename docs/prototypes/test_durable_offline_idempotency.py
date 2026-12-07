@@ -1,9 +1,10 @@
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 
-from durable_offline_idempotency import DurableOfflineLedger
+from durable_offline_idempotency import DurableOfflineLedger, GrantValidation, canonical_fingerprint
 
 
 def mutation(**changes):
@@ -19,6 +20,21 @@ def mutation(**changes):
     return value
 
 
+def verified_grant(principal, item, status="valid", **changes):
+    fields = {
+        "status": status,
+        "grant_id": "grant-001",
+        "subject": principal,
+        "mutation_id": item["mutation_id"],
+        "transaction_id": item["transaction_id"],
+        "endpoint": item["endpoint"],
+        "method": item["method"],
+        "mutation_fingerprint": canonical_fingerprint(item),
+    }
+    fields.update(changes)
+    return GrantValidation(**fields)
+
+
 class DurableOfflineLedgerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -27,6 +43,10 @@ class DurableOfflineLedgerTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def apply(self, principal, item, *, grant_valid=True, grant_revoked=False):
+        state = "revoked" if grant_revoked else ("valid" if grant_valid else "expired")
+        return self.ledger.apply(principal, item, grant=verified_grant(principal, item, state))
 
     def test_identical_retry_returns_original_result_without_second_effect(self):
         first = self.ledger.apply("account-A", mutation(), grant_valid=True)
@@ -70,7 +90,7 @@ class DurableOfflineLedgerTests(unittest.TestCase):
         self.assertEqual(result["status"], "rejected_unauthorized")
 
     def test_effect_and_receipt_are_atomic_on_effect_insert_failure(self):
-        with self.ledger._connect() as db:
+        with closing(self.ledger._connect()) as db:
             db.execute("""
                 CREATE TRIGGER force_effect_failure
                 BEFORE INSERT ON applied_effects
@@ -92,7 +112,8 @@ class DurableOfflineLedgerTests(unittest.TestCase):
             try:
                 barrier.wait()
                 results.append(DurableOfflineLedger(self.path).apply(
-                    "account-A", mutation(), grant_valid=True
+                    "account-A", mutation(),
+                    grant=verified_grant("account-A", mutation())
                 ))
             except Exception as exc:
                 errors.append(exc)
@@ -123,6 +144,45 @@ class DurableOfflineLedgerTests(unittest.TestCase):
             grant_valid=True,
         )
         self.assertEqual(oldest["status"], "already_applied_idempotent")
+
+
+    def test_invalid_signature_blocks_existing_receipt_lookup(self):
+        self.apply("account-A", mutation())
+        result = self.ledger.apply("account-A", mutation(),
+            grant=verified_grant("account-A", mutation(), "invalid_signature"))
+        self.assertEqual(result["status"], "rejected_unauthorized")
+
+    def test_wrong_subject_blocks_existing_receipt_lookup(self):
+        self.apply("account-A", mutation())
+        result = self.ledger.apply("account-A", mutation(),
+            grant=verified_grant("account-B", mutation()))
+        self.assertEqual(result["status"], "rejected_unauthorized")
+
+    def test_wrong_scope_blocks_existing_receipt_lookup(self):
+        self.apply("account-A", mutation())
+        result = self.ledger.apply("account-A", mutation(),
+            grant=verified_grant("account-A", mutation(), endpoint="/api/admin"))
+        self.assertEqual(result["status"], "rejected_unauthorized")
+
+    def test_wrong_fingerprint_blocks_expired_receipt_lookup(self):
+        self.apply("account-A", mutation())
+        result = self.ledger.apply("account-A", mutation(),
+            grant=verified_grant("account-A", mutation(), "expired",
+                                 mutation_fingerprint="0" * 64))
+        self.assertEqual(result["status"], "rejected_unauthorized")
+
+    def test_missing_or_malformed_grant_blocks_receipt_lookup(self):
+        self.apply("account-A", mutation())
+        for grant in (None, {}, "expired"):
+            result = self.ledger.apply("account-A", mutation(), grant=grant)
+            self.assertEqual(result["status"], "rejected_unauthorized")
+
+    def test_expired_grant_with_wrong_transaction_binding_is_rejected(self):
+        self.apply("account-A", mutation())
+        result = self.ledger.apply("account-A", mutation(),
+            grant=verified_grant("account-A", mutation(), "expired",
+                                 transaction_id="tx-other"))
+        self.assertEqual(result["status"], "rejected_unauthorized")
 
 
 if __name__ == "__main__":
