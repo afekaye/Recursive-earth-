@@ -5432,7 +5432,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Revalidations:** RE-287 transfer idempotency; RE-286 immutable ledger/idempotency index; RE-160 durable persistence before queue acknowledgement. Descendant processed-ID window is not treated as a RECOIN control.
 
-**Evidence:** `src/lib/offlineSync.ts` blob `b?`; `src/lib/api.ts` blob `b?`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_AUDIT.md`, commit `c015d0038058639f88586b83adaf68bb7e3a1e1b`, verified fetched blob `e132c4b4829d76a2c0b5a2791b53d177b3599d01`.
+**Evidence:** `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/lib/api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_AUDIT.md`, commit `c015d0038058639f88586b83adaf68bb7e3a1e1b`, verified fetched blob `e132c4b4829d76a2c0b5a2791b53d177b3599d01`.
 
 **Status:** inspected; RE-299 capability absence confirmed statically; design and online-only alternative documented; RE-286/287/160 revalidated; no source/state/sync/database/Supabase changes or runtime tests.
 
