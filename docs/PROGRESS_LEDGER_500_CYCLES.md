@@ -5196,3 +5196,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `4e6e441e6201c0e9c9e3cfebb8e97b47bfe9f26b` (Cycle 179 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 180 — inspect all security incident/isolation call sites for actor-key consistency, trusted source-IP provenance, event category/action mapping and grouping/bypass behavior. Read-only; do not trigger incidents.
+
+
+## Cycle 180 — security-incident call-site, actor-key and enforcement-mapping audit
+
+**Objective:** enumerate incident call sites, actor/IP provenance, anomaly-tracking opt-in, endpoint/action mapping and HTTP response consistency. Read-only; no incidents/probes/auth attempts or state changes.
+
+**Positive controls:** unauthenticated events use resolved client IP; authenticated privileged violations use current actor ID; internal store events mark source IP `internal`; benign client instrumentation explicitly opts out of anomaly tracking; Owner project archive checks IP isolation before cookie/Bearer auth.
+
+**Findings:**
+- **RE-277:** critical `signature_tamper_detected` and `inter_descendant_leak_blocked` call sites omit `trackAnomaly: true`. They are recorded but bypass the stricter per-actor suspicious-probe threshold/temporary isolation; global 240/min/IP ceiling still applies. Remedy: central category/severity-to-tracking policy or explicit per-call-site tracking plus CI coverage. Owner approval required.
+- **RE-278:** unmatched API route records `rate_limited_429` before threshold decision even when it returns 404; invalid Bearer path records `blocked_403` while returning 401. This makes incident action metadata inaccurate. Remedy: typed disposition mapping persisted only after actual response decision. Owner approval required.
+- **Revalidations:** RE-265 proxy IP provenance; RE-276 same-IP Owner release; RE-275 anomaly-map cleanup; RE-272/273 incident/isolation retention. No duplicate IDs.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; full report `docs/SECURITY_INCIDENT_CALLSITE_AND_ACTION_AUDIT.md`, commit `897a653b08ada7db50cf86db8c4395ca8a410ab8`, verified fetched blob `073a0ba6633e47d4a373459a3887e121a71d6d02`.
+
+**Status:** inspected; RE-277/278 confirmed statically; solutions designed; related findings revalidated; no source/policy/state changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct anomaly-enforcement and audit-integrity findings have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 121  
+**Target:** 500  
+**Last verified documentation checkpoint:** `897a653b08ada7db50cf86db8c4395ca8a410ab8` (Cycle 180 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 181 — audit audit-log and incident read/export authorization, filtering, pagination, and archived-record access for Owner-only confidentiality and completeness. Read-only; do not export or mutate logs.
