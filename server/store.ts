@@ -6265,7 +6265,7 @@ export class RecursiveEarthStore {
       | 'wallet-intel-balance'
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
-  }): { awardedAmount: number; entry: RecoinLedgerEntry | null; warning?: string } {
+  }, options?: { skipPersist?: boolean }): { awardedAmount: number; entry: RecoinLedgerEntry | null; warning?: string } {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
@@ -6361,10 +6361,12 @@ export class RecursiveEarthStore {
     };
     ledger.unshift(entry);
     this.state.recoin_ledger = retainRecentRecoinLedgerEntries(ledger);
-    this.persistToDisk();
-    if (!this.lastPersistPrimaryCommitted) {
-      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
-      return { awardedAmount: 0, entry: null };
+    if (!options?.skipPersist) {
+      this.persistToDisk();
+      if (!this.lastPersistPrimaryCommitted) {
+        this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+        return { awardedAmount: 0, entry: null };
+      }
     }
     return { awardedAmount: finalAmount, entry, warning: this.lastPersistError || undefined };
   }
@@ -8392,6 +8394,7 @@ export class RecursiveEarthStore {
     value_item?: UniversalValueRegistryItem;
     ulvees_record?: UlveesExchangeRecord;
     error?: string;
+    warning?: string;
   } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
@@ -8405,6 +8408,7 @@ export class RecursiveEarthStore {
       };
     }
 
+    const stateBefore = JSON.stringify(this.state);
     const now = new Date().toISOString();
     const contribId = crypto.randomUUID();
     const valId = crypto.randomUUID();
@@ -8421,7 +8425,7 @@ export class RecursiveEarthStore {
       verified_source_id: contribId,
       dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
       issuance_category: 'love_contribution',
-    });
+    }, { skipPersist: true });
 
     const valueItem: UniversalValueRegistryItem = {
       id: valId,
@@ -8486,7 +8490,7 @@ export class RecursiveEarthStore {
     this.state.value_registry.unshift(valueItem);
     this.state.ulvees_exchanges.unshift(ulveesRecord);
     this.state.love_contributions.unshift(contribution);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ULVEES_LOVE_VALUATION',
@@ -8497,7 +8501,12 @@ export class RecursiveEarthStore {
       details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
     });
     this.persistToDisk();
-    return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord };
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'LOVE contribution and associated RECOIN award were rolled back because the primary state commit failed.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord, warning: this.lastPersistError || undefined };
   }
 
   public registerValueAsset(
