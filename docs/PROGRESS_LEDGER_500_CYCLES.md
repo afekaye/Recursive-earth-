@@ -6551,3 +6551,25 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - PR #74 push run `47899789014` remains queued on commit `1abe3ba57503f1fac3895930039927961b4074f4` at the latest recheck. It is not accepted or verified. Keep the corrected suite and final PR head under review.
 
 **Next action:** inspect Cycle 228–251 branch/PR diffs and resolve the Cycle 249 queued CI blocker without changing protected branch topology; then continue with the next independent unresolved recovery/integrity issue. No merge, rebase, retarget, production integration or deployment without Owner authorization.
+
+
+
+## Continuation update — Cycle 252 snapshot commit-boundary revalidation (supplemental; not a cycle-count acceptance)
+
+**Canonical checkpoint:** accepted count remains **162/500**, last accepted numbered cycle remains **219**. Cycles 220–249 remain under sequential review. Cycles 250–252 are isolated follow-up prototypes and are not added to the canonical accepted tally.
+
+**Cycle 252 — PR #77**
+- Branch: `prototype/cycle-252-snapshot-commit-active-byte-verification-2026-12-07`.
+- Draft PR #77: `https://github.com/afekaye/Recursive-earth-/pull/77`; current head `eb8b7cb16421e634b59f40ef5a2282f0bc3bc0c6`; base Cycle 236 head `66b941445a1514112833e3830eac1257f36d5d02`.
+- Finding: Cycle 236 `SnapshotInstaller.commit()` compared only active manifest state_digest to the verified candidate digest and did not hash actual active bytes immediately before final commit. A post-swap byte mutation could escape that check while the manifest still claimed the expected digest.
+- Remedy: final commit revalidates the manifest digest, candidate-to-manifest digest binding, active byte length, SHA-256 of actual active bytes, and exact active pointer sequence/head hash/state digest. Any mismatch prevents commit; recovery restores only a separately verified previous commit or quarantines.
+- Added three regression tests: post-swap active-byte mutation, marker-manifest mutation, and active-pointer coordinate mutation. Each verifies the failed commit does not overwrite the previous committed manifest and recovery restores the prior commit.
+- Exact PR-head Actions run `47915896976` on code/test head `3ec0060ed2791c19243b0872b3f0bb4ddaffd4ce`: **19/19 tests passed, 0 failures, 0 errors**; strict py_compile passed. Application run `47915896972` on the same head: persistence/authorization tests **88 passed, 0 failed, 2 skipped**; both TypeScript validation jobs and production build passed. Push run `47915771050` also passed 19/19 on workflow commit `916d09ae2adf48b8d1411b07aa563ae756bcb04f`.
+- Current PR head `eb8b7cb16421e634b59f40ef5a2282f0bc3bc0c6` is one documentation-only commit ahead of tested head; GitHub compare confirms only the Cycle 252 report changed (4 additions, 2 deletions). Tested source/tests remain unchanged.
+- Scope: in-memory synthetic model only. No production filesystem, application state, database, SQL/Supabase, backups, canonical roots, protected descendants, credentials, permissions, deployment or release changed. No snapshots or backups deleted. PR remains Draft/unmerged.
+
+**Cycle 251 / PR #76** remains Draft/unmerged with 19/19 exact source/test tests passed on `8eb5183ce24e3a789f9a2f584b3a2ff4eba7ba52`; current head adds only a documentation report. See prior continuation entry.
+
+**Cycle 249 / PR #74** push run `47899789014` on `1abe3ba57503f1fac3895930039927961b4074f4` remains queued at latest recheck; not verified. Do not mark complete while queued.
+
+**Next action:** audit Cycle 237 filesystem recovery marker-to-snapshot ownership and prove no malformed marker can delete or overwrite any committed/historical snapshot. Keep the remedy isolated and non-destructive; then inspect Cycle 249 queue status again. Do not rebase, retarget, merge, deploy or change production/DB/Supabase/permissions/backup retention without explicit Owner approval.
