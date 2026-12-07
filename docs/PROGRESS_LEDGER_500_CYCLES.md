@@ -5242,3 +5242,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `5d10f4dbc8a402c4f4bf980b4c71a98580aecfa5` (Cycle 181 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 182 — audit audit-archive index/chunk schema validation, orphan discovery, write/index failure recovery, deduplication and full-chain integrity. Read-only source review; do not inspect or mutate live archive files.
+
+
+## Cycle 182 — audit-archive index, chunk validation and recovery audit
+
+**Objective:** inspect archive index/chunk schemas, deduplication trust, chunk/index write ordering, orphan discovery, index reconstruction and read failure isolation. Read-only; no live archive files opened/modified.
+
+**Positive controls:** atomic writer uses unique temp file, mode 0600, full writes, file fsync, atomic rename and best-effort directory fsync. Chunks and index are hash-verified after write; active overflow is retained when writer reports failure; reader checks path basename and SHA-256.
+
+**Findings:**
+- **RE-281:** dedupe pass reads up to 25 recent indexed chunks and trusts contained entry IDs without verifying each chunk hash. If a parseable chunk is corrupted but contains IDs matching active overflow, dedupe can return success with zero new entries; caller trims active state, while reader later rejects the corrupted chunk. This is a conditional audit-data loss path. Remedy: verify each chunk hash before trusting IDs; any mismatch aborts archival and preserves active overflow. Owner approval required.
+- **RE-282:** chunk is written before index. If index update fails, orphan chunk remains unindexed and no scanner/reconstruction path exists. Index reader validates top-level format/array but not all per-chunk metadata/count consistency. Remedy: read-only orphan inventory, schema/hash validation, transaction journal and Owner-approved index reconstruction; never delete orphan files. Owner approval required.
+- **Revalidations:** RE-280 partial-read status; RE-279 pagination; RE-272 incident truncation; RE-261 backup prune conflict.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; full report `docs/AUDIT_ARCHIVE_INDEX_AND_RECOVERY_AUDIT.md`, commit `4fe938229e9e66fb2b16c7890cad399f741cc298`, verified fetched blob `924b9abec8ab0f666ba26a7947fcb874811921d0`.
+
+**Status:** inspected; RE-281/282 confirmed statically; solutions designed; related archive findings revalidated; no archive/source/state/backup/database changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct archive integrity/recovery weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Positive atomic-write controls preserved.
+
+**Meaningful cycles completed:** 123  
+**Target:** 500  
+**Last verified documentation checkpoint:** `4fe938229e9e66fb2b16c7890cad399f741cc298` (Cycle 182 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 183 — audit local state write transaction ordering and audit/backup interactions around archive compaction, including primary/last-good state consistency after archive success/failure. Read-only; do not invoke persistence or backup operations.
