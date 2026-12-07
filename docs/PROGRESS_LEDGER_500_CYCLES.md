@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records as of Cycle 213: 156 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–213 add five distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 214: 157 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–214 add six distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 184 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–213 reports added (193 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 185 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–214 reports added (194 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6213,3 +6213,35 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **PR #37:** Draft/open/unmerged; current main still has automatic pruning.
 - **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 214 backup-capacity monitor and archive-pair reconciler design, read-only.
+
+## Cycle 214 — non-destructive backup capacity monitor and integrity reconciler design
+
+**Objective:** Design an Owner-controlled capacity monitor and archive/manifest/temp reconciler that preserves every historical backup and pauses new backup creation instead of deleting history.
+
+**Baseline:** current main `b26e12c1ec15377759ac540bac60be9c15c77473`; PR #37 remains Draft/open/unmerged.
+
+**Deliverable:** `docs/BACKUP_CAPACITY_AND_INTEGRITY_RECONCILER_DESIGN.md`. It defines proposed 70/80/90/95% capacity states, a dynamic reserve formula, unknown-capacity fail-closed behaviour, required pre-operation/pre-restore backup gates, full file inventory classifications, read-only reconciliation, copy-only Owner-approved recovery proposals and implementation dependencies.
+
+**Existing findings revalidated:** RE-261, RE-329, RE-331, RE-354, RE-356 and RE-160. No new primary ID was needed.
+
+**Resolution status:** capacity thresholds and reserve policy remain proposals pending Owner approval. PR #37 remains Draft/open/unmerged; current main still has automatic pruning and the proposed publisher still suppresses all directory-fsync errors. No backup was created, deleted, pruned, restored, moved or modified.
+
+**Tests and operations:** design-only; no tests run and no backup route invoked.
+
+**Cycle acceptance:** the capacity monitor, exact proposed thresholds, reserve formula, unknown-capacity policy, required-backup behaviour, inventory classifications, read-only reconciliation protocol and copy-only recovery proposal are documented. No source, backup or project state changed.
+
+**Accepted cycle records:** 157 / 500.
+
+**Next cycle:** Cycle 215 — read-only audit of the existing Owner backup status route and UI to map where capacity, inventory and degraded-durability states can be presented without exposing paths or secrets. Do not change UI, routes or backup data.
+
+## Current continuation checkpoint — Cycle 214
+
+- **Canonical accepted-cycle records:** 157/500.
+- **Numbered cycle headings:** 185 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 174, with 174 unique IDs; Cycle 214 adds no new primary finding.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **PR #37:** Draft/open/unmerged; current main still has automatic pruning.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 215 Owner backup status route/UI audit, read-only.
