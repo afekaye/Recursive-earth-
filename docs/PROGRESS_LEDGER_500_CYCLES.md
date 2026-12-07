@@ -4763,3 +4763,28 @@ A further read-only inspection of `server.ts` lines 263–285 and `server/ipProt
 - The initial Cycle 163 audit document was corrected in commit `82d17b41bcf9d5b74fe6427c78d5f10e81c157b8`. No live requests or runtime tests were made. This is a scope/impact correction to RE-250, not a new finding and not counted.
 
 **Next meaningful task remains Cycle 164:** inspect global JSON parser ordering and unauthenticated request processing cost relative to the per-IP API limiter. No live requests or load test.
+
+
+## Cycle 164 — Global JSON parser ordering and unauthenticated request-cost audit
+
+**Objective:** inspect global JSON parsing order, per-IP API rate limiting, route-level authentication and the special Owner backup import parser.
+
+**Finding RE-251:** the global `express.json({ limit: '10mb' })` parser is installed before the API rate-limit middleware and before route-level authentication. An unauthenticated caller can therefore make the server parse up to 10 MB of JSON before the later per-IP ceiling (240 requests/minute when enabled) or `requireAuth` rejects the request. This is a bounded request size but an avoidable CPU/memory cost before admission control. No authentication bypass or data access was demonstrated; no live requests/load tests were made.
+
+**Positive controls:** standard JSON parsing is capped at 10 MB; a broad 240/minute per-IP API ceiling exists; the special 64 MB encrypted backup import route bypasses the standard parser and invokes its large parser only after `requireAuth` and `requireOwner`.
+
+**Root cause:** middleware registration order parses the request body before rate admission and authentication.
+
+**Preferred solution:** move the existing per-IP API admission check before JSON parsing without changing its trusted IP resolution or Owner-controlled policy; inventory route payload needs and apply smaller route-specific limits; preserve the Owner backup import authorization-before-64MB-parse sequence. **Alternative:** add a dedicated pre-parser admission guard and retain the existing later middleware temporarily without double-counting.
+
+**Dependencies/resources:** route payload-size inventory; disposable Express integration harness; regression coverage for health/bootstrap and Owner backup import; proxy IP tests.  
+**Security/data implications:** improves resource-exhaustion resistance; no authentication/permission model changes; no database/Supabase or data migration; preserve Owner backup import protections.  
+**Verification criteria:** prove rate check precedes parser; reject oversized payloads with 413; unauthenticated routes remain correctly protected; valid requests remain functional; Owner backup import still authenticates before large parsing; trusted proxy tests; isolated load test; full test/typecheck/build suite.  
+**Approval/status:** Owner approval required before production request-admission/body-limit behavior changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
+**Deliverable:** `docs/GLOBAL_JSON_PARSER_ORDERING_AUDIT.md`, commit `87ddda46e36fd6b14e154673c297ac562e3c69a2`.  
+**Cycle acceptance:** distinct unauthenticated pre-authentication parsing cost with root cause, evidence, positive controls, remediation, alternative, dependencies and verification criteria.  
+**Meaningful cycles completed:** 105  
+**Target:** 500  
+**Last verified documentation checkpoint:** `87ddda46e36fd6b14e154673c297ac562e3c69a2`  
+**Next cycle:** Cycle 165 — inspect the in-memory API rate-counter for unbounded key retention, stale timestamp cleanup, attacker-controlled IP cardinality and behavior under trusted-proxy configuration. Read-only; no live traffic.
+
