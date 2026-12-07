@@ -66,6 +66,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 48 | Audited current-main runtime topology, local persistence, offline queue, OS profile coverage, and AFEKAYE/WILL interfaces; documented the Owner-approved three-layer resilience, portable-runtime, governed-upgrade and standby architecture with remediation paths RE-052–RE-054. | Source-level findings and design deliverable recorded; no production code or tests changed/run; implementation remains separately approval-gated |
 | 49 | Designed workload consistency classes, a quorum/fencing-based three-node state machine, safe degraded-mode rules, rotational scheduling gates, candidate RTO/RPO targets, and a deterministic fault-injection acceptance matrix. | Design artifact committed on ledger branch; candidate targets explicitly unapproved; no production changes or runtime tests |
 | 50 | Built and tested an isolated three-node failover simulator covering quorum commits, leader crash, minority fencing, two-node outage, idempotent retry, uncommitted append recovery, rotation and rejoin. Fixed two initial model/test defects plus a rotated-leader replication defect. | Exact committed simulator blob matches locally executed source; 7/7 tests passed; explicitly non-production model |
+| 51 | Evaluated consensus/HA options and hardened the isolated quorum-certificate model: acknowledgements must be distinct, members of the fixed voter set, bound to the operation ID, and carry a positive epoch. Added four negative regression cases and a dedicated GitHub Actions workflow; CI result pending inspection. | Simulator correction and automation committed; not yet independently verified by CI; production consensus remains unimplemented and approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1496,3 +1497,60 @@ The committed Git blob SHA matched the locally executed file's `git hash-object`
 **Cycle acceptance:** isolated prototype committed and exact artifact executed; discovered simulator defects were corrected and regression-tested; remaining limitations have documented remediation paths.
 
 **Next cycle:** Cycle 51 — strengthen quorum-certificate validation and explicit failure-state assertions, then evaluate consensus protocol options; keep all work isolated.
+
+
+## Cycle 51 — Consensus evaluation and quorum-certificate hardening
+
+**Objective:** continue from Cycle 50 by evaluating production-safe consensus/HA options and address a concrete weakness in the isolated simulator's quorum-certificate predicate.
+
+### Source inspection and finding RE-059
+Re-inspected the exact Cycle 50 simulator blob (`7e3a596c8971fbd81572f8000af459ee387a284a`) and its recovery/commit paths. The original `_has_quorum_certificate()` treated any committed record with at least two acknowledgement list entries as a valid 2-of-3 certificate. It did not check distinctness, voter membership, operation-ID binding or an epoch. Thus duplicate entries such as `["L1", "L1"]` or an outsider identity could satisfy the model's quorum count. This is a simulator/model defect, not evidence of a production vulnerability.
+
+### Correction implemented
+Updated `docs/prototypes/three_layer_failover_simulator.py`:
+- certificate must declare exactly three distinct voters;
+- it must contain at least two distinct acknowledgements;
+- all acknowledgements must belong to the declared voter set;
+- certificate operation ID must match the journal key being recovered;
+- epoch must be a positive integer;
+- commit certificates now include operation ID, payload hash, epoch, voter set and acknowledgements.
+
+Added four negative regression tests:
+1. duplicate acknowledgements are rejected;
+2. acknowledgements from an outsider are rejected;
+3. a certificate cannot be substituted for a different operation ID;
+4. missing/invalid epoch is rejected.
+
+Updated simulator commit: `8dba48b378dea712f5ae89fe8644edd43284effe`; new blob SHA `cd06a8cc5f6aba38db21b91a5ad46d7842b77aa6`.
+
+### Preventive control
+Created `.github/workflows/three-layer-simulator.yml` to run the simulator's Python unittest suite on pushes to this documentation branch and on relevant pull requests to main. Workflow commit: `8b5152bc9672e20d6d48030e77c3771d34edd835`. The workflow was added in a commit that did not yet trigger a run; a subsequent ledger commit will trigger the branch push event. CI status must be fetched and inspected before tests can be marked verified.
+
+### Consensus evaluation
+Created `docs/CONSENSUS_PROTOCOL_EVALUATION_AND_CERTIFICATE_HARDENING.md`, commit `9507b022a3da859d0c3d87eeedc60d0bfb7304f4`. It compares:
+- mature Raft-backed coordination services (etcd/Consul) for leases/election metadata;
+- PostgreSQL synchronous replication plus a supported HA manager for transactional authoritative state;
+- managed PostgreSQL HA as the preferred initial production candidate subject to Owner cost/provider/data-residency review;
+- replicated event brokers for distribution, not sole financial ledger authority;
+- custom consensus implementation, rejected for production due to correctness and operational burden.
+
+The key architectural separation is retained: application-layer role rotation does not itself grant write authority; authoritative storage/consensus must issue and enforce the commit/fencing result. No specific provider or infrastructure is selected or approved.
+
+### RE-059 mandatory remediation record
+- **Root cause:** simplified list-length quorum check in the teaching simulator.
+- **Evidence:** exact Cycle 50 source blob and predicate; duplicate/outsider acknowledgement cases were not rejected by the original predicate.
+- **Solution:** strengthen model-level validation and bind certificate metadata to voter set, operation ID and epoch.
+- **Alternative:** retire the simplified certificate model in favor of protocol-specific integration tests against a selected mature HA/consensus service.
+- **Dependencies:** fixed membership, authenticated node identities, cryptographic protocol messages, fencing enforced at the storage boundary, durable acknowledgements, monitoring, backup/PITR and fault injection.
+- **Security/data implications:** model-level checks are not cryptographic proof and cannot authorize production writes or RECOIN. Never treat app-supplied acknowledgement metadata as financial commit evidence.
+- **Implementation:** correction and negative tests committed in isolated documentation branch; add CI test workflow; later test against a mature selected protocol in disposable infrastructure.
+- **Verification criteria:** exact committed simulator CI passes; reject duplicate, outsider, forged, stale-epoch and mismatched-operation certificates; future integration tests cover partitions, restart, power loss, storage durability and duplicate financial effects.
+- **Approval:** isolated simulator correction and test automation are within approved prototype scope. Production protocol/provider/infrastructure/cost/database/secrets/deployment require separate explicit Owner approval.
+- **Exact next action:** fetch the workflow run triggered by this ledger push, inspect job result/logs and verify the test suite against the exact commit. Then expand tests for malformed voter sets and certificate payload mismatch.
+
+### Preservation and scope
+Only the documentation branch was changed. No main branch, application runtime, production config, SQL/Supabase/database, credentials, permissions, backups, user data, canonical roots, protected descendants or deployment were changed. No production consensus or zero-loss guarantee is claimed.
+
+**Cycle acceptance:** a distinct simulator weakness was identified with exact source evidence, corrected within the isolated approved prototype, and negative regression tests plus a dedicated CI workflow were added. CI verification remains pending and is not represented as passed.
+
+**Next cycle:** Cycle 52 — inspect the Cycle 51 CI run and harden remaining malformed-certificate cases; if CI is unavailable or fails, document the exact failure and fix or provide a credible remedy before accepting the cycle.
