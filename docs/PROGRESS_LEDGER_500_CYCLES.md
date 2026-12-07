@@ -5831,3 +5831,26 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** 9bebd9a8602fb2005e069dace2a00da82d8fe7bd (Cycle 202 reconciliation proposal; ledger update follows).  
 **Next cycle:** Cycle 203 — audit security-incident persistence, archival/retention, actor-isolation expiry and recovery behavior. Read-only; do not generate incidents, clear isolation records, truncate archives or modify security state.
+
+
+## Cycle 203 — security-incident persistence and actor-isolation expiry audit
+
+**Objective:** inspect incident retention, actor-isolation expiry validation, automatic release auditability, Owner visibility and recovery. Read-only; no incident or isolation mutation.
+
+**Positive controls:** request middleware enforces both IP-keyed and user-keyed isolation; Owner-only snapshot/clear routes are protected; valid expiry is persisted when observed; manual release is audited.
+
+**Findings:**
+- **RE-340:** malformed isolation expiry timestamps can evaluate as NaN; request middleware treats the active record as an indefinite lock, while the Owner snapshot filters it out. Remedy: strict per-record timestamp/schema validation, visible invalid state and Owner-authorized recovery.
+- **RE-341:** automatic expiry sets active=false and persists without a dedicated expiry audit event or lifecycle provenance. Remedy: one atomic, idempotent ACTOR_ISOLATION_EXPIRED transition event.
+- **RE-342:** no consumer for the Owner IP-protection snapshot was found in the inspected App, OwnerAuthorityView or DesktopEnvironment; the Owner UI does not present active isolation/incident state. Remedy: Owner-only dashboard with complete pagination and archive health.
+
+**Revalidation:** RE-272 incident truncation without archival; RE-273 unbounded inactive isolation records; RE-274 duplicate persistence; RE-160 persistence-result propagation. No duplicate IDs assigned.
+
+**Evidence:** store.ts blob 030aee399229c5a0a5975eac80343fec101173f3; server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b; recursiveEarth.ts blob 63d8080a99b1c85dc54f77008f1e11fa5ac2f216; OwnerAuthorityView.tsx blob c9b4c9926b8cd4a253f53b40e09c21b2d4b1e427; App.tsx and DesktopEnvironment.tsx read-only inspection; ws1_ws2_hardening.test.ts blob 7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8; report docs/SECURITY_INCIDENT_AND_ACTOR_ISOLATION_EXPIRY_AUDIT.md, commit 8cbd61af63cabcaa237cfa16cd4db271cad557d0.
+
+**Status:** inspected; RE-340/341/342 confirmed statically; remedies documented; Owner approval required; no source, security state, archive, backup, database/Supabase or production operation; no runtime tests; not independently verified.
+
+**Meaningful cycles completed:** 149 (provisional; ledger reconciliation remains open)  
+**Target:** 500  
+**Last verified documentation checkpoint:** 8cbd61af63cabcaa237cfa16cd4db271cad557d0 (Cycle 203 report; ledger update follows).  
+**Next cycle:** Cycle 204 — audit RECOIN transaction/ledger durability, idempotency receipt recovery and wallet projection reconciliation. Read-only; do not create, transfer, reward, borrow, lend or mutate any wallet/ledger data.
