@@ -3,7 +3,7 @@ import unittest
 
 from journal_v2_approval_lifecycle import (
     LifecycleError, NonceLedger, SyntheticKeyTrustLedger, SyntheticReceiptVerifier,
-    issue_permit, revalidate_permit,
+    digest, issue_permit, revalidate_permit,
 )
 
 
@@ -104,6 +104,40 @@ class ApprovalLifecycleTests(unittest.TestCase):
     def test_key_version_must_increase(self):
         with self.assertRaisesRegex(LifecycleError, "increase monotonically"):
             self.trust.rotate("owner-key", "owner-1", 1)
+
+
+    def test_legal_key_history_replays_enrollment_rotation_and_revocation(self):
+        self.trust.rotate("owner-key", "owner-1", 2)
+        self.trust.revoke("owner-key", "owner-1")
+        self.assertTrue(self.trust.verify_history())
+
+    def test_current_status_projection_tampering_detected(self):
+        self.trust.keys["owner-key"]["status"] = "REVOKED"
+        with self.assertRaisesRegex(LifecycleError, "projection"):
+            self.trust.verify_history()
+
+    def test_current_owner_projection_tampering_detected(self):
+        self.trust.keys["owner-key"]["owner_id"] = "attacker"
+        with self.assertRaisesRegex(LifecycleError, "projection"):
+            self.trust.verify_history()
+
+    def test_current_version_projection_tampering_detected(self):
+        self.trust.keys["owner-key"]["version"] = 99
+        with self.assertRaisesRegex(LifecycleError, "projection"):
+            self.trust.verify_history()
+
+    def test_current_event_coordinate_projection_tampering_detected(self):
+        self.trust.keys["owner-key"]["event_seq"] = 99
+        with self.assertRaisesRegex(LifecycleError, "projection"):
+            self.trust.verify_history()
+
+    def test_rehashed_semantic_history_tampering_detected_by_replay(self):
+        event = self.trust.events[0]
+        event["version"] = 9
+        unsigned = {key: value for key, value in event.items() if key != "event_hash"}
+        event["event_hash"] = digest(unsigned)
+        with self.assertRaisesRegex(LifecycleError, "projection"):
+            self.trust.verify_history()
 
 
 if __name__ == "__main__":
