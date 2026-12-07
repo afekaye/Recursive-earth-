@@ -3402,7 +3402,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup compatibility and recovery-selection audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 60  
+**Meaningful cycles completed:** 61  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `31f614cd8878411f8c2b394bd0c5a453f5fc0831`  
 **Next cycle:** Cycle 112 — inspect encrypted backup import/restore format validation, KDF/AEAD parameter bounds, staged import lifecycle and cleanup safeguards; verify no unapproved live restore can occur. No import, restore or cleanup operation.
+
+
+## Cycle 112 — Encrypted backup import, KDF/AAD and staged restore audit
+
+**Objective:** inspect encrypted bundle parsing, cryptographic parameter bounds, authenticated metadata, decompression limits, staging cleanup, Owner confirmation and migration/pre-restore gates.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`.
+
+**Positive controls:** AES-256-GCM tag validation, ciphertext/plaintext SHA checks, salt/IV/tag length checks, 64/48/128 MiB input/ciphertext/plaintext bounds, gzip `maxOutputLength` 128 MiB, staged-file SHA recheck, 15-minute stage expiry, temporary plaintext cleanup, Owner-only routes and exact restore confirmation phrase.
+
+**Findings:** RE-176 (reopens RE-094): v1 importer does not require `aad_bound === true` and conditionally skips AAD; RE-177 (reopens RE-095): broad scrypt N/r/p ranges plus synchronous `scryptSync` permit avoidable CPU/event-loop pressure; RE-178 (reopens RE-173): encrypted restore validates only minimal state and bypasses normal migration/defaulting; RE-179 (reopens RE-169): live restore accepts a non-null pre-operation manifest without proving the backup is recoverable. Existing tests do not cover AAD downgrade, high-cost KDF, old-schema import migration or verified pre-restore backup failure.
+
+**Deliverable:** `docs/ENCRYPTED_BACKUP_IMPORT_KDF_AAD_AUDIT.md`, commit `3175455e6c2bd952cb653e7e9cc8b39bfdb5bdc3`. It includes full root-cause and remediation records for all four findings and records staging cleanup as temporary plaintext minimization, not source-backup deletion.
+
+**Status:** Inspected; investigated; solutions designed; Owner approval required for cryptographic format, KDF, migration and restore-gate changes. No encrypted export/import/decryption, passphrase, stage creation/cleanup, restore, live state, backup, database, permission or protected-record operation. No tests run.
+
+**Cycle acceptance:** distinct encrypted import security and restore safety audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 61  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
+**Next cycle:** Cycle 113 — inspect encrypted export sanitization and secret-leak prevention across runtime environment keys, nested state fields, audit/log content and user metadata; identify false negatives and unsafe error disclosure. No export or secret access.
