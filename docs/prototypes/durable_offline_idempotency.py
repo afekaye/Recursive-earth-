@@ -88,7 +88,7 @@ class DurableOfflineLedger:
     def _validate_grant(grant, principal, mutation, fingerprint):
         if not isinstance(grant, GrantValidation):
             return "missing or malformed verifier result"
-        if grant.status not in _GRANT_STATES:
+        if not isinstance(grant.status, str) or grant.status not in _GRANT_STATES:
             return "unknown grant state"
         if grant.status in {"revoked", "invalid_signature", "wrong_subject",
                             "wrong_scope", "malformed"}:
