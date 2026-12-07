@@ -121,8 +121,20 @@ class SnapshotInstaller:
             marker=self.store.marker
             if marker is None or marker["phase"]!="SWAPPED":
                 raise InstallError("snapshot has not been swapped")
-            if self.store.active_manifest["state_digest"]!=marker["candidate_state_digest"]:
-                raise InstallError("active snapshot differs from verified candidate")
+            manifest=marker["manifest"]
+            unsigned=copy.deepcopy(manifest)
+            claimed=unsigned.pop("manifest_digest",None)
+            if claimed!=sha(canonical(unsigned)):
+                raise InstallError("active snapshot manifest changed after verification")
+            expected=marker["candidate_state_digest"]
+            if (expected!=manifest.get("state_digest")
+                    or len(self.store.active_bytes)!=manifest.get("total_bytes")
+                    or sha(self.store.active_bytes)!=expected):
+                raise InstallError("active snapshot bytes differ from verified candidate")
+            expected_active={"sequence":manifest["sequence"],"head_hash":manifest["head_hash"],
+                             "state_digest":expected}
+            if self.store.active_manifest!=expected_active:
+                raise InstallError("active snapshot manifest differs from verified candidate")
             self.store.committed_manifest=copy.deepcopy(self.store.active_manifest)
             self.store.marker=None
             self.store.staging=None
