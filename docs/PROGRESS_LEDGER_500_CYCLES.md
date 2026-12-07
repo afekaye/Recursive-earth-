@@ -5114,3 +5114,16 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `a549f7530ffd30391f923dfb1a990eb7f951fb7e` (Cycle 176 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 177 — audit security-incident and audit-log retention/archival behavior under repeated unauthenticated failures, including overflow failure handling and bounded storage guarantees. Read-only; do not generate incidents or alter audit archives.
+
+## Non-counted remediation update — RE-261 backup preservation PR
+
+- Draft PR #37: https://github.com/afekaye/Recursive-earth-/pull/37
+- Branch: safety/preserve-all-backups-no-auto-pruning; head 30cf28527afc5c7db99e9dba1b5a0ad6fdf8c40e.
+- Active server/backupManager.ts automatic pruning removed; new backup/manifest creation uses atomicCreateFile() with exclusive hard-link publication and EEXIST on collision; new backup IDs use 128-bit random suffixes.
+- Added tests for 51 manual and 81 pre-operation backup pairs, existing-path no-overwrite and temp cleanup; included in npm test.
+- Latest CI: persistence/authorization tests, hardening regression tests, TypeScript checks and production build passed.
+- Diff reviewed: package.json, active server/backupManager.ts and new test file only. No backup/data/secret/DB/production operation.
+- PR remains Draft/open/unmerged. The main branch still has automatic pruning until an Owner-approved merge; do not describe RE-261 as production-fixed.
+- Root-level legacy backupManager.ts/store.ts remain untouched to preserve historical duplicates; active server imports server/store.ts and server/backupManager.ts. Do not reactivate legacy root copies without the same controls.
+- Remaining work: Owner approval to merge; verify hard-link behavior on Android/Windows/network filesystems; design non-destructive capacity warnings and pause-new-backup behavior; ensure backup-required operations fail closed when backup creation fails (RE-255).
+- This is a remediation status update, not a new progress cycle; accepted meaningful-cycle count remains 117.
