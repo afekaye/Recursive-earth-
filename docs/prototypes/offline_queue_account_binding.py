@@ -186,7 +186,7 @@ class ReplayAuthority:
             if not descendant_id or self.descendant_owners.get(descendant_id) != actor_id:
                 return ReplayResult("rejected_unauthorized",
                                     "Only the descendant owner or Original Owner may replay this evolution.")
-            self._processed.add(key)
+            self._processed[key] = fingerprint
             return ReplayResult("applied", "Descendant evolution applied.")
 
         return ReplayResult("rejected_unauthorized",
