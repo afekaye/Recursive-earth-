@@ -390,11 +390,12 @@ test('RECOIN verified rewards, login rewards and transfers roll back completely 
       state: unknown;
       persistToDisk: () => void;
       lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
     };
     const originalPersist = internal.persistToDisk;
     const assertRollback = (run: () => unknown) => {
       const before = JSON.stringify(internal.state);
-      internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+      internal.persistToDisk = () => { internal.lastPersistPrimaryCommitted = false; internal.lastPersistError = 'simulated atomic write failure'; };
       run();
       internal.persistToDisk = originalPersist;
       internal.lastPersistError = null;

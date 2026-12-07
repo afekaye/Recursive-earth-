@@ -1836,6 +1836,7 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
+  private lastPersistPrimaryCommitted = false;
   private lastAuditArchivedAt: string | null = null;
   private lastAuditArchiveError: string | null = null;
   private persistenceBlockedOnCorruption = false;
@@ -2593,6 +2594,7 @@ export class RecursiveEarthStore {
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
   ): void {
+    this.lastPersistPrimaryCommitted = false;
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
@@ -2601,6 +2603,10 @@ export class RecursiveEarthStore {
     try {
       const serialized = JSON.stringify(targetState, null, 2);
       atomicWriteFile(this.dataFile, serialized);
+      // The primary state file is the transaction commit point. A later shadow
+      // (.last-good) failure must not make callers roll back an already committed
+      // operation or report a retryable failure that could duplicate it.
+      this.lastPersistPrimaryCommitted = true;
       if (!options?.skipLastGood) {
         atomicWriteFile(this.lastGoodFile, serialized);
       }
@@ -6263,7 +6269,7 @@ export class RecursiveEarthStore {
       | 'wallet-intel-balance'
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
-  }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
+  }): { awardedAmount: number; entry: RecoinLedgerEntry | null; warning?: string } {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
@@ -6359,17 +6365,17 @@ export class RecursiveEarthStore {
     ledger.unshift(entry);
     this.state.recoin_ledger = retainRecentRecoinLedgerEntries(ledger);
     this.persistToDisk();
-    if (this.lastPersistError) {
+    if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
       return { awardedAmount: 0, entry: null };
     }
-    return { awardedAmount: finalAmount, entry };
+    return { awardedAmount: finalAmount, entry, warning: this.lastPersistError || undefined };
   }
 
   public awardLoginCoin(
     user: EcosystemUser,
     sessionId: string
-  ): { awarded: boolean; amount: number; reason: string; entry?: RecoinLedgerEntry | null } {
+  ): { awarded: boolean; amount: number; reason: string; entry?: RecoinLedgerEntry | null; warning?: string } {
     if (!this.hasRecoinAccess(user)) {
       return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
     }
@@ -6443,7 +6449,7 @@ export class RecursiveEarthStore {
     this.state.awarded_login_session_ids.unshift(sessionId);
     this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
     this.state.login_award_timestamps[user.id] = now;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'LOGIN_COIN_AWARDED',
@@ -6454,15 +6460,17 @@ export class RecursiveEarthStore {
       details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
     });
     this.persistToDisk();
-    if (this.lastPersistError) {
+    if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
       return { awarded: false, amount: 0, reason: 'Login Coin award rolled back because durable persistence failed.' };
     }
+    void syncAuditLogToSupabase(audit);
     return {
       awarded: true,
       amount: rewardAmount,
       reason: `Awarded +${rewardAmount} RECOIN Login Coin.`,
       entry,
+      warning: this.lastPersistError || undefined,
     };
   }
 
@@ -8080,7 +8088,7 @@ export class RecursiveEarthStore {
     return { ok: true };
   }
 
-  public approveCompetitionPayout(id: string, entryId: string, owner: EcosystemUser): { ok: boolean; ledger_id?: string; error?: string } {
+  public approveCompetitionPayout(id: string, entryId: string, owner: EcosystemUser): { ok: boolean; ledger_id?: string; error?: string; warning?: string } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const p = (this.state.competitions || []).find(x => x.id === id), e = p?.entries.find(x => x.id === entryId);
     if (!p || !e || e.status !== 'approved_for_payout' || e.payout_ledger_id)
@@ -8114,15 +8122,16 @@ export class RecursiveEarthStore {
     this.state.recoin_ledger.unshift(ledger);
     this.state.recoin_ledger = retainRecentRecoinLedgerEntries(this.state.recoin_ledger);
     p.paid_total += amount; e.status = 'paid'; e.payout_ledger_id = ledger.id; p.updated_at = now;
-    this.recordAudit({ actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RECOIN_PAID',
+    const audit = this.pushAuditNoPersist(this.state, { actor_id: owner.id, actor_email: owner.email, event_type: 'COMPETITION_RECOIN_PAID',
       severity: 'critical', resource_type: 'recoin_ledger', resource_id: ledger.id, outcome: 'allowed',
       details: `Owner issued ${amount} RECOIN for ${eventId}.` });
     this.persistToDisk();
-    if (this.lastPersistError) {
+    if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
       return { ok: false, error: 'RECOIN award was rolled back because durable persistence failed.' };
     }
-    return { ok: true, ledger_id: ledger.id };
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, ledger_id: ledger.id, warning: this.lastPersistError || undefined };
   }
 
   public getEconomyOverview(actor: EcosystemUser): {
@@ -8418,7 +8427,7 @@ export class RecursiveEarthStore {
   public transferRecoin(
     input: { to_wallet_id: string; amount: number; note: string },
     actor: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; warning?: string } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
@@ -8487,7 +8496,7 @@ export class RecursiveEarthStore {
       status: 'awarded',
       created_at: now,
     });
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'RECOIN_WALLET_TRANSFER',
@@ -8499,11 +8508,12 @@ export class RecursiveEarthStore {
     });
     this.state.recoin_ledger = retainRecentRecoinLedgerEntries(this.state.recoin_ledger);
     this.persistToDisk();
-    if (this.lastPersistError) {
+    if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
       return { ok: false, error: 'RECOIN transfer rolled back because durable persistence failed.' };
     }
-    return { ok: true };
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, warning: this.lastPersistError || undefined };
   }
 
   // ---------------------------------------------------------------------------
