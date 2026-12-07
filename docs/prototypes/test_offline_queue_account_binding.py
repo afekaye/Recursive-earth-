@@ -1,4 +1,6 @@
 import unittest
+
+# Regression coverage includes conflicting transaction-ID reuse.
 from dataclasses import replace
 
 from offline_queue_account_binding import (
