@@ -1,34 +1,27 @@
 """Isolated append-only Owner control-event model; not production authentication or storage."""
 from __future__ import annotations
-
 import hashlib
 import json
 from typing import Protocol, Any
 
-
 class ControlError(ValueError):
     pass
-
 
 class ApprovalVerifier(Protocol):
     def verify(self, receipt: dict, intent_hash: str, actor: str, now: int) -> bool: ...
 
-
 class QuorumCertificateVerifier(Protocol):
     def verify(self, certificate: dict, intent_hash: str, sequence: int, now: int) -> bool: ...
-
 
 class DenyAllApprovalVerifier:
     """Safe default: no receipt is trusted until a real verifier is injected."""
     def verify(self, receipt: dict, intent_hash: str, actor: str, now: int) -> bool:
         return False
 
-
 class DenyAllQuorumVerifier:
     """Safe default: no quorum certificate is trusted until a verifier is injected."""
     def verify(self, certificate: dict, intent_hash: str, sequence: int, now: int) -> bool:
         return False
-
 
 class OwnerControlJournal:
     VERSION = 1
@@ -74,8 +67,9 @@ class OwnerControlJournal:
             raise ControlError("Resume requires healthy runtime and quorum")
         if not self.approval_verifier.verify(approval_receipt, intent_hash, actor, now):
             raise ControlError("Owner approval receipt failed verification")
-        if not quorum_available or not self.quorum_verifier.verify(
-                quorum_certificate, intent_hash, sequence, now):
+        local_emergency_stop = action == "EMERGENCY_STOP" and not quorum_available
+        if not local_emergency_stop and (not quorum_available or not self.quorum_verifier.verify(
+                quorum_certificate, intent_hash, sequence, now)):
             raise ControlError("Quorum certificate unavailable or invalid")
         if action == "RESUME" and self.emergency_stopped:
             raise ControlError("Emergency stop must be explicitly cleared before resume")
@@ -83,10 +77,9 @@ class OwnerControlJournal:
             raise ControlError("No emergency stop is active")
         if action == "PAUSE" and self.emergency_stopped:
             raise ControlError("Emergency stop is already active")
-
         event = {**intent, "sequence": sequence, "intent_hash": intent_hash,
-                 "approval_receipt": approval_receipt,
-                 "quorum_certificate": quorum_certificate,
+                 "quorum_status": "PENDING_REPLICATION" if local_emergency_stop else "COMMITTED",
+                 "approval_receipt": approval_receipt, "quorum_certificate": quorum_certificate,
                  "previous_hash": self.events[-1]["event_hash"] if self.events else "0" * 64}
         event["event_hash"] = self.digest(event)
         self.events.append(event)
@@ -104,7 +97,7 @@ class OwnerControlJournal:
             self.paused = True
         elif action == "CLEAR_EMERGENCY_STOP":
             self.emergency_stopped = False
-            self.paused = True  # Clearing the latch never resumes execution.
+            self.paused = True
 
     def export_json(self) -> str:
         return self.canonical({"version": self.VERSION, "events": self.events})
@@ -124,8 +117,8 @@ class OwnerControlJournal:
             unsigned = {k: v for k, v in event.items() if k != "event_hash"}
             if supplied_hash != cls.digest(unsigned):
                 raise ControlError("Control event hash mismatch")
-            intent = {k: event[k] for k in ("version", "action", "actor", "reason", "operation_id", "at",
-                        "health_ok", "quorum_available")}
+            intent = {k: event[k] for k in ("version", "action", "actor", "reason", "operation_id",
+                                            "at", "health_ok", "quorum_available")}
             intent_hash = cls.digest(intent)
             if event.get("intent_hash") != intent_hash:
                 raise ControlError("Control intent hash mismatch")
@@ -143,7 +136,14 @@ class OwnerControlJournal:
                 raise ControlError("Replayed pause conflicts with emergency-stop latch")
             if not approval_verifier.verify(event.get("approval_receipt"), intent_hash, actor, now):
                 raise ControlError("Replayed Owner receipt failed verification")
-            if not quorum_verifier.verify(event.get("quorum_certificate"), intent_hash, index, now):
+            pending_local_stop = (action == "EMERGENCY_STOP" and
+                                  event.get("quorum_status") == "PENDING_REPLICATION" and
+                                  event.get("quorum_available") is False)
+            expected_quorum_status = "PENDING_REPLICATION" if pending_local_stop else "COMMITTED"
+            if event.get("quorum_status") != expected_quorum_status:
+                raise ControlError("Invalid replayed quorum commit status")
+            if not pending_local_stop and not quorum_verifier.verify(
+                    event.get("quorum_certificate"), intent_hash, index, now):
                 raise ControlError("Replayed quorum certificate failed verification")
             op = event["operation_id"]
             if op in restored.operations:
