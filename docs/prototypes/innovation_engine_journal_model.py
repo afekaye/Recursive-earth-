@@ -138,6 +138,8 @@ class InnovationJournal:
 
     def _append(self, task_id, to_state, payload, operation_id, idem_key,
                 layer, epoch, now, actor, from_state):
+        if not isinstance(payload, dict) or len(self.canonical(payload).encode("utf-8")) > MAX_PAYLOAD_BYTES:
+            raise JournalError("Journal payload size or type limit exceeded")
         request = {"task_id": task_id, "to": to_state, "payload": payload, "actor": actor}
         request_hash = self.digest(request)
         prior = self.operations.get(operation_id) or self.idempotency.get(idem_key)
