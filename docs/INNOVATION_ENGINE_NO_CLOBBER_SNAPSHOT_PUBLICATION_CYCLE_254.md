@@ -6,37 +6,33 @@
 
 ## Finding and evidence
 
-Cycle 253 correctly preserves ambiguous snapshots during recovery, but its install path still publishes a new immutable snapshot using `os.replace(snapshot_tmp, snapshot_final)`. The preflight guard checks the transaction marker and temporary files, but does not check whether the final content-addressed destination already exists.
+Cycle 253's install path published an immutable snapshot using `os.replace(snapshot_tmp, snapshot_final)`. The preflight guard did not check whether the final content-addressed destination already existed. A pre-existing orphaned/unowned artifact could therefore be overwritten; a destination created after preflight also created a TOCTOU window.
 
-If an orphaned or unowned final snapshot file exists at that destination, `os.replace` silently overwrites it. A second writer or non-cooperating process can also create the destination after preflight, creating a TOCTOU window. This contradicts the prototype's non-destructive evidence-preservation guarantee.
+Inspected pre-fix source blob: `docs/prototypes/durable_snapshot_filesystem.py`, SHA `0d5dcc0f97f6c0670ae0ac77ba68e8f27d66b45a`. Inspected pre-fix test blob: `docs/prototypes/test_durable_snapshot_filesystem.py`, SHA `e91da6e9d59c9122e1ddfc26e674fa3be74fa446`. Neither suite covered a pre-existing final destination.
 
-Source blob inspected: `docs/prototypes/durable_snapshot_filesystem.py`, SHA `0d5dcc0f97f6c0670ae0ac77ba68e8f27d66b45a`. Test blob inspected: `docs/prototypes/test_durable_snapshot_filesystem.py`, SHA `e91da6e9d59c9122e1ddfc26e674fa3be74fa446`. Neither suite had a test for a pre-existing final destination.
+A temporary-directory reproduction of the prior `os.replace` publication primitive confirmed that the existing artifact's bytes were overwritten by the candidate.
 
-A temporary-directory reproduction of the exact `os.replace` publication primitive showed an existing artifact's bytes were replaced by the candidate bytes.
+## Isolated remedy implemented
 
-## Isolated remedy proposed
+- Refuse installation before writing the transaction marker if the final destination already exists.
+- Replace overwrite-capable publication with same-filesystem atomic no-clobber publication using `os.link` from the already-fsynced temporary file to the final immutable name.
+- If the destination appears after preflight, the link fails with `FileExistsError`; convert this to `SnapshotError` and preserve the raced destination and transaction evidence.
+- Fsync the directory after creating the final link, unlink the temporary name, then fsync the directory again.
+- Unsupported hard-link semantics fail closed; no fallback to `os.replace`.
 
-- Refuse installation before writing the transaction marker if the final destination already exists; preserve the existing artifact unchanged.
-- Replace overwrite-capable publication with same-filesystem atomic no-clobber publication (`os.link` from the fsynced temporary file to the final immutable name). If the destination appears after preflight, the link must fail with `FileExistsError`; convert this to a structured `SnapshotError` and preserve both the raced destination and transaction evidence.
-- Fsync the directory after creating the final link, then unlink the temporary name and fsync the directory again.
-- If hard-link publication is unsupported by a target filesystem, fail closed and keep the replica quarantined; do not fall back to `os.replace`.
+## Exact verification
 
-## Regression and acceptance criteria
-
-- Pre-existing destination: install refuses before creating a marker and destination bytes remain byte-for-byte unchanged.
-- TOCTOU destination creation after preflight: no-clobber link refuses; raced destination bytes, marker and temp file remain intact.
-- Existing crash-injection, manifest commit, historical snapshot preservation and recovery tests remain green.
-- Exact branch-head GitHub Actions run executes all tests and strict `py_compile`; inspect logs and final diff.
-- Independent review confirms no snapshot or unowned artifact can be overwritten by any install/recovery path.
-
-## Alternatives and dependencies
-
-Alternative: open the final destination with `O_CREAT|O_EXCL` and write/fsync directly, but partial-file recovery and cleanup ownership require additional protocol state. The hard-link approach reuses the already-fsynced temp file and has an atomic no-clobber primitive on supported same-filesystem POSIX filesystems.
-
-Dependencies: POSIX same-filesystem hard-link semantics and directory fsync. Filesystem/mount qualification, cross-process writer fencing and the atomic commit authority remain separate unresolved production requirements (Cycles 238–241).
+- GitHub Actions PR run `47922644104` on source/test commit `a68601bc7ed45b249314f22ee3dafc19a862734f`: **20 tests passed, 0 failures, 0 errors**.
+- Strict `py_compile` passed for both prototype and test modules.
+- Regression tests specifically passed for (1) a pre-existing candidate path and (2) a destination created after preflight; both assert that the existing artifact bytes remain unchanged. The TOCTOU test also confirms transaction marker and temporary evidence remain available.
+- Existing crash-injection, manifest-commit, historical-snapshot preservation and recovery tests passed.
+- Application workflow run `47922644199` completed successfully: persistence/authorization **88 passed, 0 failed, 2 skipped**; server TypeScript validation passed; lint passed; production build passed. These application checks are separate from the 20 prototype tests.
+- The current PR head may contain a later documentation-only verification record; the tested source and test files are unchanged from the exact tested commit above.
 
 ## Security, data preservation and approval
 
-No production files, user data, database, SQL/Supabase, backups, canonical roots, descendants, credentials, permissions, deployment or release were changed. Only an isolated prototype branch was amended. Production integration still requires independent review and explicit Owner approval. No backups or snapshot artifacts were deleted.
+No production files, user data, database, SQL/Supabase, backups, canonical roots, descendants, credentials, permissions, deployment or release were changed. Only an isolated prototype branch was amended. No snapshot or backup artifacts were deleted or overwritten by the tests.
 
-**Status:** isolated code/test correction committed for CI; not independently verified until exact-head CI completes. PR remains Draft/unmerged. Canonical accepted count remains 162/500.
+Production integration still requires explicit Owner approval, independent review, filesystem/mount qualification, cross-process writer fencing, and the separate atomic commit-authority work in Cycles 238–241.
+
+**Status:** isolated prototype correction implemented and exact source/test commit verified. PR remains Draft/unmerged. Not counted in the canonical accepted-cycle tally; canonical accepted count remains 162/500.
