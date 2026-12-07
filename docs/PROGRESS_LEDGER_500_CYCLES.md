@@ -5465,3 +5465,23 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `c0bade356634bb5fb8104ffe9d5d880f95021636` (Cycle 191 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 192 — audit offline snapshot freshness/version binding, stale-read fallback, cache invalidation and whether restored snapshots can overwrite newer server state. Read-only; do not restore or overwrite snapshots.
+
+
+## Cycle 192 — offline snapshot freshness, version binding and cache-invalidation audit
+
+**Objective:** inspect snapshot identity, schema/server revision metadata, freshness/TTL, stale fallback, invalidation and overwrite safety. Read-only; no snapshot read/write/restore/delete.
+
+**Positive controls:** IndexedDB write completion is awaited; save/load distinguish storage failure from missing data; `apiRequest()` uses server fetch and no automatic snapshot fallback/write-back was found; no active snapshot application call site was found.
+
+**Finding RE-302:** snapshot record stores only key/data/saved_at; no user ID, schema version, server revision, hash, age/expiry or invalidation. Reader checks only data property and string timestamp. A shared key could expose one account's cache to another; stale data can be shown without warning; future write-back could overwrite newer server state if no compare-and-swap. No current direct server overwrite path found. Remedy: user-scoped, versioned snapshot envelope with server revision/hash/expiry; stale/conflict status; compare-and-swap for any future write-back; alternative is read-only snapshots/no restoration until approved. Owner approval required.
+
+**Evidence:** `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/lib/api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`; full report `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_VERSION_AUDIT.md`, commit `418d54a0799070d81202d251b4ec48d5567aa2c2`, verified fetched blob `da5836bb941a2b4f92480832b180fb5eb2ebede7`.
+
+**Status:** inspected; RE-302 confirmed statically; design and disabled-write-back alternative documented; RE-299/300 remain open; no snapshot/source/state/database/Supabase/production change or runtime test.
+
+**Cycle acceptance:** distinct offline snapshot privacy/freshness weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Dormant status and lack of direct overwrite path are stated.
+
+**Meaningful cycles completed:** 134  
+**Target:** 500  
+**Last verified documentation checkpoint:** `418d54a0799070d81202d251b4ec48d5567aa2c2` (Cycle 192 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 193 — audit offline queue and snapshot integration coverage, application startup behavior, stale-state indicators and UI messaging to determine whether users can mistake cached or missing data for current authoritative data. Read-only; do not load or alter stored snapshots.
