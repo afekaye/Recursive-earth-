@@ -3446,7 +3446,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct source-derived secret inventory and sanitizer false-negative audit with complete remediation paths. No secret-sanitization issue marked fixed.
 
-**Meaningful cycles completed:** 62  
+**Meaningful cycles completed:** 63  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
 **Next cycle:** Cycle 114 — inspect audit-log, error and health-report serialization for credential, personal-data and internal-path disclosure; verify Owner-only diagnostics are redacted before client responses and persistent logs. No secret values or live logs accessed.
+
+
+## Cycle 114 — Health diagnostics, error redaction and audit-log disclosure audit
+
+**Objective:** inspect public health/bootstrap responses, Owner diagnostics, authenticated sync error responses and persistent audit/console logging.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `src/lib/supabaseCheck.ts` blob `b4d10361ddb952fb91d4751bc968cf6501a5c78f`.
+
+**Findings:** RE-185: public bootstrap status returns full Owner email and auth configuration booleans; RE-186: public health endpoint returns Supabase missing tables/errors and can expose Owner-run verification details after `/api/owner/supabase-verify`; RE-187: authenticated non-Owner offline-sync responses can contain raw filesystem persistence errors; RE-188: audit/console logging accepts unredacted raw errors and user-provided detail strings; RE-189: Owner backup diagnostics return raw persistence/recovery error fields without a dedicated redacted DTO.
+
+**Positive controls:** Owner backup/Supabase/audit archive routes require Owner role; non-Owner audit list is filtered to caller's own actor ID; failed Owner claim telemetry explicitly does not log claim secret/account identifier; selected error handlers use partial redaction.
+
+**Deliverable:** `docs/HEALTH_DIAGNOSTICS_ERROR_REDACTION_AUDIT.md`, commit `b161e976c487671d4e4dd8dc751441ba9e8fd7a1`. It includes full root cause, evidence, alternative, dependencies, security/data, verification, approval and exact next-action details for all five findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for public DTOs, error contracts and audit/log redaction. No live endpoint, health probe, log, session, secret, database, backup, permission or protected record was accessed. No tests run.
+
+**Cycle acceptance:** distinct health/error/audit disclosure audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 63  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `031fbb9f54d3bce79619f1cdff7c502380b60300`  
+**Next cycle:** Cycle 115 — inspect session-token issuance, cookie/header precedence, token logging, revocation and authentication failure messages; verify secrets never enter URLs, persistent logs or cross-user responses. No live sessions or tokens accessed.
