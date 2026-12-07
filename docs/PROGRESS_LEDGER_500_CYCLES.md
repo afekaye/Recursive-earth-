@@ -5854,3 +5854,28 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** 8cbd61af63cabcaa237cfa16cd4db271cad557d0 (Cycle 203 report; ledger update follows).  
 **Next cycle:** Cycle 204 — audit RECOIN transaction/ledger durability, idempotency receipt recovery and wallet projection reconciliation. Read-only; do not create, transfer, reward, borrow, lend or mutate any wallet/ledger data.
+
+
+## Cycle 203 — security incident retention, archive recovery and isolation revalidation
+
+**Objective:** revalidate security-incident persistence/retention, audit archive integrity and Owner recovery, actor-isolation expiry, rate-limit restart behavior, alerting and backup preservation. Read-only; no incident/isolation/archive/backup operation.
+
+**Positive controls:** Owner-only IP-protection and archived-audit routes; Owner can clear isolation with an audit event; expiry checked by isolated_until; archive chunks atomically written and read-back SHA-checked before active logs are truncated; active logs retained if archive fails; archived chunks are SHA-checked on read.
+
+**Revalidated canonical findings:** RE-272 incident array truncates at 300 without full incident archive; RE-273 expired/cleared isolation records remain in persistent map; RE-274 incident path performs two synchronous persistence passes; RE-086/087 process-local rate counters and void persistence outcomes; RE-088/089 orphan chunk/index integrity weaknesses; RE-090/236 Owner archive visibility/retrieval gaps; RE-233 indefinite archive retention; RE-164/203 automatic backup pruning still deletes older backups beyond 50/80; RE-252/275 anomaly map cardinality remains unbounded. No duplicate IDs assigned.
+
+**New findings:**
+- **RE-340:** audit archive is stored under backupRoot/audit-archive but normal createBackupBundle() serializes state only and projectArchive.ts excludes the entire backups directory. Archived audit chunks/index are therefore outside normal state backup/project ZIP recovery. Remedy: separate encrypted, hash-verified archive backup artifact or Owner-approved immutable replication; preserve local archive.
+- **RE-341:** recordSecurityIncident() has no proactive Owner notification/outbox path; incidents are visible only through Owner status polling. Remedy: durable Owner-only in-app alert outbox; external delivery disabled until explicitly approved.
+- **RE-342:** Owner archive API caps retrieval at newest 1,000 entries and has no cursor/offset, preventing supported paging to older archived history. Remedy: stable chunk/entry cursor pagination or verified bounded full archive export.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/projectArchive.ts` blob `f50a2bcab1b9209ab1675ce4a0ce711e556b9266`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOVERY_AUDIT.md`, commit `129b65be80f4ab4d075372f684e7a00a7277a6bf`.
+
+**Status:** inspected; existing findings revalidated; RE-340/341/342 confirmed statically; solutions designed; no incident/isolation/archive/backup/source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** three distinct archive-recovery, Owner-alerting and historical-retrieval gaps have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria. The known automatic backup deletion remains explicitly prohibited and unfixed.
+
+**Meaningful cycles completed:** 149 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `129b65be80f4ab4d075372f684e7a00a7277a6bf` (Cycle 203 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design; prepare a minimal Owner-review patch and isolated tests, but do not change production/main or create/delete backups.
