@@ -3296,7 +3296,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct offline queue/account-isolation and replay audit with complete remediation paths. No offline durability or cross-account safety is claimed as fixed.
 
-**Meaningful cycles completed:** 55  
+**Meaningful cycles completed:** 56  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `7d55220cc677858b949f7932e9ce97d3afbb9826`  
 **Next cycle:** Cycle 107 — inspect server-side offline mutation authorization, descendant creation/evolution invariants and atomic persistence failure paths; ensure batch replay cannot partially commit or report false success. No live mutations.
+
+
+## Cycle 107 — Server-side offline replay atomicity and false-success audit
+
+**Objective:** inspect authenticated offline replay, descendant creation/evolution, nested RECOIN persistence and disk-failure handling.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`; `tests/offlineSyncPersistence.test.ts` blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`; `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`.
+
+**Positive controls:** reconcile route is authenticated; create/evolve recheck actor/sector/parent ownership and permissions; outer reconcile restores in-memory state when its final persistence call reports failure; descendant Supabase sync helper is explicitly disabled by the Owner preservation boundary.
+
+**Findings:** RE-159: offline `createDescendant(skipPersist:true)` calls `awardVerifiedRecoin`, which unconditionally persists before the outer transaction appends its processed transaction ID; a crash in this window can leave durable descendant/reward state without the idempotency receipt and allow duplicate replay. RE-160: ordinary create/evolve methods return `ok: true` after `persistToDisk()` without checking `lastPersistError`, so routes can report success without durable confirmation. The audit notes that outer reconciliation rollback is only in-memory and does not undo an earlier nested disk commit.
+
+**Deliverable:** `docs/OFFLINE_REPLAY_ATOMIC_COMMIT_AUDIT.md`, commit `2eaa6eff57dd796a96e8d1c012236fc5ed93ce02`. It includes complete root-cause, alternative, dependency, security/data, verification, approval and next-action details for both findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner approval required for descendant/RECOIN transaction semantics and persistence changes. No replay, live mutation, RECOIN issuance, descendant change, SQL/Supabase write, backup, permission or protected-record change. No tests run.
+
+**Cycle acceptance:** distinct offline replay atomicity defect and false-success path documented with credible fixes and fault-injection criteria. No issue marked fixed.
+
+**Meaningful cycles completed:** 56  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `9de289a5941cdc7606da6c78520714dd8bbc49c5`  
+**Next cycle:** Cycle 108 — inspect atomic-write and last-good/rollback crash ordering and recovery selection; verify failed candidate state cannot replace the last verified checkpoint. No recovery or file mutation on live data.
