@@ -3,6 +3,12 @@ from crash_safe_snapshot_install import (
     InstallStore, SnapshotInstaller, InstallError, SimulatedCrash
 )
 
+def recover_store(store):
+    installer=SnapshotInstaller.__new__(SnapshotInstaller)
+    installer.store=store
+    installer.lock=store.lock
+    return installer.recover()
+
 def fixture():
     store=InstallStore({"old":{"keep":True}})
     manifest,chunks=SnapshotInstaller.make_snapshot(
@@ -68,7 +74,7 @@ class CrashSafeInstallTests(unittest.TestCase):
         s,m,ch=fixture(); i=SnapshotInstaller(s)
         with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
         s.active_bytes=b"corrupt"
-        self.assertEqual(SnapshotInstaller(s).recover(),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
         self.assertEqual(s.active_manifest["sequence"],0)
         self.assertFalse(s.quarantined)
 
@@ -76,7 +82,7 @@ class CrashSafeInstallTests(unittest.TestCase):
         s,m,ch=fixture(); i=SnapshotInstaller(s)
         with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
         s.active_bytes=b"corrupt"; s.committed_manifest={"sequence":99,"state_digest":"x"}
-        with self.assertRaisesRegex(InstallError,"cannot prove"): SnapshotInstaller(s).recover()
+        with self.assertRaisesRegex(InstallError,"cannot prove"): recover_store(s)
         self.assertTrue(s.quarantined)
 
     def test_active_state_change_before_swap_quarantines(self):
