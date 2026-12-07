@@ -5219,3 +5219,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `897a653b08ada7db50cf86db8c4395ca8a410ab8` (Cycle 180 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 181 — audit audit-log and incident read/export authorization, filtering, pagination, and archived-record access for Owner-only confidentiality and completeness. Read-only; do not export or mutate logs.
+
+
+## Cycle 181 — audit-log and incident read/export authorization and completeness audit
+
+**Objective:** inspect audit/archive route authorization, active filters, pagination, partial-read reporting and historical completeness. Read-only; no logs/incidents/archive were exported or read from production.
+
+**Positive controls:** archived audit API and Owner governance require authentication plus Owner role; store reader repeats Owner check; general overview filters non-Owner logs to actor ID; archive chunk path and SHA-256 are checked; query limit capped at 1000.
+
+**Findings:**
+- **RE-279:** active logs expose only 120 to Owner and 40 per non-Owner; archive reader has a 1000-entry cap but no cursor/continuation; security snapshot exposes only 80 incidents. Current API cannot traverse all retained audit history. Remedy: stable cursor pagination or bounded streaming export while preserving Owner-only full access and actor-scoped non-Owner access. Owner approval required.
+- **RE-280:** archive reader collects missing/corrupt chunk errors, but `listArchivedAuditLogs()` always returns `ok: true` and API 200 even for partial/empty reads. Remedy: explicit complete/partial/failed result and UI blocking on incomplete evidence. Owner approval required.
+- **RE-272 revalidation:** write-time incident truncation and 80-entry snapshot remain; no duplicate ID.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; full report `docs/AUDIT_LOG_ACCESS_AND_COMPLETENESS_AUDIT.md`, commit `5d10f4dbc8a402c4f4bf980b4c71a98580aecfa5`, verified fetched blob `92b61878f2bc5b83dbe61224072d5d74b0cd67f7`.
+
+**Status:** inspected; RE-279/280 confirmed statically; solutions designed; RE-272 revalidated; no source/data/permission changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct audit completeness/integrity reporting weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Owner-only access controls are preserved.
+
+**Meaningful cycles completed:** 122  
+**Target:** 500  
+**Last verified documentation checkpoint:** `5d10f4dbc8a402c4f4bf980b4c71a98580aecfa5` (Cycle 181 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 182 — audit audit-archive index/chunk schema validation, orphan discovery, write/index failure recovery, deduplication and full-chain integrity. Read-only source review; do not inspect or mutate live archive files.
