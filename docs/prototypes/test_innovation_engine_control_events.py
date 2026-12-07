@@ -6,13 +6,11 @@ from innovation_engine_control_events import (
     DenyAllQuorumVerifier,
 )
 
-
 class TestApprovalVerifier:
     def verify(self, receipt, intent_hash, actor, now):
         return (isinstance(receipt, dict) and receipt.get("intent_hash") == intent_hash
                 and receipt.get("actor") == actor and receipt.get("expires_at", 0) > now
                 and receipt.get("valid") is True)
-
 
 class TestQuorumVerifier:
     def verify(self, certificate, intent_hash, sequence, now):
@@ -20,24 +18,26 @@ class TestQuorumVerifier:
                 and certificate.get("sequence") == sequence and certificate.get("at") == now
                 and certificate.get("valid") is True)
 
-
 class OwnerControlJournalTests(unittest.TestCase):
     def setUp(self):
         self.approval = TestApprovalVerifier()
         self.quorum = TestQuorumVerifier()
         self.journal = OwnerControlJournal(self.approval, self.quorum)
 
-    def receipts(self, action, operation, now, actor="owner:owner-1"):
+    def receipts(self, action, operation, now, actor="owner:owner-1", health_ok=True,
+                 quorum_available=True):
         intent = {"version": 1, "action": action, "actor": actor,
                   "reason": "test control action", "operation_id": operation, "at": now,
-                  "health_ok": True, "quorum_available": True}
+                  "health_ok": health_ok, "quorum_available": quorum_available}
         digest = OwnerControlJournal.digest(intent)
         seq = len(self.journal.events) + 1
         return ({"intent_hash": digest, "actor": actor, "expires_at": now + 100, "valid": True},
                 {"intent_hash": digest, "sequence": seq, "at": now, "valid": True})
 
     def act(self, action, operation, now, **kwargs):
-        approval, quorum = self.receipts(action, operation, now)
+        approval, quorum = self.receipts(action, operation, now,
+                                         health_ok=kwargs.get("health_ok", True),
+                                         quorum_available=kwargs.get("quorum_available", True))
         return self.journal.append(action, "owner:owner-1", "test control action", operation,
                                    approval, quorum, now, **kwargs)
 
@@ -62,10 +62,28 @@ class OwnerControlJournalTests(unittest.TestCase):
         self.act("RESUME", "op-resume", 13)
         self.assertFalse(self.journal.paused)
 
+    def test_emergency_stop_can_latch_locally_without_quorum_and_replay_as_pending(self):
+        event = self.act("EMERGENCY_STOP", "op-local-stop", 10, quorum_available=False)
+        self.assertEqual(event["quorum_status"], "PENDING_REPLICATION")
+        self.assertTrue(self.journal.emergency_stopped)
+        self.assertTrue(self.journal.paused)
+        restored = OwnerControlJournal.restore_json(self.journal.export_json(), self.approval, self.quorum)
+        self.assertTrue(restored.emergency_stopped)
+        self.assertTrue(restored.paused)
+        with self.assertRaisesRegex(ControlError, "healthy runtime"):
+            self.act("CLEAR_EMERGENCY_STOP", "op-clear-no-quorum", 11, quorum_available=False)
+
     def test_resume_requires_health_and_quorum(self):
         self.act("PAUSE", "op-pause", 10)
         with self.assertRaisesRegex(ControlError, "healthy runtime"):
             self.act("RESUME", "op-resume-bad-health", 11, health_ok=False)
+
+    def test_expired_owner_receipt_is_rejected(self):
+        approval, quorum = self.receipts("PAUSE", "expired-op", 10)
+        approval["expires_at"] = 10
+        with self.assertRaisesRegex(ControlError, "Owner approval"):
+            self.journal.append("PAUSE", "owner:owner-1", "test control action", "expired-op",
+                                approval, quorum, 10)
 
     def test_default_verifiers_fail_closed(self):
         j = OwnerControlJournal()
@@ -129,7 +147,6 @@ class OwnerControlJournalTests(unittest.TestCase):
         data["events"].reverse()
         with self.assertRaisesRegex(ControlError, "sequence or hash-chain"):
             OwnerControlJournal.restore_json(json.dumps(data), self.approval, self.quorum)
-
 
 if __name__ == "__main__":
     unittest.main()
