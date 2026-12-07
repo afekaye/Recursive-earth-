@@ -132,3 +132,16 @@ The tests must use independent processes and barriers, not timing-only sleeps. I
 **Status:** inspected; root causes confirmed on current draft heads; implementation-ready replacement architecture and alternatives designed; awaiting Owner approval; not implemented; not runtime-tested; not independently verified. No code, dependency, session, lock artifact, database, key, backup or deployment changed.
 
 **Exact next action:** Owner review of the single-authority decision and target platform matrix. After approval, implement the lock adapter and deterministic process-race harness in an isolated branch; do not merge or deploy until the full verification matrix passes.
+
+## Cycle 138 call-site reconciliation — duplicate revocation authority confirmed
+
+A follow-up trace of the PR #33 authentication call sites confirms that the dedicated `SessionPersistence` boundary is not yet the sole revocation authority:
+
+- PR #33 `server.ts` blob `2a1301ed6ade819c557fed90043b894518b0b861`, lines 69–70: the active adapter is `LocalSessionPersistence(new SessionRepository())`.
+- Lines 202–216: signed-token authentication checks `store.isSessionRevoked(payload.sid)` **and then** calls `sessionPersistence.authorize(...)`.
+- Lines 683–705: logout first persists revocation through `sessionPersistence.revoke(...)`, then calls `store.revokeSession(req.sessionId)` as a second revocation write. The return value from the second call is not checked before the successful response.
+- The Supabase adapter exists but is not wired as the active adapter; the PR explicitly leaves its proposed database path unwired.
+
+**Interpretation:** the dedicated repository already provides the authoritative durable session check in the proposed architecture, but legacy application-state revocation remains an additional gate/write. This is not a newly counted issue; it confirms the competing-authority root cause already addressed by this design. It also means the phrase “session boundary isolated” must not be read as fully achieved until all legacy `store.isSessionRevoked` and `store.revokeSession` authentication call sites are removed or explicitly limited to a documented legacy compatibility period.
+
+**Required acceptance addition:** add route-level tests proving that authentication and logout consult exactly one authoritative session/revocation repository; ordinary state persistence failures cannot override or resurrect a session; and a successful logout cannot be reported based on a partial write to one of two stores. Do not remove the legacy check until the dedicated repository's complete authorization/revocation behavior is verified and migration/compatibility approved.
