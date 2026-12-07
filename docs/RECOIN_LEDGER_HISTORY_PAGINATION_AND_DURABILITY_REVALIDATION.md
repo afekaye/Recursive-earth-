@@ -1,6 +1,6 @@
 # RECOIN Ledger History Pagination and Durability Revalidation
 
-**Cycle:** 204  
+**Supplemental status:** non-counted RECOIN revalidation; Cycle 204 is reserved for backup-manager safety.  
 **Scope:** current-main RECOIN transaction paths, ledger-history accessibility, idempotency receipts, wallet projection, durable commit behavior, pending approval state and regression coverage.  
 **Baseline:** current source on docs/recursive-earth-500-cycle-ledger-2026-12-06.  
 **Method:** read-only inspection of server/store.ts, server.ts, recursiveEarth.ts, RecoinEconomyView.tsx, economyAndAtomicAccess.test.ts and the progress ledger. No wallet, balance, policy, reward, contribution, loan, transfer or ledger data was read from a live deployment or modified. No financial operation or runtime test was run.
@@ -14,7 +14,7 @@
 - Owner policy update route is Owner-only.
 - The current test file covers access/privacy predicates, transfer guardrails and wallet bootstrap behavior. It contains no pagination or >80-entry ledger-history test and no complete financial persistence-failure/idempotency matrix.
 
-## Finding RE-343 — RECOIN history is silently capped at 80 entries with no pagination or completeness indicator
+## Finding RE-346 — RECOIN history is silently capped at 80 entries with no pagination or completeness indicator
 
 **Root cause/evidence:** `getRecoinState()` returns `this.state.recoin_ledger.slice(0, 80)` for the Owner. For non-Owners it filters entries to the actor's own recipient/source/wallet scope and then applies `.slice(0, 80)`. The `GET /api/recoin/status` route returns this object without a cursor, page token, total count or has-more indicator. `RecoinEconomyView.tsx` renders only the returned `ledger.map(...)` and labels it “Auditable RECOIN Ledger ({ledger.length})”; no load-more or pagination control was found.
 
@@ -56,7 +56,7 @@
 | Verified reward | Mutates wallet and ledger; pending threshold can create an unreleasable pending row; no consistent frozen-wallet check; optional intelligence pool credit | RE-048, RE-050, RE-065, RE-288, RE-289 |
 | Login reward | Has session/day controls but ledger and dedupe history are bounded; persistence result is not propagated | RE-046, RE-128, RE-160, RE-286 |
 | LOVE contribution/ULVEES | Description-derived score and reward/approval state are not cleanly separated; settlement and ledger legs are not one durable transaction | RE-065, RE-290, RE-291, RE-292 |
-| Read/report | Owner balance is credit-ledger-derived; user and Owner ledger responses are capped at 80; no page cursor | RE-213, RE-293, new RE-343 |
+| Read/report | Owner balance is credit-ledger-derived; user and Owner ledger responses are capped at 80; no page cursor | RE-213, RE-293, new RE-346 |
 | Offline | No durable RECOIN mutation outbox/replay receipt | RE-299 |
 
 ## Evidence and test status
@@ -69,13 +69,16 @@
 
 ## Remediation register and cycle acceptance
 
-- RE-343: inspected; normal RECOIN history API/UI silently caps results at 80 without pagination or completeness metadata; cursor pagination and archive traversal designed; Owner approval required.
+- RE-346: inspected; normal RECOIN history API/UI silently caps results at 80 without pagination or completeness metadata; cursor pagination and archive traversal designed; Owner approval required.
 - Existing RE-045/046/048/050/061/065/160/213/214/218/219/286–299 revalidated; no duplicate IDs assigned.
 - No code, financial data, wallets, ledger entries, policy, database/Supabase or production state changed.
 
-**Meaningful cycles completed:** 150 (provisional; progress-ledger reconciliation remains open)  
+**Meaningful cycles completed:** 149 (raw tally; provisional)  
 **Target:** 500  
 **Last verified documentation checkpoint:** pending report commit and ledger update.  
-**Exact next action:** Cycle 205 — audit RECOIN reward-evidence provenance, LOVE contribution review and negative-challenge anti-farming gates against the current source and tests. Read-only; do not submit, approve, reward, settle or alter any contribution/value record.
+**Exact next action:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design; read-only, no backup create/delete/restore.
 
 **Cycle acceptance:** one distinct financial-history access defect has a root cause, code/test evidence, preferred and alternative solutions, dependencies, security/data implications, Owner approval gate and measurable verification criteria. Existing RECOIN defects are revalidated, not recounted.
+
+
+> **Cycle reconciliation:** this report is a supplemental RECOIN revalidation, not Cycle 204. Its distinct 80-entry history visibility issue is RE-346. It does not increment the cycle tally; Cycle 204 remains reserved for the backup-manager safety audit.
