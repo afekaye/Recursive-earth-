@@ -279,6 +279,118 @@ class InnovationJournalTests(unittest.TestCase):
             with self.assertRaisesRegex(JournalError, "export size limit"):
                 self.journal.export_json()
 
+
+    def _rehash_event(self, event):
+        event["payload_hash"] = InnovationJournal.digest(event["payload"])
+        event["request_hash"] = InnovationJournal.digest({
+            "task_id": event["task_id"], "to": event["to"],
+            "payload": event["payload"], "actor": event["actor"],
+        })
+        unsigned = {k: v for k, v in event.items() if k != "event_hash"}
+        event["event_hash"] = InnovationJournal.digest(unsigned)
+
+    def test_restore_rejects_unknown_root_field(self):
+        data = json.loads(self.journal.export_json())
+        data["unexpected"] = True
+        with self.assertRaisesRegex(JournalError, "root schema"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_missing_root_field(self):
+        data = json.loads(self.journal.export_json())
+        del data["leases"]
+        with self.assertRaisesRegex(JournalError, "root schema"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_boolean_quorum(self):
+        data = json.loads(self.journal.export_json())
+        data["quorum"] = True
+        with self.assertRaisesRegex(JournalError, "Invalid journal quorum"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_duplicate_voters(self):
+        data = json.loads(self.journal.export_json())
+        data["members"] = ["L1", "L1"]
+        with self.assertRaisesRegex(JournalError, "voter membership"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_malformed_lease_epoch(self):
+        data = json.loads(self.journal.export_json())
+        data["leases"]["task-1"]["epoch"] = True
+        with self.assertRaisesRegex(JournalError, "Invalid restored quorum lease"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_non_string_lease_acknowledgement(self):
+        data = json.loads(self.journal.export_json())
+        data["leases"]["task-1"]["acknowledgements"] = ["L1", 7]
+        with self.assertRaisesRegex(JournalError, "Invalid restored quorum lease"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_unknown_event_field(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["unexpected"] = "field"
+        with self.assertRaisesRegex(JournalError, "event schema"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_boolean_event_sequence(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["global_seq"] = True
+        with self.assertRaisesRegex(JournalError, "event sequence or version"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_boolean_event_epoch(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["epoch"] = True
+        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_event_layer_outside_voter_set(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["layer"] = "outsider"
+        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_non_finite_event_timestamp(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["at"] = float("nan")
+        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_request_hash_mismatch_even_with_rehashed_event(self):
+        data = json.loads(self.journal.export_json())
+        event = data["events"][0]
+        event["request_hash"] = "a" * 64
+        unsigned = {k: v for k, v in event.items() if k != "event_hash"}
+        event["event_hash"] = InnovationJournal.digest(unsigned)
+        with self.assertRaisesRegex(JournalError, "request hash mismatch"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_extra_task_creation_payload_field(self):
+        data = json.loads(self.journal.export_json())
+        event = data["events"][0]
+        event["payload"]["unexpected"] = True
+        self._rehash_event(event)
+        with self.assertRaisesRegex(JournalError, "creation payload schema"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_checkpoint_unknown_field(self):
+        self.journal.checkpoint()
+        data = json.loads(self.journal.export_json())
+        data["checkpoints"][0]["unknown"] = 1
+        with self.assertRaisesRegex(JournalError, "Checkpoint does not match"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_non_boolean_pause_state(self):
+        data = json.loads(self.journal.export_json())
+        data["paused"] = "false"
+        with self.assertRaisesRegex(JournalError, "Invalid pause state"):
+            InnovationJournal.restore_json(json.dumps(data))
+
+    def test_restore_rejects_non_string_task_state(self):
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["to"] = ["CREATED"]
+        with self.assertRaisesRegex(JournalError, "Unknown journal task state"):
+            InnovationJournal.restore_json(json.dumps(data))
+
     def test_restart_detects_tampered_event(self):
         self.transition("QUEUED", "queue")
         data = json.loads(self.journal.export_json())
