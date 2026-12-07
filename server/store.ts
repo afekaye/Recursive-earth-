@@ -7690,12 +7690,27 @@ export class RecursiveEarthStore {
       }
 
       const txId = String(m.transaction_id || m.id).trim();
-      if (!txId) {
+      if (!txId || txId.length > 200) {
         results.push({
           id: m.id,
-          transaction_id: '',
+          transaction_id: txId,
           status: 'error',
-          message: 'Offline mutation is missing a non-empty transaction_id.',
+          message: 'Offline mutation transaction_id must contain 1–200 characters.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
+      if (
+        !['POST', 'PATCH', 'DELETE'].includes(m.method) ||
+        !m.payload ||
+        typeof m.payload !== 'object' ||
+        Array.isArray(m.payload)
+      ) {
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: 'error',
+          message: 'Offline mutation method or payload is invalid.',
           current_revision: serverRev,
         });
         continue;
