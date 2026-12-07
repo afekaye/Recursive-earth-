@@ -1,0 +1,34 @@
+name: Cycle 253 non-destructive snapshot recovery verification
+
+on:
+  push:
+    branches:
+      - "prototype/cycle-253-nondestructive-snapshot-recovery-2026-12-07"
+    paths:
+      - "docs/prototypes/durable_snapshot_filesystem.py"
+      - "docs/prototypes/test_durable_snapshot_filesystem.py"
+      - ".github/workflows/cycle253-nondestructive-recovery.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/durable_snapshot_filesystem.py"
+      - "docs/prototypes/test_durable_snapshot_filesystem.py"
+      - ".github/workflows/cycle253-nondestructive-recovery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  non-destructive-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run filesystem recovery tests
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m unittest -v test_durable_snapshot_filesystem.py
+      - name: Compile prototype
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m py_compile durable_snapshot_filesystem.py test_durable_snapshot_filesystem.py
