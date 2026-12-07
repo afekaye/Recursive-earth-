@@ -83,6 +83,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 65 | Classified the 70 persistToDisk occurrences across 60 distinct methods into Tier 0 security/Owner/financial/recovery, Tier 1 core application state, and Tier 2 supporting audit/telemetry; defined staged typed-outcome migration and exhaustive test plan. | Read-only classification and staged proposal committed; no source changes; Owner approval required for refactor |
 | 66 | Built isolated typed persistence/candidate-state model for primary commit, last-good degradation, corruption blocking, restart and ambiguous retry. Review found two model defects—degraded receipt status lost on replay and restored last-good not promoted to primary—both fixed with regressions. CI run 47765748904 passed; exact model blob 0db011630990b9dfee51ba6758ceca6eaee91221; 12 tests. | Isolated persistence contract verified by successful CI; production persistence remains unchanged and approval-gated |
 | 67 | Audited single-writer and offline replay assumptions. Identified RE-074: process-local JSON singleton has no cross-process lock/fencing or CAS; RE-075: offline processed_tx_ids truncates at 2,000 and is not permanently bound to actor/payload. Documented remedies. | Read-only architecture findings and complete remediation paths committed; no concurrent/live operations |
+| 68 | Built isolated file-writer CAS/fencing and offline replay models. Demonstrated stale-snapshot lost update, tested version-CAS and stale epoch rejection, and verified idempotency beyond 2,000 IDs with actor/payload binding. CI run 47765912196 passed; exact model blob 378a0ba9c88d2a680426a47f5d31e1778d9c54ca; 7 tests. | Isolated concurrency/replay contract verified by successful CI; production file-store concurrency remains unimplemented and approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2154,3 +2155,35 @@ Created `docs/SINGLE_WRITER_AND_OFFLINE_REPLAY_AUDIT.md`, commit `7ce4c2edae5ce6
 **Cycle acceptance:** two distinct architecture/replay findings each have complete remediation paths and exact next actions.
 
 **Next cycle:** Cycle 68 — create isolated multi-process lost-update and offline replay fixtures with explicit no-production-file guarantees.
+
+
+## Cycle 68 — Isolated single-writer, fencing and offline replay model
+
+**Objective:** produce safe isolated evidence for RE-074/RE-075 without starting multiple processes against Recursive Earth's real data or touching production files.
+
+### Deliverable
+Created `docs/prototypes/single_writer_offline_replay_model.py`, commit `dfc7ddc397e97bea7a4dc14e396f0c0d9085a958`. Extended `.github/workflows/recoin-love-model.yml` to compile and run the new model, commit `14d0aae9c699687409aec8c8c0da648d7a845a55`.
+
+### Model coverage
+- Deterministically reproduces last-writer-wins lost update when two stale snapshots overwrite one another.
+- Demonstrates compare-and-swap version check rejecting the second stale writer; after reload/retry both updates survive.
+- Demonstrates monotonically increasing fencing epoch rejecting a stale leader.
+- Retains 2,205 offline transaction IDs in a durable-index model; replay of the oldest ID returns the original result without a second effect.
+- Rejects reuse of a transaction ID with changed payload, actor or endpoint.
+- Confirms exact duplicate replay returns the original result.
+
+### Verification
+- GitHub Actions run `47765912196`, head `14d0aae9c699687409aec8c8c0da648d7a845a55`, completed successfully.
+- Compile step and all four model test steps completed successfully.
+- Exact replay/concurrency model blob at run head: `378a0ba9c88d2a680426a47f5d31e1778d9c54ca`, containing 7 test methods.
+- This is a deterministic temporary-file/contract model, not a test of Node's production file store, distributed consensus, real locks, multi-host networking or Supabase.
+
+### Limitations and remediation status
+RE-074/RE-075 remain open in production. The model proves why last-writer-wins is unsafe and defines a candidate CAS/fencing/index contract; it does not implement those controls in Recursive Earth. Production implementation still requires Owner approval and real integration/fault-injection tests.
+
+### Preservation
+All file operations in the model use temporary directories created by the test runtime. No Recursive Earth state file, backup, production process, financial transaction, SQL/Supabase/database, permissions, secrets, canonical roots or protected descendants were touched.
+
+**Cycle acceptance:** distinct concurrency/replay model, seven tests and exact source-to-CI verification completed successfully.
+
+**Next cycle:** Cycle 69 — audit current-main Owner authority, authorization and permission enforcement at API boundaries, prioritizing any routes that rely on client-side state or do not re-check server-side permissions.
