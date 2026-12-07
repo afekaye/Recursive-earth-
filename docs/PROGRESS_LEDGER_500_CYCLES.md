@@ -3913,3 +3913,36 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 **Target:** 500  
 **Last verified documentation checkpoint:** `eb4b1a91bf8b4a0d56f78624601f116c9d97db2c`  
 **Next cycle:** Cycle 135 — inspect the complete local snapshot lifecycle for stale-account isolation, authentication transitions, sign-out and account switching; trace every active snapshot read/write key and restore gate. No stored data deletion, mutation or cross-account access attempt.
+
+## Cycle 135 — Offline snapshot hydration validation and freshness audit
+
+**Objective:** inspect the runtime boundary between IndexedDB snapshot reads and React application-state hydration; assess malformed payload handling, schema compatibility, user binding and stale cached financial/policy projections.
+
+**Evidence:**
+- `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`, lines 158–179: `loadOfflineSnapshot<T>()` validates only the outer record's `data` property and string `saved_at`; it returns the payload as generic type `T` without runtime schema validation.
+- `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`, lines 355–395: offline fallback casts the payload to `EcosystemSnapshot` and applies required arrays/nested financial projections directly to React state. No all-or-nothing validation boundary precedes the state setters.
+- The same App.tsx lines set `lastSyncedAt` to `cached.saved_at`, but do not apply a maximum age, revision freshness check, or module-specific stale-data policy. The cached snapshot may include RECOIN state and wallet projections.
+- `tests/offlineSyncPersistence.test.ts` blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea` covers unavailable storage and queue ordering, not malformed nested snapshot hydration, user mismatch, stale age or financial display restrictions.
+
+**Findings:**
+- **RE-225:** local cached ecosystem payloads lack runtime schema validation before application-state hydration. A malformed, old-version or tampered payload can propagate invalid values into application state, potentially breaking rendering or showing inconsistent cached data. No corrupt record or UI failure was observed.
+- **RE-226:** cached snapshot freshness is not bounded or represented as explicitly non-authoritative by domain. A stale snapshot can be applied indefinitely, including RECOIN wallet and policy projections. This can mislead users about current values/status; it does not establish a server-side authorization bypass.
+
+**Remediation:** for RE-225, treat stored payloads as unknown; validate the full versioned schema, user identity/key binding, nested arrays/objects, enums, timestamps, numeric bounds and cross-record references before any state setter; reject invalid data without partial hydration or overwriting stored bytes; keep cached roles/policies display-only and never grant access. Alternative: hydrate only a small validated non-sensitive subset while withholding invalid modules.
+
+For RE-226, define Owner-approved freshness thresholds per data class; mark offline state as timestamped and non-authoritative; show snapshot age and last confirmed server revision; suppress or downgrade stale identity/policy/RECOIN/loan/treasury state; require fresh server authorization and revision before consequential actions. Alternative: show old snapshots only as read-only “last known state,” preserving them for recovery rather than deleting them.
+
+**Cross-reference:** RE-154 remains the authoritative global queue actor-binding issue and is not recounted. RE-224 covers browser-origin durability/eviction; RE-221 covers provider-output validation; RE-118/119 cover server startup/recovery validation. These findings concern distinct browser snapshot ingress/freshness boundaries.
+
+**Dependencies and verification:** approved snapshot schema/version and legacy compatibility; per-domain freshness thresholds; authoritative revision semantics; UI cached/unverified state; runtime validator and test clock. Verify malformed primitives/objects/arrays/enums/IDs, unsupported versions, user mismatch, legacy fixtures, no partial state setters, exact stored-byte preservation, fresh/expired snapshots, clock rollback, revision regression, permission/policy changes, stale RECOIN balances, account switching and re-connect. Assert cached data never grants permission or presents stale financial values as confirmed spendable balances.
+
+**Approval/status:** Owner approval required for stored-format changes, migration/quarantine, freshness thresholds, module availability and consequential UI behavior. Inspected; investigated; solutions designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No source, browser storage, server state, database, backup, user data, permission, cloud-sync setting, canonical root, descendant or RECOIN balance changed.
+
+**Deliverable:** `docs/OFFLINE_SNAPSHOT_HYDRATION_AND_STALENESS_AUDIT.md`, commit `94999aa345097aef91c7c54697e3482f0f4b89d3`.
+
+**Cycle acceptance:** two distinct findings with root causes, evidence, preferred and alternative remediation, dependencies, security/data implications, implementation steps, measurable independent-verification criteria, approval status and exact next actions.
+
+**Meaningful cycles completed:** 80  
+**Target:** 500  
+**Last verified documentation checkpoint:** `94999aa345097aef91c7c54697e3482f0f4b89d3`  
+**Next cycle:** Cycle 136 — inspect offline queue creation, persistence and account-switch lifecycle against RE-154; determine whether any distinct durability/replay issue exists beyond the global actor-binding defect. Do not replay, delete, migrate or mutate queued records.
