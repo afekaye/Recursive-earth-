@@ -5448,10 +5448,10 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Objective:** inspect IndexedDB queue ownership, account switching/logout, payload validation/size, retention, malformed-record handling and tests. Read-only; no queue/account/token operation.
 
-**Positive controls:** IndexedDB writes wait for transaction completion; unavailable storage is distinct from empty; queue sorted by timestamp/ID; bearer token is not part of the mutation record. No active enqueue call site was found, so queue helper appears unintegrated.
+**Positive controls:** IndexedDB writes wait for transaction completion; unavailable storage is distinct from empty; queue sorted by timestamp/ID; bearer token is not part of the mutation record. `DescendantForgeView` actively enqueues offline create/evolve mutations; `App.tsx` loads all entries and reconciles them under the current session. See Cycle 193 correction.
 
 **Findings:**
-- **RE-300:** queue DB/store is origin-wide and keyed only by mutation ID; `OfflineMutation` lacks creator/user ID; list returns all records; server applies queued mutations under the current authenticated actor. If populated and shared across accounts, User B could see/replay User A's mutation under B's authority. Latent risk, not evidence of live cross-account queue data. Remedy: mandatory creator identity, per-user namespace, server actor binding, preserve-but-isolate old queues on account switch. Owner approval required.
+- **RE-300:** queue DB/store is origin-wide and keyed only by mutation ID; `OfflineMutation` lacks creator/user ID; list returns all records; server applies queued mutations under the current authenticated actor. If populated and shared across accounts, User B could see/replay User A's mutation under B's authority. Active cross-account replay/misattribution risk in code path; no live browser queue contents were inspected. Remedy: mandatory creator identity, per-user namespace, server actor binding, preserve-but-isolate old queues on account switch. Owner approval required.
 - **RE-301:** enqueue has no schema/payload/queue-size/retention bounds; one malformed record can throw during sort and make the entire queue return null; no quarantine/recovery. Tests cover only unavailable storage and sorting. Remedy: strict validation, byte/count quotas, non-destructive quarantine, per-record recovery; online-only alternative. Owner approval required.
 - **Revalidations:** RE-299 no active RECOIN offline queue; RE-160 durable commit before queue acknowledgement; RE-287 transfer idempotency prerequisite.
 
@@ -5471,15 +5471,15 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Objective:** inspect snapshot identity, schema/server revision metadata, freshness/TTL, stale fallback, invalidation and overwrite safety. Read-only; no snapshot read/write/restore/delete.
 
-**Positive controls:** IndexedDB write completion is awaited; save/load distinguish storage failure from missing data; `apiRequest()` uses server fetch and no automatic snapshot fallback/write-back was found; no active snapshot application call site was found.
+**Positive controls:** IndexedDB write completion is awaited; save/load distinguish storage failure from missing data; `apiRequest()` uses server fetch and no automatic snapshot fallback/write-back was found; `App.tsx` actively saves/loads per-user ecosystem snapshots; `DesktopEnvironment` also saves per-user window-state snapshots.
 
-**Finding RE-302:** snapshot record stores only key/data/saved_at; no user ID, schema version, server revision, hash, age/expiry or invalidation. Reader checks only data property and string timestamp. A shared key could expose one account's cache to another; stale data can be shown without warning; future write-back could overwrite newer server state if no compare-and-swap. No current direct server overwrite path found. Remedy: user-scoped, versioned snapshot envelope with server revision/hash/expiry; stale/conflict status; compare-and-swap for any future write-back; alternative is read-only snapshots/no restoration until approved. Owner approval required.
+**Finding RE-302:** snapshot record stores only key/data/saved_at; no user ID, schema version, server revision, hash, age/expiry or invalidation. Reader checks only data property and string timestamp. App-level per-user keys mitigate cross-account cache loading; however cached RECOIN/economy data is actively loaded on API failure without age/server-revision validation. No direct snapshot-to-server write-back path was found. Remedy: user-scoped, versioned snapshot envelope with server revision/hash/expiry; stale/conflict status; compare-and-swap for any future write-back; alternative is read-only snapshots/no restoration until approved. Owner approval required.
 
 **Evidence:** `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/lib/api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`; full report `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_VERSION_AUDIT.md`, commit `418d54a0799070d81202d251b4ec48d5567aa2c2`, verified fetched blob `da5836bb941a2b4f92480832b180fb5eb2ebede7`.
 
 **Status:** inspected; RE-302 confirmed statically; design and disabled-write-back alternative documented; RE-299/300 remain open; no snapshot/source/state/database/Supabase/production change or runtime test.
 
-**Cycle acceptance:** distinct offline snapshot privacy/freshness weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Dormant status and lack of direct overwrite path are stated.
+**Cycle acceptance:** distinct offline snapshot privacy/freshness weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Active snapshot fallback and per-user key control are stated; no direct server overwrite path was found.
 
 **Meaningful cycles completed:** 134  
 **Target:** 500  
