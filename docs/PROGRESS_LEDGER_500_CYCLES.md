@@ -5491,32 +5491,28 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 The original Cycle 192 report's statement that no active snapshot application call site was found was incorrect. The corrected report now confirms `src/App.tsx` actively saves a per-user snapshot after a successful overview response and loads it after overview failure. App-level per-user keys mitigate the generic shared-key risk, but the record still lacks a versioned identity/freshness contract and the payload identity/schema is not checked before hydration. No real cache was accessed. The corrected report commit is `9353f43cd7bc29041f0d38cdf51ae94269b3bacc`.
 
-A supplementary Cycle 192 review also found **RE-303**: sign-out clears token/user/policies but leaves user-scoped application state in memory; the next login does not clear/gate that state, and late overview responses are not fenced by a session generation. This is a statically identified cross-account display risk, not a reproduced disclosure. The remedy is complete state isolation, identity-gated hydration and stale-response fencing. Owner approval required. Expanded supplemental report: `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_ACCOUNT_TRANSITION_AUDIT.md`, correction commit `caf492b3cc59d6e9649698efdf3804ea9192a56a`. Cycle tally remains 134 after Cycle 192.
+A supplementary Cycle 192 review also found **RE-312**: sign-out clears token/user/policies but leaves user-scoped application state in memory; the next login does not clear/gate that state, and late overview responses are not fenced by a session generation. This is a statically identified cross-account display risk, not a reproduced disclosure. The remedy is complete state isolation, identity-gated hydration and stale-response fencing. Owner approval required. Expanded supplemental report: `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_ACCOUNT_TRANSITION_AUDIT.md`, correction commit `caf492b3cc59d6e9649698efdf3804ea9192a56a`. Cycle tally remains 134 after Cycle 192.
 
 A duplicate supplemental Cycle 190 report created during checkpoint reconciliation is preserved but explicitly marked uncounted: `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_RECONCILIATION_AUDIT.md`, commit `740bbc9af8685ea1b6a92630f9d6ddd0496f9ebb`. The canonical Cycle 190 report remains `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_AUDIT.md`; no additional cycle is claimed.
 
-## Cycle 193 — offline integration, startup and user-facing status audit
+## Supplemental Cycle 193 findings — offline preferences and RECOIN UI (not a separate cycle)
 
 **Objective:** inspect active snapshot helper call sites, startup/overview hydration, offline preference behavior, stale-state indicators, RECOIN offline messaging and test coverage. Read-only; no browser storage, account, financial, source or production operation.
 
 **Positive controls:** active App snapshot save/load call sites confirmed; App keys snapshots by user ID; offline queue read errors are not treated as empty; offline fallback displays an offline message when `navigator.onLine` is false; RECOIN network failures are surfaced rather than falsely confirmed.
 
 **Findings:**
-- **RE-304:** `handleUpdatePreferences()` optimistically updates React state and returns immediately when offline; it does not persist a local snapshot or enqueue the patch. A reload loses the apparent change. Remedy: actor-scoped durable preference outbox with revision-aware reconciliation; safe alternative is disable edits offline and label them unsaved. Owner approval required.
-- **RE-305:** desktop tooltip says “local mutations saved locally” although no active enqueue call site was found and preference changes are not persisted; RecoinEconomyView receives no connectivity/cache freshness props and leaves financial controls active, while handlers call direct API requests. API failure while browser reports online can load cached state without a clear cached-source banner. Remedy: truthful durable-queue messaging, full timestamp/cache provenance, contextual stale RECOIN labels, and online-only financial controls until RE-299 is implemented. Owner approval required.
+- **RE-310:** `handleUpdatePreferences()` optimistically updates React state and returns immediately when offline; it does not persist a local snapshot or enqueue the patch. A reload loses the apparent change. Remedy: actor-scoped durable preference outbox with revision-aware reconciliation; safe alternative is disable edits offline and label them unsaved. Owner approval required.
+- **RE-311:** desktop tooltip says “local mutations saved locally” although the active queue is limited to descendant create/evolve and does not cover preferences or RECOIN and preference changes are not persisted; RecoinEconomyView receives no connectivity/cache freshness props and leaves financial controls active, while handlers call direct API requests. That server-error cached-source presentation is covered by canonical RE-303 and is revalidated, not counted again. Remedy: truthful durable-queue messaging, full timestamp/cache provenance, contextual stale RECOIN labels, and online-only financial controls until RE-299 is implemented. Owner approval required.
 - **Revalidations:** RE-299/300/301/302/303; no duplicate IDs.
 
 **Evidence:** `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/components/OverviewSectorsView.tsx` blob `288c7517d1911c721e9ade20516aa009609dc4ef`; `src/components/desktop/DesktopEnvironment.tsx` blob `edf0466e844272e5d5706a2acba6a3163c30c905`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `tests/offlineSyncPersistence.test.ts` blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`; report `docs/OFFLINE_SYNC_INTEGRATION_AND_USER_STATUS_AUDIT.md`, commit `92269bb998ee9ea27e1be14afe9ab2aca4d7c490`, verified fetched blob `517c972d2d9e6167ce3c11397c4fc6c6bc9ae4cd`.
 
-**Status:** inspected; RE-304/305 confirmed statically; solutions and safe alternatives documented; RE-299 through RE-303 revalidated; no source/state/cache/financial/database/Supabase changes; no runtime tests; not independently verified.
+**Status:** inspected; RE-310/305 confirmed statically; solutions and safe alternatives documented; RE-299 through RE-303 revalidated; no source/state/cache/financial/database/Supabase changes; no runtime tests; not independently verified.
 
 **Cycle acceptance:** two distinct offline durability/messaging defects have root causes, source evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 135  
-**Target:** 500  
-**Last verified documentation checkpoint:** `92269bb998ee9ea27e1be14afe9ab2aca4d7c490` (Cycle 193 audit deliverable; ledger update follows).  
-**Next cycle:** Cycle 194 — audit local offline snapshot confidentiality, at-rest protection, shared-device exposure, retention and user-consent controls. Read-only; do not inspect real browser storage or alter cached records.
-
+**Accounting:** supplementary findings RE-310/RE-311 only; no additional cycle is counted. Canonical Cycle 193 and its accepted tally are recorded in the following section.
 
 ## Cycle 193 — offline queue/snapshot integration and stale-data UI audit
 
