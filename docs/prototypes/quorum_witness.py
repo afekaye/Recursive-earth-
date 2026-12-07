@@ -98,14 +98,15 @@ class QuorumWitnessCluster:
             self.lease_until = now + duration
             return {"epoch": epoch, "holder": holder, "lease_until": self.lease_until, "voters": tuple(grants)}
 
-    def propose(self, payload, epoch, holder, now, reachable=None):
+    def propose(self, payload, epoch, holder, now, reachable=None, lease_reachable=None):
         with self.lock:
             if epoch != self.epoch or epoch <= 0 or holder != self.leader_holder:
                 raise QuorumError("proposal does not use current fenced leader identity/epoch")
             if now >= self.lease_until:
                 raise QuorumError("leader lease expired")
             chosen = self._reachable(reachable)
-            live_lease_voters = [v for v in self.voters if v in chosen
+            lease_chosen = self._reachable(lease_reachable)
+            live_lease_voters = [v for v in self.voters if v in lease_chosen
                                  and self.replicas[v].epoch == epoch
                                  and self.replicas[v].lease_holder == holder
                                  and now < self.replicas[v].lease_until]
