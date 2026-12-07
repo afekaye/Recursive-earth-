@@ -1,0 +1,32 @@
+name: RECOIN LOVE transaction model
+
+on:
+  push:
+    branches:
+      - docs/recursive-earth-500-cycle-ledger-2026-12-06
+    paths:
+      - "docs/prototypes/recoin_love_transaction_model.py"
+      - "docs/RECOIN_LOVE_TRANSACTION_STATE_MACHINE_RECEIPTS.md"
+      - ".github/workflows/recoin-love-model.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "docs/prototypes/recoin_love_transaction_model.py"
+      - "docs/RECOIN_LOVE_TRANSACTION_STATE_MACHINE_RECEIPTS.md"
+      - ".github/workflows/recoin-love-model.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  model-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run isolated RECOIN transaction contract tests
+        run: python -m unittest discover -s docs/prototypes -p "recoin_love_transaction_model.py" -v
