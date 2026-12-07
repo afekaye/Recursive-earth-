@@ -5265,3 +5265,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `4fe938229e9e66fb2b16c7890cad399f741cc298` (Cycle 182 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 183 — audit local state write transaction ordering and audit/backup interactions around archive compaction, including primary/last-good state consistency after archive success/failure. Read-only; do not invoke persistence or backup operations.
+
+
+## Cycle 183 — state commit, pre-operation backup gate and recovery ordering audit
+
+**Objective:** inspect pre-operation backup failure handling, mutation ordering, primary/last-good persistence and audit archive compaction interactions. Read-only; no backup/persistence operation or state change.
+
+**Positive controls:** pre-operation helper returns manifest or null and records failure; checkpoint restore and encrypted-backup restore abort when mandatory pre-restore backup fails; state writes use atomic primary/last-good writes; audit overflow remains active when archive writing fails.
+
+**Finding RE-283:** several high-impact mutation callers ignore a null result from `createPreOperationBackup()` and continue, including Owner claim, user governance/password/permissions, global policy, sector governance, Supabase hydration/merge, RECOIN policy and Creation Registry lifecycle. Restore flows do check. Remedy: make verified pre-operation backup a hard precondition for high-impact mutations; central transaction wrapper; on backup capacity/failure pause mutation and alert. Owner approval required.
+
+**Revalidations:** RE-160 — void `persistToDisk()` can fail after mutation and primary/last-good may diverge; startup only repairs missing last-good in the inspected valid-primary path. RE-261 no-delete/automatic-pruning conflict; RE-281/282 archive compaction ordering. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; full report `docs/PRE_OPERATION_BACKUP_GATE_AND_STATE_COMMIT_AUDIT.md`, commit `b05176dacb1853bd5742c8a109a234b4375519ec`, verified fetched blob `a59ca39c51e33ff1a5117ea1bdcfd33889badfcb`.
+
+**Status:** inspected; RE-283 confirmed statically; solutions designed; RE-160/261/281/282 revalidated; no source/state/backup/archive/database changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct pre-operation backup safety-gate weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Related findings not double-counted.
+
+**Meaningful cycles completed:** 124  
+**Target:** 500  
+**Last verified documentation checkpoint:** `b05176dacb1853bd5742c8a109a234b4375519ec` (Cycle 183 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 184 — audit startup migration/backfill backup gating and state recovery when pre-migration backup creation fails; verify whether startup continues schema mutations despite a failed safety backup. Read-only; do not restart or mutate the app.
