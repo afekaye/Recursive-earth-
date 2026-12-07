@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Protocol
 
 from innovation_engine_control_events import ControlError, OwnerControlJournal
@@ -67,6 +68,12 @@ class PendingStopReplicationGate:
         ]
 
     def replication_context(self, pending_sequence: int, operation_id: str, now: int) -> dict:
+        if isinstance(pending_sequence, bool) or not isinstance(pending_sequence, int):
+            raise ControlError("Pending stop sequence must be an integer")
+        if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
+            raise ControlError("Replication timestamp must be finite")
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            raise ControlError("Replication operation ID is required")
         event = next(
             (e for e in self.journal.events if e.get("sequence") == pending_sequence),
             None,
@@ -212,15 +219,31 @@ class PendingStopReplicationGate:
                 None,
             )
             if (
-                not event
-                or event.get("action") != "EMERGENCY_STOP"
-                or event.get("quorum_status") != "PENDING_REPLICATION"
-                or event.get("event_hash") != receipt["pending_event_hash"]
-                or receipt["control_chain_head_hash"] != event["event_hash"]
+                isinstance(receipt["version"], bool)
+                or receipt["version"] != cls.VERSION
+                or isinstance(receipt["pending_event_sequence"], bool)
+                or not isinstance(receipt["pending_event_sequence"], int)
                 or isinstance(receipt["receipt_sequence"], bool)
                 or not isinstance(receipt["receipt_sequence"], int)
                 or isinstance(receipt["at"], bool)
                 or not isinstance(receipt["at"], (int, float))
+                or not math.isfinite(receipt["at"])
+                or not isinstance(receipt["pending_event_hash"], str)
+                or len(receipt["pending_event_hash"]) != 64
+                or not isinstance(receipt["control_chain_head_hash"], str)
+                or len(receipt["control_chain_head_hash"]) != 64
+                or not isinstance(receipt["context_hash"], str)
+                or len(receipt["context_hash"]) != 64
+                or not isinstance(receipt["previous_receipt_hash"], str)
+                or len(receipt["previous_receipt_hash"]) != 64
+                or not isinstance(receipt["receipt_hash"], str)
+                or len(receipt["receipt_hash"]) != 64
+                or not isinstance(receipt["certificate"], dict)
+                or not event
+                or event.get("action") != "EMERGENCY_STOP"
+                or event.get("quorum_status") != "PENDING_REPLICATION"
+                or event.get("event_hash") != receipt["pending_event_hash"]
+                or receipt["control_chain_head_hash"] != event["event_hash"]
                 or receipt["at"] < event.get("at", 0)
             ):
                 raise ControlError("Replication receipt does not match a pending stop and exact chain head")
