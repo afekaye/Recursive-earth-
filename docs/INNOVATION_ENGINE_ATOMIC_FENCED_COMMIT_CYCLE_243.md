@@ -45,3 +45,11 @@ The test key is deliberately local/test-only. A production design should use asy
 Draft prototype branch only. No production runtime/data, SQL/Supabase, deployment, permissions, credentials, external services, backups, protected roots/descendants, or canonical ledger changed. No merge requested. Owner approval remains mandatory before backend selection, database/schema/policy changes, credential creation, or production integration.
 
 Canonical accepted progress remains **162/500**.
+
+
+## Verification addendum
+- Dedicated GitHub Actions prototype security workflow run **1 succeeded**; its test step executed the Python unittest suite on the pull-request commit.
+- The suite contains **16 test cases**, covering candidate substitution, forged signatures, unknown issuers, short retention, size mismatch, missing object identifiers, malformed receipt field types, idempotency replay, writer fencing, stale state and a two-writer race.
+- Existing application workflow run **613 succeeded with 4/4 jobs**: production build, server TypeScript validation, canonical lint, and persistence/authorization tests. These are application regression checks, not proof of production storage durability.
+- The CI workflow has repository contents permission set to read-only.
+- No independent human review has been submitted. The test-only HMAC model does not establish a production asymmetric trust architecture or physical durability.
