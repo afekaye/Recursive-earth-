@@ -4298,3 +4298,33 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** 09fa05e299f3f3f6e8557aa400ca230bd266a43e  
 **Next cycle:** Cycle 150 — audit the source and semantics of audit event details for secret/credential leakage; inspect representative high-risk error and security-event call sites, then define centralized redaction and safe event schemas. Do not expose or export real audit contents.
+
+## Cycle 150 — Audit event secret-redaction and safe-detail schema audit
+
+**Objective:** inspect representative high-risk security, backup and persistence event call sites for sensitive values entering audit details; trace local/archive/Supabase/UI projections.
+
+**Evidence:**
+- server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3: recordAudit() accepts free-form details and persists them without a centralized audit-specific sanitizer.
+- Backup create/import/restore and PERSISTENCE_WRITE_FAILED events pass raw error-derived messages/details; errors may include filesystem paths, provider request metadata or implementation details.
+- server.ts Owner-access denial event includes req.originalUrl, which can include query-string values; it is not stripped to req.path before logging.
+- server/supabaseSync.ts blob 5f69a4d45e490a9fe3b1f8289e4c3bf438cee363, lines 313–325: syncAuditLogToSupabase() forwards entry.details into the details JSON field of appendSyncEvent(), without a separate redaction boundary.
+- Archive API and active notification UI render stored details. No sentinel-secret redaction test was found in the inspected suite.
+
+**Finding RE-237:** free-form audit details are not centrally redacted before local, archive, Supabase and UI persistence. No actual credential leakage was demonstrated; the unguarded ingress path creates a conditional risk that a future caller/error string may persist bearer tokens, API keys, passwords, query values, paths or personal data across multiple surfaces.
+
+**Remediation:** use versioned structured event schemas and allowlisted fields; convert errors to safe error code/class/provider/status/correlation ID; centrally redact before persistence; strip query strings from req.originalUrl; never log request bodies, prompts, backup passphrases, tokens, keys or provider response bodies; apply the same sanitized event to local/archive/Supabase/UI/export; bound detail length; keep actor identity separate; preserve historical archives and label them legacy/unredacted.
+
+**Alternative:** conservative ingestion redactor plus replacement of known raw error-message call sites and query stripping, with high-confidence secret-pattern blocking. Regex is defense in depth, not a substitute for structured allowlists.
+
+**Verification:** synthetic sentinel Bearer/JWT/Supabase/AI/AWS keys, password/passphrase, URL query token, cookies, URL credentials, absolute paths, encoded/multiline/Unicode/oversized values. Assert no sentinel appears in local state, archive chunks, Supabase append payload, API response, notifications, export or console; safe error codes remain; actor scope and Owner gating remain intact; legacy archives are preserved.
+
+**Approval/status:** Owner approval required for event schema migration, redaction policy, historical access, actor-email retention, Supabase projection, export and legacy migration. Inspected; potential leakage path identified; no actual secret leakage proven; solution/alternative designed; no code or audit content changed; no runtime tests; not independently verified.
+
+**Deliverable:** docs/AUDIT_EVENT_SECRET_REDACTION_AND_SCHEMA_AUDIT.md, corrected evidence commit 23f3d240b3412f5d43ece066bf7ce2e5eebd9312.
+
+**Cycle acceptance:** distinct audit data-ingress risk with evidence, root cause, preferred/alternative remediation, security/privacy implications and measurable verification criteria.
+
+**Meaningful cycles completed:** 92  
+**Target:** 500  
+**Last verified documentation checkpoint:** 23f3d240b3412f5d43ece066bf7ce2e5eebd9312  
+**Next cycle:** Cycle 151 — inspect Owner-facing error responses and server logging for consistency with the audit redaction policy; identify any routes that return raw provider/filesystem error messages to clients, and design safe error envelopes. Do not trigger provider or production errors.
