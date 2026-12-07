@@ -4912,3 +4912,24 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 **Target:** 500  
 **Last verified documentation checkpoint:** ee012a14b86852740a27ef9d7f4fe58e2aea95ef  
 **Next cycle:** Cycle 169 — inspect CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Do not send live cross-origin requests or change CORS configuration.
+
+
+## Cycle 168 — Owner bootstrap secret lifecycle and configuration boundary audit
+
+**Objective:** inspect Owner bootstrap secret configuration, environment loading, startup validation, diagnostics exposure, session-signing key lifecycle, rotation and emergency recovery. Read-only; no secret values were read or changed.
+
+**Findings:**
+- **RE-256:** `.env.example` documents `RECURSIVE_EARTH_OWNER_PASSCODE` but omits the distinct `RECURSIVE_EARTH_OWNER_CLAIM_SECRET` required by `server/store.ts` (minimum 32 characters). Root cause is drift between the runtime configuration contract and tracked template. Remedy: additive template entry and secret lifecycle runbook; no real/default secret. Live provisioning or rotation requires Owner approval.
+- **RE-257:** `server/security.ts` uses a process-local random `EPHEMERAL_SIGNING_KEY` whenever `SESSION_SECRET` is absent; inspected startup path does not fail closed for production. Root cause is fallback without an environment-specific production guard. Remedy: production startup validation, development-only fallback, and an Owner-approved session-key rotation/recovery protocol. Auth behavior changes require Owner approval.
+- **RE-258:** public `GET /api/auth/bootstrap-status` returns `store.isOwnerAuthConfigured()`, including Owner email and booleans for environment passcode/claim-secret configuration. Secret values are not returned. Remedy: minimal public first-run response and Owner-only detailed diagnostics after UI-consumer review; route contract change requires Owner approval.
+
+**Evidence:** main source commit `b26e12c1ec15377759ac540bac60be9c15c77473`; `.env.example` blob `89fa345c153a0069450df26d49ba433364857e0f`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`. Full evidence, alternatives, dependencies, security/data implications and measurable verification criteria: `docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AUDIT.md`, commit `5cc51e283fa951ef3b527ae72551d783df625ccf`, verified fetched blob `432c73bc22543241e9b5f8e697ad7538ecde3219`.
+
+**Status:** inspected; three findings confirmed statically; remediation solutions designed; no source/environment changes; no secret values read; no runtime tests; not independently verified. No finding is marked fixed. Production, authentication behavior, secret provisioning/rotation and public API changes remain Owner-approval gated.
+
+**Cycle acceptance:** distinct configuration lifecycle and public diagnostics weaknesses have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification paths.
+
+**Meaningful cycles completed:** 109  
+**Target:** 500  
+**Last verified documentation checkpoint:** `5cc51e283fa951ef3b527ae72551d783df625ccf` (Cycle 168 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 169 — inspect CI/workflow and project archive/export boundaries for accidental inclusion of environment files, local state, signing keys or secret-bearing artifacts; read-only, no archive generation or secret access.
