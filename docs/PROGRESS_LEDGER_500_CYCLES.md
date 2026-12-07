@@ -4450,3 +4450,26 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Cycle 153 documentation commits:** audit 8f896274acd1475eed1554837f9c5c1471e40ffa; ledger update cafc6435f6c52d3bf75ee74862821f69ac7518f3; remediation register a8e7d7dd1f9124fce6c84976f222565a03698fb2. All three files were fetched again from the documentation branch after writing.  
 **Next cycle:** Cycle 154 — inspect the complete offline mutation ownership/replay boundary, including the descendant forge producers, shared IndexedDB queue, current-user replay identity and server-side transaction deduplication scope. Keep the queue untouched; no replay or mutation.
+
+## Cycle 155 — Project ZIP cross-platform entry-name safety audit
+
+**Objective:** inspect ZIP entry-name normalization against Windows extraction semantics when source files are created on POSIX with backslashes, drive-like strings, UNC-like strings or traversal-like components.
+
+**Evidence:** server/projectArchive.ts blob f50a2bcab1b9209ab1675ce4a0ce711e556b9266, lines 119–120 converts host path separators to '/', but on POSIX a literal backslash remains in the filename. Lines 158–164 write item.relativePath directly into ZIP local and central directory headers without rejecting backslash, drive prefixes, UNC syntax, control characters or traversal-like components. The POSIX collection containment check does not guarantee safe interpretation by a Windows extractor. No archive was generated/extracted.
+
+**Finding RE-242:** ZIP entry names are not normalized against Windows separator/drive/UNC syntax. A POSIX filename such as '..\\..\\outside.txt' can be collected as a file inside the project root yet interpreted as traversal by some Windows extraction tools. This is a conditional cross-platform path traversal risk; no exploit was executed.
+
+**Remediation:** use a platform-independent POSIX entry-name policy; reject backslashes, colons/drive prefixes, leading slash, UNC syntax, control/NUL, empty/dot/dot-dot segments; require path.posix.normalize(name)===name and non-absolute; normalize Unicode NFC and reject case-folded collisions. Fail archive generation for unsafe names rather than silently renaming. Alternative: reversible encoded-name namespace with signed mapping, but this is more complex and changes restore semantics.
+
+**Verification:** disposable POSIX filenames with backslash traversal, UNC/drive syntax, control chars, Unicode normalization and case-only collisions; parse ZIP central/local names; resolve each under simulated POSIX and Windows extraction roots; assert no escape, no source changes, and preserve RE-240/241 controls.
+
+**Approval/status:** Owner approval required for ZIP naming/rejection/encoding policy. Inspected; weakness confirmed by source semantics; no exploit/archive generated; solution/alternative designed; no code changes; no runtime tests; not independently verified.
+
+**Deliverable:** docs/PROJECT_ZIP_CROSS_PLATFORM_ENTRY_NAME_SAFETY_AUDIT.md, commit 2d286e47b02f00cdcbe4322adb30f2f8cb08168d.
+
+**Cycle acceptance:** distinct archive extraction-boundary issue with root cause, evidence, threat conditions, preferred/alternative remediation, data-preservation controls and measurable verification.
+
+**Meaningful cycles completed:** 96  
+**Target:** 500  
+**Last verified documentation checkpoint:** 2d286e47b02f00cdcbe4322adb30f2f8cb08168d  
+**Next cycle:** Cycle 156 — inspect ZIP writer metadata, CRC/size/offset limits, filename-length encoding and archive finalization for malformed output or size/count bypasses. Do not generate an archive.
