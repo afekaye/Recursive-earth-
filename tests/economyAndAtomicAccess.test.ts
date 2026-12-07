@@ -670,3 +670,156 @@ test('LOVE contribution rolls back its reward and all related records when the p
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('NEGATIVE sandbox result and verified RECOIN reward commit in one durable write', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-sandbox-atomic-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+    const result = store.runNegativeSandboxSimulation({
+      scenario_type: 'failure_cascade',
+      title: 'Atomic negative sandbox',
+      target_model: 'Synthetic isolated topology',
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1);
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.sandbox_simulations.some((run: any) => run.id === result.simulation!.id));
+    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === result.simulation!.id && entry.issuance_category === 'negative_intelligence'
+    ));
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.ok(restarted.getRecoinState(owner).ledger.some(entry =>
+      entry.verified_source_id === result.simulation!.id
+    ));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('NEGATIVE sandbox result and reward roll back together when primary persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-sandbox-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary write failure';
+    };
+    const result = store.runNegativeSandboxSimulation({
+      scenario_type: 'failure_cascade',
+      title: 'Uncommitted negative sandbox',
+      target_model: 'Synthetic isolated topology',
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('NEGATIVE challenge and verified RECOIN reward commit in one durable write', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-challenge-atomic-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+    const result = store.executeNegativeChallenge({
+      target_scope: 'Offline recovery boundary',
+      target_title: 'Retry amplification',
+      challenge_thesis: 'A persistent retry queue can amplify stale mutations after a partial write failure.',
+      severity: 'high',
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1);
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.negative_challenges.some((challenge: any) => challenge.id === result.challenge!.id));
+    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === result.challenge!.id && entry.issuance_category === 'negative_intelligence'
+    ));
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.ok(restarted.getRecoinState(owner).ledger.some(entry =>
+      entry.verified_source_id === result.challenge!.id
+    ));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('NEGATIVE challenge and reward roll back together when primary persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-challenge-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary write failure';
+    };
+    const result = store.executeNegativeChallenge({
+      target_scope: 'Offline recovery boundary',
+      target_title: 'Uncommitted challenge',
+      challenge_thesis: 'A stale cache can permit retry amplification after a partial persistence failure.',
+      severity: 'high',
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
