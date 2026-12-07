@@ -82,9 +82,9 @@ test('competition payout restores the exact in-memory state when durable persist
       submission_url: 'https://example.test/video', performance_metrics: { views: 500, likes: 50, shares: 10, watch_minutes: 120 },
     }, steward).entry!;
     store.judgeCompetitionEntry(p.id, entry.id, { score: 90, rank: 1, prize: 75, approved: true, metrics_verified: true }, owner);
-    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null };
+    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null; lastPersistPrimaryCommitted: boolean };
     const originalPersist = internal.persistToDisk;
-    internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+    internal.persistToDisk = () => { internal.lastPersistPrimaryCommitted = false; internal.lastPersistError = 'simulated atomic write failure'; };
     const payout = store.approveCompetitionPayout(p.id, entry.id, owner);
     internal.persistToDisk = originalPersist;
     internal.lastPersistError = null;
@@ -128,9 +128,9 @@ test('annual calendar generation rolls back completely when durable persistence 
   try {
     const store = new RecursiveEarthStore({ dataFile: join(root, 'state.json'), backupRoot: join(root, 'backups') });
     const owner = store.listUsersForOwner().find(u => u.role === 'owner')!;
-    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null };
+    const internal = store as unknown as { persistToDisk: () => void; lastPersistError: string | null; lastPersistPrimaryCommitted: boolean };
     const originalPersist = internal.persistToDisk;
-    internal.persistToDisk = () => { internal.lastPersistError = 'simulated atomic write failure'; };
+    internal.persistToDisk = () => { internal.lastPersistPrimaryCommitted = false; internal.lastPersistError = 'simulated atomic write failure'; };
     const result = store.generateAnnualCompetitionCalendar(2028, owner);
     internal.persistToDisk = originalPersist;
     internal.lastPersistError = null;
