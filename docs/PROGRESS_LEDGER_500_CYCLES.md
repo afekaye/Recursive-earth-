@@ -108,6 +108,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 90 | Compared draft PR #32 RECOIN migration with live private schema/functions. Confirmed two RLS-enabled empty tables; two SECURITY INVOKER RPCs with empty search_path and postgres/service_role ACL. Identified RE-105: mutation table is an idempotency index, not a full event journal; latest snapshot contains full ledger, but prior cloud snapshot versions are not retained. | Read-only schema/source reconciliation committed; no SQL, grants, rows or cloud sync changed |
 | 91 | Audited current main and draft PR #32 RECOIN cloud adapter. Main has no adapter/gate (local-only); draft uses server-side RPC/service role, explicit env gate and Owner bootstrap. Identified RE-107 status endpoint suppresses RPC-unavailable error; RE-108 competition read can hydrate full private snapshot without RECOIN access check. | Read-only draft findings and remedies committed; PR remains Draft, no cloud calls/writes |
 | 92 | Audited draft RECOIN snapshot completeness and validation. Corrected Cycle 90's erroneous 300-entry ledger-cap claim (persisted ledger is not capped; UI view is bounded). Identified RE-109 partial financial invariant validation, RE-110 missing 8 MiB preflight, RE-111 memory/disk divergence on hydration after primary commit/last-good failure. | Read-only findings and full remedies committed; prior assessment corrected; no cloud/DB operations |
+| 93 | Inspected draft PR #32 validator tests (14 tests); found no focused wallet/ledger/policy/relationship/loan/cross-record/8 MiB preflight cases. Created full RECOIN snapshot invariant and verification matrix. | Test specification committed; existing tests not run; no code/cloud/DB changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2955,3 +2956,26 @@ Draft adapter/schema/persistence changes require Owner approval. No cloud RPC, s
 **Cycle acceptance:** three distinct draft implementation issues have complete remediation paths, and a prior inaccurate assessment was corrected transparently.
 
 **Next cycle:** Cycle 93 — build isolated RECOIN snapshot validator fixtures for wallet, ledger, policy, relationship, loan and payload-size invariants; test rejection/round-trip without live data.
+
+
+## Cycle 93 — RECOIN snapshot validation test matrix
+
+**Objective:** compare existing draft PR #32 validator tests with the full financial integrity contract and define missing cases.
+
+### Evidence
+- Draft PR #32 `tests/recoinSupabaseSync.test.ts` blob (inspected): 14 tests.
+- Existing domain validation test covers Love contribution category, value-registry external-market claim, ULVEES self-transfer, Negative challenge severity, reinvestment allocation, negative contribution reward and invalid timestamp.
+- No focused invalid fixtures found for wallet balance/type, ledger direction/transaction references, full policy bounds, relationship consent/Owner authorization, loan zero-interest/approval, cross-record conservation or total payload byte ceiling.
+
+### Deliverable
+Created `docs/RECOIN_SNAPSHOT_VALIDATION_TEST_MATRIX.md`, commit `aa3fe2af8581912fe3952fef47e39fe3fac7a1d9`. It specifies valid/invalid fixtures across all snapshot domains, critical accounting invariants, validation layers and an isolated execution plan.
+
+### Mandatory Fix-or-Solution
+RE-109/110 have a concrete test and implementation path. No test failure is claimed because the existing suite was inspected, not executed. No draft or production code was modified.
+
+### Preservation
+No cloud RPC, SQL, database, financial mutation, credentials, permissions, backup, canonical root or protected descendant changed.
+
+**Cycle acceptance:** distinct test-coverage assessment and a comprehensive acceptance matrix committed; gaps remain open with exact implementation path.
+
+**Next cycle:** Cycle 94 — inspect RECOIN policy update and wallet mutation paths in current main for enforcement of the same invariants at source level; compare with the snapshot validation contract and identify any additional local-state gaps.
