@@ -111,3 +111,23 @@ No live transfer, reward, reversal, archive deletion, backup rewrite, migration 
 - **Blocked:** production implementation until required approval and test fixtures/resources are available.
 
 **Exact next action:** review the minimal non-destructive backup retention and read-only verification patch proposals first (P0), then authorize or decline those source changes. Until then, continue read-only inspections and isolated fixtures without touching main or live data.
+
+
+## 7. Active remediation register addendum — Cycles 133–135
+
+This additive register update preserves all earlier entries and their status. It does not mark any item fixed. Each entry remains open until an approved implementation is tested and independently verified.
+
+| Issue | Finding / root cause | Current state | Required resolution | Approval gate | Next action |
+|---|---|---|---|---|---|
+| RE-223 | Shared desktop stores window metadata but has no generic child-draft checkpoint contract; dirty status is cleared in snapshots/restoration | Identified; investigated; solution designed; awaiting approval; not implemented/tested | Versioned per-app bounded checkpoint/recovery adapter, user/app ownership, integrity/schema validation, explicit recovery UI; alternative app-owned durable autosave and recovery status | Owner approval for draft schema, sensitive-data policy, encryption and retention | Inventory editable apps and classify draft data; approve a minimal low-sensitivity proof of concept |
+| RE-224 | IndexedDB save waits for transaction completion but collapses all failures to boolean; no quota estimate or persistent-storage status; browser eviction/crash retention unverified | Identified; investigated; solution designed; awaiting approval; not implemented/tested | Typed failure outcomes; safe diagnostics; optional quota estimates; persistent storage request only under approved transparent policy; preserve prior committed snapshot; alternative treat IndexedDB as cache and require approved independent backup | Owner approval for storage permission policy, snapshot integrity/last-good format, retention and backup destination | Approve typed result contract and storage capability UX; build test adapter and fault-injection suite |
+| RE-225 | Ecosystem requests are not bound to immutable authenticated-session generation; logout/account transition does not invalidate in-flight responses or synchronously clear account-derived UI state | Identified; investigated; solution designed; awaiting approval; not implemented/tested | Auth generation/instance ID; abort in-flight requests; guard all response/fallback/snapshot writes; clear/quarantine prior account state before next desktop renders; account-bind offline queue | Owner approval for auth lifecycle, API contract, in-memory reset and queue schema | Approve session-generation guard; implement deferred-promise tests before source changes |
+
+### Mandatory follow-up and closure rules
+
+- RE-223, RE-224 and RE-225 are **open**. A documented remedy is not a fix.
+- Revisit these items in subsequent cycles; do not count repeated status checks as new meaningful cycles.
+- For each approved implementation, record source diff, exact test commands/results, failure-injection evidence, independent review and regression status.
+- Never clear or overwrite existing snapshots, queues, backups or user data as a remediation shortcut.
+- Keep Cycle 134 and Cycle 135 evidence as static inspections only; neither includes runtime tests or a reproduced incident.
+- Next remediation follow-up: Cycle 136 must trace every offline mutation enqueue/update/replay/clear call site and determine whether account ownership is bound before replay. Do not replay or mutate the queue during the audit.
