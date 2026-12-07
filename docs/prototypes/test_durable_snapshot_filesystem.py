@@ -32,9 +32,13 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         store = DurableSnapshotStore(self.root, CrashAt(point))
         with self.assertRaises(RuntimeError):
             store.install(b"candidate", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
+        reader = DurableSnapshotStore(self.root)
+        with self.assertRaises(SnapshotQuarantined):
+            reader.recover()
+        recovered, data = reader._read_committed()
         self.assertEqual(recovered["sequence"], 0)
         self.assertEqual(data, b"committed-v0")
+        self.assertTrue((self.root / "INSTALLING.json").exists())
 
     def test_crash_after_transaction_fsync_keeps_old_commit(self):
         self._old_commit_survives("after_transaction_fsync")
@@ -42,15 +46,19 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
     def test_crash_after_snapshot_file_fsync_keeps_old_commit(self):
         self._old_commit_survives("after_snapshot_file_fsync")
 
-    def test_crash_after_snapshot_replace_keeps_old_commit_and_removes_candidate(self):
+    def test_crash_after_snapshot_replace_preserves_candidate_and_old_commit(self):
         store = DurableSnapshotStore(self.root, CrashAt("after_snapshot_replace"))
         with self.assertRaises(RuntimeError):
             store.install(b"candidate", 1)
         candidate = list(self.root.glob("snapshot-1-*.bin"))[0]
-        recovered, data = DurableSnapshotStore(self.root).recover()
+        reader = DurableSnapshotStore(self.root)
+        with self.assertRaises(SnapshotQuarantined):
+            reader.recover()
+        recovered, data = reader._read_committed()
         self.assertEqual(recovered["sequence"], 0)
         self.assertEqual(data, b"committed-v0")
-        self.assertFalse(candidate.exists())
+        self.assertTrue(candidate.exists())
+        self.assertTrue((self.root / "INSTALLING.json").exists())
 
     def test_crash_after_snapshot_directory_fsync_keeps_old_commit(self):
         self._old_commit_survives("after_snapshot_directory_fsync")
@@ -105,6 +113,66 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         (self.root / "CURRENT.json").unlink()
         with self.assertRaises(SnapshotQuarantined):
             DurableSnapshotStore(self.root).recover()
+
+    def test_marker_cannot_delete_retained_historical_snapshot(self):
+        old_manifest = json.loads((self.root / "CURRENT.json").read_bytes())
+        old_path = self.root / old_manifest["snapshot"]
+        self.store.install(b"committed-v1", 1)
+        marker = {"sequence": old_manifest["sequence"],
+                  "snapshot": old_manifest["snapshot"],
+                  "sha256": old_manifest["sha256"]}
+        (self.root / "INSTALLING.json").write_bytes(
+            json.dumps(marker, sort_keys=True, separators=(",", ":")).encode()
+        )
+        with self.assertRaises(SnapshotQuarantined):
+            DurableSnapshotStore(self.root).recover()
+        self.assertTrue(old_path.exists())
+        current, data = self.store._read_committed()
+        self.assertEqual(current["sequence"], 1)
+        self.assertEqual(data, b"committed-v1")
+        self.assertTrue((self.root / "INSTALLING.json").exists())
+
+    def test_marker_filename_must_bind_exact_sequence_and_digest(self):
+        old_manifest = json.loads((self.root / "CURRENT.json").read_bytes())
+        marker = {"sequence": 9, "snapshot": old_manifest["snapshot"],
+                  "sha256": old_manifest["sha256"]}
+        (self.root / "INSTALLING.json").write_text(json.dumps(marker))
+        with self.assertRaises(SnapshotQuarantined):
+            DurableSnapshotStore(self.root).recover()
+        self.assertTrue((self.root / old_manifest["snapshot"]).exists())
+        self.assertTrue((self.root / "INSTALLING.json").exists())
+
+    def test_uncommitted_candidate_is_preserved_and_store_quarantined(self):
+        import hashlib
+        candidate_data = b"uncommitted-candidate"
+        candidate_digest = hashlib.sha256(candidate_data).hexdigest()
+        candidate_name = f"snapshot-2-{candidate_digest}.bin"
+        candidate_path = self.root / candidate_name
+        candidate_path.write_bytes(candidate_data)
+        marker = {"sequence": 2, "snapshot": candidate_name, "sha256": candidate_digest}
+        (self.root / "INSTALLING.json").write_text(json.dumps(marker))
+        reader = DurableSnapshotStore(self.root)
+        with self.assertRaises(SnapshotQuarantined):
+            reader.recover()
+        self.assertTrue(candidate_path.exists())
+        self.assertTrue((self.root / "INSTALLING.json").exists())
+        current, data = reader._read_committed()
+        self.assertEqual(current["sequence"], 0)
+        self.assertEqual(data, b"committed-v0")
+
+    def test_recovery_preserves_stale_manifest_temp_evidence(self):
+        self.store.install(b"committed-v1", 1)
+        current = json.loads((self.root / "CURRENT.json").read_bytes())
+        marker = {"sequence": current["sequence"], "snapshot": current["snapshot"],
+                  "sha256": current["sha256"]}
+        (self.root / "INSTALLING.json").write_text(json.dumps(marker))
+        temp_path = self.root / "CURRENT.json.tmp"
+        temp_path.write_bytes(b"uncommitted manifest evidence")
+        recovered, data = self.store.recover()
+        self.assertEqual(recovered["sequence"], 1)
+        self.assertEqual(data, b"committed-v1")
+        self.assertTrue(temp_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
