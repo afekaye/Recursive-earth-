@@ -8320,7 +8320,7 @@ export class RecursiveEarthStore {
         .update(`${valId}:${title}:${actor.email}`)
         .digest('hex')
         .slice(0, 16),
-      owner_approved: actor.role === 'owner' || recoinOut.awardedAmount > 0,
+      owner_approved: actor.role === 'owner',
       external_market_claim: false,
       legal_review_status: 'internal_unit_only',
       created_at: now,
