@@ -193,21 +193,17 @@ interface RecursiveEarthState {
 
 export function retainRecentRecoinLedgerEntries(
   entries: RecoinLedgerEntry[],
-  now: Date = new Date()
+  _now: Date = new Date()
 ): RecoinLedgerEntry[] {
-  const currentUtcDay = now.toISOString().slice(0, 10);
-  const retained = entries.slice(0, 300);
-  const retainedIds = new Set(retained.map((entry) => entry.id));
+  // RECOIN is an accounting ledger, not a disposable UI history. Preserve every
+  // entry; callers must paginate views rather than prune financial evidence.
+  return entries.slice();
+}
 
-  // Keep every current-day award: daily issuance checks must not lose evidence
-  // merely because the display/history retention window has been exceeded.
-  for (const entry of entries) {
-    if ((entry.created_at.startsWith(currentUtcDay) || entry.status === 'pending_owner_approval') && !retainedIds.has(entry.id)) {
-      retained.push(entry);
-      retainedIds.add(entry.id);
-    }
-  }
-  return retained;
+function recoinEffectiveIssuanceAt(entry: RecoinLedgerEntry): string {
+  return entry.owner_decision?.decision === 'approved'
+    ? entry.owner_decision.decided_at
+    : entry.created_at;
 }
 
 const DEFAULT_OWNER_EMAIL = 'oladepobabatunde16@gmail.com';
@@ -6297,7 +6293,7 @@ export class RecursiveEarthStore {
       .filter(
         (e) =>
           e.recipient_id === params.recipient.id &&
-          e.created_at.startsWith(dayPrefix) &&
+          recoinEffectiveIssuanceAt(e).startsWith(dayPrefix) &&
           e.status === 'awarded'
       )
       .reduce((acc, e) => acc + e.amount, 0);
@@ -6374,6 +6370,15 @@ export class RecursiveEarthStore {
   }
 
 
+
+  public listPendingRecoinAwards(owner: EcosystemUser): RecoinLedgerEntry[] {
+    if (owner.role !== 'owner') return [];
+    return (this.state.recoin_ledger || [])
+      .filter((entry) => entry.status === 'pending_owner_approval')
+      .slice()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+
   public decidePendingRecoinAward(
     ledgerEntryId: string,
     decision: 'approve' | 'reject',
@@ -6398,7 +6403,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Pending RECOIN award not found or already decided.' };
     }
     const requestedAmount = entry.requested_amount;
-    if (!Number.isSafeInteger(requestedAmount) || (requestedAmount ?? 0) <= 0) {
+    if (typeof requestedAmount !== 'number' || !Number.isSafeInteger(requestedAmount) || requestedAmount <= 0) {
       return {
         ok: false,
         error: 'This legacy pending award has no recorded requested amount; manual evidence review is required and no funds were issued.',
@@ -6426,7 +6431,7 @@ export class RecursiveEarthStore {
         .filter((candidate) =>
           candidate.id !== entry.id &&
           candidate.recipient_id === entry.recipient_id &&
-          candidate.created_at.startsWith(dayPrefix) &&
+          recoinEffectiveIssuanceAt(candidate).startsWith(dayPrefix) &&
           candidate.status === 'awarded'
         )
         .reduce((total, candidate) => total + candidate.amount, 0);
@@ -8219,7 +8224,7 @@ export class RecursiveEarthStore {
     if ((this.state.recoin_ledger || []).some(x => x.event_id === eventId))
       return { ok: false, error: 'Duplicate payout event blocked.' };
     const today = new Date().toISOString().slice(0,10);
-    const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && x.created_at.startsWith(today)).reduce((n,x)=>n+x.amount,0);
+    const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && recoinEffectiveIssuanceAt(x).startsWith(today)).reduce((n,x)=>n+x.amount,0);
     if (daily + amount > policy.daily_user_cap) return { ok: false, error: 'Recipient daily RECOIN limit would be exceeded.' };
     const stateBefore = JSON.stringify(this.state);
     const wallet = this.ensureWallet(`wallet-user-${e.participant_id}`, 'user', e.participant_id, e.participant_name);
