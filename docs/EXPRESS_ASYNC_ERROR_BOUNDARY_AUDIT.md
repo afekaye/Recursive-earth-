@@ -78,3 +78,16 @@ If a common wrapper cannot be applied in one change, wrap the five unprotected a
 **Status:** missing error boundary and unwrapped async route paths confirmed by static inspection; no runtime crash/disclosure demonstrated; solution and alternative designed; no source changes; no malformed requests or provider errors triggered; not runtime-tested; not independently verified.
 
 **Exact next action:** Owner review of the shared error boundary. After approval, implement the async wrapper and final error middleware in an isolated branch, then run the parser/async rejection matrix and all route authorization tests.
+
+## Cycle 153 revalidation — existing PR #33 async wrapper is a partial solution
+
+A review of the open PR #33 implementation found an existing candidate that should be reused rather than duplicated:
+
+- PR #33 head 10257a9be088905968bbc89062aea0d87f4677ce adds server/asyncHandler.ts (blob 7e509d3f0fba0daff3849b44d9673fedd9ff1675). It forwards synchronous throws and rejected promises to Express next(error).
+- PR #33 server.ts blob 2a1301ed6ade819c557fed90043b894518b0b861 imports the wrapper and applies it to requireAuth plus all nine async route handlers identified in Cycle 152.
+- tests/expressAsyncHandler.test.ts blob 5d4d8474865248997c592a4366780342e6c951db contains two unit tests: rejected promise forwarding and synchronous throw forwarding.
+- PR #33 package.json blob bbc15374d6e14306a6e20c951d8dea5f95c95f9b includes that test in npm test.
+- GitHub Actions on the source/test head 0004c4b71c6f7902df9d005b6d423b2e5a8dbf14 passed the main verification workflow (run 549), hardening regression (run 982), disposable PostgreSQL identity/session integration (run 81) and GoTrue Auth integration (run 55).
+- PR #33 server.ts still has no final four-argument error middleware. Its async wrapper forwards errors to next(), but without a custom final handler Express's default error handler remains responsible for client responses. Parser errors also remain unhandled by a safe JSON error envelope.
+
+**Conclusion:** the async wrapper portion of RE-239 already has an implementation candidate in the unmerged PR #33 and should not be reimplemented independently. The remaining gap is a final safe error middleware, parser error mapping, safe correlation/error envelope, and route-level tests proving no stack/path/secret is returned. This is a revalidation/refinement of RE-239, not a new finding or meaningful cycle. The PR remains Draft/unmerged; main still lacks the wrapper.
