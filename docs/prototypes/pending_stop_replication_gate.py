@@ -153,8 +153,10 @@ class PendingStopReplicationGate:
                 if self.journal.events[-1]["event_hash"] != active_stop["event_hash"]:
                     raise ControlError("Control journal advanced before replicated emergency stop was cleared")
                 certificate = kwargs.get("quorum_certificate")
+                if certificate is None and len(args) > 4:
+                    certificate = args[4]
                 if not isinstance(certificate, dict):
-                    raise ControlError("Clear certificate must bind the replication receipt")
+                    raise ControlError("Clear certificate is not bound to the replication receipt")
                 if (
                     certificate.get("pending_event_hash") != active_stop["event_hash"]
                     or certificate.get("replication_receipt_hash") != receipt["receipt_hash"]
@@ -214,6 +216,18 @@ class PendingStopReplicationGate:
             operation_id = receipt["operation_id"]
             if not isinstance(operation_id, str) or not operation_id.strip() or operation_id in seen_operations:
                 raise ControlError("Invalid or duplicate replication operation ID")
+            if (
+                isinstance(receipt["version"], bool)
+                or receipt["version"] != cls.VERSION
+                or isinstance(receipt["pending_event_sequence"], bool)
+                or not isinstance(receipt["pending_event_sequence"], int)
+                or isinstance(receipt["receipt_sequence"], bool)
+                or not isinstance(receipt["receipt_sequence"], int)
+                or isinstance(receipt["at"], bool)
+                or not isinstance(receipt["at"], (int, float))
+                or not math.isfinite(receipt["at"])
+            ):
+                raise ControlError("Replication receipt metadata is malformed")
             event = next(
                 (e for e in journal.events if e.get("sequence") == receipt["pending_event_sequence"]),
                 None,
