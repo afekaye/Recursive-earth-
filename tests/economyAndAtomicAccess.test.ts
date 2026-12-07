@@ -823,3 +823,78 @@ test('NEGATIVE challenge and reward roll back together when primary persistence 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('BALANCE report and verified RECOIN reward commit in one durable write', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-atomic-success-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+    const report = store.createBalanceComparison({
+      title: 'Atomic BALANCE report',
+      topic: 'Persistence boundary verification',
+      evaluation_scope: 'ecosystem',
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    assert.equal(calls, 1);
+    assert.equal(report.recoin_awarded, 10);
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.balance_reports.some((item: any) => item.id === report.id));
+    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === report.id && entry.issuance_category === 'balance_intelligence'
+    ));
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedState = restarted as unknown as { state: { balance_reports: Array<{ id: string }> } };
+    assert.ok(restartedState.state.balance_reports.some(item => item.id === report.id));
+    assert.ok(restarted.getRecoinState(owner).ledger.some(entry => entry.verified_source_id === report.id));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('BALANCE report and RECOIN reward both roll back when the primary commit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-atomic-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary state write failure';
+    };
+    assert.throws(() => store.createBalanceComparison({
+      title: 'Uncommitted BALANCE report',
+      topic: 'Failure injection',
+      evaluation_scope: 'ecosystem',
+    }, owner), /primary state commit failed/);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

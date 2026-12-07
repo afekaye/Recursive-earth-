@@ -5583,7 +5583,7 @@ export class RecursiveEarthStore {
   public createBalanceComparison(
     input: { title: string; topic: string; evaluation_scope?: BalanceEvaluationScope; target_ref?: string },
     actor: EcosystemUser
-  ): BalanceComparisonReport {
+  ): BalanceComparisonReport & { persistence_warning?: string } {
     const scope: BalanceEvaluationScope =
       input.evaluation_scope === 'individual' || input.evaluation_scope === 'sector'
         ? input.evaluation_scope
@@ -5632,6 +5632,7 @@ export class RecursiveEarthStore {
       conflicts.push('No unresolved resource or policy conflict between POSITIVE and NEGATIVE.');
     }
 
+    const stateBefore = JSON.stringify(this.state);
     const reportId = crypto.randomUUID();
     const recoinOut = this.awardVerifiedRecoin({
       recipient: actor,
@@ -5642,9 +5643,9 @@ export class RecursiveEarthStore {
       dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
       issuance_category: 'balance_intelligence',
       intelligence_pool_id: 'wallet-intel-balance',
-    });
+    }, { skipPersist: true });
 
-    const report: BalanceComparisonReport = {
+    const report: BalanceComparisonReport & { persistence_warning?: string } = {
       id: reportId,
       title: input.title.trim() || 'Cross-Ecosystem Resilience & Architecture Evaluation',
       topic: input.topic.trim() || 'POSITIVE Constructive Outputs vs. NEGATIVE Stress Findings',
@@ -5690,7 +5691,7 @@ export class RecursiveEarthStore {
       this.state.balance_reports = this.state.balance_reports.slice(0, 50);
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'BALANCE_EVALUATION_CREATED',
@@ -5701,6 +5702,12 @@ export class RecursiveEarthStore {
       details: `BALANCE (${scope}) neutral observer generated "${report.title}" (recoin=${recoinOut.awardedAmount}).`,
     });
     this.persistToDisk();
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      throw new Error('BALANCE report and its RECOIN reward were rolled back because the primary state commit failed.');
+    }
+    void syncAuditLogToSupabase(audit);
+    report.persistence_warning = this.lastPersistError || undefined;
     return report;
   }
 
