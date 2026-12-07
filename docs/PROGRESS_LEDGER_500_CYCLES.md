@@ -5597,3 +5597,27 @@ During checkpoint reconciliation, a separate read-only audit inspected `server/s
 Each finding has root cause, source evidence, preferred and alternative remedies, dependencies, security/data implications, Owner approval status, and measurable verification criteria. Existing WS-2.4 tests cover successful archival at 515 entries and preservation of at least 510 entries when archival is blocked, but do not test these new conditions. No local tests were run; test source was inspected only. No incidents, requests, backups, archives, database, or production state were generated/read/changed.
 
 **Accounting:** supplemental audit only; it does not increment the meaningful-cycle tally or alter the canonical next cycle. **Latest numbered cycle remains 195; accepted meaningful tally remains 141/500.** Resume Cycle 196 — read-only audit descendant authorization changes, parent/child lineage invariants, ownership transfer, permission updates, and export/reverse-engineering gates for complete enforcement and seal refresh. Do not change descendant permissions or ownership.
+
+
+## Cycle 196 — descendant authorization, lineage and Owner policy enforcement audit
+
+**Objective:** inspect parent/child derivation authorization, Owner-imposed descendant restrictions, ownership-transfer capability, and export/reverse-engineering gates. Read-only; no descendant, permission, ownership, export, reverse-engineering, database or production operation.
+
+**Positive controls:** sector-scoped visibility fails closed for archived/owner-only/missing sectors; direct-ID launch/export/bridge recheck visibility; restricted/suspended roles cannot mutate descendants; non-Owner export is gated by visibility, export lock/permission, global policy and user capability; reverse-engineering checks target visibility, self-owned scope, target permission and owner-approval policy; permission inputs are strict booleans.
+
+**Findings:**
+- **RE-310:** `updateDescendantPolicy()` allows the descendant creator as well as the Original Owner to change access policy, permissions and export lock. No separate Owner-imposed lock/provenance envelope exists. If global protected exports are enabled, a creator can relax a restriction the Owner previously set; changing owner_only to authorized_loves also broadens visibility. Remedy: server-controlled Owner lock/maximum-permission envelope and one effective-policy resolver across launch/export/bridge/RE; temporary alternative denies creator relaxation. Owner approval required.
+- **RE-311:** non-Owner `createDescendant()` resolves a parent by raw ID and checks owner_only/allow_fork, but does not require current parent visibility. A hidden sector-scoped parent can be forked if allow_fork=true, exposing lineage metadata. Remedy: require current visibility plus effective fork grant through shared authorization helper; temporary alternative blocks non-Owner forks from scoped/hidden parents. Owner approval required.
+- **Ownership-transfer capability gap:** no descendant ownership-transfer method or route found in inspected `server/store.ts`/`server.ts`. This is not an active bypass; any future transfer needs Owner-approved current-owner/recipient consent, immutable historical attribution, lineage/seal refresh, RECOIN/UCRE treatment, old-owner capability revocation and rollback-safe persistence.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `tests/descendantAccessPolicy.test.ts` blob `159bf27c92dcad9505e560042104c75606713666`; `tests/roleCapabilityAccess.test.ts` blob `a765696e8cd3e89ad9082d40eb7bb6f4d08d0bb9`; report `docs/DESCENDANT_AUTHORIZATION_LINEAGE_AND_POLICY_AUDIT.md`, commit `19953980bc7677e0f6fe7f4a1a0f06f81253922f`.
+
+**Status:** inspected; RE-310/311 confirmed statically; preferred and alternative solutions documented; ownership transfer classified as capability gap; no source/state/permission/lineage/export/RECOIN/database/Supabase/production changes; no local runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct authorization findings and one verified capability gap have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria. Existing RE-306/307 and RE-300/304/305 are revalidated as relevant, not duplicated.
+
+**Meaningful cycles completed:** 142  
+**Target:** 500  
+**Last verified documentation checkpoint:** `19953980bc7677e0f6fe7f4a1a0f06f81253922f` (Cycle 196 audit report; ledger update follows).  
+**Next cycle:** Cycle 197 — read-only audit of descendant policy mutation atomicity, seal refresh and persistence ordering, including partial commits and redundant writes. Do not edit policies or inject persistence failures.
+
