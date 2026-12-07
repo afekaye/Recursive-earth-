@@ -5127,3 +5127,28 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 - Root-level legacy backupManager.ts/store.ts remain untouched to preserve historical duplicates; active server imports server/store.ts and server/backupManager.ts. Do not reactivate legacy root copies without the same controls.
 - Remaining work: Owner approval to merge; verify hard-link behavior on Android/Windows/network filesystems; design non-destructive capacity warnings and pause-new-backup behavior; ensure backup-required operations fail closed when backup creation fails (RE-255).
 - This is a remediation status update, not a new progress cycle; accepted meaningful-cycle count remains 117.
+
+
+## Cycle 177 — security-incident retention, audit archival and storage-boundary audit
+
+**Objective:** inspect incident retention, audit-log overflow archival, expired isolation records, persistence/write amplification and failure behavior. Read-only; no incident generation, archive read/write, fault injection or state change.
+
+**Positive controls:** active security incident array currently caps at 300; audit logs archive beyond 500; archive writer verifies chunk hash/read-back and index hash before reporting success; when audit overflow archival fails, active audit entries are retained rather than truncated. This preserves audit entries but can cause state growth during prolonged archive failure.
+
+**Findings:**
+- **RE-272:** `recordSecurityIncident()` truncates `security_incidents` to the newest 300 with `slice(0, 300)` and no archive. Older incidents and fields such as source IP/endpoint are silently lost. Remedy: verified append-only incident archive before active-view compaction; on failure preserve all evidence and alert; Owner approval required.
+- **RE-273:** expired and Owner-cleared `actor_isolations` remain in a persistent map indefinitely; lookup only marks expired records inactive. Remedy: archive-backed active index with verified preservation of all history; Owner approval required.
+- **RE-274:** `recordSecurityIncident()` calls `recordAudit()`, which already persists state, then calls `persistToDisk()` again. This causes two synchronous full-state persistence passes per incident. Remedy: one staged incident+audit transaction and one durable commit with explicit result; Owner approval required.
+- **Archive failure/orphan revalidation:** active audit logs are preserved on archive failure. Chunk is written before index; index failure can leave an orphan chunk while active entries remain. Documented as a future archive reconciliation task, not confirmed data loss.
+- **Revalidations:** RE-271 unbounded unknown login identifier data; RE-261 backup pruning conflict. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; full report `docs/SECURITY_INCIDENT_RETENTION_AND_AUDIT_ARCHIVE_AUDIT.md`, commit `70ada2b4d2787bc8b8179b9568130bc6d7a9bfdc`, verified fetched blob `8c38de0ae45e95a924e20aae4955bb6660dec25b`.
+
+**Status:** inspected; RE-272/273/274 confirmed statically; solutions designed; RE-261/271 revalidated; no source/state/archive/backup/database changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** three distinct security-history/storage weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Positive controls and failure behavior are explicitly documented.
+
+**Meaningful cycles completed:** 118  
+**Target:** 500  
+**Last verified documentation checkpoint:** `70ada2b4d2787bc8b8179b9568130bc6d7a9bfdc` (Cycle 177 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 178 — inspect anomaly-monitor counters, per-IP/per-account rate windows, expiry/cleanup, spoofing boundaries and memory growth. Read-only; do not generate suspicious probes or change rate-limit policy.
