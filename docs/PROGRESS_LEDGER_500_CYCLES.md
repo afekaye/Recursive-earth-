@@ -3807,3 +3807,49 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Last verified documentation checkpoint:** `ba0643198dd23404546b2084aa6a205f27439413`  
 **Next cycle:** Cycle 130 — inspect AFEKAYE history authorization, persistence and retention controls. Revalidate RE-078/RE-080 without recounting; examine Supabase projection gates and failure reporting read-only. No session deletion, database operation or cloud-sync activation.
+
+
+## Non-counted revalidation notes — Cycles 130–132
+
+These checks are retained as continuity notes and do **not** increase the meaningful-cycle tally.
+
+### Cycle 130 — AFEKAYE history access, persistence and export/clear revalidation
+
+Revisited AFEKAYE investigation history authorization, storage, export and clear controls against the existing RE-078/RE-080 findings. No separate root cause was established; the review did not justify recounting either finding. No session was deleted or mutated, and no database/cloud-sync operation was performed.
+
+### Cycle 131 — Provider error handling and safe error disclosure revalidation
+
+Rechecked the provider error boundary. `getSafeErrorMessage(err)` redacts a small set of token-like patterns but otherwise returns the original `Error.message`. This remains within the already-known secret/error-redaction root cause and is not counted as a new issue. The documented remedy remains a generic bounded client response with a correlation identifier and access-controlled, redacted diagnostics. No provider request or source change was made.
+
+### Cycle 132 — WILL structured-response boundary revalidation
+
+Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps` and `safety_boundaries_applied` after `invokeWillReasoning`; the provider path parses JSON without a runtime schema gate, and `addWillSession` persists the result. This extends RE-221's provider-output validation root cause from AFEKAYE to WILL; it is not counted separately. No provider call, session write, or runtime test was performed.
+
+## Cycle 133 — Desktop unsaved-draft recovery boundary audit
+
+**Objective:** trace desktop window metadata persistence and dirty-work protection to determine whether unsaved child-app drafts survive abrupt tab closure, browser/process crash, device restart or power loss.
+
+**Evidence:**
+- `src/components/desktop/DesktopEnvironment.tsx`, blob `edf0466e844272e5d5706a2acba6a3163c30c905`, lines 359–379: restored windows are mapped to `isDirty: false`.
+- The same file, lines 400–418: the persisted snapshot explicitly maps all windows to `isDirty: false` and contains window metadata plus `activeInstanceId`, not a generic child-app draft payload or recovery adapter.
+- The same file, lines 662–678: child apps communicate only a boolean dirty signal; a `beforeunload` handler requests a graceful-navigation warning.
+- `src/lib/useDirtySignal.ts`, blob `2c7db5ae2f47eec29b64d734c9f749d8921137f5`, lines 3–11: the shared hook forwards a boolean and does not capture or persist draft contents.
+- `src/lib/desktopWindowState.ts`, blob `92fe851441c5a7ba9431bbb26ed0495a82b82140`: snapshot validation covers window metadata and string params, not child-app document/form state.
+- `tests/desktopWindowActions.test.ts`, blob `219effbbb94798725601a08c4ec26b8be0eaa277`: tests cover dirty-window close/back/reset/sign-out confirmation decisions, not abrupt-termination draft recovery.
+
+**Finding:** RE-223 — the shared desktop mechanism preserves window metadata but has no generic durable child-draft contract. It clears the dirty marker during both snapshot persistence and restoration, while the unload warning protects only graceful navigation. If a child app holds unsaved in-memory state and termination occurs before that app's own durable save, the shared desktop mechanism cannot reconstruct the draft or reliably tell the user it may be missing. This does not establish that every app loses data; app-specific durable save paths may recover independently. No actual data loss or production incident was observed.
+
+**Remediation:** preferred option is a versioned, bounded, per-app checkpoint/recovery contract with user/app ownership, schema version, integrity, timestamp and explicit recovery status. Restore only after validating ownership, schema and integrity; clearly identify recoverable drafts and never silently label a dirty draft as saved. Alternative: require each editable app to implement its own durable autosave/checkpoint and expose verified recovery status; clearly disclose limitations for apps without it. Do not serialize arbitrary component state, credentials or unrestricted sensitive records. Preserve existing save paths and IndexedDB records.
+
+**Dependencies and verification:** Owner approval is required before changing persistence formats, browser-storage contents, encryption/key handling, retention or cleanup. Inventory editable apps and classify data sensitivity first. Acceptance tests must cover abrupt termination, exact draft recovery, post-checkpoint edits, corrupt/stale/cross-user checkpoints, interrupted/quota-failed writes, multiple windows, offline mode, save/discard cleanup, and absence of credential persistence or cross-user exposure. Static inspection only; no build, runtime test, browser crash simulation or device test was executed.
+
+**Approval/status:** inspected; root cause and actionable alternatives documented; awaiting Owner approval for a draft contract and data-handling policy; not implemented; not runtime-tested; not independently verified. Documentation-only change. No production source, SQL/Supabase, database, backup, permission, canonical root, descendant or RECOIN balance was changed.
+
+**Deliverable:** `docs/DESKTOP_UNSAVED_DRAFT_RECOVERY_AUDIT.md`, commit `085efcf6c40c51f433916bb52773bc198d30fa10`.
+
+**Cycle acceptance:** distinct desktop data-recovery contract gap with evidence, impact, alternative solution, dependencies, security/data implications, measurable tests, approval status and next action.
+
+**Meaningful cycles completed:** 78  
+**Target:** 500  
+**Last verified documentation checkpoint:** `085efcf6c40c51f433916bb52773bc198d30fa10`  
+**Next cycle:** Cycle 134 — inspect offline snapshot persistence durability and failure reporting (write completion, transaction atomicity, quota/eviction behavior and per-user isolation) without changing stored snapshots or activating sync.
