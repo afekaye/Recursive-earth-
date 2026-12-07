@@ -70,6 +70,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 52 | Read-only audit of current-main RECOIN persistence, transfer idempotency and financial-history retention. Identified RE-060–RE-062: swallowed persistence failures can still return success; transfers have no caller-stable idempotency key; financial/idempotency history is bounded. Full remediation paths recorded. | Findings investigated and solutions designed; production fixes require explicit Owner approval; no financial operation or live data changed |
 | 53 | Audited LOVE/ULVEES approval semantics and multi-record settlement. Identified RE-063–RE-065: reward amount can set owner_approved; reward and contribution provenance are persisted in separate writes; contribution may show verified while reward is pending Owner approval. Documented remediation paths. | Read-only findings investigated and solutions designed; production changes require explicit Owner approval; no records or balances changed |
 | 54 | Mapped RECOIN Owner-approval, contribution-review, reward and ULVEES settlement fields to their producers and UI consumers. Confirmed no downstream authorization use of owner_approved in the inspected files; narrowed RE-063 to approval metadata integrity and identified RE-066: LOVE UI omits review/settlement states. | Read-only consumer audit and remediation design; no code/data changes; Owner approval required for production UI/API/type changes |
+| 55 | Designed backward-compatible RECOIN/LOVE state dimensions and durable transaction receipt contract separating contribution review, Owner approval, reward lifecycle and ULVEES settlement. Added atomic commit, retry, ambiguous-outcome and legacy migration acceptance matrix. | Design deliverable committed; not implemented; production changes require explicit Owner approval |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1700,3 +1701,33 @@ Created `docs/RECOIN_APPROVAL_SETTLEMENT_FIELD_CONSUMERS.md`, commit `5908fb34b6
 **Cycle acceptance:** distinct consumer audit clarified actual enforcement scope and added a new UI-status issue with a full remediation path. No issue is marked fixed.
 
 **Next cycle:** Cycle 55 — design a backward-compatible RECOIN/LOVE status state machine and transaction receipt contract; do not change production code or data.
+
+
+## Cycle 55 — RECOIN/LOVE state machine and durable receipt design
+
+**Objective:** convert RE-060–RE-066 into a backward-compatible state model and commit/receipt contract without modifying production code or financial records.
+
+### Deliverable
+Created `docs/RECOIN_LOVE_TRANSACTION_STATE_MACHINE_RECEIPTS.md`, commit `d5673bb6575a976b325a56a92fdb4c5396f72263`.
+
+### Design decisions
+- Separate contribution review, Owner approval, reward lifecycle and ULVEES exchange lifecycle; no state dimension implies another.
+- Owner approval requires an authenticated, audited Owner action and cannot be inferred from reward amount.
+- A reward is committed only after durable wallet postings, immutable journal entry and related LOVE/registry/ULVEES records commit atomically.
+- Stable idempotency key is bound to authenticated actor and canonical payload; same-key retries return the original receipt; changed payload is rejected.
+- Ambiguous crash/timeout outcomes become needs_reconciliation, never an automatic second financial posting.
+- A primary durable commit followed by secondary last-good failure is represented as committed-but-degraded, not as a failed transaction.
+- Legacy records and existing fields are preserved; no historical Owner approval is inferred from the old boolean without audit evidence.
+
+### Acceptance matrix
+The document defines 12 acceptance scenarios covering Owner approval, pending reward, atomic success/failure, retry after commit, key misuse, degraded redundancy, corruption-blocked persistence, legacy migration, role isolation and separate UI status display.
+
+### Mandatory Fix-or-Solution linkage
+RE-060–RE-066 remain open. The state machine provides a concrete implementation and verification path, but does not fix production persistence, idempotency, history retention, approval metadata or UI status. Production changes require separate explicit Owner approval.
+
+### Verification and preservation
+Design-only documentation. No tests run, no code or data changed, no RECOIN financial operation, SQL/Supabase/database change, production deployment, permission change, backup mutation, canonical-root or protected-descendant modification.
+
+**Cycle acceptance:** distinct design deliverable with explicit state transitions, commit contract, backward-compatibility strategy and test matrix. No issue is marked fixed.
+
+**Next cycle:** Cycle 56 — build an isolated fixture-based model for the proposed state machine and transaction receipt invariants; test all transitions and ambiguous commit/retry paths without connecting production data.
