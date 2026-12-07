@@ -100,6 +100,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 82 | Audited encrypted export sanitization. Verified recursive key stripping and runtime-secret value scan, but identified RE-096: narrow exact-key denylist and partial env inventory may miss compound auth/bearer/JWT/cookie/credential fields and encoded values. | Read-only finding and schema-aware export policy documented; no secrets/exports accessed |
 | 83 | Scanned six server source files for persisted credential field names and process.env references without reading values. Identified RE-097: runtime secret scan omits DATABASE_URL, IBM_QUANTUM_TOKEN, IONQ_API_KEY and RECURSIVE_EARTH_OWNER_CLAIM_SECRET. Documented field classifications needed. | Source-only inventory committed; no secrets/values accessed; Owner classification required |
 | 84 | Classified persisted credential fields: password_hash is a salted verifier needed for restore; api_key_secret is an auth-mechanism enum; secret_env_var is metadata; credential_configured is boolean; credentials are request/local handling. Identified RE-098: local gzip snapshots are unencrypted and contain full state, relying on file ACLs/volume encryption. | Read-only classification and full remediation path committed; no backup/hash/secret values accessed |
+| 85 | Audited backup path validation, symlink handling and ACLs. Identified RE-099: readVerifiedBackupState re-reads manifest/archive after verification without rechecking containment/hash, creating local TOCTOU risk; RE-100: directory ACL/mode not explicitly enforced across OSes. | Read-only findings and full remediation paths committed; no live paths/files accessed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2687,3 +2688,29 @@ Created `docs/CREDENTIAL_FIELD_CLASSIFICATION_LOCAL_BACKUP_CONFIDENTIALITY.md`, 
 **Cycle acceptance:** credential field classification and one new local-backup confidentiality issue have complete remediation path.
 
 **Next cycle:** Cycle 85 — inspect backup path creation, directory permissions, symlink/path traversal defenses and filesystem portability across OSes.
+
+
+## Cycle 85 — Backup path, symlink and filesystem permission audit
+
+**Objective:** inspect backup path containment, symlink defenses, atomic temp-file permissions and cross-OS directory ACL handling.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: SAFE_BACKUP_ID_REGEX; verifyBackupRestorability basename check around lines 441–444; readVerifiedBackupState around lines 648–660; createBackupBundle around line 312; atomicWriteFile around line 48.
+- `atomicWriteFile()` opens temp files with 0600, fsyncs and renames; createBackupBundle mkdir uses recursive default mode without explicit ACL verification.
+
+### Positive controls
+Backup IDs are constrained; verification checks archive basename; audit chunk reads check basename; temp files use 0600 and atomic rename; staging cleanup resolves paths and skips symlink entries.
+
+### Findings
+- **RE-099:** readVerifiedBackupState calls verifyBackupRestorability, then re-reads the manifest and joins manifest.archive_filename without repeating basename/containment/hash checks. fs.readFileSync follows symlinks. A local writer with access to backup directory could race manifest/archive between verification and final read.
+- **RE-100:** temp file mode is restrictive on POSIX, but backup directory creation and existing directory ACLs are not explicitly enforced; Windows mode semantics do not establish a restrictive ACL.
+
+### Deliverable
+Created `docs/BACKUP_PATH_SYMLINK_ACL_AUDIT.md`, commit `c66cd8e87d1873780d8fd2f3a1c90040c41fb829`. It proposes same-descriptor verified reads, no-follow/regular-file checks, canonical root containment and platform-specific ACL adapters.
+
+### Approval and preservation
+Filesystem adapter/restore/ACL changes require Owner review. No live backup path, directory, manifest, archive or staging file accessed; no tests or source/data/permission/backup changes.
+
+**Cycle acceptance:** two distinct filesystem security findings have full remediation paths and exact next actions.
+
+**Next cycle:** Cycle 86 — inspect file/directory fsync, rename and cross-device semantics and reconcile the prior directory-fsync finding with the universal OS adapter design.
