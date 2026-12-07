@@ -5332,3 +5332,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `318743752a058741e165e5ffc27797c625394d78` (Cycle 185 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 186 — audit RECOIN reward eligibility and evidence validation at every issuance call site, including internal source verification, duplicate-source binding, Owner approval thresholds and anti-gaming checks. Read-only; do not trigger or issue rewards.
+
+
+## Cycle 186 — RECOIN reward eligibility, evidence validation and issuance authorization audit
+
+**Objective:** inspect all reward call sites, evidence/source binding, internal/external validation, Owner approval threshold, LOVE/NEGATIVE workflow status and ULVEES settlement semantics. Read-only; no reward/contribution/challenge/sandbox/transfer or wallet/ledger/database operation.
+
+**Findings:**
+- **RE-289:** `awardVerifiedRecoin()` trusts caller-supplied source type/ID/reason/dedupe key; it does not resolve or verify an authoritative evidence/validation record. Below-threshold rewards can be issued without independent evidence validation. Remedy: immutable evidence-bound validation record, recipient/source binding, validator identity, policy version and explicit Owner approval where required. Owner approval required.
+- **RE-290:** LOVE contribution sets `owner_approved=true` when any positive reward is issued, even for a non-Owner; contribution status becomes `verified` unless specifically anti-gaming-blocked, including pending/no-reward paths. Remedy: separate Owner approval state and explicit validation lifecycle; never infer approval from reward success. Owner approval required.
+- **RE-291:** NEGATIVE challenge marks a thesis `verified_genuine` after only minimum-length/regex/duplicate checks and rewards it; sandbox function uses hard-coded scenario outputs, sets `rollback_verified=true` and awards verification reward without executing a sandbox/test. Remedy: evidence/independent validation for challenges; real isolated execution receipts and rollback proof for sandbox; otherwise label illustrative/unverified and issue no reward. Owner approval required.
+- **RE-292:** ULVEES records a Treasury-to-user exchange as settled when a reward is issued, but reward code credits user directly without debiting Treasury or creating balanced transfer legs. Remedy: distinguish issuance from transfer or perform atomic double-entry Treasury debit/user credit. Owner approval required.
+- **Revalidations:** RE-286 ledger truncation; RE-288 intelligence pool double credit; RE-284/285 auto-seeding and unbacked genesis. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_REWARD_EVIDENCE_AND_ULVEES_AUDIT.md`, commit `1c1f5cca9c287c548d21137a2dfc069ad4b9f210`, verified fetched blob `470f907e273d9c8011bf87f047be51ba601c234e`.
+
+**Status:** inspected; RE-289/290/291/292 confirmed statically; solutions designed; related RECOIN issues revalidated; no reward, contribution, challenge, sandbox, transfer, wallet, ledger, database/Supabase or production operation; no runtime tests; not independently verified.
+
+**Cycle acceptance:** four distinct reward verification/governance/settlement defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. No unverified reward/test is represented as complete.
+
+**Meaningful cycles completed:** 127  
+**Target:** 500  
+**Last verified documentation checkpoint:** `1c1f5cca9c287c548d21137a2dfc069ad4b9f210` (Cycle 186 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 187 — audit RECOIN wallet initialization/ensureWallet behavior, balance component invariants, frozen state, non-negative constraints, integer precision and direct balance mutation paths. Read-only; do not create wallets or alter balances.
