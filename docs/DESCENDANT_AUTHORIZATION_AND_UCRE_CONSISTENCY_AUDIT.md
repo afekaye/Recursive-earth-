@@ -14,7 +14,25 @@
 - Policy changes are limited to the descendant creator or Original Owner.
 - These controls do not cover the parent visibility check during fork creation or all global reverse-engineering approval conditions.
 
-## Finding RE-310 — non-Owner can fork a hidden sector-scoped parent when allow_fork is true
+## Finding RE-310 — a creator can relax an Original Owner-imposed descendant access/export restriction
+
+**Root cause/evidence:** `updateDescendantPolicy()` authorizes either the Original Owner or the descendant creator. It accepts creator changes to `access_policy`, permissions and `export_locked` without a distinct server-controlled Owner-lock/provenance envelope. If global protected exports are enabled, a creator can set `allow_export=true` and `export_locked=false`; a creator can also change `owner_only` to `authorized_loves`, broadening visibility. No method-level Owner step-up or immutable Owner ceiling is applied to these relaxations.
+
+**Impact:** a creator may reverse a stricter restriction previously imposed by the Original Owner, broadening visibility or export rights. This conflicts with the Owner-authority requirement unless the Owner explicitly delegates that relaxation. No policy was changed.
+
+**Preferred solution:** store Owner-imposed constraints separately from creator preferences, with provenance and revision. Compute effective permissions as the intersection of creator request, Owner maximum-permission/lock envelope, global policy, user capability and current sector/descendant visibility. Only the Original Owner may relax or remove an Owner lock. Reuse one effective-policy resolver for launch, export, bridge and reverse-engineering.
+
+**Alternative:** until the model exists, deny all non-Owner changes that relax access policy, export lock, reverse-engineering, commercialization or external-sharing restrictions; permit creator-only tightening.
+
+**Dependencies/resources:** Owner approval; migration-safe default for unknown Owner-lock provenance; centralized resolver; audit trail; cross-endpoint tests.
+
+**Security/data implications:** preserve current Owner restrictions and historical policy state. Do not automatically loosen existing descendants. No export, sharing or permission was enabled.
+
+**Verification criteria:** in an isolated fixture, Owner imposes owner-only and export locks; creator attempts relaxation through API and direct store calls and is denied with unchanged state/seal; Owner can intentionally relax with an audit record; test global policy on/off, sector visibility, bridge, launch, export and reverse-engineering.
+
+**Approval/status:** Owner approval required. Inspected; Owner-lock bypass confirmed statically; preferred and conservative alternatives designed; no runtime test or source/data change; not independently verified.
+
+## Finding RE-311 — non-Owner can fork a hidden sector-scoped parent when allow_fork is true
 
 **Root cause:** createDescendant() retrieves the parent by raw ID using getDescendantById(). For a non-Owner who does not own the parent, it checks only whether the parent is owner_only or permissions.allow_fork is not true. It does not require the parent to be present in listDescendantsForUser(actor) or verify visibility of the parent's sector. The new descendant's lineage_path copies the parent's full path and generation.
 
@@ -32,7 +50,7 @@
 
 **Approval/status:** authorization change requires Owner approval. Inspected; parent visibility check omission confirmed statically; preferred/alternative solutions designed; no runtime test or source/data change; not independently verified.
 
-## Finding RE-311 — global Owner-approval requirement for reverse engineering can be bypassed when the target allows reverse engineering
+## Finding RE-312 — global Owner-approval requirement for reverse engineering can be bypassed when the target allows reverse engineering
 
 **Root cause:** the reverse-engineering route calculates ownerApprovalPermissionMissing as true only when require_owner_approval_for_re is enabled, the scope is owner_authorized_internal, and the target descendant's allow_reverse_engineering flag is not true. If the target flag is true, this condition is false even when the requester is not the Original Owner. The route can then complete the analysis with owner_verified false.
 
@@ -42,7 +60,7 @@
 
 **Alternative:** disable non-Owner owner_authorized_internal analysis entirely while the global Owner-approval workflow is incomplete; retain self-owned analysis only where explicitly permitted.
 
-**Dependencies/resources:** Owner-approved reverse-engineering authorization workflow; signed approval record; RE-306/307 manifest integrity; RE-312 authorization-reference attestation.
+**Dependencies/resources:** Owner-approved reverse-engineering authorization workflow; signed approval record; RE-306/307 manifest integrity; RE-313 authorization-reference attestation.
 
 **Security/data implications:** preserve existing anti-IP extraction controls, target visibility and actor clearance. Do not run or authorize reverse engineering as part of this audit.
 
@@ -50,7 +68,7 @@
 
 **Approval/status:** reverse-engineering policy and approval workflow require Owner approval. Inspected; conditional logic bypass confirmed statically; preferred/disable alternatives designed; no analysis/runtime test or source change; not independently verified.
 
-## Finding RE-312 — reverse-engineering authorization references are accepted as unverified text
+## Finding RE-313 — reverse-engineering authorization references are accepted as unverified text
 
 **Root cause:** the route requires a non-empty authorization_reference string for scopes including licensed_partner, open_source_audited and owner_authorized_internal. It stores that string in the completed case but does not validate a license, source URL, partner agreement, open-source license, signature, Owner approval record or other evidence against an authoritative registry. The route can set case status to completed after analysis based on the supplied text.
 
@@ -68,7 +86,7 @@
 
 **Approval/status:** evidence schema and external validation require Owner approval. Inspected; reference string is not validated in the route; preferred/alternative solutions designed; no case/runtime operation; not independently verified.
 
-## Finding RE-313 — descendant evolution/policy changes leave the linked UCRE record and some revision metadata stale
+## Finding RE-314 — descendant evolution/policy changes leave the linked UCRE record and some revision metadata stale
 
 **Root cause:** evolveDescendantVersion() updates the descendant's version/history and sync_revisions.descendants, but does not update the linked UCRE record's version, provenance_hash, updated_at or lifecycle evidence. updateDescendantPolicy() changes access policy, permissions, export lock and protected resources, but does not update UCRE permissions_summary/timestamp and does not increment sync_revisions.descendants. The UCRE record is created with a version and permissions summary only at descendant creation.
 
@@ -86,12 +104,17 @@
 
 **Approval/status:** UCRE lifecycle/revision contract requires Owner approval. Inspected; stale linked metadata and missing policy revision increment confirmed statically; preferred/immutable-snapshot alternatives designed; no runtime/source/state change; not independently verified.
 
+## Ownership-transfer capability gap
+
+No descendant ownership-transfer method or route was found. This is a capability gap, not an active bypass. Any future transfer requires Owner-approved current-owner/recipient consent, immutable historical attribution, lineage/seal refresh, UCRE/RECOIN attribution, old-owner capability revocation and rollback-safe persistence. No transfer was implemented.
+
 ## Remediation register and cycle acceptance
 
-- RE-310: inspected; parent visibility omitted from fork authorization; visible-parent check and Owner grant alternative designed; Owner approval required.
-- RE-311: inspected; global Owner-approval requirement can be bypassed when target flag is true; separate signed Owner approval designed; Owner approval required.
-- RE-312: inspected; authorization reference is accepted as text without validation; scope-specific evidence registry designed; Owner approval required.
-- RE-313: inspected; UCRE metadata and policy revision are not synchronized with descendant evolution/policy changes; atomic append-only lifecycle solution designed; Owner approval required.
+- RE-310: inspected; creator can relax Owner-imposed restrictions without a distinct Owner-lock envelope; effective-policy/Owner-lock design and conservative deny-relaxation alternative documented; Owner approval required.
+- RE-311: inspected; parent visibility omitted from fork authorization; visible-parent check and Owner grant alternative designed; Owner approval required.
+- RE-312: inspected; global Owner-approval requirement can be bypassed when target flag is true; separate signed Owner approval designed; Owner approval required.
+- RE-313: inspected; authorization reference is accepted as text without validation; scope-specific evidence registry designed; Owner approval required.
+- RE-314: inspected; UCRE metadata and policy revision are not synchronized with descendant evolution/policy changes; atomic append-only lifecycle solution designed; Owner approval required.
 - Export gate is a positive control; reverse-engineering target permission is checked but global approval/reference evidence gaps remain.
 - No descendant ownership, policy, fork, export, reverse-engineering, UCRE, source/state/database/Supabase or production operation occurred; no runtime tests were run.
 - **Exact next action:** Cycle 197 — audit descendant contained runtime isolation, execution permissions, inter-descendant communication and external integration boundaries. Read-only; do not launch or execute descendants.
