@@ -4551,3 +4551,29 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** 3cd07eed527c2bc43a8e4e2ff027c1fd0865ecf1  
 **Next cycle:** Cycle 158 — inspect project ZIP HTTP response headers, browser caching, content disposition/filename safety, authorization/session handling and audit-event ordering; identify any download caching or partial-response issue. Do not request or generate an archive.
+
+## Cycle 155 — Offline revision conflict and acknowledgement state audit
+
+**Objective:** inspect batch revision baselines, server result categories and client acknowledgement/cleanup behavior; verify handling of incomplete responses without touching the queue.
+
+**Evidence:**
+- `server/store.ts` blob 030aee399229c5a0a5975eac80343fec101173f3 captures a fixed batch-start descendant revision and compares each mutation's safe-integer base_revision to it. Successful entries may increment the live revision while later entries still use the same baseline.
+- Existing WS-2.3 test in `ws1_ws2_hardening.test.ts` blob 7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8 proves two sequential mutations sharing one base revision can both apply and increment the revision twice.
+- Server distinguishes applied, already_applied_idempotent, conflict_review, rejected_unauthorized and error.
+- `src/App.tsx` blob e8768b5032441361b394fa0307e70eda5b26eef1 clears only applied/idempotent results; conflict gets conflict_review; all other statuses, including permanent authorization rejection, become retry_required.
+- OfflineMutation status type in `src/types/recursiveEarth.ts` blob 63d8080a99b1c85dc54f77008f1e11fa5ac2f216 has no terminal rejected/manual-review state.
+- Missing/non-iterable results enter the catch path before per-item clearing; partial results leave omitted records untouched. This is data-preserving. However the client does not runtime-validate completeness, unique IDs, transaction ID correspondence or unknown result IDs before clearing an applied result.
+
+**Finding RE-242:** explicit authorization/policy rejection is treated as transient retryable failure, and the client acknowledgement contract is not runtime-validated as a complete one-to-one mapping. No queue item was cleared or altered; no malformed response was injected.
+
+**Remediation:** add a preserved terminal rejected_review state; keep transient errors retryable and stale revisions in conflict review; validate the entire acknowledgement set before any mutation; require actor/transaction/payload-bound durable receipts before clearing; retain the fixed batch-baseline behavior unless a tested finer-grained concurrency design is approved. Alternative: preserve current records but surface explicit rejection and suppress automatic retries pending review.
+
+**Status:** static inspection only; no queue access/replay/mutation; no source/API/SQL/deployment changes; no tests/build/runtime execution; awaiting Owner approval.
+
+**Deliverable:** docs/OFFLINE_REVISION_CONFLICT_AND_ACKNOWLEDGEMENT_AUDIT.md.
+
+**Cycle acceptance:** distinct retry-classification and acknowledgement-verification issue with exact evidence, current safe behavior, root cause, preferred/alternative resolution and measurable tests.
+
+**Meaningful cycles completed:** 97  
+**Target:** 500  
+**Next cycle:** Cycle 156 — inspect server-side validation and resource bounds for offline reconciliation batches (body size, mutation count, per-record fields, endpoint/method/payload constraints) and define fail-closed limits without sending or replaying mutations.
