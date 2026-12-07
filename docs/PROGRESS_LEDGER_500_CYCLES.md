@@ -4132,3 +4132,26 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 **Target:** 500  
 **Last verified documentation checkpoint:** 850dbfba259c87103d565db8c78ebd47848b78d0  
 **Next cycle:** Cycle 144 — audit the proposed marker recovery utility's threat model and idempotency requirements against filesystem races, interrupted quarantine moves and key-rotation partial failure; produce a testable state machine before any code is authorized.
+
+## Cycle 144 — Session recovery utility threat model and idempotent state machine
+
+**Objective:** design a testable, forward-only recovery state machine for interrupted session commits, marker quarantine, empty-store creation and HMAC key invalidation, with safe behavior under process crashes and partial key rollout.
+
+**Evidence/context:** Cycle 143 established that PR #33's marker contains only schemaVersion/PID/createdAt, blocks all normal repository startup, and has no operator recovery utility. Cycle 137 established the lock adapter and private-directory requirements. The recovery utility cannot safely execute until those prerequisites are implemented and approved.
+
+**Deliverable:** `docs/SESSION_RECOVERY_UTILITY_STATE_MACHINE.md`, commit `417cb3dfe7b18fa6796d78b448a45b103e619265`.
+
+**Resolution:** designed a durable incident journal and explicit states PRECHECK → INVENTORY → EVIDENCE_CAPTURE → OWNER_APPROVAL → KEY_PREPARED → QUARANTINE → NEW_STORE → KEY_VERIFY → TOKEN_VERIFY → FRESH_SESSION → COMPLETE, with HALTED on any uncertainty. Every transition has idempotency rules. Quarantine uses no-overwrite semantics and source/destination hash reconciliation. Partial key rollout keeps all servers offline; recovery is forward-only and never restores old session bytes. A new unique repository path avoids reusing an uncertain marker path. The utility is blocked until a verified OS-handle lock adapter and private-directory validation exist.
+
+**Alternatives:** manual two-person recovery following Cycle 143 runbook; forensic restore only with independent authoritative revocation reconciliation, otherwise reject.
+
+**Verification criteria:** crash injection at every journal/copy/rename/fsync/key/state transition; duplicate tool process; path symlink/reparse substitution; destination collision; source/destination missing/present combinations; partial key rollout; previous key retained on one instance; old-token rejection and new-session restart; journal/parent fsync failure. No artifact overwrite/deletion, no secrets in logs/journal, and all servers remain offline until COMPLETE.
+
+**Approval/status:** Owner approval required for utility code, operator model, secret-manager integration, artifact quarantine, key rotation, new session path/configuration and production restart. Design only; not implemented, not runtime-tested, not independently verified. No files outside the documentation branch, sessions, markers, keys, backups, database, RECOIN or deployment changed.
+
+**Cycle acceptance:** distinct state-machine design with root causes, threat model, explicit states, idempotency, failure handling, alternatives, dependencies, security/data controls and measurable tests.
+
+**Meaningful cycles completed:** 86  
+**Target:** 500  
+**Last verified documentation checkpoint:** `417cb3dfe7b18fa6796d78b448a45b103e619265`  
+**Next cycle:** Cycle 145 — audit whether the session recovery journal itself can be made durable and tamper-evident without becoming a second source of truth or leaking secrets; define its retention, access and privacy boundaries.
