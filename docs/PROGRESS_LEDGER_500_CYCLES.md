@@ -81,6 +81,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 63 | Consolidated RE-060–RE-072 and prior persistence findings into a dependency-ordered P0/P1 remediation programme covering backup preservation, read-only verification, migration gates, last-good integrity, bounded restore, durable financial commits, idempotency, immutable RECOIN history and LOVE/ULVEES atomicity/status. | Approval-ready roadmap committed; production implementation remains separately approval-gated |
 | 64 | Enumerated 70 current-main persistToDisk call sites across authentication, permissions, sectors, descendants, security, RECOIN, offline sync and other modules. Confirmed only selected paths explicitly check lastPersistError; documented RE-073 for broad false-success risk. | Read-only inventory and full remediation path committed; no source/data changes |
 | 65 | Classified the 70 persistToDisk occurrences across 60 distinct methods into Tier 0 security/Owner/financial/recovery, Tier 1 core application state, and Tier 2 supporting audit/telemetry; defined staged typed-outcome migration and exhaustive test plan. | Read-only classification and staged proposal committed; no source changes; Owner approval required for refactor |
+| 66 | Built isolated typed persistence/candidate-state model for primary commit, last-good degradation, corruption blocking, restart and ambiguous retry. Review found two model defects—degraded receipt status lost on replay and restored last-good not promoted to primary—both fixed with regressions. CI run 47765748904 passed; exact model blob 0db011630990b9dfee51ba6758ceca6eaee91221; 12 tests. | Isolated persistence contract verified by successful CI; production persistence remains unchanged and approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2076,3 +2077,41 @@ Read-only classification and additive documentation only. No tests run; no produ
 **Cycle acceptance:** distinct complete call-site inventory and staged migration proposal committed.
 
 **Next cycle:** Cycle 66 — build an isolated typed persistence-result/candidate-state proof of concept and test primary failure, last-good failure, corruption-blocked writes and restart semantics without using production files.
+
+
+## Cycle 66 — Typed persistence outcome and candidate-state proof of concept
+
+**Objective:** prototype RE-073's typed commit semantics and exercise primary failure, secondary last-good failure, corruption blocking, restart and ambiguous response recovery in isolation.
+
+### Deliverable
+Created `docs/prototypes/typed_persistence_result_model.py`, commit `8f2fd78e4ee789333e8ab0911407a61336c6d7c9`, then hardened it in commit `fdae992fd10d2cbe35ecc1b9e29aa0b90c883145`. Workflow `.github/workflows/recoin-love-model.yml` was extended in commit `f33c2062279d6923b85c6b8dc51d77350225f072` to compile and test the persistence, RECOIN transaction and immutable history models.
+
+### Prototype defects found and corrected
+- **Degraded receipt replay:** the first model returned committed_degraded on initial commit but stored a plain committed receipt; retry after restart lost the degraded status. Fixed by persisting the exact receipt status/redundancy in the primary candidate before commit.
+- **Last-good recovery promotion:** the first model loaded last-good into memory but left a corrupted primary file in place, allowing a subsequent write path to use invalid primary state. Fixed the model so successful verified last-good recovery restores the primary candidate before accepting new writes.
+
+Added regression tests for both issues.
+
+### Model behaviors
+- Primary write failure returns not_committed and leaves authoritative state unchanged.
+- Primary commit plus last-good failure returns committed_degraded.
+- Corruption-blocked state cannot commit.
+- Commit receipt is persisted with the candidate and replayed after simulated process loss.
+- Same operation ID with changed payload is rejected.
+- Tampered primary falls back to verified last-good; both invalid sources fail closed.
+
+### Verification
+- GitHub Actions run `47765748904`, head `f33c2062279d6923b85c6b8dc51d77350225f072`, completed successfully.
+- Compile step and three model test steps completed successfully.
+- Exact persistence model blob at the run head: `0db011630990b9dfee51ba6758ceca6eaee91221`, containing 12 test methods.
+- This is an in-memory model only; it does not verify actual filesystem fsync, Node.js process behavior, production backup semantics, multi-process locks or database durability.
+
+### Mandatory Fix-or-Solution
+Both prototype defects were fixed and regression-tested before cycle acceptance. RE-060, RE-071 and RE-073 remain open in production; their remedies require approved implementation and real filesystem fault-injection tests.
+
+### Preservation
+No production code, main branch, live state, backup, financial transaction, SQL/Supabase/database, permissions, secrets, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** isolated model, two discovered defects fixed, 12 tests plus related model suites passed in CI, exact source blob matched to run head.
+
+**Next cycle:** Cycle 67 — inspect concurrency/single-writer assumptions in the existing Express/store architecture and define safe locking/fencing requirements for persistence migration.
