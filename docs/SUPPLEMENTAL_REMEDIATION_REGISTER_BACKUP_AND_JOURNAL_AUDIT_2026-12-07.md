@@ -27,7 +27,7 @@ The ledger branch was compared with the recorded head. GitHub compare returned `
 
 **Status:** Identified; source evidence inspected; remediation designed; not implemented; Owner approval required for production-source change.
 
-**Root cause and evidence:** `server/backupManager.ts` defines `pruneBackups()`. It reads manifests through `listBackupManifests()`, then calls `fs.unlinkSync()` on both `path.join(backupDir, m.archive_filename)` and `path.join(backupDir, ${m.id}.manifest.json)`. `listBackupManifests()` accepts parsed string `id` and `archive_filename` fields without independently constraining them to safe basenames. `createBackupBundle()` invokes `pruneBackups(backupDir)` after writing a new archive and manifest.
+**Root cause and evidence:** `server/backupManager.ts` defines `pruneBackups()`. It reads manifests through `listBackupManifests()`, then calls `fs.unlinkSync()` on both `path.join(backupDir, m.archive_filename)` and `path.join(backupDir, `${m.id}.manifest.json`)`. `listBackupManifests()` accepts parsed string `id` and `archive_filename` fields without independently constraining them to safe basenames. `createBackupBundle()` invokes `pruneBackups(backupDir)` after writing a new archive and manifest.
 
 **Impact:** routine backup creation can delete older backups, contrary to the Owner's explicit no-deletion preservation rule. If a crafted or tampered manifest reaches the backup directory and is selected for pruning, untrusted `id` or `archive_filename` values can escape the backup directory through path traversal and target unrelated files.
 
@@ -143,29 +143,29 @@ The ledger branch was compared with the recorded head. GitHub compare returned `
 
 **Exact next action:** Cycle 220 prototype work, after confirming the canonical ledger checkpoint and preserving single-writer discipline.
 
-### R-06 — Canonical ledger reconciliation note is stale relative to the current ledger
+### R-06 — Canonical ledger reconciliation note has a stale continuation hold
 
-**Status:** Identified; both documents fetched; not reconciled.
+**Status:** Identified; ledger crosswalk inspected; formal PR/merge status unresolved.
 
-**Root cause and evidence:** `docs/PROGRESS_LEDGER_CANONICAL_RECONCILIATION.md` reports 151/500 accepted records and says Cycle 209 is on hold pending merge. The current `docs/PROGRESS_LEDGER_500_CYCLES.md` at blob `32ea6c0168bb7396f7632330436a6d375ccac280` records Cycle 219 and 162/500. The reconciliation note remains in the same branch and was not updated to explain the subsequent Cycle 209–219 entries or the status of the hold.
+**Root cause and evidence:** `docs/PROGRESS_LEDGER_CANONICAL_RECONCILIATION.md` records 151/500 as the reconciliation checkpoint baseline and says Cycle 209 remains on hold pending merge. The current `docs/PROGRESS_LEDGER_500_CYCLES.md` at blob `32ea6c0168bb7396f7632330436a6d375ccac280` subsequently contains distinct accepted sections for Cycles 209–219, with explicit acceptance blocks and cumulative counts 152, 153, 154, 155, 156, 157, 158, 159, 160, 161 and 162. The arithmetic is therefore 151 baseline + 11 subsequent accepted records = 162. The 151 figure is a historical baseline, not itself a conflicting current tally.
 
-**Impact:** readers can encounter conflicting accepted totals and continuation instructions. The 162 figure is the latest ledger's reported count, but the stale reconciliation note needs an explicit crosswalk before the total is treated as fully reconciled.
+**Impact:** the current ledger's 162 count is supported by its documented 209–219 progression, but the separate reconciliation memo's instruction that Cycle 209 remains on hold is stale or unresolved. The merge/PR status that would formally clear that hold was not available from the read-only evidence inspected here.
 
-**Primary solution:** build a non-destructive crosswalk for Cycles 209–219, verify each cycle's unique objective, acceptance block, evidence and remedy status, and update only the reconciliation status/count summary after the mapping is proven. Preserve original standalone reports and historical bodies; do not invent missing cycle records or claim uninterrupted numbering from Cycle 1.
+**Primary solution:** preserve the 151 reconciliation snapshot as historical. Append a dated, non-destructive reconciliation addendum mapping Cycles 209–219 to their acceptance blocks and counts, and verify the relevant PR/branch merge state before marking the Cycle 209 hold formally cleared. Do not rewrite original report bodies, fabricate evidence or claim uninterrupted numbering from Cycle 1.
 
-**Alternative:** if any of Cycles 209–219 cannot be evidenced, mark that entry unaccepted and recalculate the accepted-record count transparently.
+**Alternative:** if PR/merge status cannot be established, retain 162 as the current ledger-reported count while explicitly marking the formal hold status unresolved; do not claim canonical reconciliation is complete.
 
-**Dependencies/resources:** current ledger branch history, all cycle reports 209–219, Owner-approved reconciliation decision, single-writer compare-and-swap.
+**Dependencies/resources:** current ledger branch history, cycle reports 209–219, relevant PR/merge evidence, Owner-approved reconciliation decision, single-writer compare-and-swap.
 
 **Security/data implications:** documentation-only; no application or user data changes. Avoid duplicate cycle IDs, issue IDs and false progress claims.
 
-**Implementation steps:** (1) fetch the live branch head/blob; (2) inspect every 209–219 report; (3) map acceptance evidence and any supplemental entries; (4) calculate distinct accepted records; (5) prepare a review diff; (6) re-fetch head/blob immediately before any write and abort on mismatch.
+**Implementation steps:** (1) preserve the 151 checkpoint as a dated baseline; (2) retain the observed 209–219 cumulative progression; (3) retrieve the relevant PR/merge evidence; (4) prepare an append-only status addendum; (5) re-fetch head/blob immediately before any write and abort on mismatch.
 
-**Verification criteria:** one canonical accepted tally; no duplicate numbered headings or primary issue IDs; every counted cycle has an acceptance block and evidence; all original historical report bodies remain present; the hold status is explicitly resolved or retained with a blocker.
+**Verification criteria:** the baseline and subsequent count progression are both explained; each 209–219 count maps to one distinct accepted section; the PR/merge hold is explicitly cleared with evidence or remains visibly unresolved; no historical report body or missing cycle record is altered.
 
-**Approval:** prior context records Owner acceptance of non-destructive reconciliation, but this audit does not infer permission to rewrite protected historical records. Obtain explicit confirmation if the proposed update would alter historical headings, IDs or accepted status.
+**Approval:** no historical heading, ID or accepted status was changed in this audit. Obtain explicit Owner confirmation before modifying protected historical records or formally clearing a hold without merge evidence.
 
-**Exact next action:** perform read-only crosswalk of Cycles 209–219 and report the result before modifying the canonical ledger.
+**Exact next action:** obtain read-only PR/merge evidence for the reconciliation and then prepare an append-only status addendum if justified.
 
 ## 3. Positive control observed
 
