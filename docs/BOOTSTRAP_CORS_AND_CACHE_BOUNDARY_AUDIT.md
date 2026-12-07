@@ -1,6 +1,6 @@
 # Public Bootstrap and Claim Endpoint CORS/Cache Boundary Audit
 
-**Cycle:** 170  
+**Status:** Supplemental parallel CORS/cache review (not counted as a progress cycle)  
 **Scope:** cross-origin read access to bootstrap-status, cross-site claim submission, JSON parser behavior and cache controls.  
 **Baseline:** main at b26e12c1ec15377759ac540bac60be9c15c77473.  
 **Method:** read-only middleware/route inspection. No cross-origin request was sent and no browser or CORS configuration was changed.
@@ -47,6 +47,6 @@
 
 **Exact next action:** Owner review of maintaining same-origin-only authentication/bootstrap endpoints. Before any CORS change, add automated browser tests and inspect the actual deployed edge headers in an approved environment.
 
-## Acceptance update
+## Supersession and reconciliation
 
-This focused CORS/cache boundary review is now accepted as the distinct Cycle 170 deliverable following the canonical Cycle 169 archive/export audit. It does not duplicate the Cycle 168 bootstrap metadata disclosure finding: it verifies that repository-level same-origin policy and no-store headers prevent ordinary browser cross-origin reads/submissions, while RE-256 remains a direct unauthenticated API metadata disclosure. No cross-origin request was sent and no code/configuration was changed.
+The canonical Cycle 170 deliverable is docs/PUBLIC_AUTH_CORS_AND_CACHE_AUDIT.md, commit 5c12d2bdf82c1eb2db11c0b2058a8933d3c5c75f, which contains the authoritative CORS/cache findings RE-262 and RE-263. This document is a supplemental parallel review only; it is not a separate accepted cycle and must not increment the progress tally. Use the canonical ledger and report for status and next actions.
