@@ -87,3 +87,7 @@ If parser restructuring is not immediately approved, lower the global JSON limit
 **Status:** RE-251 unbounded map retention and RE-252 post-parse rate limiting confirmed by static inspection; positive Owner-before-large-import-parser control noted; no requests/load tests; no source/config changes; preferred/alternative solutions designed; not independently verified.
 
 **Exact next action:** Owner review of bounded limiter and pre-parser admission design. After approval, implement deterministic limiter tests and parser-order tests in an isolated branch before changing live middleware.
+
+## Supersession and reconciliation note
+
+This file was drafted as a parallel Cycle 164 review while the canonical progress ledger was being updated. The canonical Cycle 164 deliverable is docs/GLOBAL_JSON_PARSER_ORDERING_AUDIT.md (commit 87ddda46e36fd6b14e154673c297ac562e3c69a2), and Cycle 165 is separately documented in docs/SECURITY_RATE_COUNTER_CARDINALITY_AUDIT.md (commit ed46687d50f58c7207d532764056ca4478313f9e). The canonical ledger assigns RE-251 to parser ordering and RE-252 to rate-counter cardinality. This supplemental draft used the opposite ID order and must not be treated as authoritative or counted as an additional cycle. Preserve it as historical review material; use the canonical ledger/docs for all future status and acceptance decisions.
