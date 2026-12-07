@@ -110,4 +110,31 @@ class CrashSafeInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallError,"unknown install"): SnapshotInstaller(s).recover()
         self.assertTrue(s.quarantined)
 
+    def test_commit_rehashes_active_bytes_after_swap(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        s.active_bytes=b"tampered-after-swap"
+        with self.assertRaisesRegex(InstallError,"active snapshot bytes"):
+            i.commit()
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+        self.assertEqual(s.active_manifest["sequence"],0)
+        self.assertEqual(s.committed_manifest["sequence"],0)
+
+    def test_commit_revalidates_manifest_digest_after_swap(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        s.marker["manifest"]["sequence"]=99
+        with self.assertRaisesRegex(InstallError,"manifest changed"):
+            i.commit()
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+
+    def test_commit_rejects_active_manifest_coordinate_tampering(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        s.active_manifest["sequence"]=99
+        with self.assertRaisesRegex(InstallError,"manifest differs"):
+            i.commit()
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+
+
 if __name__=="__main__": unittest.main()
