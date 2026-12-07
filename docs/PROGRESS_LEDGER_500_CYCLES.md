@@ -4751,3 +4751,15 @@ The central validator must gate getSupabaseAdmin, getSupabaseAnon, verifySupabas
 **Last verified documentation checkpoint:** `0cd6189b7474b3b199366c0757c46eceb3a74341`  
 **Next cycle:** Cycle 164 — read-only audit of global request parsing and rate-limit coverage, including unauthenticated JSON parsing cost and consistency between endpoint-specific protections. Do not send live requests or load-test production.
 
+
+
+### Non-counted revalidation — Cycle 163: global API rate-ceiling correction
+
+A further read-only inspection of `server.ts` lines 263–285 and `server/ipProtection.ts` lines 468–495 found an existing broad rate control that must be included in RE-250's impact assessment:
+- API requests are counted per IP by `recordApiRequestRate(ip:<address>, 240)`.
+- HTTP 429 is returned after 240 requests in the rolling 60-second window when `enable_anomaly_rate_limiting` is enabled; the default policy sets this flag to true.
+- This is a useful positive control. It does not provide per-actor or route-specific quotas, and it runs after the global JSON body parser.
+- Therefore RE-250 is refined: the endpoint is not wholly unthrottled; it relies on the shared per-IP 240/minute ceiling, while still lacking a route-specific/per-actor quota and incurring two synchronous persistence passes for each accepted event.
+- The initial Cycle 163 audit document was corrected in commit `82d17b41bcf9d5b74fe6427c78d5f10e81c157b8`. No live requests or runtime tests were made. This is a scope/impact correction to RE-250, not a new finding and not counted.
+
+**Next meaningful task remains Cycle 164:** inspect global JSON parser ordering and unauthenticated request processing cost relative to the per-IP API limiter. No live requests or load test.
