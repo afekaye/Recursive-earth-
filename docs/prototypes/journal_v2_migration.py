@@ -35,7 +35,7 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
     migration = candidate["migration"]
     migration_fields = {"source_schema_version", "target_schema_version", "source_sha256",
                         "source_semantic_hash", "lease_history_hash", "migration_id",
-                        "migrated_at", "status"}
+                        "migrated_at", "status", "manifest_hash"}
     if not isinstance(migration, dict) or set(migration) != migration_fields:
         raise MigrationError("V2 migration metadata schema mismatch")
     if (migration["source_schema_version"] != 1 or migration["target_schema_version"] != 2
@@ -45,6 +45,10 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
             or not isinstance(migration["migrated_at"], (int, float))
             or not math.isfinite(migration["migrated_at"])):
         raise MigrationError("Invalid V2 migration metadata")
+    expected_manifest_hash = _sha256(_canonical(
+        {k: v for k, v in migration.items() if k != "manifest_hash"}).encode())
+    if migration["manifest_hash"] != expected_manifest_hash:
+        raise MigrationError("Migration metadata digest mismatch")
     for key in ("source_sha256", "source_semantic_hash", "lease_history_hash"):
         value = migration[key]
         if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
@@ -118,6 +122,7 @@ def prepare_v1_to_v2(raw_v1: str, lease_history_raw: str | None,
                                "lease_history_hash": LeaseHistoryLedger.digest(history.records),
                                "migration_id": migration_id, "migrated_at": migrated_at,
                                "status": "CANDIDATE_AWAITING_OWNER_APPROVAL"}}
+    candidate["migration"]["manifest_hash"] = _sha256(_canonical(candidate["migration"]).encode())
     try:
         validate_v2_candidate(candidate, verifier)
     except (MigrationError, LeaseHistoryError, ValueError, TypeError, KeyError) as exc:
