@@ -2274,6 +2274,31 @@ async function startServer() {
     res.json(store.getRecoinState(user));
   });
 
+
+  app.get('/api/owner/recoin/awards/pending', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    res.json({ pending_awards: store.listPendingRecoinAwards(req.authUser!) });
+  });
+
+  app.post('/api/owner/recoin/awards/:id/decision', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ ok: false, error: 'Decision must be approve or reject.' });
+      return;
+    }
+    const out = store.decidePendingRecoinAward(
+      id,
+      decision,
+      req.authUser!,
+      typeof req.body?.note === 'string' ? req.body.note : ''
+    );
+    if (!out.ok) {
+      res.status(409).json(out);
+      return;
+    }
+    res.json({ ...out, recoin_state: store.getRecoinState(req.authUser!) });
+  });
+
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const policy = store.updateRecoinPolicy(req.body ?? {}, owner);

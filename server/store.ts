@@ -193,21 +193,17 @@ interface RecursiveEarthState {
 
 export function retainRecentRecoinLedgerEntries(
   entries: RecoinLedgerEntry[],
-  now: Date = new Date()
+  _now: Date = new Date()
 ): RecoinLedgerEntry[] {
-  const currentUtcDay = now.toISOString().slice(0, 10);
-  const retained = entries.slice(0, 300);
-  const retainedIds = new Set(retained.map((entry) => entry.id));
+  // RECOIN is an accounting ledger, not a disposable UI history. Preserve every
+  // entry; callers must paginate views rather than prune financial evidence.
+  return entries.slice();
+}
 
-  // Keep every current-day award: daily issuance checks must not lose evidence
-  // merely because the display/history retention window has been exceeded.
-  for (const entry of entries) {
-    if (entry.created_at.startsWith(currentUtcDay) && !retainedIds.has(entry.id)) {
-      retained.push(entry);
-      retainedIds.add(entry.id);
-    }
-  }
-  return retained;
+function recoinEffectiveIssuanceAt(entry: RecoinLedgerEntry): string {
+  return entry.owner_decision?.decision === 'approved'
+    ? entry.owner_decision.decided_at
+    : entry.created_at;
 }
 
 const DEFAULT_OWNER_EMAIL = 'oladepobabatunde16@gmail.com';
@@ -6290,14 +6286,14 @@ export class RecursiveEarthStore {
         (e) =>
           (e.event_id && e.event_id === params.dedupeKey) ||
           (e.recipient_id === params.recipient.id &&
-            e.created_at.startsWith(dayPrefix) &&
+            recoinEffectiveIssuanceAt(e).startsWith(dayPrefix) &&
             e.reason.toLowerCase() === params.reason.toLowerCase())
       );
     const dailyTotal = ledger
       .filter(
         (e) =>
           e.recipient_id === params.recipient.id &&
-          e.created_at.startsWith(dayPrefix) &&
+          recoinEffectiveIssuanceAt(e).startsWith(dayPrefix) &&
           e.status === 'awarded'
       )
       .reduce((acc, e) => acc + e.amount, 0);
@@ -6356,6 +6352,7 @@ export class RecursiveEarthStore {
       recipient_id: params.recipient.id,
       recipient_email: params.recipient.email,
       amount: status === 'awarded' ? params.amount : 0,
+      requested_amount: params.amount,
       reason: params.reason,
       verified_source_type: params.verified_source_type,
       verified_source_id: params.verified_source_id,
@@ -6371,6 +6368,126 @@ export class RecursiveEarthStore {
     }
     return { awardedAmount: finalAmount, entry, warning: this.lastPersistError || undefined };
   }
+
+
+
+  public listPendingRecoinAwards(owner: EcosystemUser): RecoinLedgerEntry[] {
+    if (owner.role !== 'owner') return [];
+    return (this.state.recoin_ledger || [])
+      .filter((entry) => entry.status === 'pending_owner_approval')
+      .slice()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }
+
+  public decidePendingRecoinAward(
+    ledgerEntryId: string,
+    decision: 'approve' | 'reject',
+    owner: EcosystemUser,
+    note = ''
+  ): {
+    ok: boolean;
+    ledger_id?: string;
+    amount?: number;
+    status?: RecoinLedgerEntry['status'];
+    error?: string;
+    warning?: string;
+  } {
+    if (owner.role !== 'owner') {
+      return { ok: false, error: 'Owner authority is required to decide a pending RECOIN award.' };
+    }
+    if (decision !== 'approve' && decision !== 'reject') {
+      return { ok: false, error: 'Decision must be approve or reject.' };
+    }
+    const entry = (this.state.recoin_ledger || []).find((candidate) => candidate.id === ledgerEntryId);
+    if (!entry || entry.status !== 'pending_owner_approval') {
+      return { ok: false, error: 'Pending RECOIN award not found or already decided.' };
+    }
+    const requestedAmount = entry.requested_amount;
+    if (typeof requestedAmount !== 'number' || !Number.isSafeInteger(requestedAmount) || requestedAmount <= 0) {
+      return {
+        ok: false,
+        error: 'This legacy pending award has no recorded requested amount; manual evidence review is required and no funds were issued.',
+      };
+    }
+
+    const stateBefore = JSON.stringify(this.state);
+    const now = new Date().toISOString();
+    if (decision === 'approve') {
+      const policy = this.getRecoinState().policy;
+      if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is disabled by Owner policy.' };
+      const recipientRecord = this.state.users.find((user) => user.id === entry.recipient_id);
+      if (!recipientRecord) return { ok: false, error: 'RECOIN recipient no longer exists; approval blocked.' };
+      const recipient = this.sanitizeUser(recipientRecord);
+      if (!this.hasRecoinAccess(recipient)) {
+        return { ok: false, error: 'Recipient no longer has Owner-granted RECOIN access.' };
+      }
+      if (entry.event_id && (this.state.recoin_ledger || []).some((candidate) =>
+        candidate.id !== entry.id && candidate.event_id === entry.event_id && candidate.status === 'awarded'
+      )) {
+        return { ok: false, error: 'A matching RECOIN event has already been awarded; duplicate approval blocked.' };
+      }
+      const dayPrefix = now.slice(0, 10);
+      const dailyTotal = (this.state.recoin_ledger || [])
+        .filter((candidate) =>
+          candidate.id !== entry.id &&
+          candidate.recipient_id === entry.recipient_id &&
+          recoinEffectiveIssuanceAt(candidate).startsWith(dayPrefix) &&
+          candidate.status === 'awarded'
+        )
+        .reduce((total, candidate) => total + candidate.amount, 0);
+      if (dailyTotal + requestedAmount > policy.daily_user_cap) {
+        return { ok: false, error: 'Approval would exceed the recipient daily RECOIN issuance limit.' };
+      }
+      const wallet = this.ensureWallet(
+        `wallet-user-${recipient.id}`,
+        'user',
+        recipient.id,
+        `${recipient.display_name} (${recipient.role})`,
+        policy.generosity_allocation_per_user ?? 100000
+      );
+      if (wallet.frozen) return { ok: false, error: 'Recipient wallet is frozen by Owner governance.' };
+      wallet.balance += requestedAmount;
+      wallet.earned_balance += requestedAmount;
+      wallet.updated_at = now;
+      entry.amount = requestedAmount;
+      entry.status = 'awarded';
+    } else {
+      entry.amount = 0;
+      entry.status = 'rejected_owner';
+    }
+
+    entry.owner_decision = {
+      decided_by_id: owner.id,
+      decided_by_email: owner.email,
+      decision: decision === 'approve' ? 'approved' : 'rejected',
+      note: note.trim().slice(0, 500),
+      decided_at: now,
+    };
+    const audit = this.pushAuditNoPersist(this.state, {
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: decision === 'approve' ? 'RECOIN_PENDING_AWARD_APPROVED' : 'RECOIN_PENDING_AWARD_REJECTED',
+      severity: 'critical',
+      resource_type: 'recoin_ledger',
+      resource_id: entry.id,
+      outcome: decision === 'approve' ? 'allowed' : 'denied',
+      details: `Owner ${decision}d pending RECOIN award ${entry.id} for ${entry.recipient_id} (requested=${requestedAmount}).`,
+    });
+    this.persistToDisk();
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'RECOIN Owner decision was not committed to the primary state file.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return {
+      ok: true,
+      ledger_id: entry.id,
+      amount: decision === 'approve' ? requestedAmount : 0,
+      status: entry.status,
+      warning: this.lastPersistError || undefined,
+    };
+  }
+
 
   public awardLoginCoin(
     user: EcosystemUser,
@@ -8107,7 +8224,7 @@ export class RecursiveEarthStore {
     if ((this.state.recoin_ledger || []).some(x => x.event_id === eventId))
       return { ok: false, error: 'Duplicate payout event blocked.' };
     const today = new Date().toISOString().slice(0,10);
-    const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && x.created_at.startsWith(today)).reduce((n,x)=>n+x.amount,0);
+    const daily = (this.state.recoin_ledger || []).filter(x => x.recipient_id === e.participant_id && x.status === 'awarded' && recoinEffectiveIssuanceAt(x).startsWith(today)).reduce((n,x)=>n+x.amount,0);
     if (daily + amount > policy.daily_user_cap) return { ok: false, error: 'Recipient daily RECOIN limit would be exceeded.' };
     const stateBefore = JSON.stringify(this.state);
     const wallet = this.ensureWallet(`wallet-user-${e.participant_id}`, 'user', e.participant_id, e.participant_name);

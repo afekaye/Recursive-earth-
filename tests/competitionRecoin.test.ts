@@ -267,3 +267,23 @@ test('RECOIN transfer remains committed when primary state is durable but last-g
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN ledger retention never evicts pending Owner decisions', () => {
+  const now = new Date('2026-12-07T21:00:00.000Z');
+  const oldEntries = Array.from({ length: 350 }, (_, i) => ({
+    id: `older-${i}`, recipient_id: 'recipient', recipient_email: 'recipient@example.test',
+    amount: 1, reason: 'older retained history', verified_source_type: 'test',
+    verified_source_id: String(i), status: 'awarded' as const, created_at: '2026-01-01T00:00:00.000Z',
+  }));
+  const pending = {
+    id: 'pending-owner-decision', recipient_id: 'recipient', recipient_email: 'recipient@example.test',
+    amount: 0, requested_amount: 50, reason: 'Awaiting Owner review', verified_source_type: 'test',
+    verified_source_id: 'pending-1', status: 'pending_owner_approval' as const,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const retained = retainRecentRecoinLedgerEntries([...oldEntries, pending], now);
+  assert.equal(retained.length, 351, 'older accounting history must remain append-only beyond the 300-entry display window');
+  assert.ok(retained.some(entry => entry.id === pending.id),
+    'an unresolved Owner decision must not disappear when the recent-history window rolls forward');
+});

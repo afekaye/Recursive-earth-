@@ -865,10 +865,18 @@ export interface RecoinLedgerEntry {
   recipient_id: string;
   recipient_email: string;
   amount: number;
+  requested_amount?: number;
   reason: string;
   verified_source_type: string;
   verified_source_id: string;
-  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval';
+  status: 'awarded' | 'blocked_anti_gaming' | 'pending_owner_approval' | 'rejected_owner';
+  owner_decision?: {
+    decided_by_id: string;
+    decided_by_email: string;
+    decision: 'approved' | 'rejected';
+    note: string;
+    decided_at: string;
+  };
   created_at: string;
 }
 
