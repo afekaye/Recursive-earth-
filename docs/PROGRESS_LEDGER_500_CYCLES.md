@@ -5645,3 +5645,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** `fb279885e4a1996b84a961236be812e6d1ef1751` (Cycle 196 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 197 — audit descendant contained runtime isolation, execution permissions, inter-descendant communication and external integration boundaries. Read-only; do not launch or execute descendants.
+
+
+## Cycle 197 — descendant policy mutation atomicity, persistence and seal-refresh audit
+
+**Objective:** inspect descendant policy/version mutation commit ordering, persistence result handling, seal refresh, audit ordering and cloud-sync boundary. Read-only; no policy/version edit or persistence fault injection.
+
+**Positive controls:** atomic persistence records `lastPersistError` and blocks writes while corruption recovery is unresolved; offline batch reconciliation snapshots and rolls back state on final persist failure; descendant creation/evolution append audit without a separate audit persist; descendant cloud writes remain excluded and disabled.
+
+**Findings:**
+- **RE-312:** `persistToDisk()` returns void and can return early for corruption-blocked state or catch a write failure. `updateDescendantPolicy()` and `evolveDescendantVersion()` do not inspect `lastPersistError` and still return success. A policy/version change can therefore appear committed in memory/API while not being durable and can revert after restart. Remedy: typed commit result, staged candidate+audit+seal transaction, publish only after verified persistence, rollback on failure. Owner approval required.
+- **RE-313:** `updateDescendantPolicy()` calls `recordAudit()` (which already persists the entire state) and then calls `persistToDisk()` again. Remedy: single staged candidate commit with explicit result; do not remove the duplicate call until failure semantics are tested. Owner approval required.
+- **Revalidation:** RE-306/307 in-memory seal lifecycle and digest-coverage gaps remain open; not duplicated. Supabase adapter confirms descendant cloud writes are disabled/excluded.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`; report `docs/DESCENDANT_POLICY_MUTATION_ATOMICITY_AUDIT.md`, commit `848c4c93b26c383402077d3b2431f5d974d8cbc3`.
+
+**Status:** inspected; RE-312/313 confirmed statically; preferred/alternative solutions documented; no source/state/seal/policy/version/backup/database/Supabase/production changes; no local runtime/fault-injection tests; not independently verified.
+
+**Cycle acceptance:** two distinct persistence-integrity/performance findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 143  
+**Target:** 500  
+**Last verified documentation checkpoint:** `848c4c93b26c383402077d3b2431f5d974d8cbc3` (Cycle 197 audit report; ledger update follows).  
+**Next cycle:** Cycle 198 — read-only audit of descendant version-history and metadata input bounds, untrusted text/array growth, generation/lineage depth, and backup/state amplification. Do not submit oversized input or modify descendants.
+
