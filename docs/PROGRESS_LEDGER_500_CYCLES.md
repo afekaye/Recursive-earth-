@@ -4394,3 +4394,32 @@ Inspected PR #33 current Draft head 10257a9be088905968bbc89062aea0d87f4677ce. It
 This is a partial solution to RE-239 and must be reused, not duplicated. The PR is still Draft/unmerged, so main remains unprotected. The PR still has no final four-argument error middleware; asyncHandler forwards to next(error), leaving Express default response handling in place. Parser errors also lack a safe JSON envelope. This revalidation adds no new root cause and is not counted. The Cycle 152 audit document was refined with the exact candidate implementation and remaining gap. No code or deployment changed.
 
 **Next meaningful task:** Cycle 154 — inspect Owner project ZIP generation and file exclusion/containment rules for symlink traversal, secret/session/backup inclusion, path normalization and size limits. Do not generate or download an archive.
+
+## Cycle 154 — Owner project ZIP runtime-state exclusion and symlink safety audit
+
+**Objective:** inspect project ZIP traversal, exclusion policy, session repository default path, symlink handling and archive size limits without generating an archive.
+
+**Evidence:**
+- server/sessionRepository.ts blob 015583e1d3b528b03bff60d9cd43152acff7006c, line 11: default session file is process.cwd()/.recursive-earth-sessions.json unless overridden.
+- server/projectArchive.ts blob f50a2bcab1b9209ab1675ce4a0ce711e556b9266, lines 18–36 and 70–93: exclusion lists cover .env, .recursive-earth-state, backups, selected key/backup extensions but not .recursive-earth-sessions.json, its .lock directory or .recovery-required marker. The custom walker does not read .gitignore.
+- Same projectArchive.ts lines 96–130 collects paths after Dirent/lstat symlink checks, but lines 158–165 later read by pathname with fs.readFileSync and no O_NOFOLLOW/opened-handle identity check.
+- Owner project archive route invokes buildRecursiveEarthProjectZip() from process.cwd() after Owner authorization. No archive was generated in this audit.
+
+**Findings:**
+- **RE-240:** default live SessionRepository file is within the scanned project root and is not explicitly excluded. The ZIP may contain session IDs, user IDs, token fingerprints, expiry/revocation metadata and external-auth session identifiers; lock/recovery artifacts may also be included if present. This violates the intended runtime-state exclusion boundary. No actual ZIP was generated.
+- **RE-241:** TOCTOU race between lstat during collection and later readFileSync(path) can allow a file replacement with a symlink after validation, conditionally reading outside the project root if a local actor can modify a scanned directory. No race was executed.
+
+**Remediation:** explicitly exclude default/configured session file, lock, marker and temp companions; centralize runtime-state exclusions across archive/backup/export; make directory exclusion case-insensitive; open files with no-follow handle semantics and verify fstat identity/size against collection metadata; fail closed on unsupported platforms; preserve no-symlink policy. Alternative: create archive from an immutable permission-restricted snapshot after verifying exclusions and symlink absence.
+
+**Verification:** disposable temp project containing session/lock/marker/state/env/backups; symlink to external sentinel; deterministic regular-file-to-symlink swap; case-variant backup folders; junctions/hardlinks/FIFO/device; configured session path inside/outside root; file growth and size limits; ZIP entry/hash consistency. Assert no runtime state or external sentinel appears and no source/backup bytes change.
+
+**Approval/status:** Owner approval required for archive exclusions, configured session path handling, no-follow adapters and snapshot approach. Inspected; both findings documented; no ZIP generated; no runtime race test; not independently verified; no project/session/backup/key/database/permission/deployment changed.
+
+**Deliverable:** docs/OWNER_PROJECT_ARCHIVE_RUNTIME_STATE_AND_SYMLINK_AUDIT.md, commit c5ce6616d45606da1c440c8ba44b6209532fe241.
+
+**Cycle acceptance:** two distinct archive data-exposure/containment weaknesses with exact evidence, root causes, preferred/alternative remediation, preservation safeguards and measurable tests.
+
+**Meaningful cycles completed:** 95  
+**Target:** 500  
+**Last verified documentation checkpoint:** c5ce6616d45606da1c440c8ba44b6209532fe241  
+**Next cycle:** Cycle 155 — inspect ZIP entry-name normalization for cross-platform extraction safety, especially POSIX filenames containing backslashes, drive prefixes, control characters or traversal-like components. Do not generate an archive.
