@@ -3424,7 +3424,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct encrypted import security and restore safety audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 61  
+**Meaningful cycles completed:** 62  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
 **Next cycle:** Cycle 113 — inspect encrypted export sanitization and secret-leak prevention across runtime environment keys, nested state fields, audit/log content and user metadata; identify false negatives and unsafe error disclosure. No export or secret access.
+
+
+## Cycle 113 — Encrypted export secret scanner and credential leak audit
+
+**Objective:** compare encrypted-export sanitization against the actual runtime environment variables, nested state, audit/user metadata and automated test coverage.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server/gemini.ts` blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`; `server/quantumEngine.ts` blob `673e52b18258e2a7f64e569c80b821132e3067ec`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`.
+
+**Findings:** RE-181: runtime secret inventory omits `RECURSIVE_EARTH_OWNER_CLAIM_SECRET`, `DATABASE_URL`, `IBM_QUANTUM_TOKEN` and `IONQ_API_KEY`; RE-182: exact-key and direct-string checks miss nested/renamed/encoded credential material and skip values shorter than eight characters; RE-183: sanitized state is not structurally revalidated after forbidden fields are removed; RE-184: no direct automated tests cover the export sanitizer or these false-negative cases.
+
+**Positive controls:** exporter returns AES-256-GCM encrypted bundle; password_hash is a salted verifier (not plaintext) retained for account restoration; owner_passkeys stores metadata only; export errors identify the environment variable but do not echo its value; no secret values were read.
+
+**Deliverable:** `docs/ENCRYPTED_EXPORT_SECRET_SCANNER_AUDIT.md`, commit `031fbb9f54d3bce79619f1cdff7c502380b60300`. It contains complete root-cause, alternative, dependency, security/data, verification, approval and next-action records for all four findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for central secret registry, sanitizer and test changes. No environment secret values, exports, live state, backups, database, permissions, code or tests were accessed/changed. No tests run.
+
+**Cycle acceptance:** distinct source-derived secret inventory and sanitizer false-negative audit with complete remediation paths. No secret-sanitization issue marked fixed.
+
+**Meaningful cycles completed:** 62  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
+**Next cycle:** Cycle 114 — inspect audit-log, error and health-report serialization for credential, personal-data and internal-path disclosure; verify Owner-only diagnostics are redacted before client responses and persistent logs. No secret values or live logs accessed.
