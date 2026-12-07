@@ -573,3 +573,100 @@ test('pending RECOIN listing and decision endpoints are Owner-only', () => {
   assert.match(serverSource, /app\.get\('\/api\/owner\/recoin\/awards\/pending', requireAuth, requireOwner/);
   assert.match(serverSource, /app\.post\('\/api\/owner\/recoin\/awards\/:id\/decision', requireAuth, requireOwner/);
 });
+
+
+test('LOVE contribution and its RECOIN award commit together in one durable write', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-atomic-success-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true, love_contribution_base_reward: 18 }, owner);
+
+    const internal = store as unknown as {
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+
+    const result = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Atomic LOVE contribution',
+      description: 'The value record and reward must share one primary commit.',
+    }, steward);
+
+    internal.persistToDisk = originalPersist;
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1, 'award, contribution, ULVEES record and audit must share one persistence attempt');
+    assert.equal(result.contribution?.recoin_awarded, 18);
+    assert.equal(result.value_item?.owner_approved, false);
+
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.love_contributions.some((item: any) => item.id === result.contribution!.id));
+    assert.ok(persisted.value_registry.some((item: any) => item.id === result.value_item!.id));
+    assert.ok(persisted.ulvees_exchanges.some((item: any) => item.id === result.ulvees_record!.id));
+    assert.ok(persisted.recoin_ledger.some((item: any) =>
+      item.verified_source_id === result.contribution!.id && item.amount === 18 && item.status === 'awarded'
+    ));
+
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const ownerView = restarted.getEconomyOverview(owner);
+    assert.ok(ownerView.love_contributions.some(item => item.id === result.contribution!.id));
+    assert.ok(ownerView.value_registry.some(item => item.id === result.value_item!.id));
+    assert.ok(restarted.getRecoinState(owner).ledger.some(item =>
+      item.verified_source_id === result.contribution!.id && item.amount === 18
+    ));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('LOVE contribution rolls back its reward and all related records when the primary commit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-atomic-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true, love_contribution_base_reward: 18 }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary state write failure';
+    };
+
+    const result = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Uncommitted LOVE contribution',
+      description: 'No contribution or reward may survive failed primary persistence.',
+    }, steward);
+
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(internal.state), before,
+      'failed primary commit must roll back the reward, ledger, contribution, value item, ULVEES and audit together');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
