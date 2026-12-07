@@ -5788,3 +5788,26 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Last verified documentation checkpoint:** `b0c93af29a0fcbff442ad2f7893cff531696d8da` (Cycle 200 audit report; ledger update follows).  
 **Next cycle:** Cycle 201 — read-only audit of Owner backup verification/reporting visibility and whether archive, state, index, manifest, quarantine and recovery-journal errors are exposed completely without leaking sensitive paths or payload data. Do not create, verify, export, import or restore backups.
 
+
+
+## Cycle 201 — Owner backup verification and error-reporting visibility audit
+
+**Objective:** inspect backup status, manifest/quarantine inventory, audit-archive index/chunks, state persistence errors, recovery details, verification reports, Owner-only API exposure and UI rendering. Read-only; no backup creation, verification, export, import, restore, deletion or disk access.
+
+**Positive controls:** backup and audit-archive routes in the inspected server block require authentication and Original Owner authorization; archive list limit is capped; atomic writer uses restrictive temp-file permissions, file fsync and rename; quarantine API omits stored `original_path`; existing tests assert backend audit archive failures are surfaced in status and active logs are not truncated.
+
+**Findings:**
+- **RE-319:** malformed/unreadable backup manifest and quarantine metadata sidecars are silently skipped by inventory listing; Owner receives no skipped/invalid count. Remedy: structured safe inventory diagnostics and incomplete-inventory status; preserve all artifacts.
+- **RE-320:** raw filesystem exception messages can reach `last_persist_error`, verification errors and audit archive errors; `readAuditArchiveSummary()` includes an absolute `archive_dir` in the Owner-only API response. Remedy: safe structured error codes/diagnostic IDs, server-side protected raw diagnostics, remove absolute path from client schema.
+- **RE-321:** `audit_archive_status` is returned by backup status but not rendered in the inspected `OwnerAuthorityView`; the audit archive route has no call site in that view. `verifyBackupRestorability()` reads the archive outside a local try/catch, so some I/O failures can escape the structured report. Remedy: Owner-visible archive health/error panel and typed per-step failure reporting.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/components/OwnerAuthorityView.tsx` blob `c9b4c9926b8cd4a253f53b40e09c21b2d4b1e427`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/OWNER_BACKUP_ERROR_VISIBILITY_AND_REDACTION_AUDIT.md`, commit `279b1faa8c893982cccd46844d330d01d80119a8`.
+
+**Status:** inspected; RE-319/320/321 confirmed statically; solutions and alternatives documented; Owner approval required; no backup, state, source, database/Supabase or production operation; no runtime tests; not independently verified.
+
+**Cycle acceptance:** one distinct read-only audit cycle produced three findings with root causes, evidence, remedies, alternatives, dependencies, security/data implications, Owner approval gates and measurable verification criteria.
+
+**Meaningful cycles completed:** 147 (provisional; historical ledger reconciliation remains open)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `279b1faa8c893982cccd46844d330d01d80119a8` (Cycle 201 audit report; ledger update follows).  
+**Next cycle:** Cycle 202 — reconcile duplicate cycle numbers, issue IDs and non-monotonic accepted tallies in the progress ledger. Preserve every historical report and do not count duplicate cycles or duplicate findings.
