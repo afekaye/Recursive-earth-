@@ -96,6 +96,77 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
   }
 }
 
+/**
+ * Atomically publishes a new file without replacing any existing path.
+ * The temporary file is fully written and fsynced before a same-directory
+ * hard link creates the final name. Filesystems without hard-link support
+ * fail closed rather than falling back to an overwrite-capable rename.
+ */
+export function atomicCreateFile(targetPath: string, content: string | Buffer): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(
+    dir,
+    `${base}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(8).toString('hex')}`
+  );
+  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+
+  let fd: number | null = null;
+  let published = false;
+  try {
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+    let offset = 0;
+    while (offset < buf.length) {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+
+    // linkSync is an atomic create-if-absent operation; EEXIST never replaces
+    // an existing backup or manifest.
+    fs.linkSync(tmpPath, targetPath);
+    published = true;
+
+    // Remove only this function's temporary name. If cleanup is unsupported,
+    // the committed target remains intact and the extra temp link is harmless.
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Keep the published target; a leftover temp link can be reconciled later.
+    }
+
+    try {
+      const dirFd = fs.openSync(dir, 'r');
+      try {
+        fs.fsyncSync(dirFd);
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    } catch {
+      // Directory fsync is unsupported on some platforms/containers.
+    }
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Preserve the original error.
+      }
+    }
+    if (!published) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Preserve the original error and never touch the final target.
+      }
+    }
+    throw err;
+  }
+}
+
+
 export function computeStateRecordCounts(state: unknown): BackupRecordCounts {
   const s = (state && typeof state === 'object' ? state : {}) as Record<string, unknown>;
   const arr = (key: string): unknown[] => (Array.isArray(s[key]) ? (s[key] as unknown[]) : []);
@@ -284,7 +355,7 @@ export function createBackupBundle(params: {
 
   const now = new Date().toISOString();
   const safeTs = now.replace(/[:.]/g, '-');
-  const rand = crypto.randomBytes(3).toString('hex');
+  const rand = crypto.randomBytes(16).toString('hex');
   const id = `bk_${safeTs}_${trigger}_${rand}`;
   const archiveFilename = `${id}.json.gz`;
 
@@ -310,8 +381,8 @@ export function createBackupBundle(params: {
     last_verification: null,
   };
 
-  atomicWriteFile(path.join(backupDir, archiveFilename), gzBuf);
-  atomicWriteFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
+  atomicCreateFile(path.join(backupDir, archiveFilename), gzBuf);
+  atomicCreateFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
   // Owner preservation policy: backups are append-only. Never prune or unlink older
   // backup archives/manifests automatically. Capacity management must pause new
   // backup creation or request Owner-approved storage expansion, not delete history.
