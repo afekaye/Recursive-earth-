@@ -4035,3 +4035,11 @@ Traced the PR #33 authentication flow end-to-end. The draft instantiates `LocalS
 **Target:** 500  
 **Last verified documentation checkpoint:** `49c3066e0e9828da3a3cc52c90e25a35cb1d28a0`  
 **Next cycle:** Cycle 140 — inspect the local session repository's parent-directory, session-file and recovery-marker permission/ownership lifecycle end-to-end; determine whether any additional independent exposure exists beyond RE-227 and the lock race. Do not modify files or session artifacts.
+
+## Non-counted revalidation — Cycle 140: session file and recovery-marker permission lifecycle
+
+Re-inspected PR #33 `server/sessionRepository.ts` lines 50–103 and 152–212. Positive controls confirmed: session data opens with `O_NOFOLLOW`; if the platform does not expose that flag, repository initialization fails closed; the opened file is checked as a regular file and changed to mode 0600 through the same descriptor; recovery-marker detection uses `lstat` and blocks on any existing marker; marker and temporary session files are created with exclusive creation and mode 0600; file and parent-directory fsync errors are not silently ignored. These controls should be preserved.
+
+The parent-directory ownership/mode and symlink trust gap is already captured as RE-227; `syncDirectory()` and pathname-based writes use the configured parent path, so the same verified-private-directory/handle-relative remediation applies. Session backup/restore and signing-key recovery remain a separate previously tracked gate; this revalidation did not prove a complete backup/restore drill. No additional distinct root cause was established and no meaningful cycle was counted. No file, marker, session, backup or key was read from a live runtime or changed.
+
+**Next task:** Cycle 141 — inspect whether the dedicated session repository file and signing-key rotation/recovery material are included in the existing backup, restore and operator-recovery design. Establish a non-destructive recovery path and acceptance criteria; do not copy, rotate, restore or mutate any live session/key artifact.
