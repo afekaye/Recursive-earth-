@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "prototype/cycle-246-signed-receipt-issuance-time-2026-12-07"
+      - "prototype/cycle-249-pending-stop-replication-gate-2026-12-07"
     paths:
       - "docs/prototypes/**"
       - ".github/workflows/prototype-security-tests.yml"
@@ -28,3 +29,6 @@ jobs:
       - name: Run atomic fenced commit prototype tests
         working-directory: docs/prototypes
         run: python -m unittest -v test_atomic_fenced_commit_authority.py
+      - name: Run pending emergency-stop replication gate tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_pending_stop_replication_gate.py
