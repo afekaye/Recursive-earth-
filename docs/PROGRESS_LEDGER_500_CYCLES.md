@@ -5047,3 +5047,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `a7443a0af4ddd63735d8dc8159a1eafefb53bd2e` (Cycle 173 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 174 — inspect Owner role-change, suspension and permission-revocation flows for session invalidation consistency across all active local and Supabase-authenticated sessions. Read-only; do not modify users, roles or permissions.
+
+
+## Cycle 174 — Owner role, suspension, permission and credential-change session consistency audit
+
+**Objective:** inspect Owner-managed role changes, suspension/reactivation, capability changes, password resets and active-session invalidation. Read-only; no user/account/session state changed and no authentication request was made.
+
+**Positive controls:** local HMAC authorization resolves the current user by ID and uses the current stored role; suspended users are denied; Owner middleware checks current role; Supabase identity is verified server-side and mapped to the current local user; current capability values are used rather than trusting token role/permission claims. Original Owner cannot be downgraded through the inspected governance function.
+
+**Finding RE-268:** `updateUserGovernance()` changes password hash and non-Owner role but does not revoke active sessions or advance a per-user auth/session version. Password reset leaves already-issued tokens valid until expiry; a suspended user's old token can become usable again after reactivation. Remedy: durable per-user auth version/session epoch or active-session registry; invalidate on password reset, suspension/reactivation and security-boundary changes. Owner approval required.
+
+**Revalidation:** RE-160 — governance update uses void `persistToDisk()` and returns success without durable commit confirmation; not a new ID. RE-266 — direct Supabase JWT fallback still bypasses local revocation check; coordinate with the auth-version design. RE-267 — unbounded revoked-session storage remains open.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/OWNER_ROLE_AND_SESSION_INVALIDATION_AUDIT.md`, commit `10e8e075cf7ed5ddde6ce123ff09c26856357784`, verified fetched blob `b730474bc50ad8f3070790dca120b9a48128e141`.
+
+**Status:** inspected; RE-268 confirmed statically; RE-160/RE-266/RE-267 revalidated; solution designed; no source/state/auth/database changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct credential/session invalidation weakness has root cause, evidence, preferred/alternative remediation, dependencies, security/data implications, approval status and measurable verification criteria; existing positive controls retained.
+
+**Meaningful cycles completed:** 115  
+**Target:** 500  
+**Last verified documentation checkpoint:** `10e8e075cf7ed5ddde6ce123ff09c26856357784` (Cycle 174 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 175 — audit authentication and Owner-claim password input validation, Unicode/byte-length limits, hash cost bounds and malformed credential handling; read-only source review and isolated test design. Do not submit credentials or run scrypt load tests.
