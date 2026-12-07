@@ -88,6 +88,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 70 | Compared Negative, Social, UCRE and Sponsorship API/store visibility controls. Confirmed role-aware filtering for Social, actor-aware UCRE filtering, and explicit sponsorship permission gates; narrowed RE-076 to Negative challenge read endpoint. | Read-only cross-sector visibility matrix committed; no permission changes or runtime tests |
 | 71 | Audited AFEKAYE/WILL API and session access. Confirmed Owner-only AFEKAYE routes, explicit per-user WILL permission, user-scoped WILL sessions, and manual push-to-talk UI; no standby scheduler/joke queue found. Documented governed standby design and 100-session retention consideration. | Read-only review and architecture requirements committed; standby not enabled; no permissions/data changed |
 | 72 | Audited AFEKAYE/WILL session persistence. Identified RE-077: WILL history truncates at 100 with no archive found; RE-078: AFEKAYE session append path has no visible retention ceiling. Designed separate consent-aware durable standby job queue with leases, fencing, idempotency and privacy controls. | Read-only findings/design committed; standby not enabled; Owner retention policy required |
+| 73 | Audited existing WILL/AFEKAYE consent and privacy model. Identified RE-079: assistant access permission is not separate opt-in for proactive standby; RE-080: no user-controlled session export/pin/clear/expiry workflow found. Defined consent, quiet-hours, context, retention and privacy gates. | Read-only findings/design committed; no standby/data collection enabled; Owner policy approval required |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2305,3 +2306,27 @@ Read-only inspection/design only. No sessions, jobs, microphone, permissions, co
 **Cycle acceptance:** distinct session-retention findings and a durable, privacy-preserving standby queue specification committed.
 
 **Next cycle:** Cycle 73 — review existing privacy, consent, data export and user deletion capabilities relevant to standby/session retention; identify missing safeguards before implementation.
+
+
+## Cycle 73 — Standby consent, privacy and execution gates
+
+**Objective:** determine whether current WILL/AFEKAYE access permissions also express consent to proactive standby, and inspect user control over assistant-session retention.
+
+### Evidence
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: `can_use_will`, global `allow_will_assistant` and `allow_afekaye_collective_answer`; no separate standby opt-in/quiet-hours/context consent model found.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: request-driven WILL ask and Owner-only AFEKAYE investigation.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: WILL sessions user-scoped and capped at 100; no explicit session export/pin/clear route found in inspected route inventory.
+
+### Findings
+- **RE-079:** permission to use WILL is not consent to proactive background activity. A separate per-user opt-in, consent version, context scope, quiet hours, quotas, pause/mute/hide and revocation are required. Default must be off.
+- **RE-080:** no user-controlled assistant-session export/pin/clear/expiry workflow found in inspected paths; 100-session cap is not a transparent retention policy.
+
+### Deliverable
+Created `docs/STANDBY_CONSENT_PRIVACY_GATES.md`, commit `1e174055a5e9849c987a182ea85494fd9770ff8c`. It defines consent records, authorized context scopes, default-off behavior, retention controls, alternatives and verification matrix.
+
+### Approval and preservation
+New user settings, consent records, background activity and retention controls require Owner policy approval. No settings, jobs, microphone, notifications, sessions, permissions, source, data, database, backups, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** two distinct consent/privacy gaps have complete remediation paths and exact next actions; standby remains disabled.
+
+**Next cycle:** Cycle 74 — inspect owner claims, session revocation and authentication persistence failure paths against RE-073.
