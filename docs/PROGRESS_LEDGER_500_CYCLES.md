@@ -5355,3 +5355,27 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `1c1f5cca9c287c548d21137a2dfc069ad4b9f210` (Cycle 186 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 187 — audit RECOIN wallet initialization/ensureWallet behavior, balance component invariants, frozen state, non-negative constraints, integer precision and direct balance mutation paths. Read-only; do not create wallets or alter balances.
+
+
+## Cycle 187 — RECOIN wallet initialization, balance invariants, freeze controls and precision audit
+
+**Objective:** inspect `ensureWallet()`, wallet component balances, direct mutation paths, frozen-state lifecycle, numeric constraints and precision. Read-only; no wallet creation/freeze/balance query/transfer or policy change.
+
+**Positive controls:** wallet reinitialization is blocked when ledger history exists but wallet array is absent/empty; transfers check positive amount, source/destination, frozen flags and earned balance; login reward checks frozen; restricted/suspended users are denied.
+
+**Findings:**
+- **RE-293:** no central type-specific balance invariant validator exists. Transfer into intelligence wallet updates `balance` and `earned_balance` but not `intelligence_balance`, unlike reward path. Existing wallet fields are returned without finite/non-negative/component validation. Remedy: centralized atomic ledger transaction service with wallet-type invariants and exact reconciliation. Owner approval required.
+- **RE-294:** no Owner freeze/unfreeze API/store path found; wallet frozen flag is initialized (including for users suspended at seed time), but role changes do not update it. `awardVerifiedRecoin()` ignores frozen while login reward and transfer check it. Remedy: explicit Owner wallet governance and consistent freeze semantics across all mutation paths. Owner approval required.
+- **RE-295:** policy accepts fractional reward/allocation values while `awardVerifiedRecoin()` credits fractional amounts and `transferRecoin()` rounds to whole units. Remedy: Owner-approved fixed-point/integer precision contract across all operations. Owner approval required.
+- **Revalidations:** RE-284 `ensureWallet()`/economy overview can seed non-zero wallets on a read path; RE-288 intelligence pool accounting; RE-289 source evidence trust; RE-160 persistence result. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_WALLET_INVARIANTS_FREEZE_AND_PRECISION_AUDIT.md`, commit `331ac7f8760de2722f30104f280b57154ed37a0b`, verified fetched blob `de2e6df2cad4f04d9105a51fc00e2ae4f3435aac`.
+
+**Status:** inspected; RE-293/294/295 confirmed statically; solutions designed; related RECOIN findings revalidated; no wallet/ledger/policy/source/database/Supabase changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** three distinct RECOIN wallet governance/accounting defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 128  
+**Target:** 500  
+**Last verified documentation checkpoint:** `331ac7f8760de2722f30104f280b57154ed37a0b` (Cycle 187 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 188 — audit RECOIN treasury/reserve supply invariants, source accounts, issuance/burn definitions and aggregate reporting for double counting or unbacked value. Read-only; do not calculate from or query live wallet balances.
