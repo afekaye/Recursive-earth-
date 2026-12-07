@@ -125,8 +125,9 @@ class InnovationJournal:
             self._check_approval(payload.get("approval_receipt"),
                                  self.tasks[task_id]["proposal_hash"], actor, now)
         if to_state == "IMPLEMENTING":
-            self._check_approval(self.tasks[task_id].get("approval_receipt"),
-                                 self.tasks[task_id].get("proposal_hash"), "owner:verified", now)
+            receipt = self.tasks[task_id].get("approval_receipt")
+            owner_actor = "owner:" + str((receipt or {}).get("approved_by", ""))
+            self._check_approval(receipt, self.tasks[task_id].get("proposal_hash"), owner_actor, now)
         event = {
             "version": self.VERSION, "global_seq": len(self.events) + 1,
             "task_seq": task_seq, "task_id": task_id, "from": from_state, "to": to_state,
@@ -249,8 +250,9 @@ class InnovationJournal:
                                         event["actor"], event["at"])
                     task["approval_receipt"] = payload["approval_receipt"]
                 if target == "IMPLEMENTING":
-                    cls._check_approval(task["approval_receipt"], task["proposal_hash"],
-                                        "owner:verified", event["at"])
+                    receipt = task.get("approval_receipt")
+                    owner_actor = "owner:" + str((receipt or {}).get("approved_by", ""))
+                    cls._check_approval(receipt, task["proposal_hash"], owner_actor, event["at"])
                 task["status"], task["event_seq"] = target, expected_seq
             receipt = {"request_hash": event["request_hash"], "event": event}
             if event["operation_id"] in journal.operations or event["idempotency_key"] in journal.idempotency:
