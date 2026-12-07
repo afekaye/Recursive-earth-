@@ -29,15 +29,15 @@
 ### Evidence
 
 - server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 99–113: setArchiveSessionCookie() adds Secure only when req.secure is true. Its comment says req.secure respects only an explicitly configured Express proxy chain.
-- The inspected main server.ts contains no app.set('trust proxy', ...) configuration.
+- The inspected main server.ts conditionally configures app.set('trust proxy', trustedProxyHops) from RECURSIVE_EARTH_TRUST_PROXY_HOPS when the value is an integer from 1 to 3; the environment default is 0, which disables proxy trust.
 - The server starts with app.listen(PORT, '0.0.0.0') (around lines 3070–3085), using the normal HTTP Express listener. When TLS terminates at an upstream reverse proxy, Express will see an HTTP connection unless a trusted proxy chain is explicitly configured.
-- Without trusted proxy configuration, req.secure remains false for an HTTPS-terminated deployment and the 12-hour HttpOnly archive cookie is issued without Secure.
+- If RECURSIVE_EARTH_TRUST_PROXY_HOPS is unset/0/invalid in an HTTPS-terminated deployment, req.secure remains false and the 12-hour HttpOnly archive cookie is issued without Secure. The code provides a configuration path, but no production startup validation requires the correct hop count.
 - If the app is intentionally accessed over plain HTTP, Secure is also absent; no production-only guard was found to prevent issuing the archive cookie over an unencrypted connection.
 - No production topology or TLS proxy was changed or tested in this audit.
 
 ### Root cause
 
-Cookie security depends on Express's view of the request scheme, but the application does not configure a trusted proxy chain or fail closed when an Owner archive cookie would be issued over an unencrypted request. The code comment describes a required configuration that is not present in the inspected server bootstrap.
+Cookie security depends on Express's view of the request scheme. A trusted proxy chain can be configured through RECURSIVE_EARTH_TRUST_PROXY_HOPS (1–3), but it defaults to disabled and there is no production startup validation that requires the correct setting when TLS terminates upstream.
 
 ### Impact
 
