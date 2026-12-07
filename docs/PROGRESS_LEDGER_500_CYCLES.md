@@ -5392,7 +5392,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 - **RE-297:** `getEconomyOverview()` reports circulating and treasury/reserve separately, but no reconciled total supply; category totals rely on truncated ledger, intelligence wallets are included despite double-credit, and no supply equation is proven. Remedy: full-ledger replay and versioned reconciliation with explicit monetary vs attribution metrics; relabel current data provisional until then. Owner approval required.
 - **Revalidations:** RE-284/285 genesis; RE-286 ledger truncation; RE-288 intelligence double credit; RE-292 ULVEES treasury-source mismatch; RE-293/295 wallet invariants/precision. No duplicate IDs.
 
-**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `9a7b4e1d6c9f4a6f8c7d3b2a1e0f9c8d7b6a5e4f`; full report `docs/RECOIN_TREASURY_RESERVE_AND_SUPPLY_AUDIT.md`, commit `9f2f0a3ccea16c7e1477ceeaa539635fa695935b`, verified fetched blob `e4dcb386bbacced6b5bf5bede04913f4a62a7a98`.
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; full report `docs/RECOIN_TREASURY_RESERVE_AND_SUPPLY_AUDIT.md`, commit `9f2f0a3ccea16c7e1477ceeaa539635fa695935b`, verified fetched blob `e4dcb386bbacced6b5bf5bede04913f4a62a7a98`.
 
 **Status:** inspected; RE-296/297 confirmed statically; solutions designed; related RECOIN findings revalidated; no live balances/ledger query, supply calculation, issuance/transfer/burn, source/state/database/Supabase or production operation; no runtime tests; not independently verified.
 
