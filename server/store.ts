@@ -126,8 +126,41 @@ import {
   verifyBackupRestorability,
 } from './backupManager.ts';
 
+function stableJson(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) =>
+      `${JSON.stringify(key)}:${stableJson(record[key])}`
+    ).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function offlineMutationFingerprint(mutation: OfflineMutation): string {
+  const canonicalRequest = stableJson({
+    endpoint: mutation.endpoint,
+    method: mutation.method,
+    base_revision: mutation.base_revision ?? null,
+    payload: mutation.payload,
+  });
+  return crypto.createHash('sha256').update(canonicalRequest).digest('hex');
+}
+
 interface StoredUser extends EcosystemUser {
   password_hash: string | null;
+}
+
+interface OfflineMutationReceipt {
+  transaction_id: string;
+  actor_id: string;
+  request_fingerprint: string;
+  endpoint: string;
+  method: OfflineMutation['method'];
+  applied_at: string;
+  current_revision: number;
+  descendant_id?: string;
 }
 
 interface RecursiveEarthState {
@@ -166,6 +199,7 @@ interface RecursiveEarthState {
   sponsorship_records?: SponsorshipRecord[];
   sync_revisions?: Record<string, number>;
   processed_tx_ids?: string[];
+  processed_tx_receipts?: OfflineMutationReceipt[];
   creation_overrides?: Record<
     string,
     {
@@ -1334,6 +1368,7 @@ function createInitialState(): RecursiveEarthState {
     sponsorship_records: createDefaultSponsorshipRecords(now, ownerEmail),
     sync_revisions: { descendants: 1 },
     processed_tx_ids: [],
+    processed_tx_receipts: [],
     creation_overrides: {},
     ucre_records: [],
     negative_challenges: [],
@@ -2404,6 +2439,10 @@ export class RecursiveEarthStore {
           }
           if (!Array.isArray(parsed.processed_tx_ids)) {
             parsed.processed_tx_ids = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.processed_tx_receipts)) {
+            parsed.processed_tx_receipts = [];
             dirty = true;
           }
           if (!parsed.creation_overrides) {
@@ -7598,6 +7637,7 @@ export class RecursiveEarthStore {
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
+    if (!Array.isArray(this.state.processed_tx_receipts)) this.state.processed_tx_receipts = [];
     const results: {
       id: string;
       transaction_id: string;
@@ -7630,7 +7670,7 @@ export class RecursiveEarthStore {
       return { results, current_revision: serverRev };
     }
 
-    const processedSet = new Set(this.state.processed_tx_ids);
+    const legacyProcessedSet = new Set(this.state.processed_tx_ids);
     // Every mutation in one queued batch was authored against the same last-known
     // server revision. Compare against this fixed batch baseline, not the revision
     // incremented by earlier successful mutations in this same batch.
@@ -7661,12 +7701,40 @@ export class RecursiveEarthStore {
         continue;
       }
 
-      if (processedSet.has(txId)) {
+      const fingerprint = offlineMutationFingerprint(m);
+      const existingReceipts = this.state.processed_tx_receipts.filter(
+        (receipt) => receipt.transaction_id === txId
+      );
+      const actorReceipt = existingReceipts.find((receipt) => receipt.actor_id === actor.id);
+      if (actorReceipt) {
+        if (actorReceipt.request_fingerprint === fingerprint) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'already_applied_idempotent',
+            message: 'Identical transaction already committed for this actor; durable receipt prevented replay.',
+            current_revision: serverRev,
+          });
+        } else {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'conflict_review',
+            message: 'This actor reused a transaction_id with a different request fingerprint. No mutation was applied; Owner review is required.',
+            current_revision: serverRev,
+          });
+        }
+        continue;
+      }
+      // Legacy receipts contain only a global transaction ID and cannot prove
+      // actor or payload identity. Honor them only when no structured receipt
+      // exists for this transaction ID.
+      if (existingReceipts.length === 0 && legacyProcessedSet.has(txId)) {
         results.push({
           id: m.id,
           transaction_id: txId,
           status: 'already_applied_idempotent',
-          message: 'Mutation already applied previously (idempotent replay prevented duplicate).',
+          message: 'Legacy transaction receipt found; replay prevented, but original payload fingerprint is unavailable.',
           current_revision: serverRev,
         });
         continue;
@@ -7732,11 +7800,19 @@ export class RecursiveEarthStore {
               );
 
         if (out.ok) {
-          if (!Array.isArray(this.state.processed_tx_ids)) {
-            this.state.processed_tx_ids = [];
+          if (!Array.isArray(this.state.processed_tx_receipts)) {
+            this.state.processed_tx_receipts = [];
           }
-          this.state.processed_tx_ids.unshift(txId);
-          this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
+          this.state.processed_tx_receipts.unshift({
+            transaction_id: txId,
+            actor_id: actor.id,
+            request_fingerprint: fingerprint,
+            endpoint: m.endpoint,
+            method: m.method,
+            applied_at: new Date().toISOString(),
+            current_revision: this.state.sync_revisions?.descendants || serverRev,
+            descendant_id: out.descendant?.id,
+          });
           this.persistToDisk();
 
           if (!this.lastPersistPrimaryCommitted) {
@@ -7755,7 +7831,6 @@ export class RecursiveEarthStore {
               current_revision: this.state.sync_revisions?.descendants || serverRev,
             });
           } else {
-            processedSet.add(txId);
             if (out.descendant) void syncDescendantToSupabase(out.descendant);
             const commitWarning = this.lastPersistError
               ? ' Primary state committed, but last-good backup promotion failed and requires repair.'
