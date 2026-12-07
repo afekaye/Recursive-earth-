@@ -45,7 +45,7 @@ class OfflineQueueAccountBindingTests(unittest.TestCase):
         queue = AccountPartitionedQueue()
         a = mutation()
         b = mutation(subject="account-B", auth=grant("account-B", grant_id="grant-B",
-                     mid="mutation-B", tx="tx-B"))
+                     mid="mutation-B", tx="tx-B"), mid="mutation-B", tx="tx-B")
         queue.put(a)
         queue.put(b)
         self.assertEqual([a], queue.list_for_account("account-A"))
