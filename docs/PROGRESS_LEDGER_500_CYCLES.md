@@ -3975,3 +3975,32 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 **Target:** 500  
 **Last verified documentation checkpoint:** `2bdf15ce2b02715fa3e624cfaed232ac2445ead1`  
 **Next cycle:** Cycle 136 — audit offline mutation queue lifecycle and account ownership end-to-end, including every enqueue/update/replay/clear call site and server-side idempotency binding. No queue mutation, replay, or account switching.
+
+## Non-counted revalidation — Cycle 136: offline queue account-switch lifecycle
+
+Re-inspected the active queue producers and consumers against RE-154. `DescendantForgeView` queues create/evolve mutations with random IDs and transaction IDs but no originating user/account identifier. `OfflineMutation` has no actor field; `App.refreshOfflineQueue()` lists the global queue; account changes trigger queue refresh; `handleSyncReconcile()` submits every listed item using the currently authenticated session; sign-out clears the in-memory auth token but intentionally preserves the IndexedDB queue. The exact cross-account replay scenario and remediation are already fully documented in RE-154 and `docs/OFFLINE_QUEUE_USER_ISOLATION_REPLAY_AUDIT.md`. No separate root cause was established; no new meaningful cycle counted. No queue item was read from browser storage, replayed, deleted, migrated or changed.
+
+## Cycle 137 — Authentication session lock ownership replacement design
+
+**Objective:** turn the confirmed PR #33/PR #36 lock races into an implementation-ready replacement design with one session authority, supported-platform boundaries, crash semantics, migration safety and deterministic verification.
+
+**Evidence:**
+- PR #33 remains open/Draft/unmerged at head `10257a9be088905968bbc89062aea0d87f4677ce`. `server/sessionRepository.ts` blob `015583e1d3b528b03bff60d9cd43152acff7006c`, lines 105–139, creates a lock directory and owner PID/time file, then attempts stale-lock reclamation through a separate check followed by rename/removal.
+- PR #33 recovery tests blob `c94917427385ee5e5312a66187b47d52c6e4e503` cover dead-PID/incomplete-owner recovery, live-owner timeout and interrupted durable commits, but not a deterministic stale-observation/release/reacquisition race.
+- PR #36 remains open/Draft/unmerged at head `fddf85ac5fe2c1071e1e627d05f82366486a97b9`. `server/store.ts` blob `736ce82359eba815c354cd356c7274ae1c2ad380`, lines 2583–2640 and 2880–2921, acquires a pathname lock using exclusive file creation, closes its descriptor and then removes the path. A crash can leave a permanent lock path; close-then-unlink creates a release/reacquisition race.
+- PR #36 also stores revocation in general application state and uses `sessionRevocationLockHeld` to bypass nested locking, creating a competing authority with PR #33's dedicated `SessionPersistence`.
+
+**Resolution:** produced a detailed replacement design: one authoritative session/revocation repository; a platform-specific OS-handle lock adapter with stable non-unlinked lock file and no PID-based reclamation; fail-closed behavior for unsupported/unverified OS/filesystems; preserved durable recovery-marker protocol; transactional SQLite alternative for verified local deployments; approved private transactional database/RPC for any multi-host design; removal of app-state revocation authority and nested lock bypass; controlled data-preserving migration and rollback.
+
+**Verification plan:** deterministic independent-process release/reacquisition barrier; SIGKILL lock-release; crash at every durable marker/rename boundary; concurrent issue/authorize/revoke; no revocation resurrection by ordinary state writers; stable lock file identity; symlink/permission checks; explicit unsupported-platform failure; Linux, Android/Termux, macOS and Windows platform tests; explicit no-multi-host claim for local locks.
+
+**Approval/status:** Owner approval required for adapter/dependency choice, session persistence architecture, PR changes/merges, SQLite/Supabase work, deployment topology, migrations, key rotation and production activation. Inspected; root causes confirmed; implementation-ready solution and alternatives designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No source, dependency, session, lock artifact, database, key, backup or deployment changed.
+
+**Deliverable:** `docs/AUTH_SESSION_LOCK_REPLACEMENT_DESIGN.md`, commit `1241b8d6fb069a02ee474734acaef50de171f9ca`.
+
+**Cycle acceptance:** distinct implementation-ready lock replacement design with root causes, exact evidence, alternatives, resources, security/data implications, implementation sequence, deterministic independent-verification matrix, approval status and exact next action.
+
+**Meaningful cycles completed:** 81  
+**Target:** 500  
+**Last verified documentation checkpoint:** `1241b8d6fb069a02ee474734acaef50de171f9ca`  
+**Next cycle:** Cycle 138 — reconcile the authentication session/revocation data-flow across main, PR #33 and PR #36 call sites; establish whether any remaining caller bypasses the dedicated SessionPersistence boundary or whether all remaining gaps are already covered. No code, session or database changes.
