@@ -36,11 +36,11 @@ HMAC is used only as a test stand-in here. Production requires reviewed asymmetr
 3. Server validates a server-issued grant before idempotency or state changes.
 4. Each grant is bound to the exact payload digest, mutation ID, transaction ID, endpoint, method and base revision.
 5. Grants bind principal, method, endpoint, issue/expiry and revocation state.
-5. Rejected cross-account replay leaves both queue item and server state unchanged.
-6. Idempotency keys are principal-scoped, bind the exact mutation fingerprint, and do not disclose another principal's transaction status; conflicting reuse is rejected.
-7. Owner checks and existing server authorization remain enforced.
-8. Tests cover account switching, grant expiry/revocation/tampering, retries, and restart persistence.
-9. Production integration requires explicit Owner authorization; this prototype does not change application source, database, permissions, deployment or queue data.
+6. Rejected cross-account replay leaves both queue item and server state unchanged.
+7. Idempotency keys are principal-scoped, bind the exact mutation fingerprint, and do not disclose another principal's transaction status; conflicting reuse is rejected.
+8. Owner checks and existing server authorization remain enforced.
+9. Tests cover account switching, grant expiry/revocation/tampering, retries, and restart persistence. Restart persistence remains a production integration acceptance test, not covered by this in-memory model.
+10. Production integration requires explicit Owner authorization; this prototype does not change application source, database, permissions, deployment or queue data.
 
 ## Resolution register
 - RE-241: source root cause evidenced; reference-model remedy drafted. Independent review found and corrected an idempotency fingerprint flaw in the prototype; the updated suite is pending CI. Production remediation remains open pending grant architecture review and Owner authorization.
