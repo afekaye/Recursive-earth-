@@ -70,3 +70,7 @@ If a dedicated rate limiter is not ready, accept at most one event per signal pe
 **Status:** route and dataflow inspected; missing dedicated quota/allowlist confirmed; no event submitted; no code changes; remediation and alternative designed; no runtime tests; not independently verified.
 
 **Exact next action:** Owner review of the telemetry signal allowlist and rate policy. After approval, add route tests with a mocked store and deterministic quota clock before enabling server-side enforcement.
+
+## Supersession and reconciliation note
+
+This file was created during a concurrent review of Cycle 163. The canonical, fuller Cycle 163 deliverable is docs/CLIENT_INTEGRITY_TELEMETRY_ABUSE_AUDIT.md (commit 0cd6189b7474b3b199366c0757c46eceb3a74341), which includes the additional finding that recordSecurityIncident() performs a second synchronous persistence pass after recordAudit(), causing write amplification. The canonical ledger references that deliverable and counts Cycle 163 once. This file is supplemental only, is not a second finding/cycle, and must not be used to increment the accepted cycle tally. Its extra emphasis on signal allowlisting, normalized origins and getClientIp() is compatible with the canonical remediation proposal.
