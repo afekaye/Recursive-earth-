@@ -84,3 +84,12 @@ The second report for each repeated heading is a supplemental document, not anot
 **Exact next action:** Cycle 203 — inspect security-incident persistence, archival/retention, actor-isolation expiry and recovery behavior. Read-only; do not generate incidents, clear isolation records, truncate archives or modify security state.
 
 **Cycle acceptance:** the ledger integrity defect has a root cause, evidence, a non-destructive technical reconciliation, alternatives, dependencies, Owner approval gate and measurable acceptance criteria. The current raw accepted tally of **147/500 remains provisional and is not represented as independently verified**.
+
+
+## Post-audit issue-ID reconciliation update
+
+- Canonical Cycle 203 archive/recovery report retains **RE-340–RE-342**.
+- The actor-isolation expiry report is a supplemental Cycle 203 document; its distinct findings are **RE-343–RE-345**.
+- The RECOIN 80-entry history visibility finding is **RE-346**, recorded as a non-counted supplemental revalidation; it does not consume Cycle 204.
+- Cycle 203 remains one numbered cycle. The raw accepted tally remains **149, provisional**.
+- The latest next task is **Cycle 204 — backup-manager no-delete correction, immutable manifest verification and archive-inclusion design**.
