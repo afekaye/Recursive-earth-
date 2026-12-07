@@ -56,7 +56,7 @@
 
 A subsequent cross-file integration review found that the original statement above saying no active `saveOfflineSnapshot()` / `loadOfflineSnapshot()` application call site was found is incorrect and is superseded. The active `src/App.tsx` source (blob `e8768b5032441361b394fa0307e70eda5b26eef1`) calls `saveOfflineSnapshot(`snapshot_${data.user.id}`, data)` after a successful online overview request and calls `loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`)` after an overview request fails. The current App caller therefore uses a per-user key; the helper/envelope still does not independently enforce user identity or validate the cached payload's user ID/schema. No real browser snapshot was accessed.
 
-### Finding RE-303 — sign-out/account change does not isolate previous account's in-memory application state
+### Finding RE-312 — sign-out/account change does not isolate previous account's in-memory application state
 
 **Root cause/evidence:** `src/App.tsx` `handleSignOut()` clears the bearer token, user and policies but leaves user-scoped data state (including RECOIN wallets/ledger, contributions, audit logs and other sector records) intact. The AuthGate success callback sets the next user and policies without clearing/gating those fields. The user effect starts asynchronous `loadEcosystem()`, and the response path applies overview data without a session-generation or expected-user check. A late response from an earlier account can therefore race with a later login. If the new request fails, the fallback does not comprehensively reset all old fields. This is a statically identified cross-account display risk; no browser reproduction or actual disclosure was performed.
 
