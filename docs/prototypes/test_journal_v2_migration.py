@@ -114,6 +114,12 @@ class JournalV2MigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(MigrationError, "Invalid V2 migration metadata"):
             validate_v2_candidate(candidate, self.verifier)
 
+    def test_migration_id_tampering_is_detected(self):
+        candidate = self.prepare()["candidate"]
+        candidate["migration"]["migration_id"] = "tampered-id"
+        with self.assertRaisesRegex(MigrationError, "Migration metadata digest"):
+            validate_v2_candidate(candidate, self.verifier)
+
 
 if __name__ == "__main__":
     unittest.main()
