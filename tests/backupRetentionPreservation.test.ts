@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createBackupBundle, listBackupManifests } from '../server/backupManager.ts';
+import type { BackupTriggerKind } from '../src/types/recursiveEarth.ts';
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-preservation-'));
+  return {
+    root,
+    backupDir: path.join(root, 'backups'),
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+function state() {
+  return {
+    users: [{ id: 'owner-1', role: 'owner', email: 'owner@example.test' }],
+    sectors: [{ id: 'sector-1' }],
+    descendants: [],
+    audit_logs: [],
+  };
+}
+
+async function createMany(backupDir: string, trigger: BackupTriggerKind, count: number) {
+  const manifests = [];
+  for (let i = 0; i < count; i++) {
+    manifests.push(createBackupBundle({
+      state: state(),
+      trigger,
+      actorEmail: 'owner@example.test',
+      backupDir,
+      reason: `append-only retention regression fixture ${trigger} ${i}`,
+    }));
+    // IDs include a timestamp; keep fixtures distinct even on a fast filesystem.
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  return manifests;
+}
+
+function assertAllPairsRemain(backupDir: string, manifests: ReturnType<typeof createBackupBundle>[]) {
+  const listed = listBackupManifests(backupDir);
+  assert.equal(listed.length, manifests.length, 'every manifest must remain listed');
+  for (const manifest of manifests) {
+    const archivePath = path.join(backupDir, manifest.archive_filename);
+    const manifestPath = path.join(backupDir, `${manifest.id}.manifest.json`);
+    assert.equal(fs.existsSync(archivePath), true, `archive ${manifest.id} must remain`);
+    assert.equal(fs.existsSync(manifestPath), true, `manifest ${manifest.id} must remain`);
+    assert.equal(fs.readFileSync(archivePath).length, manifest.compressed_bytes);
+  }
+}
+
+test('manual backups remain intact beyond the former 50-backup pruning threshold', async () => {
+  const box = fixture();
+  try {
+    const manifests = await createMany(box.backupDir, 'manual_owner', 51);
+    const firstArchive = path.join(box.backupDir, manifests[0].archive_filename);
+    const firstManifest = path.join(box.backupDir, `${manifests[0].id}.manifest.json`);
+    const archiveDigestBefore = fs.readFileSync(firstArchive);
+    const manifestDigestBefore = fs.readFileSync(firstManifest);
+
+    assertAllPairsRemain(box.backupDir, manifests);
+    assert.deepEqual(fs.readFileSync(firstArchive), archiveDigestBefore);
+    assert.deepEqual(fs.readFileSync(firstManifest), manifestDigestBefore);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('pre-operation backups remain intact beyond the former 80-backup pruning threshold', async () => {
+  const box = fixture();
+  try {
+    const manifests = await createMany(box.backupDir, 'pre_policy_update', 81);
+    const firstArchive = path.join(box.backupDir, manifests[0].archive_filename);
+    const firstManifest = path.join(box.backupDir, `${manifests[0].id}.manifest.json`);
+    const archiveDigestBefore = fs.readFileSync(firstArchive);
+    const manifestDigestBefore = fs.readFileSync(firstManifest);
+
+    assertAllPairsRemain(box.backupDir, manifests);
+    assert.deepEqual(fs.readFileSync(firstArchive), archiveDigestBefore);
+    assert.deepEqual(fs.readFileSync(firstManifest), manifestDigestBefore);
+  } finally {
+    box.cleanup();
+  }
+});
