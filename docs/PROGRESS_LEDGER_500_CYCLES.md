@@ -3468,7 +3468,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct health/error/audit disclosure audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 63  
+**Meaningful cycles completed:** 64  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `031fbb9f54d3bce79619f1cdff7c502380b60300`  
 **Next cycle:** Cycle 115 — inspect session-token issuance, cookie/header precedence, token logging, revocation and authentication failure messages; verify secrets never enter URLs, persistent logs or cross-user responses. No live sessions or tokens accessed.
+
+
+## Cycle 115 — Session token transport, query logging and revocation audit
+
+**Objective:** inspect bearer/cookie precedence, token payload and storage, request-target logging, revocation persistence/retention and authentication failure responses.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `src/lib/api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`.
+
+**Positive controls:** ordinary auth is Bearer-header-only; no query-token acceptance; browser token remains module-memory-only; archive cookie is HttpOnly/SameSite=Lax/path-limited; archive handler prefers Bearer and uses cookie only when no Bearer is present; custom tokens are HMAC-signed and expiry-checked; auth failure responses are generic.
+
+**Findings:** RE-190: incident callsites persist `req.originalUrl` including query strings, and `recordSecurityIncident` stores endpoint verbatim; RE-191: revoked session IDs are unbounded and checked with linear array scan; RE-192: signed token contains redundant readable email/role claims. Revalidated unresolved RE-081 durable logout revocation, RE-083 Supabase fallback revocation, RE-084 stable signing key, RE-143 cross-site archive GET and RE-144 production Secure-cookie/proxy dependency.
+
+**Deliverable:** `docs/SESSION_TOKEN_URL_LOGGING_REVOCATION_AUDIT.md`, commit `744b90fa54eff674e707fefc4cffb64e7ccf48f4`. It includes root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for incident schema, revocation schema and token format changes. No live sessions/tokens, login/logout, cookie, proxy, request, database, backup, permission or protected record accessed. No tests run.
+
+**Cycle acceptance:** distinct query-secret persistence and revocation-retention audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 64  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `b161e976c487671d4e4dd8dc751441ba9e8fd7a1`  
+**Next cycle:** Cycle 116 — inspect authorization freshness, role/permission changes, suspension, descendant access and cross-user data isolation; verify every request uses current server-side permissions rather than stale client/token claims. No user permissions or records changed.
