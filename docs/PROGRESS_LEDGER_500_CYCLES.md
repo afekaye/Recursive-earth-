@@ -4911,7 +4911,7 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 **Meaningful cycles completed:** 109  
 **Target:** 500  
 **Last verified documentation checkpoint:** ee012a14b86852740a27ef9d7f4fe58e2aea95ef  
-**Next cycle:** Cycle 169 — inspect CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Do not send live cross-origin requests or change CORS configuration.
+**Superseded parallel draft:** this review is supplemental and not a separate cycle. The canonical Cycle 168 entry follows below; the next meaningful task is the CI/workflow and project archive/export boundary audit recorded there.
 
 
 ## Cycle 168 — Owner bootstrap secret lifecycle and configuration boundary audit
@@ -4954,3 +4954,8 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 **Target:** 500  
 **Last verified documentation checkpoint:** `34c79cbf9412780097d971d6e35cd071649117cd` (Cycle 169 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 170 — audit CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Read-only source review; do not send live cross-origin requests or change CORS configuration.
+
+
+## Parallel-cycle reconciliation — Cycle 168/169
+
+Two parallel drafts were written while the canonical ledger was being updated. The first Cycle 168 entry (docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AND_STATUS_AUDIT.md, ee012a14b86852740a27ef9d7f4fe58e2aea95ef) and the Cycle 169 CORS review (docs/BOOTSTRAP_CORS_AND_CACHE_BOUNDARY_AUDIT.md, ed0aedba3160283533d143377fa252bca34ce935) are supplemental only and do not increment the accepted cycle tally. The canonical Cycle 168 deliverable is docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AUDIT.md, commit 5cc51e283fa951ef3b527ae72551d783df625ccf, which records RE-256, RE-257 and RE-258 and supersedes the narrower parallel Cycle 168 draft. Accepted meaningful-cycle count remains 109. Next meaningful task is Cycle 169: inspect CI/workflow and project archive/export boundaries for accidental inclusion of environment files, local state, signing keys or secret-bearing artifacts; read-only, no archive generation or secret access.
