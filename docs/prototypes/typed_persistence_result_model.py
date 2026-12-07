@@ -54,12 +54,14 @@ class TypedPersistenceModel:
         candidate = deepcopy(self.primary)
         candidate["version"] += 1
         candidate["payload"] = {**candidate["payload"], **deepcopy(payload)}
+        degraded = self.fail_last_good or self.crash_after_primary
         receipt = {
             "operation_id": operation_id,
             "payload_hash": digest,
             "version": candidate["version"],
-            "status": "committed",
+            "status": "committed_degraded" if degraded else "committed",
             "committed": True,
+            "redundancy": "degraded" if degraded else "healthy",
         }
         candidate["receipts"][operation_id] = {
             "payload_hash": digest,
@@ -72,16 +74,17 @@ class TypedPersistenceModel:
         self.in_memory = deepcopy(sealed)
         if self.fail_last_good:
             self.redundancy_degraded = True
-            return {**receipt, "status": "committed_degraded", "redundancy": "degraded"}
+            return dict(receipt)
         self.last_good = deepcopy(sealed)
         self.redundancy_degraded = False
-        return {**receipt, "redundancy": "healthy"}
+        return dict(receipt)
 
     def restart(self):
         if self._valid(self.primary):
             self.in_memory = deepcopy(self.primary)
             return "primary"
         if self._valid(self.last_good):
+            self.primary = deepcopy(self.last_good)
             self.in_memory = deepcopy(self.last_good)
             return "last_good"
         self.corruption_blocked = True
@@ -156,6 +159,25 @@ class TypedPersistenceTests(unittest.TestCase):
         self.store.last_good["payload"]["x"] = "bad"
         self.assertEqual(self.store.restart(), "blocked")
         self.assertTrue(self.store.corruption_blocked)
+
+    def test_tampered_primary_recovery_restores_verified_primary_before_new_writes(self):
+        self.store.commit("op-10", {"workspace": "saved"})
+        self.store.primary["payload"]["workspace"] = "tampered"
+        self.assertEqual(self.store.restart(), "last_good")
+        self.assertTrue(self.store._valid(self.store.primary))
+        result = self.store.commit("op-11", {"next": "write"})
+        self.assertTrue(result["committed"])
+        self.assertEqual(self.store.primary["version"], 2)
+
+    def test_crash_replay_preserves_degraded_redundancy_status(self):
+        self.store.crash_after_primary = True
+        with self.assertRaises(SimulatedCrash):
+            self.store.commit("op-12", {"wallet": 2})
+        self.store.crash_after_primary = False
+        self.store.restart()
+        replay = self.store.commit("op-12", {"wallet": 2})
+        self.assertEqual(replay["status"], "committed_degraded")
+        self.assertEqual(replay["redundancy"], "degraded")
 
     def test_degraded_receipt_survives_restart_from_primary(self):
         self.store.fail_last_good = True
