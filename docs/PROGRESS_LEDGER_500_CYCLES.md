@@ -4788,3 +4788,28 @@ A further read-only inspection of `server.ts` lines 263–285 and `server/ipProt
 **Last verified documentation checkpoint:** `87ddda46e36fd6b14e154673c297ac562e3c69a2`  
 **Next cycle:** Cycle 165 — inspect the in-memory API rate-counter for unbounded key retention, stale timestamp cleanup, attacker-controlled IP cardinality and behavior under trusted-proxy configuration. Read-only; no live traffic.
 
+
+
+## Cycle 165 — In-memory security rate-counter cardinality and retention audit
+
+**Objective:** inspect the suspicious-probe and API request-rate maps for stale timestamp cleanup, unbounded key retention and IP-key trust.
+
+**Finding RE-252:** `SecurityAnomalyMonitor` in `server/ipProtection.ts` stores per-key timestamp arrays in `suspiciousHits` and `apiRouteHits`. Each key's timestamps are filtered to the last 60 seconds only when that same key is used again. Empty/stale keys are never deleted and the maps have no cardinality ceiling or eviction policy. `server.ts` uses `ip:<req.ip>` for API rate keys. Therefore high unique-IP/actor cardinality can grow process memory indefinitely, even though each individual key's timestamp window is bounded. No memory exhaustion was demonstrated.
+
+**Positive controls:** 60-second per-key timestamp filtering; global 240/minute per-IP API ceiling; Express `req.ip` with explicitly configurable trusted proxy hops (0–3), rather than blindly taking the raw first forwarded IP.
+
+**Root cause:** per-key timestamps expire logically, but the map entries themselves are retained forever; there is no TTL deletion or total key bound.
+
+**Preferred solution:** bounded TTL storage for both maps; remove inactive keys after their last event ages out; add a hard cardinality ceiling and metrics; preserve active keys and do not silently evict them (which would reset quotas); apply an explicit fail-closed overflow bucket/429 to new keys when capacity is full. Preserve current thresholds and trusted-IP resolution in the first change. **Alternative:** a reviewed bounded TTL/LRU cache with an overflow bucket, or later a shared atomic TTL store for multi-instance deployments.
+
+**Dependencies/resources:** Owner-approved capacity and overflow behavior; cleanup and metrics seam; unit tests for churn/expiry/active-key retention; proxy tests.  
+**Security/data implications:** memory-exhaustion resilience; avoid quota bypass through eviction; no changes to Owner authority, auth model, permissions, DB/Supabase, production deployment or protected records.  
+**Verification criteria:** many unique inactive keys remain bounded; active keys do not lose quota history during churn; capacity overflow deterministic and fail-closed; expiry resets only after 60 seconds; trusted proxy spoofing tests; isolated memory/load test; full regression/type checks.  
+**Approval/status:** Owner approval required for capacity/overflow behavior. Inspected; finding confirmed statically; solution/alternative designed; no source changes; no runtime tests; not independently verified.  
+**Deliverable:** `docs/SECURITY_RATE_COUNTER_CARDINALITY_AUDIT.md`, commit `ed46687d50f58c7207d532764056ca4478313f9e`.  
+**Cycle acceptance:** distinct unbounded process-memory growth path with root cause, evidence, positive controls, remediation, alternative, dependencies and measurable verification criteria.  
+**Meaningful cycles completed:** 106  
+**Target:** 500  
+**Last verified documentation checkpoint:** `ed46687d50f58c7207d532764056ca4478313f9e`  
+**Next cycle:** Cycle 166 — inspect trusted-proxy hop configuration and IP-derived rate-limit key integrity, including malformed hop values and spoofing resistance. Read-only; do not change runtime configuration or send requests.
+
