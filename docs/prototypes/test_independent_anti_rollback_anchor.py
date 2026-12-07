@@ -34,6 +34,16 @@ class AntiRollbackAnchorTests(unittest.TestCase):
         with self.assertRaises(AnchorUnavailable):
             self.gate.authorize(7, D0)
 
+    def test_invalid_anchor_advance_receipt_is_rejected(self):
+        class BadReceiptAnchor(MemoryAnchorForTests):
+            def compare_and_advance(self, expected_generation, next_epoch, state_digest):
+                super().compare_and_advance(expected_generation, next_epoch, state_digest)
+                return AnchorRecord(next_epoch - 1, state_digest, expected_generation + 1)
+        gate = AntiRollbackGate(BadReceiptAnchor(7, D0))
+        current = gate.authorize(7, D0)
+        with self.assertRaises(AnchorUnavailable):
+            gate.commit(current, 8, D1)
+
     def test_anchor_ahead_after_crash_recovers_only_matching_staged_candidate(self):
         current = self.gate.authorize(7, D0)
         self.gate.commit(current, 8, D1)
