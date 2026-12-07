@@ -44,7 +44,7 @@ A focused GitHub Actions workflow runs the isolated Python test suite when the p
 - [x] Receipt/effect atomic transaction represented and rollback tested.
 - [x] Concurrent duplicate submissions tested.
 - [x] More than 2,000 entries retained and oldest receipt remains replay-protected.
-- [ ] Independent CI run evidence: pending workflow execution.
+- [x] Independent GitHub Actions run `47863431253` on exact test commit `24cc066903626192c53c44b57fa246580dbdb10f`: **9/9 tests passed**; log confirms `Ran 9 tests`, `OK`.
 - [ ] Production integration, real grant verification and real mutation effects: not implemented.
 - [ ] Restart/crash/power-loss and multi-process behavior on the selected production database: not independently validated.
 
@@ -70,7 +70,7 @@ Do not claim production offline reconciliation is account-isolated or durably id
 
 ## Verification
 
-The test workflow is intentionally separate from application build/release checks. Its outcome must be recorded from the actual Actions run before claiming a pass. A green prototype suite does not make the live implementation production-ready.
+The focused test workflow `47863431253` passed on commit `24cc066903626192c53c44b57fa246580dbdb10f`: **9/9 tests passed**, including injected effect-write failure rollback, concurrent duplicate submission, persistence after reopening, principal isolation, expired/revoked grant behavior, and retention beyond 2,000 records. The normal repository PR verification workflow `47863356528` also completed successfully for PR #73. A green prototype suite does not make the live implementation production-ready.
 
 ## Mandatory resolution record
 
