@@ -140,6 +140,26 @@ class OfflineQueueAccountBindingTests(unittest.TestCase):
         result = self.authority.replay("account-B", item, now=NOW)
         self.assertEqual("rejected_unauthorized", result.status)
 
+
+    def test_same_transaction_id_with_different_valid_mutation_is_rejected(self):
+        first = mutation()
+        self.assertEqual("applied", self.authority.replay("account-A", first, now=NOW).status)
+        changed_payload = {"name": "Different action"}
+        changed = mutation(
+            auth=grant(mid="mutation-2", tx="tx-1", payload=changed_payload),
+            mid="mutation-2", tx="tx-1", payload=changed_payload,
+        )
+        result = self.authority.replay("account-A", changed, now=NOW)
+        self.assertEqual("rejected_conflicting_replay", result.status)
+        self.assertIn("different mutation", result.message)
+
+    def test_same_transaction_id_same_mutation_is_idempotent(self):
+        first = mutation()
+        self.assertEqual("applied", self.authority.replay("account-A", first, now=NOW).status)
+        retry = mutation()
+        self.assertEqual("already_applied_idempotent",
+                         self.authority.replay("account-A", retry, now=NOW).status)
+
     def test_evolution_requires_descendant_owner(self):
         endpoint = "/api/descendants/desc-A/evolve"
         auth = grant(scopes=(f"POST:{endpoint}",), mid="evolve-1", tx="evolve-tx",
