@@ -17,7 +17,7 @@ The source and tests are isolated on this branch. Five regression cases were add
 4. Rejection of boolean timestamps.
 5. Cryptographic binding of issuance time.
 
-The expected suite count is 29 test methods. This is a stated test inventory, not a passing result. GitHub Actions execution and independent review remain pending. No test is claimed passed.
+**Verified test result:** GitHub Actions run #8 on exact code/test head `0ea0e3e8b399b55587437055f8a1770e9bd737dc` completed successfully: 29 tests, 0 failures, 0 errors. The first two attempts exposed incomplete positional test fixtures; those failures were corrected and the subsequent exact-head run passed all 29 tests. The final documentation-only commit does not alter the tested source or tests. This verifies the prototype suite only, not production durability or provider integration.
 
 ## Security qualification
 A signed `issued_at` value is not, by itself, trusted proof of time if the issuer's signing key is compromised. Production use requires a trustworthy timestamp source or independently verifiable timestamping, clock-skew policy, protected signing keys, revocation publication and historical-receipt semantics. This model deliberately continues to reject all receipts signed by a revoked key; it does not attempt to distinguish compromise-before-issuance from revocation-after-issuance.
@@ -45,4 +45,4 @@ Prototype and documentation only. No production runtime, database/Supabase, depl
 - RE-143 and RE-144: preserve original evidence and acceptance criteria; do not infer closure.
 
 ## Next action
-Run the isolated suite on this exact branch head, inspect any failures, independently review historical receipt and revocation semantics, and compare trusted timestamp options. Do not merge or integrate without explicit Owner approval.
+Independently review historical receipt and revocation semantics, compare trusted timestamp options, and obtain explicit Owner approval before any integration. Do not merge or integrate without explicit Owner approval.
