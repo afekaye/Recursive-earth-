@@ -4577,3 +4577,28 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Meaningful cycles completed:** 97  
 **Target:** 500  
 **Next cycle:** Cycle 156 — inspect server-side validation and resource bounds for offline reconciliation batches (body size, mutation count, per-record fields, endpoint/method/payload constraints) and define fail-closed limits without sending or replaying mutations.
+
+## Cycle 158 — Owner project archive response, authorization and audit semantics audit
+
+**Objective:** inspect Owner project ZIP response headers/cache policy, Content-Disposition, auth/session checks and audit-event ordering.
+
+**Positive controls:** global middleware sets X-Content-Type-Options: nosniff and applies Cache-Control: no-store, no-cache, must-revalidate, private to /api/ routes. Archive route uses application/zip, attachment disposition with generated timestamp filename, Content-Length and SHA-256 header. No missing cache-control/nosniff defect was found.
+
+**Revalidation of R-005 / competing session authorities:** PR #33 server.ts blob 2a1301ed6ade819c557fed90043b894518b0b861, lines 1937–1952, manually verifies HMAC token and checks legacy store.isSessionRevoked() rather than calling sessionPersistence.authorize(); Supabase fallback also bypasses the dedicated repository. The same code exists in main server.ts lines 1791–1805. A session revoked only in SessionRepository may still pass this custom Owner archive route. This is a concrete special-route instance of the existing competing-authority issue, not a new finding ID or separate count. The lock replacement design now includes route-level acceptance tests for local and Supabase revocation.
+
+**Finding RE-245:** the route records PROJECT_ARCHIVE_DOWNLOADED before setting response headers and sending the ZIP. If the client disconnects or send fails, the audit log still claims a download. No response finish/close tracking exists. This is an audit-accuracy gap; it does not prove the client received or saved the archive.
+
+**Remediation:** record PROJECT_ARCHIVE_GENERATED after build/hash validation; register finish/close handlers and emit exactly one terminal PROJECT_ARCHIVE_RESPONSE_FINISHED or PROJECT_ARCHIVE_RESPONSE_ABORTED event with bytesWritten/correlation ID; never claim user saved/opened the file. Alternative: record only generation and explicitly leave transfer completion unknown. Preserve no-store/nosniff headers and use the authoritative session validator for the custom download path.
+
+**Verification:** simulate successful finish, client abort, socket/send error and duplicate finish/close; assert one correct terminal event; test SessionRepository-only local/Supabase revocation, expiry, suspended Owner and valid Owner; verify cache and nosniff headers remain. No archive request/download was made.
+
+**Approval/status:** Owner approval required for archive audit semantics and auth refactor. Inspected; RE-245 identified; R-005 revalidated; no source/session/backup change; no runtime tests; not independently verified.
+
+**Deliverables:** docs/OWNER_PROJECT_ARCHIVE_RESPONSE_AUDIT_SEMANTICS_AUDIT.md, commit c21b3ce9aaf6fb9f8e648034a54fdceeef635490; docs/AUTH_SESSION_LOCK_REPLACEMENT_DESIGN.md updated in commit 90712986249311ed7ce7cb4b2615e6f43bbb6c9c.
+
+**Cycle acceptance:** distinct response-completion audit defect with evidence, root cause, preferred/alternative solution and measurable verification; session bypass was correctly classified as an existing issue revalidation.
+
+**Meaningful cycles completed:** 99  
+**Target:** 500  
+**Last verified documentation checkpoint:** 90712986249311ed7ce7cb4b2615e6f43bbb6c9  
+**Next cycle:** Cycle 159 — inspect the archive cookie issuance/clearing attributes, token lifetime and CSRF protections for direct browser navigation; determine whether cross-site requests can trigger an Owner archive download. Do not issue cookies or request archives.
