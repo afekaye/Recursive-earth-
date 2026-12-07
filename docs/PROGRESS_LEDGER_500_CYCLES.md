@@ -6492,3 +6492,41 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Next immediate task: re-fetch the exact heads and test/workflow commits for PRs #70–#74; resolve the Cycle 245 base/CI gap; prepare isolated tests for the Cycle 228/229/230/236/237/243/248 review findings; then continue to the next independent issue without duplicating numbered cycles.
 - The existing daily continuation automation remains the sole scheduled job. No duplicate automation was created.
 
+
+
+
+## Continuation update — Cycle 245–250 verification and remediation, 2026-12-07 (supplemental; not a cycle-count acceptance)
+
+**Canonical checkpoint**
+- Canonical accepted count remains **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 remain in the open draft review queue and are not accepted merely because prototype CI has passed.
+- Canonical ledger branch was re-fetched before this append: head `d8928a8316317472c1923ecd0a910c0a7cbe0b2a`; prior ledger blob `ea35253aa9d37b9da4a9d85a79857c4c503264b3`. This is an additive ledger-only update; no main branch, production source or protected data was modified.
+- Finding IDs are preserved. The Cycle 248 grant-state weakness remains part of the existing offline replay/authorization remediation scope; no new RE identifier is assigned here.
+
+**Exact-head verification reconciliation**
+- PR #70 / Cycle 245 current head `eb6a7630495fe86e323b5c3bcf7d2553fee38d23`; the cited successful push workflow run `47852684136` ran on `69336bbdb6664cd7293532d17a60315ed1fa0b6f` and passed 24 tests. GitHub compare confirms the current head is exactly one commit ahead and that commit modifies only `docs/INNOVATION_ENGINE_ATOMIC_FENCED_COMMIT_CYCLE_245.md` (4 additions, 1 deletion); prototype source/tests are unchanged. Therefore the tested source/test content is the same, but no run is attached to the exact PR head. PR #71 base remains the earlier tested commit `69336bbdb6664cd7293532d17a60315ed1fa0b6f`, omitting the Cycle 245 documentation-only follow-up. Keep the sequential documentation/base reconciliation open; do not retarget/rebase/merge without Owner authorization.
+- PR #71 / Cycle 246 head `ce5e2223afcce00522e4107ad5490622d3fa129b`: prototype run `47855964024` and application run `47855964220` succeeded.
+- PR #72 / Cycle 247 head `385311027d90c8a28a22f3c7e52d3687396c3417`: prototype run `47855666308` and application runs `47855666482` / `47855666416` succeeded.
+- PR #73 / Cycle 248 head `c957fde5a922c20a481f4db46c7ec0af7e3afa60`: prototype run `47863524865` and application runs `47863524789` / `47863524947` succeeded.
+- PR #74 / Cycle 249 corrected source commit `1abe3ba57503f1fac3895930039927961b4074f4` has push workflow run `47899789014`, which was still **queued** at the last status check. PR head `b45e4ad4b0f8b482633d8b65f53cfd94ebad212a` has no observed completed run. Do not mark Cycle 249 verified until the corrected suite passes on the final intended source/test content.
+- The earlier CI qualification remains: successful application CI runs for older prototype PRs do not automatically mean their Python prototype suites ran.
+
+**Cycle 250 — isolated remediation branch and PR #75**
+- New branch: `prototype/cycle-250-offline-grant-state-validation-2026-12-07`.
+- Draft PR #75: `https://github.com/afekaye/Recursive-earth-/pull/75`; current head `781a5e7e9d2c7740386a4d2b99b6bdf967c17779`; base is Cycle 248 PR branch `c957fde5a922c20a481f4db46c7ec0af7e3afa60`. PR remains Draft/open/unmerged.
+- Root cause: Cycle 248 model accepted `grant_valid`/`grant_revoked` booleans and could allow a prior receipt lookup for an invalid-but-not-revoked grant, conflating authentic expiry with invalid signature, wrong subject, wrong scope and malformed grants.
+- Isolated remedy: `DurableOfflineLedger` now requires an injected `GrantVerifier`; callers pass opaque grant tokens, and only the injected verifier returns immutable `GrantValidation` decisions. Decisions bind grant ID, authenticated principal, mutation ID, transaction ID, endpoint, method and canonical mutation fingerprint. Invalid, revoked, malformed, unknown, wrong-subject, wrong-scope and verifier-error states fail closed before receipt lookup. Only an authentic, exactly bound expired grant may retrieve its exact prior result; it cannot authorize new execution.
+- The prototype explicitly does **not** implement cryptographic signature verification. Production must supply a separately reviewed server-side verifier and must never accept a client-created decision object.
+- A first exact-head CI run `47913721777` failed: 16 tests, 7 errors because legacy test calls still used the removed boolean API. The test harness was corrected to issue opaque synthetic tokens through an injected test verifier.
+- Final local strict verification: Python 3.13.5; `python -W error::ResourceWarning -m unittest -v test_durable_offline_idempotency.py`: **17 passed, 0 failures, 0 errors**; `python -W error::ResourceWarning -m py_compile durable_offline_idempotency.py test_durable_offline_idempotency.py`: passed.
+- Final exact-head GitHub Actions on `781a5e7e9d2c7740386a4d2b99b6bdf967c17779`: prototype run `47914430624` succeeded; job log confirms `Ran 17 tests` and `OK`. Application verification run `47914430901` succeeded: persistence/authorization tests **88 passed, 0 failed, 2 skipped**; both TypeScript validation jobs passed; production build passed. The two skipped tests remain skipped and are not counted as passes.
+- Scope: synthetic temporary SQLite only. No production application, database, SQL/Supabase, live offline queue, credentials, backups, wallets, permissions, canonical roots, protected descendants, deployment or release changed. No merge requested.
+- **Cycle acceptance:** implementation and exact-head CI evidence are present, but Cycle 250 is not added to the canonical accepted tally while Cycles 220–249 remain under sequential review and reconciliation. Independent review and Owner review of production integration remain outstanding.
+
+**Current resolution states**
+- Cycle 245: tested prototype source/test commit; documentation-only head follow-up; sequential base reconciliation open.
+- Cycle 246–248: exact-head prototype CI succeeded; production integration remains open/approval-gated.
+- Cycle 249: corrected workflow run queued at last observation; not verified.
+- Cycle 250: isolated verifier-injection remediation implemented and exact-head CI passed; Draft/unmerged; not canonically counted.
+- No production finding is marked fixed by these synthetic reference models.
+
+**Next action:** re-fetch PR #74 run `47899789014` and final head; inspect its test job/logs. Then perform the Cycle 228 key-history replay/state-projection verification as the next independent prototype remediation, preserving all historical files and keeping all work isolated. Continue reconciling PRs #70–#75 sequentially; do not merge, retarget or deploy without separate Owner authorization.
