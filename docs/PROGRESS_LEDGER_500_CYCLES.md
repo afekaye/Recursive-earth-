@@ -4933,3 +4933,24 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 **Target:** 500  
 **Last verified documentation checkpoint:** `5cc51e283fa951ef3b527ae72551d783df625ccf` (Cycle 168 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 169 — inspect CI/workflow and project archive/export boundaries for accidental inclusion of environment files, local state, signing keys or secret-bearing artifacts; read-only, no archive generation or secret access.
+
+
+## Cycle 169 — CI, project archive and backup preservation boundary audit
+
+**Objective:** inspect source-control ignore policy, CI secret scanning, project ZIP exclusions and local backup retention/deletion. Read-only; no archive was generated and no backup operation or secret access occurred.
+
+**Findings:**
+- **RE-259:** tracked `main` tree has no `.gitignore`. Local `.env`, state, backup and credential artifacts therefore lack repository-level default ignore protection. Remedy: additive reviewed ignore policy and CI guard; do not untrack/delete existing files without Owner approval.
+- **RE-260:** `projectArchive.ts` excludes common sensitive extensions and obvious local state, but otherwise recursively includes regular files. It does not comprehensively exclude common credential directories/names or scan the exact archive file set for secrets. Remedy: source allowlist or expanded exclusions plus local secret scanning and Owner-visible pre-export manifest. No archive was generated.
+- **RE-261:** `server/backupManager.ts` automatically unlinks stale archive and manifest pairs beyond 50 manual and 80 pre-operation backups. This directly conflicts with the current Owner instruction never to delete/overwrite/discard existing backups. Remedy: disable destructive automatic pruning; use non-destructive capacity warnings and pause new backup creation at a safety ceiling. No backup operation was invoked and no files were deleted.
+
+**Evidence:** `projectArchive.ts` blob `f50a2bcab1b9209ab1675ce4a0ce711e556b9266`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; workflows `ci.yml` blob `4dbac2b40e01ab6639ba6c7f0529cc894531a61c` and `recursive-earth-verify.yml` blob `5026d7d86d7627207921060e0cdc8c2b5625595f`. Full evidence, remediation alternatives, dependencies, data/security implications and acceptance tests: `docs/CI_ARCHIVE_AND_BACKUP_PRESERVATION_AUDIT.md`, commit `34c79cbf9412780097d971d6e35cd071649117cd`, verified fetched blob `7554ab7abaec34d05d7d7c53da4354d2b47b5ff5`.
+
+**Status:** inspected; three findings confirmed statically; solutions designed; no source changes, no archive generation, no backup operation, no secret/data access, no runtime tests; not independently verified. RE-261 is high priority because existing automatic pruning conflicts with the current no-deletion instruction. No finding is marked fixed.
+
+**Cycle acceptance:** distinct source-control, export-boundary and backup-preservation weaknesses have root causes, source evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 110  
+**Target:** 500  
+**Last verified documentation checkpoint:** `34c79cbf9412780097d971d6e35cd071649117cd` (Cycle 169 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 170 — audit CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Read-only source review; do not send live cross-origin requests or change CORS configuration.
