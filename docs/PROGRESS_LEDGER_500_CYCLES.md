@@ -4959,3 +4959,26 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 ## Parallel-cycle reconciliation — Cycle 168/169
 
 Two parallel drafts were written while the canonical ledger was being updated. The first Cycle 168 entry (docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AND_STATUS_AUDIT.md, ee012a14b86852740a27ef9d7f4fe58e2aea95ef) and the Cycle 169 CORS review (docs/BOOTSTRAP_CORS_AND_CACHE_BOUNDARY_AUDIT.md, ed0aedba3160283533d143377fa252bca34ce935) are supplemental only and do not increment the accepted cycle tally. The canonical Cycle 168 deliverable is docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AUDIT.md, commit 5cc51e283fa951ef3b527ae72551d783df625ccf, which records RE-256, RE-257 and RE-258 and supersedes the narrower parallel Cycle 168 draft. Accepted meaningful-cycle count remains 109. Next meaningful task is Cycle 169: inspect CI/workflow and project archive/export boundaries for accidental inclusion of environment files, local state, signing keys or secret-bearing artifacts; read-only, no archive generation or secret access.
+
+
+## Cycle 170 — public authentication endpoint CORS and cache-control audit
+
+**Objective:** inspect cross-origin browser access, API cache headers, Origin handling and malformed JSON responses for public bootstrap/auth routes. Read-only; no live cross-origin request, login, claim, production request or configuration change.
+
+**Positive controls:** no CORS middleware, allow-origin/credentials headers or OPTIONS handler is present; browser cross-origin scripts therefore receive no CORS permission. First-party authenticated API uses in-memory Bearer token, not ambient cookies. Normal API responses receive `Cache-Control: no-store, no-cache, must-revalidate, private`. Claim/login use JSON request bodies; ordinary form-encoded bodies are not parsed by the inspected middleware.
+
+**Findings:**
+- **RE-262:** Express JSON parser is registered before the security-header/API no-store middleware. Parser errors (malformed/oversized JSON) can short-circuit before those headers are installed. Remedy: set baseline headers before parsing and normalize parser errors; preserve import-specific limits.
+- **RE-263:** no explicit server-side Origin/Fetch-Metadata policy exists for state-changing public authentication routes. No current cross-origin bypass was established because CORS is not granted, form bodies are not parsed, and authenticated APIs use Bearer tokens. Remedy: document same-origin policy and add explicit origin/content-type checks after Owner review; never add wildcard CORS.
+- **RE-258 remains open** and is not recounted: public bootstrap endpoint still returns Owner email/configuration booleans to direct clients; lack of CORS only limits browser cross-origin reads and does not make the endpoint private.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `api.ts` blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`; `AuthGate.tsx` blob `aae87bebc8ba23ede82d76da95c95099b4e43229`. Full evidence, conclusions, alternatives, dependencies and acceptance tests: `docs/PUBLIC_AUTH_CORS_AND_CACHE_AUDIT.md`, commit `5c12d2bdf82c1eb2db11c0b2058a8933d3c5c75f`, verified fetched blob `6b9c5120363389e2a357e0c633462ce1a135051f`.
+
+**Status:** inspected; RE-262 confirmed statically; RE-263 defense-in-depth gap documented with no current bypass proven; normal API no-store and no-CORS controls observed in source; no runtime tests or source changes; not independently verified. No finding is marked fixed.
+
+**Cycle acceptance:** middleware-ordering defect and explicit-origin-policy gap have root causes, evidence, preferred/alternative solutions, dependencies, security implications, approval status and measurable verification criteria; positive controls and runtime verification limits are explicit.
+
+**Meaningful cycles completed:** 111  
+**Target:** 500  
+**Last verified documentation checkpoint:** `5c12d2bdf82c1eb2db11c0b2058a8933d3c5c75f` (Cycle 170 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 171 — audit request-body parsing, payload size limits, parser error handling and rate-limit ordering (including special backup-import route); read-only source inspection and isolated test design only.
