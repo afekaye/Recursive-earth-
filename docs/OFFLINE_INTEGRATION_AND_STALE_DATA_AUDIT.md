@@ -63,7 +63,7 @@ The per-user key mitigates direct cross-account snapshot loading in the current 
 - RE-299 remains: RECOIN itself is not queued/reconciled offline.
 - No queue, snapshot, account, token, source, state, database/Supabase or production operation occurred.
 - **Exact next action:** Cycle 194 — audit descendant offline mutation actor authorization, server revision semantics, automatic reconnect retry behavior, conflict handling and whether a queued mutation can be applied after the creator's permissions change. Read-only; do not enqueue or replay mutations.
-- **Meaningful cycles completed:** 135
+- **Meaningful cycles completed:** 134
 - **Target:** 500
 - **Last verified documentation checkpoint:** pending ledger update after this audit commit.
 
