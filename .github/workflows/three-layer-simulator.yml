@@ -1,0 +1,30 @@
+name: Three-layer failover simulator
+
+on:
+  push:
+    branches:
+      - docs/recursive-earth-500-cycle-ledger-2026-12-06
+    paths:
+      - "docs/prototypes/three_layer_failover_simulator.py"
+      - ".github/workflows/three-layer-simulator.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "docs/prototypes/three_layer_failover_simulator.py"
+      - ".github/workflows/three-layer-simulator.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run isolated simulator acceptance tests
+        run: python -m unittest discover -s docs/prototypes -p "three_layer_failover_simulator.py" -v
