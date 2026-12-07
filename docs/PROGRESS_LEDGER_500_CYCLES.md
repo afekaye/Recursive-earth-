@@ -4178,3 +4178,35 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 **Target:** 500  
 **Last verified documentation checkpoint:** 8bdeb2591de7089b47f451f0731b8b6a4a930627  
 **Next cycle:** Cycle 146 — audit the existing security audit-log persistence and retention path to determine whether it can safely support or must remain separate from the proposed recovery journal; inspect append-only guarantees, failure behavior, redaction and backup/retention interactions. No production log mutation.
+
+## Cycle 146 — Security audit-log durability, integrity and retention audit
+
+**Objective:** determine whether the existing application audit-log persistence/archive path can safely support the proposed recovery journal; inspect durable-write reporting, archive integrity, retention and privacy.
+
+**Evidence:**
+- `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`, lines 4831–4841: `recordAudit()` adds the event, calls archive enforcement, calls `persistToDisk()`, starts Supabase projection without awaiting it, and returns the event.
+- Same store blob, lines 2570–2604: `persistToDisk()` returns void and records failures only in `lastPersistError`/console; a failed write pushes another in-memory-only audit event. `recordAudit()` cannot distinguish a durable event from an in-memory-only one.
+- Same store blob, lines 1856–1897: archive failure sets an error and retains overflow in active audit_logs, a positive no-silent-loss safeguard, but the caller ignores the result.
+- `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`, lines 1495–1623, 1476–1493 and 1668–1707: archive chunks and index use SHA-256/read-back verification, but the index/chunks have no external signature or trust anchor.
+- Active audit_logs are capped at 500, while archived chunks/index append without a retention/pruning policy in the inspected path. Archived entries include actor email/resource/details.
+- The audit archive path is under general backupRoot and is not suitable as the recovery journal authority.
+
+**Findings:**
+- **RE-231:** recordAudit() returns an AuditLogEntry even when persistToDisk() failed; persistence returns void and the caller has no durable receipt. Critical audit events may be lost after restart without the caller knowing.
+- **RE-232:** chunk/index SHA checks detect accidental corruption but not malicious rewriting of both files; current archive is not tamper-evident.
+- **RE-233:** archived audit chunks are not pruned/expired in the inspected path, creating unbounded storage and indefinite retention of personal/operational details.
+
+**Remediation:** for RE-231, add a durable AuditWriteResult and propagate persistence/archive status; critical operations must not claim durable audit success without a durable receipt; use an independent error channel for persistence failures. For RE-232, retain SHA checks for corruption detection but add a separate signed append-only security event stream with a dedicated external signing key or independent append-only sink. For RE-233, define Owner-approved retention classes, incident/legal holds, encrypted signed archival, redaction/minimization, capacity monitoring and an audited disposal scheduler; never auto-prune without policy.
+
+**Recovery-journal decision:** do not reuse the general audit archive. It is mutable, hash-only, shares the application backup root, has no durable write receipt and lacks bounded archive retention. The recovery journal must remain separate with the Cycle 145 signer/trust-anchor/privacy model. A non-secret incident reference may be recorded in the app audit log after recovery completes.
+
+**Approval/status:** Owner approval required for audit API changes, critical-operation gating, signed archive format, external sink, retention classes, redaction, migration and deletion policy. Inspected; three findings investigated; solutions and alternatives designed; no code changes; no tests executed in this session; not independently verified. No audit entries, archives, backups, database, session, secret, RECOIN balance or deployment changed.
+
+**Deliverable:** `docs/SECURITY_AUDIT_LOG_DURABILITY_INTEGRITY_RETENTION_AUDIT.md`, commit `cde1107f8b2bdb794df603de2cfb1332785e6ae7`.
+
+**Cycle acceptance:** three distinct audit subsystem weaknesses with exact evidence, root causes, alternatives, security/privacy implications, implementation steps and measurable verification criteria.
+
+**Meaningful cycles completed:** 88  
+**Target:** 500  
+**Last verified documentation checkpoint:** `cde1107f8b2bdb794df603de2cfb1332785e6ae7`  
+**Next cycle:** Cycle 147 — inspect how critical security/Owner operations consume recordAudit() and decide which must require durable audit receipts versus which can remain best-effort; build a route-level impact map without invoking any production operation.
