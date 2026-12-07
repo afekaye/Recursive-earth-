@@ -21,7 +21,7 @@ The issue is not hypothetical: the current data model and call path establish th
 - On account switch, queue reads are filtered to the current principal; other account records remain stored and untouched. Unreadable storage remains distinct from an empty queue.
 
 ## Prototype tests
-A standard-library Python reference model and 17 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, scope tampering, exact endpoint/method scope, signed payload integrity, transaction/endpoint/base-revision substitution, per-account idempotency, replay-status privacy and descendant ownership. The one-use grant now signs the mutation ID, transaction ID, endpoint, method, payload digest and base revision as well as the principal and validity window, preventing a valid grant from being repurposed for altered queued work.
+A standard-library Python reference model and 17 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, scope tampering, exact endpoint/method scope, signed payload integrity, transaction/endpoint/base-revision substitution, per-account idempotency, replay-status privacy and descendant ownership. The one-use grant now signs the mutation ID, transaction ID, endpoint, method, payload digest and base revision as well as the principal and validity window, preventing a valid grant from being repurposed for altered queued work. Independent review found that the first idempotency implementation accepted any new valid mutation reusing an already-processed transaction ID. The processed record is now a per-account transaction-to-fingerprint mapping: identical retries are idempotent, while conflicting reuse is rejected. Two additional tests cover both outcomes.
 
 **Verified result:** Initial GitHub Actions run `47854207290` passed the earlier 13-test model. The model was then strengthened to bind each one-use grant to the exact mutation envelope (payload digest, mutation/transaction IDs, endpoint/method and base revision), adding four substitution/tampering tests. The first 17-test run exposed a fixture collision: both test accounts used the same local mutation ID, causing the in-memory queue fixture to overwrite one record. The fixture was corrected to use distinct IDs. GitHub Actions run `47854616027` passed on corrected source/test commit `87d180673063bed011753883acbc161f9bc3990b`: **17 tests, 0 failures, 0 errors**. A subsequent pull-request validation on head `c7d94652077eb9033a66e09d2f15ea8d20436c96` also passed the dedicated 17-test prototype workflow (run `47854713248`) and all three application checks: server TypeScript, canonical TypeScript, production build, and persistence/authorization test jobs (run `47854713306`), plus typecheck/build (run `47854713702`). These CI runs do not integrate the prototype or verify real IndexedDB/Express account switching; they establish that the existing app baseline still passes and the isolated reference model passes.
 
@@ -35,15 +35,15 @@ HMAC is used only as a test stand-in here. Production requires reviewed asymmetr
 2. A queue item created under A cannot be replayed under B, including create operations.
 3. Server validates a server-issued grant before idempotency or state changes.
 4. Each grant is bound to the exact payload digest, mutation ID, transaction ID, endpoint, method and base revision.
-4. Grants bind principal, method, endpoint, issue/expiry and revocation state.
+5. Grants bind principal, method, endpoint, issue/expiry and revocation state.
 5. Rejected cross-account replay leaves both queue item and server state unchanged.
-6. Idempotency keys are principal-scoped and do not disclose another principal's transaction status.
+6. Idempotency keys are principal-scoped, bind the exact mutation fingerprint, and do not disclose another principal's transaction status; conflicting reuse is rejected.
 7. Owner checks and existing server authorization remain enforced.
 8. Tests cover account switching, grant expiry/revocation/tampering, retries, and restart persistence.
 9. Production integration requires explicit Owner authorization; this prototype does not change application source, database, permissions, deployment or queue data.
 
 ## Resolution register
-- RE-241: root cause evidenced; reference-model remedy drafted; production remediation remains open pending grant architecture review and Owner authorization.
+- RE-241: source root cause evidenced; reference-model remedy drafted. Independent review found and corrected an idempotency fingerprint flaw in the prototype; the updated suite is pending CI. Production remediation remains open pending grant architecture review and Owner authorization.
 - RE-240: separate identity/session draft has CI evidence; integration/review pending.
 - RE-143 / RE-144: preserve original evidence; no closure asserted.
 - Durable atomic writer fencing and anti-rollback transaction: open.
