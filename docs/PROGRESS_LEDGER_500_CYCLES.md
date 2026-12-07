@@ -3188,7 +3188,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct authentication-capability gap independently verified and remediation path preserved. Not marked fixed.
 
-**Meaningful cycles completed:** 50  
+**Meaningful cycles completed:** 51  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `2df1566d61707fb33b8eec2e90848591ecca256d`  
 **Next cycle:** Cycle 102 — inspect account recovery, password reset, Owner claim and session revocation paths for takeover risks and confirm recovery cannot silently elevate a non-Owner to Owner. No credentials or account settings changed.
+
+
+## Cycle 102 — Owner account recovery and session revocation audit
+
+**Objective:** independently verify the existing account-recovery audit against current-main Owner claim, password hashing, session signing, revocation and authentication routes.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`.
+
+**Verified controls:** first-run claim requires a configured 32-character-minimum secret, compares equal-length bytes with `timingSafeEqual`, restricts claim to the configured Owner email and refuses re-claim once `owner_claimed` is true. Password hashing uses salted scrypt and timing-safe comparison. Authentication resolves the current stored user rather than trusting the token role; revoked/suspended users are rejected. Local HMAC sessions expire after 12 hours. Failed claim/login attempts are audited and rate-limited.
+
+**Verified findings:** RE-138: logout appends session ID to local revocation state through void `persistToDisk`, then returns success regardless of durable write outcome; RE-139: absent `SESSION_SECRET`, signing uses a random process-local key, so restart/multi-instance verification is not stable; RE-140: revocation is a local JSON array with no shared multi-layer authority; RE-141: first-run Owner claim ignores nullable pre-operation backup result and the persistence writer's failure outcome; RE-142: inspected custom auth routes include claim/login/logout/me but no application password-reset/change-password/revoke-all flow was found.
+
+**Existing deliverable independently rechecked:** `docs/OWNER_ACCOUNT_RECOVERY_SESSION_REVOCATION_AUDIT.md`, blob `695aaf9c46bfbba745201dcbbd226a215c83a80f`. It contains five findings with root cause, evidence, solutions, alternatives, dependencies, security/data implications, verification criteria, approval and next action.
+
+**Status:** Inspected; source claims independently rechecked; remediation paths documented; Owner approval required for recovery, credential, session and secret-management changes. No credentials, sessions, secrets, account settings, code, SQL/database, backups, permissions, canonical roots or protected descendants changed. No authentication tests run.
+
+**Cycle acceptance:** distinct recovery/session-takeover review independently verified and reconciled into the ledger. No finding is marked fixed.
+
+**Meaningful cycles completed:** 51  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `9df363eec5add3e2ac5ee62e263da8fb1eb66bfd`  
+**Next cycle:** Cycle 103 — inspect session token storage, cookie attributes, CORS/CSRF, proxy trust and origin validation; verify bearer/cookie handling across browsers and future OS layers. No configuration changes.
