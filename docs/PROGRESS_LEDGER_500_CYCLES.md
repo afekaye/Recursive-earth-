@@ -96,6 +96,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 78 | Verified backend exposes audit archive status/errors and keeps active logs on archive failure, but OwnerAuthorityView does not render archive health or call archived-audit endpoint. Identified RE-090: audit archive degradation is not visible in primary Owner UI. | Read-only UI/API finding and complete remediation path committed; no archive operations |
 | 79 | Audited backup Owner panel and pre-operation backup gates. Identified RE-091: UI shows archive count but not automatic-pruning policy/deletion or capacity warnings; RE-092: pre-op backup failures return null but critical callers ignore and continue. Confirmed RE-068 manifest mutation occurs during Owner verification workflow. | Read-only findings and remedies committed; no backup operation or source changes |
 | 80 | Audited encrypted restore commit/rollback. Verified exact primary/.last-good byte snapshots, independent SHA-256 rollback, pre-restore backup gate and fail-closed rollback. Identified RE-093: failed restore audit is not durably recorded locally after exact-byte rollback and status flags may reset. | Read-only finding and complete remedy committed; no restore or file operation |
+| 81 | Audited encrypted backup crypto envelope. Verified AES-256-GCM, scrypt, AAD, hashes, size limits and key zeroing; identified RE-094: AAD optional within current schema; RE-095: synchronous scrypt accepts broad attacker-controlled cost range and can block event loop. | Read-only crypto findings and remedies committed; no bundles/secrets used |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2559,3 +2560,30 @@ Created `docs/ENCRYPTED_RESTORE_ROLLBACK_AUDIT.md`, commit `b476871d016f650e84d4
 **Cycle acceptance:** positive exact-byte rollback controls verified at source level and one new failure-audit gap has a complete remediation path.
 
 **Next cycle:** Cycle 81 — inspect encrypted backup export/import cryptographic envelope, key derivation, authentication and metadata binding without handling live secrets or backup files.
+
+
+## Cycle 81 — Encrypted backup cryptographic envelope audit
+
+**Objective:** inspect encrypted backup export/import cryptography, metadata authentication, KDF bounds and resource behavior.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`.
+- Export function around line 871: scrypt, AES-256-GCM, random salt/IV, AAD, SHA-256 fields and key-buffer zeroing.
+- Import function around line 943: envelope/ciphertext/plaintext limits, KDF parameter bounds, conditional AAD, GCM authentication, bounded gzip and hash/count/structure checks.
+
+### Positive controls verified
+AES-256-GCM, 32-byte derived key, random 32-byte salt/12-byte IV, AAD metadata binding in new exports, ciphertext/compressed/plaintext hashes, 128 MiB decompression ceiling, input/ciphertext limits and derived-key zeroing.
+
+### Findings
+- **RE-094:** exporter always sets aad_bound=true, but importer does not require it for current schema and conditionally skips setAAD when false/missing. Legacy no-AAD envelopes under the same schema can have unauthenticated backup_id/created_at metadata.
+- **RE-095:** importer accepts broad scrypt N/r/p ranges and calls synchronous scryptSync on the request path; high-cost parameters can block the event loop despite fixed maxmem and Owner-only route.
+
+### Deliverable
+Created `docs/ENCRYPTED_BACKUP_CRYPTOGRAPHIC_ENVELOPE_AUDIT.md`, commit `f29884a253e51d452485b05c04e2b301c53fee32`. It defines strict versioned AAD, explicit legacy compatibility, async/allow-listed KDF profiles and resource-budget verification.
+
+### Approval and preservation
+Cryptographic format/import changes require Owner review. No real encrypted backup, passphrase, secret, token, staging directory, source, data, database, backup or permission changed. No tests run.
+
+**Cycle acceptance:** two distinct crypto/resource findings have full remediation paths; positive controls are documented and must be preserved.
+
+**Next cycle:** Cycle 82 — inspect encrypted backup export sanitization and secret-leak detection for nested/encoded credentials and tokens.
