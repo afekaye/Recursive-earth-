@@ -201,10 +201,29 @@ class AtomicFencedCommitTests(unittest.TestCase):
         new_receipt = make_receipt(key=ROTATED_TEST_KEY, key_id=KEY_NEW.key_id)
         self.assertEqual(old_receipt.key_id, KEY_OLD.key_id)
         self.assertEqual(new_receipt.key_id, KEY_NEW.key_id)
-        committed = authority.commit(idempotency_key="old-overlap", lease_epoch=9, lease_token="lease-token-A",
+        committed_old = authority.commit(idempotency_key="old-overlap", lease_epoch=9, lease_token="lease-token-A",
             expected_generation=4, expected_manifest_version=20, expected_current_epoch=12,
             expected_current_digest=D0, candidate_epoch=13, candidate_bytes=B1, durability_receipt=old_receipt)
-        self.assertEqual(committed.state_digest, D1)
+        self.assertEqual(committed_old.state_digest, D1)
+        authority_new = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={KEY_OLD.key_id: KEY_OLD, KEY_NEW.key_id: KEY_NEW},
+            minimum_retention_seconds=3600, clock=lambda: NOW)
+        committed_new = authority_new.commit(idempotency_key="new-overlap", lease_epoch=9, lease_token="lease-token-A",
+            expected_generation=4, expected_manifest_version=20, expected_current_epoch=12,
+            expected_current_digest=D0, candidate_epoch=13, candidate_bytes=B1, durability_receipt=new_receipt)
+        self.assertEqual(committed_new.state_digest, D1)
+
+    def test_key_id_is_covered_by_receipt_signature(self):
+        valid = make_receipt()
+        tampered = StorageDurabilityReceipt(valid.object_id, valid.object_version, valid.digest,
+            valid.size_bytes, valid.retained_until, valid.issuer, KEY_NEW.key_id, valid.signature)
+        authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={KEY_OLD.key_id: KEY_OLD, KEY_NEW.key_id: KEY_NEW},
+            minimum_retention_seconds=3600, clock=lambda: NOW)
+        with self.assertRaisesRegex(CommitRejected, "signature invalid"):
+            authority.commit(idempotency_key="tampered-key-id", lease_epoch=9, lease_token="lease-token-A",
+                expected_generation=4, expected_manifest_version=20, expected_current_epoch=12,
+                expected_current_digest=D0, candidate_epoch=13, candidate_bytes=B1, durability_receipt=tampered)
 
     def test_revoked_writer_cannot_replay_old_idempotency_receipt(self):
         self.request("committed")
