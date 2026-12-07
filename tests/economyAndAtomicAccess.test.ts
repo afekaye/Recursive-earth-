@@ -421,3 +421,40 @@ test('RECOIN verified rewards, login rewards and transfers roll back completely 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('a verified RECOIN reward never substitutes for explicit Owner approval of a LOVE value item', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-owner-approval-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+
+    const stewardResult = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Steward verified idea',
+      description: 'This verified contribution must not imply Owner authorization.',
+    }, steward);
+    assert.equal(stewardResult.ok, true);
+    assert.ok((stewardResult.value_item?.valuation_units ?? 0) > 0);
+    assert.equal(stewardResult.value_item?.owner_approved, false,
+      'a successful RECOIN award is not an Owner approval');
+    assert.equal(stewardResult.value_item?.external_market_claim, false);
+    assert.equal(stewardResult.value_item?.legal_review_status, 'internal_unit_only');
+
+    const ownerResult = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Owner approved idea',
+      description: 'Owner-originated contribution is explicitly Owner-authorized.',
+    }, owner);
+    assert.equal(ownerResult.ok, true);
+    assert.equal(ownerResult.value_item?.owner_approved, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
