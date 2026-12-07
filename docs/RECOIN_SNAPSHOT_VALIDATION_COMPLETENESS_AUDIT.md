@@ -24,7 +24,7 @@ Draft PR #32 getRecoinCloudSnapshot() includes:
 
 The snapshot does not include local cloud revision metadata; that is kept separately as recoin_cloud_revision. This separation is reasonable if revision is treated as synchronization metadata, not financial state.
 
-**Correction to Cycle 90:** the earlier statement that current-main RECOIN ledger is capped at 300 was incorrect. A source scan of current main found slice(0,300) only for security_incidents and social_messages, not recoin_ledger. RECOIN ledger reads are sliced for UI display (e.g. 80 recent entries), but the persisted ledger array itself is not truncated in the inspected main store. Draft PR #32 also serializes the full ledger array. RE-105 is therefore refined: the cloud mutation table is an idempotency/audit index, not a full event journal, but the latest cloud snapshot contains the full ledger array as of that revision. The remaining weakness is lack of historical cloud snapshots if the current snapshot is lost/corrupted, not a 300-entry local truncation.
+**Correction to Cycle 90 — superseded by Cycle 94:** the initial Cycle 92 correction was wrong because the store.ts file used for the comparison came from draft PR #32, not main. Current main does truncate recoin_ledger to 300 in awardVerifiedRecoin() and awardLoginCoin(). Draft PR #32 removes those caps and serializes the full ledger. Cycle 90's original 300-entry finding was correct. RE-105 still concerns the cloud mutation table being an idempotency index rather than a historical snapshot archive; the current-main local truncation is tracked separately as RE-114/RE-115 in Cycle 94.
 
 ## 2. RE-109 — Cloud snapshot validator accepts incomplete financial invariants
 
@@ -114,6 +114,10 @@ Inject failure after primary rename but before .last-good; assert memory, primar
 
 Read-only source inspection of draft PR #32 and current-main ledger append paths. No RPC, data hydration, financial mutation, SQL, schema, permission, secret, backup, canonical root or protected descendant changed. No tests run.
 
-RE-109–RE-111 each have root cause, evidence, solution, alternative, dependencies, security/data implications, verification criteria, approval status and exact next action. Cycle 90's ledger-cap statement is explicitly corrected above and must not be repeated as a current-main fact.
+RE-109–RE-111 each have root cause, evidence, solution, alternative, dependencies, security/data implications, verification criteria, approval status and exact next action. Cycle 90's original ledger-cap finding is correct; the intermediate Cycle 92 correction was erroneous and is superseded by Cycle 94.
 
 **Next cycle:** Cycle 93 — build isolated RECOIN snapshot validator fixtures for wallet, ledger, policy, relationship, loan and payload-size invariants; test rejection/round-trip without live data.
+
+
+## Cycle 94 correction
+The Cycle 92 branch comparison used the draft PR #32 store.ts (which removes the ledger cap) while describing it as current main. Current-main blob 030aee399229c5a0a5975eac80343fec101173f3 has ledger.slice(0,300) in awardVerifiedRecoin() and awardLoginCoin(). Cycle 90's original finding was correct. This document's earlier contrary statement is superseded; see RE-114/RE-115 in Cycle 94.
