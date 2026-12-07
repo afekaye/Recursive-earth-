@@ -4155,3 +4155,26 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 **Target:** 500  
 **Last verified documentation checkpoint:** `417cb3dfe7b18fa6796d78b448a45b103e619265`  
 **Next cycle:** Cycle 145 — audit whether the session recovery journal itself can be made durable and tamper-evident without becoming a second source of truth or leaking secrets; define its retention, access and privacy boundaries.
+
+## Cycle 145 — Recovery journal durability, tamper-evidence and privacy design
+
+**Objective:** evaluate whether the proposed session recovery journal can be durable and tamper-evident without becoming a second session/revocation authority or exposing secrets/personal data.
+
+**Finding:** a local append-only file or hash chain alone is not strong tamper evidence against an actor who can rewrite the whole journal. The journal must not be treated as a session source of truth or hold session IDs, token fingerprints, bearer tokens, passwords or HMAC key values.
+
+**Deliverable:** docs/SESSION_RECOVERY_JOURNAL_INTEGRITY_PRIVACY_DESIGN.md, commit 8bdeb2591de7089b47f451f0731b8b6a4a930627.
+
+**Resolution:** designed a canonical versioned event format with monotonic sequence and previous-event hash; dedicated Ed25519/equivalent signing key held outside the recovery host/session directory or independently controlled append-only audit sink; pinned trust anchor; write-ahead intent, fsync-before-action, postcondition verification and crash reconciliation; one writer under verified OS-handle lock; opaque path IDs; restricted artifact hashes; no session/token/key data; no automatic pruning; signed incident summary and Owner-approved retention. If signing infrastructure is unavailable, only manual two-person evidence or local corruption-detection mode is permitted; high-risk automated recovery remains halted.
+
+**Alternative:** independently controlled append-only audit sink; two-person manual evidence log; local hash chain only for disposable test/corruption detection, never as production tamper-proof evidence.
+
+**Verification:** deterministic canonical hashes; tamper/reorder/drop/duplicate event rejection; full-journal replacement fails external signature verification; wrong/retired key fails closed; crash injection before/after intent and filesystem action; journal fsync failure; concurrent writer; symlink/permission attack; no secrets or personal profile data in logs; retention enforcement; journal cannot change SessionRepository authorization.
+
+**Approval/status:** Owner approval required for journal format, signing key/service, retention, external audit sink, encryption, operator identity and production use. Design only; no implementation or tests; not independently verified. No secret, session, marker, backup, database or deployment changed.
+
+**Cycle acceptance:** distinct integrity/privacy design with root cause, preferred/alternative solutions, dependencies, security/data implications, implementation protocol and measurable verification criteria.
+
+**Meaningful cycles completed:** 87  
+**Target:** 500  
+**Last verified documentation checkpoint:** 8bdeb2591de7089b47f451f0731b8b6a4a930627  
+**Next cycle:** Cycle 146 — audit the existing security audit-log persistence and retention path to determine whether it can safely support or must remain separate from the proposed recovery journal; inspect append-only guarantees, failure behavior, redaction and backup/retention interactions. No production log mutation.
