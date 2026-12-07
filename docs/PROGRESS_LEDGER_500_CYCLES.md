@@ -12,6 +12,17 @@ Section 3A, Mandatory Fix-or-Solution, applies to all 500 cycles and every later
 
 Owner authority remains supreme. This ledger does not authorize code changes, SQL/database changes, migrations, permission changes, deployment, financial commitments, cloud-sync activation, physical quantum hardware, external sharing, or destructive actions. Preserve canonical roots, historical records, protected descendants, backups, and existing application data. Stage 1B remains unauthorized.
 
+## Canonical reconciliation status — 7 December 2026
+
+**Canonical accepted-cycle records: 151 / 500.** This count is derived from 150 distinct cycle numbers with an explicit acceptance block in the pre-reconciliation ledger, plus Cycle 202, whose reconciliation deliverable is now accepted after Owner approval. It is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+
+**Canonical structure:** 179 numbered cycle headings; 9 repeated headings are retained as separately labelled supplemental reports, not additional cycles. The 188 original report sections remain present. **28 numbered entries still lack an explicit acceptance block** and are not counted.
+
+**Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
+
+**Application/source code, project data, backups, database/Supabase, permissions and deployment were not changed.** Full mapping and verification: [Canonical reconciliation record](PROGRESS_LEDGER_CANONICAL_RECONCILIATION.md).
+
+
 ## Cycle summary
 
 | Cycle | Objective and verified result | Status |
@@ -115,7 +126,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 97 | Mapped all RECOIN reward call sites and auth routes. Identified RE-121 login rewards bypass daily cap; RE-122 canned sandbox earns verified-fix reward; RE-123 challenge reward lacks independent validation; RE-124 BALANCE uses heuristic scores; RE-125 reward falsely sets owner_approved; RE-126 double-credits intelligence pool; RE-127 ULVEES claims Treasury source without debit; RE-128 NEGATIVE/BALANCE routes bypass sector access and expose global challenges. | Read-only critical findings and complete remedies committed; no financial/permission actions |
 | 98 | Audited LOVE contribution, value registry and ULVEES commit flow. Refined RE-125: verified/owner-approved flags are derived from reward outcome; pending/zero-reward contributions can be marked verified and valued. Identified RE-129 split persistence and RE-130 evidence hash omits evidence payload. | State-machine design and remedies committed; no contribution/financial operations |
 
-**Meaningful cycles completed:** 49  
+**Historical reported tally (unverified):** 49  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -3166,7 +3177,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct Owner financial-policy control audit recovered and independently rechecked. No finding is marked fixed.
 
-**Meaningful cycles completed:** 50  
+**Historical reported tally (unverified):** 50  
 **Target:** 500  
 **Last verified source baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`  
 **Last verified documentation checkpoint:** ledger branch `docs/recursive-earth-500-cycle-ledger-2026-12-06`; latest ledger update commit pending verification.
@@ -3188,7 +3199,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct authentication-capability gap independently verified and remediation path preserved. Not marked fixed.
 
-**Meaningful cycles completed:** 51  
+**Historical reported tally (unverified):** 51  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `2df1566d61707fb33b8eec2e90848591ecca256d`  
 **Next cycle:** Cycle 102 — inspect account recovery, password reset, Owner claim and session revocation paths for takeover risks and confirm recovery cannot silently elevate a non-Owner to Owner. No credentials or account settings changed.
@@ -3210,7 +3221,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct recovery/session-takeover review independently verified and reconciled into the ledger. No finding is marked fixed.
 
-**Meaningful cycles completed:** 52  
+**Historical reported tally (unverified):** 52  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `9df363eec5add3e2ac5ee62e263da8fb1eb66bfd`  
 **Next cycle:** Cycle 103 — inspect session token storage, cookie attributes, CORS/CSRF, proxy trust and origin validation; verify bearer/cookie handling across browsers and future OS layers. No configuration changes.
@@ -3232,7 +3243,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct session transport and cross-site archive trigger audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 53  
+**Historical reported tally (unverified):** 53  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `df5e394879590890d6b07975c76645f5470c56e2`  
 **Next cycle:** Cycle 104 — inspect production-build/runtime security headers, archive inclusion/exclusion and deployment ingress assumptions; verify secret files and runtime state cannot enter project exports. No archive generation or deployment.
@@ -3254,7 +3265,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct archive-exclusion and production security-header audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 54  
+**Historical reported tally (unverified):** 54  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `794beef30545df4d105266a17bcfa89857554975`  
 **Next cycle:** Cycle 105 — inspect three-layer recovery design/simulator against independent failure domains, shared journals/checkpoints, fencing, reconciliation and safe rejoin; identify unmodeled crash/partition cases. No production failover or infrastructure changes.
@@ -3274,7 +3285,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct failure-model and simulator correctness audit with complete remediation paths. No production failover capability claimed.
 
-**Meaningful cycles completed:** 55  
+**Historical reported tally (unverified):** 55  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `fc461af3ed02cd57d77aaaeb971363b6b2615475`  
 **Next cycle:** Cycle 106 — inspect offline mutation queue semantics and browser persistence tests against three-layer outbox/replay requirements; identify lost-work, duplicate-replay and conflict-resolution gaps. No live user data or production sync changes.
@@ -3296,7 +3307,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct offline queue/account-isolation and replay audit with complete remediation paths. No offline durability or cross-account safety is claimed as fixed.
 
-**Meaningful cycles completed:** 56  
+**Historical reported tally (unverified):** 56  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `7d55220cc677858b949f7932e9ce97d3afbb9826`  
 **Next cycle:** Cycle 107 — inspect server-side offline mutation authorization, descendant creation/evolution invariants and atomic persistence failure paths; ensure batch replay cannot partially commit or report false success. No live mutations.
@@ -3318,7 +3329,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct offline replay atomicity defect and false-success path documented with credible fixes and fault-injection criteria. No issue marked fixed.
 
-**Meaningful cycles completed:** 57  
+**Historical reported tally (unverified):** 57  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `9de289a5941cdc7606da6c78520714dd8bbc49c5`  
 **Next cycle:** Cycle 108 — inspect atomic-write and last-good/rollback crash ordering and recovery selection; verify failed candidate state cannot replace the last verified checkpoint. No recovery or file mutation on live data.
@@ -3342,7 +3353,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct recovery failure-path audit with three evidence-backed remediation records. No issue marked fixed solely from a proposal.
 
-**Meaningful cycles completed:** 58  
+**Historical reported tally (unverified):** 58  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `2eaa6eff57dd796a96e8d1c012236fc5ed93ce02`  
 **Next cycle:** Cycle 109 — inspect quarantine copy fallback, backup-manifest verification, retention and candidate ordering for any remaining path that can overwrite or discard unverified recovery evidence. No live backup/recovery operation.
@@ -3362,7 +3373,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup-preservation and manifest-path safety audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 59  
+**Historical reported tally (unverified):** 59  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `de1cf2a47ef6e7b0ee491197f4790d212277e64d`  
 **Next cycle:** Cycle 110 — inspect backup creation/manifest generation for immutable artifact identity, unique naming, write ordering and verification-before-advertisement; propose safe additive improvements without creating backups. No live backup creation.
@@ -3382,7 +3393,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup artifact integrity audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 60  
+**Historical reported tally (unverified):** 60  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `667c48e971a074f53221926e905ac799fe71dd96`  
 **Next cycle:** Cycle 111 — inspect backup manifest schema/version compatibility, timestamp ordering, archive format evolution and recovery candidate selection; ensure older verified backups remain readable without mutation. No live backup access or migration.
@@ -3402,7 +3413,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup compatibility and recovery-selection audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 61  
+**Historical reported tally (unverified):** 61  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `31f614cd8878411f8c2b394bd0c5a453f5fc0831`  
 **Next cycle:** Cycle 112 — inspect encrypted backup import/restore format validation, KDF/AEAD parameter bounds, staged import lifecycle and cleanup safeguards; verify no unapproved live restore can occur. No import, restore or cleanup operation.
@@ -3424,7 +3435,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct encrypted import security and restore safety audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 62  
+**Historical reported tally (unverified):** 62  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
 **Next cycle:** Cycle 113 — inspect encrypted export sanitization and secret-leak prevention across runtime environment keys, nested state fields, audit/log content and user metadata; identify false negatives and unsafe error disclosure. No export or secret access.
@@ -3446,7 +3457,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct source-derived secret inventory and sanitizer false-negative audit with complete remediation paths. No secret-sanitization issue marked fixed.
 
-**Meaningful cycles completed:** 63  
+**Historical reported tally (unverified):** 63  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `d03515ceee2fe6df7cc2d1404e0da16462f512ad`  
 **Next cycle:** Cycle 114 — inspect audit-log, error and health-report serialization for credential, personal-data and internal-path disclosure; verify Owner-only diagnostics are redacted before client responses and persistent logs. No secret values or live logs accessed.
@@ -3468,7 +3479,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct health/error/audit disclosure audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 64  
+**Historical reported tally (unverified):** 64  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `031fbb9f54d3bce79619f1cdff7c502380b60300`  
 **Next cycle:** Cycle 115 — inspect session-token issuance, cookie/header precedence, token logging, revocation and authentication failure messages; verify secrets never enter URLs, persistent logs or cross-user responses. No live sessions or tokens accessed.
@@ -3490,7 +3501,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct query-secret persistence and revocation-retention audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 65  
+**Historical reported tally (unverified):** 65  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `b161e976c487671d4e4dd8dc751441ba9e8fd7a1`  
 **Next cycle:** Cycle 116 — inspect authorization freshness, role/permission changes, suspension, descendant access and cross-user data isolation; verify every request uses current server-side permissions rather than stale client/token claims. No user permissions or records changed.
@@ -3512,7 +3523,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct role-boundary and cross-user data exposure audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 66  
+**Historical reported tally (unverified):** 66  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `744b90fa54eff674e707fefc4cffb64e7ccf48f4`  
 **Next cycle:** Cycle 117 — inspect all write-side authorization checks and Owner approval boundaries for user governance, descendant mutation, quantum hardware, external sharing, commercialization and RECOIN transfer/lending; verify client-supplied role/owner flags cannot override server authority. No permissions or financial operations changed.
@@ -3534,7 +3545,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct Owner approval bypass and lending capability gap audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 67  
+**Historical reported tally (unverified):** 67  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `66d52e60d4e1c1117b944673023dd39dc6997035`  
 **Next cycle:** Cycle 118 — inspect Owner policy update paths and pre-operation backup gating across every privileged mutation; verify no Owner policy or governance change can proceed when its required recovery checkpoint is absent or unverified. No policy change or backup operation.
@@ -3554,7 +3565,7 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct expanded privileged-mutation inventory with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 68  
+**Historical reported tally (unverified):** 68  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `59ae3b00731aab3cfde78d74aae44981f6bdd358`  
 **Next cycle:** Cycle 119 — inspect persistence commit/rollback semantics for every critical mutator; determine whether persistToDisk failure leaves in-memory changes, disk state and API success responses inconsistent, and design a typed durable commit outcome. No live state mutation or fault injection against production data.
@@ -3581,7 +3592,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct restore-commit and last-good verification audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 69  
+**Historical reported tally (unverified):** 69  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `0474b6c83c2ef26665a3ea07b0fac09c2cc3279b`  
 **Next cycle:** Cycle 120 — inspect offline replay and nested mutation transaction boundaries, including RECOIN reward side effects, rollback failure handling and idempotency records; determine whether every replayed mutation commits atomically or can partially persist. No offline mutations or financial operations submitted.
@@ -3603,7 +3614,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct offline replay input/resource-exhaustion findings with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 70  
+**Historical reported tally (unverified):** 70  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `852da19236c94fb17eeb76cc3db1ef2f6743aaca`  
 **Next cycle:** Cycle 121 — inspect RECOIN reward eligibility, value verification, approval state, ledger posting and contribution lifecycle; determine whether any unverified or automatically self-approved value can create spendable balance. No rewards, balances or transactions changed.
@@ -3625,7 +3636,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct reward eligibility and financial-state misrepresentation audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 71  
+**Historical reported tally (unverified):** 71  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `de6494e95b65713b7ca1055cfd5caddbe569899f`  
 **Next cycle:** Cycle 122 — inspect wallet issuance/debit accounting, transfer posting, treasury reconciliation, ledger retention and balance recomputation; verify that every balance change has a matched immutable journal event and that reports can be independently reconciled. No RECOIN transaction or balance change.
@@ -3647,7 +3658,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct read-side wallet mutation and Owner reconciliation defects with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 71  
+**Historical reported tally (unverified):** 71  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `76294a174a3421c672ff1ad5f041d358e27c2f52`  
 **Next cycle:** Cycle 123 — inspect wallet and ledger validation on startup/import/restore, numeric invariants, schema versioning and reconciliation; determine whether corrupted or malformed RECOIN records can be loaded or silently normalized. No import, restore, database or balance mutation.
@@ -3671,7 +3682,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Status:** Inspected; investigated; solution designed; awaiting Owner approval; not implemented; not tested at runtime; not independently runtime-verified.
 
-**Meaningful cycles completed:** 72  
+**Historical reported tally (unverified):** 72  
 **Target:** 500  
 **Previous verified documentation checkpoint:** `9186baeb860db09d49b476a93879aa7e3abe32a7`  
 **Next cycle:** Cycle 124 — inspect RECOIN schema evolution and legacy backup compatibility: determine whether state version is explicit, migrations are deterministic/lossless, and old backup candidates are migrated consistently across startup and restore. No live migration or restore.
@@ -3695,7 +3706,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Status:** Inspected; investigated; solution designed; awaiting Owner approval; not implemented; not runtime-tested; not independently runtime-verified.
 
-**Meaningful cycles completed:** 73  
+**Historical reported tally (unverified):** 73  
 **Target:** 500  
 **Previous verified documentation checkpoint:** `fa8e0a6ffe9b7d10dafd4aae6ee4974196e8390f`  
 **Next cycle:** Cycle 125 — audit RECOIN numeric boundaries and conversion semantics end-to-end, including API parsing, integer rounding, overflow, negative/fractional values, wallet bucket arithmetic and report aggregation. No financial operations or balance changes.
@@ -3719,7 +3730,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Status:** Inspected; investigated; solutions designed; awaiting Owner approval; not implemented; not runtime-tested; not independently runtime-verified.
 
-**Meaningful cycles completed:** 74  
+**Historical reported tally (unverified):** 74  
 **Target:** 500  
 **Previous verified documentation checkpoint:** `07ba9d8ec4edb485b8330c22d3d636daa82fd35d`  
 **Next cycle:** Cycle 126 — audit RECOIN wallet bucket invariants and derived balance/reporting projections across all roles and endpoints; check for double counting, negative/overlapping buckets, overflow, inconsistent totals and disclosure of stale or uncommitted balances. No wallet or balance mutation.
@@ -3747,7 +3758,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct, documented resource-exhaustion/cost-control finding with root cause, evidence, alternatives, dependencies, security/data implications, implementation steps, verification criteria, approval status and exact next action.
 
-**Meaningful cycles completed:** 75  
+**Historical reported tally (unverified):** 75  
 **Target:** 500  
 **Last verified documentation checkpoint:** `c8b9eb723352b90ea8d74e0a467bc71543781e2b`  
 **Next cycle:** Cycle 128 — inspect AFEKAYE structured-response validation and persistence failure handling. Determine whether malformed/incomplete provider output can be stored or displayed as a successful analysis; distinguish from request-budget and session-retention findings. No provider calls or session mutations.
@@ -3775,7 +3786,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct provider-output integrity defect documented with root cause, evidence, alternatives, dependencies, security/data implications, implementation and verification steps, approval status and exact next action.
 
-**Meaningful cycles completed:** 76  
+**Historical reported tally (unverified):** 76  
 **Target:** 500  
 **Last verified documentation checkpoint:** `0111248f2b8af8cef96cad6ecac364365ceb986a`  
 **Next cycle:** Cycle 129 — inspect AFEKAYE investigation history access, storage persistence and export/clear controls. Reconcile the existing RE-078/RE-080 retention and user-control findings without counting duplicates; identify any separate authorization, confidentiality or failure-propagation defect. No session deletion or mutation.
@@ -3803,7 +3814,7 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct evidence-provenance defect documented with root cause, evidence, alternatives, dependencies, security/data implications, implementation and verification steps, approval status and exact next action.
 
-**Meaningful cycles completed:** 77  
+**Historical reported tally (unverified):** 77  
 **Target:** 500  
 **Last verified documentation checkpoint:** `ba0643198dd23404546b2084aa6a205f27439413`  
 **Next cycle:** Cycle 130 — inspect AFEKAYE history authorization, persistence and retention controls. Revalidate RE-078/RE-080 without recounting; examine Supabase projection gates and failure reporting read-only. No session deletion, database operation or cloud-sync activation.
@@ -3849,7 +3860,7 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 
 **Cycle acceptance:** distinct desktop data-recovery contract gap with evidence, impact, alternative solution, dependencies, security/data implications, measurable tests, approval status and next action.
 
-**Meaningful cycles completed:** 78  
+**Historical reported tally (unverified):** 78  
 **Target:** 500  
 **Last verified documentation checkpoint:** `085efcf6c40c51f433916bb52773bc198d30fa10`  
 **Next cycle:** Cycle 134 — inspect offline snapshot persistence durability and failure reporting (write completion, transaction atomicity, quota/eviction behavior and per-user isolation) without changing stored snapshots or activating sync.
@@ -3881,13 +3892,13 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 
 **Cycle acceptance:** distinct offline recovery durability/eviction gap documented with root cause, evidence, preferred and alternative solutions, dependencies, security/data implications, implementation and independent verification criteria, approval status and exact next action.
 
-**Meaningful cycles completed:** 79  
+**Historical reported tally (unverified):** 79  
 **Target:** 500  
 **Last verified documentation checkpoint:** `4fe399e5703b7c803435b9fb32d7a7df1ac3d4fa`  
 **Next cycle:** Cycle 135 — inspect offline snapshot hydration and application-state application for runtime schema validation, stale/corrupt-record handling and safe fallback. Reconcile with existing snapshot validation findings before counting any new issue. No browser storage mutation or cloud sync.
 
 
-## Cycle 134 — Offline snapshot durability and failure-reporting audit
+## Supplemental report (Cycle 134) — Offline snapshot durability and failure-reporting audit [originally recorded under Cycle 134]
 
 **Objective:** inspect active offline snapshot persistence, ecosystem and desktop callers, and tests for transaction completion, failure observability, browser quota/eviction behavior, persistence status and per-user isolation.
 
@@ -3897,7 +3908,7 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 - `src/components/desktop/DesktopEnvironment.tsx`, blob `edf0466e844272e5d5706a2acba6a3163c30c905`, lines 394–418: desktop writes are serialized and failure is surfaced, but the boolean contract loses the diagnostic cause.
 - `tests/offlineSyncPersistence.test.ts`, blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`: covers IndexedDB unavailable and queue ordering, not quota, blocked open/upgrade, abort, eviction, persistent-storage permission or actual browser crash/restart durability.
 
-**Finding:** RE-224 — local snapshots are browser-managed IndexedDB records, not guaranteed permanent recovery points. Although a successful transaction completion is correctly awaited, the save API collapses quota, blocked, security, abort and other failures into a boolean, preventing accurate diagnosis and retry classification. The inspected module does not surface quota estimates or persistent-storage grant status. Browser eviction behavior and actual crash/restart retention on supported devices have not been tested. This is distinct from RE-223: RE-223 concerns absence of generic child-app draft checkpoints; RE-224 concerns durability and observability of the shared IndexedDB snapshot store itself.
+**Revalidation:** RE-224 — local snapshots are browser-managed IndexedDB records, not guaranteed permanent recovery points. Although a successful transaction completion is correctly awaited, the save API collapses quota, blocked, security, abort and other failures into a boolean, preventing accurate diagnosis and retry classification. The inspected module does not surface quota estimates or persistent-storage grant status. Browser eviction behavior and actual crash/restart retention on supported devices have not been tested. This is distinct from RE-223: RE-223 concerns absence of generic child-app draft checkpoints; RE-224 concerns durability and observability of the shared IndexedDB snapshot store itself.
 
 **Resolution:** preferred path is a typed save result (saved/quota/blocked/unavailable/aborted/security/unknown) with safe bounded diagnostics while preserving transaction-complete as the success boundary. Add feature-detected approximate quota reporting and request persistent storage only under a transparent, Owner-approved/user-consented policy. Never imply a grant guarantees permanent storage. Preserve the last committed snapshot on failure and never auto-clear/prune storage to recover quota. Alternative: classify browser storage as a best-effort cache and require an independently approved backup/checkpoint route before claiming durable offline recovery; do not activate cloud sync or external upload without approval.
 
@@ -3909,7 +3920,7 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 
 **Cycle acceptance:** distinct offline persistence durability/failure-observability issue with evidence, root cause, alternative path, dependencies, data/security implications, measurable verification criteria, approval blocker and next action.
 
-**Meaningful cycles completed:** 79  
+**Historical reported tally (unverified):** 79  
 **Target:** 500  
 **Last verified documentation checkpoint:** `eb4b1a91bf8b4a0d56f78624601f116c9d97db2c`  
 **Next cycle:** Cycle 135 — inspect the complete local snapshot lifecycle for stale-account isolation, authentication transitions, sign-out and account switching; trace every active snapshot read/write key and restore gate. No stored data deletion, mutation or cross-account access attempt.
@@ -3942,13 +3953,13 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 
 **Cycle acceptance:** two distinct findings with root causes, evidence, preferred and alternative remediation, dependencies, security/data implications, implementation steps, measurable independent-verification criteria, approval status and exact next actions.
 
-**Meaningful cycles completed:** 80  
+**Historical reported tally (unverified):** 80  
 **Target:** 500  
 **Last verified documentation checkpoint:** `94999aa345097aef91c7c54697e3482f0f4b89d3`  
 **Next cycle:** Cycle 136 — inspect offline queue creation, persistence and account-switch lifecycle against RE-154; determine whether any distinct durability/replay issue exists beyond the global actor-binding defect. Do not replay, delete, migrate or mutate queued records.
 
 
-## Cycle 135 — Local snapshot account-isolation and authentication-transition audit
+## Supplemental report (Cycle 135) — Local snapshot account-isolation and authentication-transition audit [originally recorded under Cycle 135]
 
 **Objective:** trace active local snapshot keys, asynchronous ecosystem loads, authentication transitions, sign-out and account switching for stale-session and cross-account isolation risks.
 
@@ -3958,7 +3969,7 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 - `src/components/AuthGate.tsx`, blob `95ddd11385f7f5ba41172dfbd048d36ae825df26`: login sets the in-memory token and invokes the auth callback; no common session epoch invalidation is visible.
 - User-qualified snapshot keys are used by the inspected active ecosystem and desktop call sites, but they do not prevent stale promises from applying data to shared in-memory state.
 
-**Finding:** RE-225 — asynchronous ecosystem loading is not bound to the authenticated session generation. A response initiated for account A can still update shared state after logout or a subsequent account sign-in; in-memory A data is also not synchronously cleared before the next account's desktop renders. A late response can reset the user state or expose stale account-derived collections. The fallback path can use a different account's mutable current-user ref instead of the identity that initiated the failed request. No cross-account exposure or production incident was reproduced; this is a source-supported race risk, not a confirmed incident.
+**Finding:** RE-332 — asynchronous ecosystem loading is not bound to the authenticated session generation. A response initiated for account A can still update shared state after logout or a subsequent account sign-in; in-memory A data is also not synchronously cleared before the next account's desktop renders. A late response can reset the user state or expose stale account-derived collections. The fallback path can use a different account's mutable current-user ref instead of the identity that initiated the failed request. No cross-account exposure or production incident was reproduced; this is a source-supported race risk, not a confirmed incident.
 
 **Remediation:** preferred fix is a centralized monotonically increasing auth-session generation. Increment/invalidate synchronously on logout and account transition; capture immutable user ID and generation per request; apply response, fallback, warning and snapshot write only if both remain current; require response identity match; add AbortController support but retain generation guards; clear/quarantine account-derived in-memory state before rendering a new account; use captured identity for cached fallback and recheck after IndexedDB reads. Audit offline queue ownership before multi-account replay: `OfflineMutation` currently has no owner/account field and queue listing is global, so all enqueue/replay paths must be bound to the authenticated account before use. Alternative is centralized response-generation guards first if API cancellation is deferred.
 
@@ -3971,7 +3982,7 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 
 **Cycle acceptance:** distinct authentication/session isolation defect with evidence, root cause, technical and alternative solutions, dependencies, data/security implications, measurable verification criteria, approval blocker and exact next action.
 
-**Meaningful cycles completed:** 80  
+**Historical reported tally (unverified):** 80  
 **Target:** 500  
 **Last verified documentation checkpoint:** `2bdf15ce2b02715fa3e624cfaed232ac2445ead1`  
 **Next cycle:** Cycle 136 — audit offline mutation queue lifecycle and account ownership end-to-end, including every enqueue/update/replay/clear call site and server-side idempotency binding. No queue mutation, replay, or account switching.
@@ -4000,7 +4011,7 @@ Re-inspected the active queue producers and consumers against RE-154. `Descendan
 
 **Cycle acceptance:** distinct implementation-ready lock replacement design with root causes, exact evidence, alternatives, resources, security/data implications, implementation sequence, deterministic independent-verification matrix, approval status and exact next action.
 
-**Meaningful cycles completed:** 81  
+**Historical reported tally (unverified):** 81  
 **Target:** 500  
 **Last verified documentation checkpoint:** `1241b8d6fb069a02ee474734acaef50de171f9ca`  
 **Next cycle:** Cycle 138 — reconcile the authentication session/revocation data-flow across main, PR #33 and PR #36 call sites; establish whether any remaining caller bypasses the dedicated SessionPersistence boundary or whether all remaining gaps are already covered. No code, session or database changes.
@@ -4031,7 +4042,7 @@ Traced the PR #33 authentication flow end-to-end. The draft instantiates `LocalS
 
 **Cycle acceptance:** distinct filesystem trust-boundary weakness with conditional threat model, root cause, exact evidence, preferred and temporary alternative remediation, data-preservation safeguards, dependencies and deterministic verification criteria.
 
-**Meaningful cycles completed:** 82  
+**Historical reported tally (unverified):** 82  
 **Target:** 500  
 **Last verified documentation checkpoint:** `49c3066e0e9828da3a3cc52c90e25a35cb1d28a0`  
 **Next cycle:** Cycle 140 — inspect the local session repository's parent-directory, session-file and recovery-marker permission/ownership lifecycle end-to-end; determine whether any additional independent exposure exists beyond RE-227 and the lock race. Do not modify files or session artifacts.
@@ -4071,7 +4082,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** distinct test-coverage and documentation-accuracy gap with root cause, evidence, preferred/alternative remediation, security/data safeguards, implementation sequence and measurable verification criteria.
 
-**Meaningful cycles completed:** 83
+**Historical reported tally (unverified):** 83
 **Target:** 500
 **Last verified documentation checkpoint:** 4f9b3abc69465237395b58b194489a04df1c4a20
 **Next cycle:** Cycle 142 — inspect the session-store-loss recovery and HMAC key-rotation test/CI coverage; determine whether the documented empty-store/key-invalidation procedure is executable and independently verified in a disposable environment. Do not rotate or access live secrets or session artifacts.
@@ -4101,7 +4112,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** distinct integration-test gap with evidence, root cause, preferred and alternative remediation, security/data safeguards, dependencies and measurable verification criteria.
 
-**Meaningful cycles completed:** 84  
+**Historical reported tally (unverified):** 84  
 **Target:** 500  
 **Last verified documentation checkpoint:** `986e44c05633a6888877be518c65975b33956762`  
 **Next cycle:** Cycle 143 — inspect the interrupted-commit recovery marker format and operator-recovery path; determine whether the marker contains enough evidence to select safe recovery or whether the safe solution must always be an empty repository plus signing-key invalidation. Do not clear, rewrite or inspect any live marker/session artifact.
@@ -4128,7 +4139,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** concrete operator recovery procedure with root cause/evidence, alternatives, resources, data-preservation/security safeguards, implementation plan, acceptance criteria, Owner approval boundary and exact next action.
 
-**Meaningful cycles completed:** 85  
+**Historical reported tally (unverified):** 85  
 **Target:** 500  
 **Last verified documentation checkpoint:** 850dbfba259c87103d565db8c78ebd47848b78d0  
 **Next cycle:** Cycle 144 — audit the proposed marker recovery utility's threat model and idempotency requirements against filesystem races, interrupted quarantine moves and key-rotation partial failure; produce a testable state machine before any code is authorized.
@@ -4151,7 +4162,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** distinct state-machine design with root causes, threat model, explicit states, idempotency, failure handling, alternatives, dependencies, security/data controls and measurable tests.
 
-**Meaningful cycles completed:** 86  
+**Historical reported tally (unverified):** 86  
 **Target:** 500  
 **Last verified documentation checkpoint:** `417cb3dfe7b18fa6796d78b448a45b103e619265`  
 **Next cycle:** Cycle 145 — audit whether the session recovery journal itself can be made durable and tamper-evident without becoming a second source of truth or leaking secrets; define its retention, access and privacy boundaries.
@@ -4174,7 +4185,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** distinct integrity/privacy design with root cause, preferred/alternative solutions, dependencies, security/data implications, implementation protocol and measurable verification criteria.
 
-**Meaningful cycles completed:** 87  
+**Historical reported tally (unverified):** 87  
 **Target:** 500  
 **Last verified documentation checkpoint:** 8bdeb2591de7089b47f451f0731b8b6a4a930627  
 **Next cycle:** Cycle 146 — audit the existing security audit-log persistence and retention path to determine whether it can safely support or must remain separate from the proposed recovery journal; inspect append-only guarantees, failure behavior, redaction and backup/retention interactions. No production log mutation.
@@ -4207,7 +4218,7 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 
 **Cycle acceptance:** two distinct new audit subsystem weaknesses (RE-232/RE-233) with exact evidence, root causes, alternatives, security/privacy implications, implementation steps and measurable verification criteria; RE-160 was revalidated but not recounted.
 
-**Meaningful cycles completed:** 88  
+**Historical reported tally (unverified):** 88  
 **Target:** 500  
 **Last verified documentation checkpoint:** `9190ea796b33e5d9a56d6057188f7356d3309db2`  
 **Next cycle:** Cycle 147 — inspect audit archive chunk/index failure and retry behavior; determine whether a committed chunk with a failed index update can become orphaned or duplicated on retry, and document the safe reconciliation path. No archive mutation.
@@ -4238,7 +4249,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct archive transaction/retry failure with exact evidence, root cause, safe remediation, alternative, data-preservation controls and deterministic verification criteria.
 
-**Meaningful cycles completed:** 89  
+**Historical reported tally (unverified):** 89  
 **Target:** 500  
 **Last verified documentation checkpoint:** 4de510d61d051da6b88c803632960d2675049d93  
 **Next cycle:** Cycle 148 — inspect audit archive read-side structural validation and integrity handling for malformed but hash-matching chunks/index metadata; identify any unsafe trust in parsed archive content. No archive mutation.
@@ -4263,7 +4274,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct read-side trust-boundary issue with root cause/evidence, preferred/alternative remediation, security/data safeguards and measurable verification criteria.
 
-**Meaningful cycles completed:** 90  
+**Historical reported tally (unverified):** 90  
 **Target:** 500  
 **Last verified documentation checkpoint:** da8f538f346ab4b536d8660d2e7cc5df75c9de0b  
 **Next cycle:** Cycle 149 — inspect how archived audit records are rendered and exported to Owner clients; verify that invalid/partial archive status and redaction boundaries survive the API/UI layer. Do not export or expose actual audit contents.
@@ -4294,7 +4305,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct Owner-facing archive access gap with root cause/evidence, authorization boundaries, partial-result and redaction implications, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 91  
+**Historical reported tally (unverified):** 91  
 **Target:** 500  
 **Last verified documentation checkpoint:** 09fa05e299f3f3f6e8557aa400ca230bd266a43e  
 **Next cycle:** Cycle 150 — audit the source and semantics of audit event details for secret/credential leakage; inspect representative high-risk error and security-event call sites, then define centralized redaction and safe event schemas. Do not expose or export real audit contents.
@@ -4324,7 +4335,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct audit data-ingress risk with evidence, root cause, preferred/alternative remediation, security/privacy implications and measurable verification criteria.
 
-**Meaningful cycles completed:** 92  
+**Historical reported tally (unverified):** 92  
 **Target:** 500  
 **Last verified documentation checkpoint:** 23f3d240b3412f5d43ece066bf7ce2e5eebd9312  
 **Next cycle:** Cycle 151 — inspect Owner-facing error responses and server logging for consistency with the audit redaction policy; identify any routes that return raw provider/filesystem error messages to clients, and design safe error envelopes. Do not trigger provider or production errors.
@@ -4353,7 +4364,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct client-egress disclosure risk with exact evidence, root cause, preferred/alternative remediation, dependencies and measurable verification.
 
-**Meaningful cycles completed:** 93  
+**Historical reported tally (unverified):** 93  
 **Target:** 500  
 **Last verified documentation checkpoint:** afcd29faabf41906c2da54f3c289ae1f857df738  
 **Next cycle:** Cycle 152 — inspect Express async error propagation, default error handling, parser/validation failures and direct out.error responses for any additional raw error disclosure path outside the five getSafeErrorMessage call sites. Do not trigger production errors.
@@ -4382,7 +4393,7 @@ Inspected the main-branch critical call sites without invoking any route or muta
 
 **Cycle acceptance:** distinct request/error propagation weakness with exact evidence, root cause, security/availability impact, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 94  
+**Historical reported tally (unverified):** 94  
 **Target:** 500  
 **Last verified documentation checkpoint:** f7f3aba8163665a3ae30e728f6e6359514344d34  
 **Next cycle:** Cycle 153 — inspect the test and build/deploy configuration for whether Express 4 async errors and the new safe error policy are covered by CI; identify whether an existing branch already has an async wrapper or tests that should be reused rather than duplicated. No deployment.
@@ -4406,8 +4417,8 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 - Owner project archive route invokes buildRecursiveEarthProjectZip() from process.cwd() after Owner authorization. No archive was generated in this audit.
 
 **Findings:**
-- **RE-240:** default live SessionRepository file is within the scanned project root and is not explicitly excluded. The ZIP may contain session IDs, user IDs, token fingerprints, expiry/revocation metadata and external-auth session identifiers; lock/recovery artifacts may also be included if present. This violates the intended runtime-state exclusion boundary. No actual ZIP was generated.
-- **RE-241:** TOCTOU race between lstat during collection and later readFileSync(path) can allow a file replacement with a symlink after validation, conditionally reading outside the project root if a local actor can modify a scanned directory. No race was executed.
+- **RE-336:** default live SessionRepository file is within the scanned project root and is not explicitly excluded. The ZIP may contain session IDs, user IDs, token fingerprints, expiry/revocation metadata and external-auth session identifiers; lock/recovery artifacts may also be included if present. This violates the intended runtime-state exclusion boundary. No actual ZIP was generated.
+- **RE-337:** TOCTOU race between lstat during collection and later readFileSync(path) can allow a file replacement with a symlink after validation, conditionally reading outside the project root if a local actor can modify a scanned directory. No race was executed.
 
 **Remediation:** explicitly exclude default/configured session file, lock, marker and temp companions; centralize runtime-state exclusions across archive/backup/export; make directory exclusion case-insensitive; open files with no-follow handle semantics and verify fstat identity/size against collection metadata; fail closed on unsupported platforms; preserve no-symlink policy. Alternative: create archive from an immutable permission-restricted snapshot after verifying exclusions and symlink absence.
 
@@ -4419,7 +4430,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** two distinct archive data-exposure/containment weaknesses with exact evidence, root causes, preferred/alternative remediation, preservation safeguards and measurable tests.
 
-**Meaningful cycles completed:** 95  
+**Historical reported tally (unverified):** 95  
 **Target:** 500  
 **Last verified documentation checkpoint:** c5ce6616d45606da1c440c8ba44b6209532fe241  
 **Next cycle:** Cycle 155 — inspect ZIP entry-name normalization for cross-platform extraction safety, especially POSIX filenames containing backslashes, drive prefixes, control characters or traversal-like components. Do not generate an archive.
@@ -4446,7 +4457,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** separate CI verification gap with exact evidence, root cause, existing reusable candidate, preferred/alternative remedy and measurable acceptance criteria.
 
-**Meaningful cycles completed:** 95  
+**Historical reported tally (unverified):** 95  
 **Target:** 500  
 **Cycle 153 documentation commits:** audit 8f896274acd1475eed1554837f9c5c1471e40ffa; ledger update cafc6435f6c52d3bf75ee74862821f69ac7518f3; remediation register a8e7d7dd1f9124fce6c84976f222565a03698fb2. All three files were fetched again from the documentation branch after writing.  
 **Next cycle:** Cycle 154 — inspect the complete offline mutation ownership/replay boundary, including the descendant forge producers, shared IndexedDB queue, current-user replay identity and server-side transaction deduplication scope. Keep the queue untouched; no replay or mutation.
@@ -4469,7 +4480,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct archive extraction-boundary issue with root cause, evidence, threat conditions, preferred/alternative remediation, data-preservation controls and measurable verification.
 
-**Meaningful cycles completed:** 96  
+**Historical reported tally (unverified):** 96  
 **Target:** 500  
 **Last verified documentation checkpoint:** 2d286e47b02f00cdcbe4322adb30f2f8cb08168d  
 **Next cycle:** Cycle 156 — inspect ZIP writer metadata, CRC/size/offset limits, filename-length encoding and archive finalization for malformed output or size/count bypasses. Do not generate an archive.
@@ -4497,12 +4508,12 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct actual-byte-budget bypass with root cause/evidence, security/availability impact, preferred/alternative remediation and deterministic verification criteria.
 
-**Meaningful cycles completed:** 97  
+**Historical reported tally (unverified):** 97  
 **Target:** 500  
 **Last verified documentation checkpoint:** 96ecc477791def38d782aa72ccf2f98f549174d9  
 **Next cycle:** Cycle 157 — audit ZIP compression behavior and memory amplification for highly compressible/incompressible content, plus archive response streaming vs whole-buffer delivery. Do not generate a project archive.
 
-## Cycle 154 — Offline mutation account ownership and replay boundary audit
+## Supplemental report (Cycle 154) — Offline mutation account ownership and replay boundary audit [originally recorded under Cycle 154]
 
 **Objective:** trace offline mutation creation, storage, replay, authenticated actor and idempotency scope without reading or changing queue contents.
 
@@ -4525,7 +4536,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct account-ownership/replay boundary with traced producer/storage/replay/server paths, data/security/RECOIN implications, preferred/alternative remedy and measurable tests.
 
-**Meaningful cycles completed:** 96  
+**Historical reported tally (unverified):** 96  
 **Target:** 500  
 **Next cycle:** Cycle 155 — inspect whether offline mutation revision baselines and server conflict semantics remain valid across multiple queued operations and account-scoped replay; distinguish stale-revision conflicts from authorization failures and verify that no queue item is cleared on ambiguous or incomplete server responses. Read-only only.
 
@@ -4547,12 +4558,12 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct CPU/memory availability weakness with exact evidence, root cause, security/availability implications, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 98  
+**Historical reported tally (unverified):** 98  
 **Target:** 500  
 **Last verified documentation checkpoint:** 3cd07eed527c2bc43a8e4e2ff027c1fd0865ecf1  
 **Next cycle:** Cycle 158 — inspect project ZIP HTTP response headers, browser caching, content disposition/filename safety, authorization/session handling and audit-event ordering; identify any download caching or partial-response issue. Do not request or generate an archive.
 
-## Cycle 155 — Offline revision conflict and acknowledgement state audit
+## Supplemental report (Cycle 155) — Offline revision conflict and acknowledgement state audit [originally recorded under Cycle 155]
 
 **Objective:** inspect batch revision baselines, server result categories and client acknowledgement/cleanup behavior; verify handling of incomplete responses without touching the queue.
 
@@ -4564,7 +4575,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 - OfflineMutation status type in `src/types/recursiveEarth.ts` blob 63d8080a99b1c85dc54f77008f1e11fa5ac2f216 has no terminal rejected/manual-review state.
 - Missing/non-iterable results enter the catch path before per-item clearing; partial results leave omitted records untouched. This is data-preserving. However the client does not runtime-validate completeness, unique IDs, transaction ID correspondence or unknown result IDs before clearing an applied result.
 
-**Finding RE-242:** explicit authorization/policy rejection is treated as transient retryable failure, and the client acknowledgement contract is not runtime-validated as a complete one-to-one mapping. No queue item was cleared or altered; no malformed response was injected.
+**Finding RE-338:** explicit authorization/policy rejection is treated as transient retryable failure, and the client acknowledgement contract is not runtime-validated as a complete one-to-one mapping. No queue item was cleared or altered; no malformed response was injected.
 
 **Remediation:** add a preserved terminal rejected_review state; keep transient errors retryable and stale revisions in conflict review; validate the entire acknowledgement set before any mutation; require actor/transaction/payload-bound durable receipts before clearing; retain the fixed batch-baseline behavior unless a tested finer-grained concurrency design is approved. Alternative: preserve current records but surface explicit rejection and suppress automatic retries pending review.
 
@@ -4574,7 +4585,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct retry-classification and acknowledgement-verification issue with exact evidence, current safe behavior, root cause, preferred/alternative resolution and measurable tests.
 
-**Meaningful cycles completed:** 97  
+**Historical reported tally (unverified):** 97  
 **Target:** 500  
 **Next cycle:** Cycle 156 — inspect server-side validation and resource bounds for offline reconciliation batches (body size, mutation count, per-record fields, endpoint/method/payload constraints) and define fail-closed limits without sending or replaying mutations.
 
@@ -4598,7 +4609,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct response-completion audit defect with evidence, root cause, preferred/alternative solution and measurable verification; session bypass was correctly classified as an existing issue revalidation.
 
-**Meaningful cycles completed:** 99  
+**Historical reported tally (unverified):** 99  
 **Target:** 500  
 **Last verified documentation checkpoint:** 90712986249311ed7ce7cb4b2615e6f43bbb6c9  
 **Next cycle:** Cycle 159 — inspect the archive cookie issuance/clearing attributes, token lifetime and CSRF protections for direct browser navigation; determine whether cross-site requests can trigger an Owner archive download. Do not issue cookies or request archives.
@@ -4625,7 +4636,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct cross-site forced-download risk with root cause/evidence, bounded impact, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 100  
+**Historical reported tally (unverified):** 100  
 **Target:** 500  
 **Last verified documentation checkpoint:** cd7214b83dee7771ef590928df38adbec3c43c82  
 **Next cycle:** Cycle 160 — inspect archive cookie token issuance and local/Supabase login/logout lifecycle for token duplication, cookie clearing, rotation and session revocation consistency; map the entire browser-download credential lifecycle without performing sign-in/out.
@@ -4655,7 +4666,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct deployment-dependent Secure-cookie issue with exact evidence, root cause, preferred/alternative remediation and measurable verification; R-005 correctly not recounted.
 
-**Meaningful cycles completed:** 101  
+**Historical reported tally (unverified):** 101  
 **Target:** 500  
 **Last verified documentation checkpoint:** db5d1e57a1a31bc0456f8384972b3fe68f2e7248  
 **Next cycle:** Cycle 161 — inspect Content-Security-Policy and client-side XSS surfaces, especially where the in-memory bearer token is available to JavaScript; identify whether inline scripts, unsafe HTML rendering or untrusted audit/error details can execute script. Do not inject payloads into live UI.
@@ -4684,7 +4695,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct browser security-control gap with evidence, root cause, impact, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 102  
+**Historical reported tally (unverified):** 102  
 **Target:** 500  
 **Last verified documentation checkpoint:** f16239636461338db4be5439f52d2eb78b7aebd4  
 **Next cycle:** Cycle 162 — inspect external-link handling, URL validation and navigation sinks in the React application; identify whether user-controlled URLs can trigger javascript:, data:, file: or untrusted target=_blank navigation. Do not activate links or execute payloads.
@@ -4707,7 +4718,7 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 
 **Cycle acceptance:** distinct privileged-credential endpoint trust boundary with root cause/evidence, impact, preferred/alternative remediation and mocked no-network verification criteria.
 
-**Meaningful cycles completed:** 103  
+**Historical reported tally (unverified):** 103  
 **Target:** 500  
 **Last verified documentation checkpoint:** 5101404dc5b1d34f07c06c9989d5586e11aa5144  
 **Next cycle:** Cycle 163 — inspect the same Supabase endpoint URL handling across every other server-side client factory and auth resolver; determine whether the unsafe host/scheme policy is isolated to supabaseCheck or shared across login, sync and diagnostics. No network calls or environment reads.
@@ -4746,7 +4757,7 @@ The central validator must gate getSupabaseAdmin, getSupabaseAnon, verifySupabas
 **Approval/status:** Owner approval required before production behavior, quota, retention or persistence changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
 **Deliverable:** `docs/CLIENT_INTEGRITY_TELEMETRY_ABUSE_AUDIT.md`, commit `0cd6189b7474b3b199366c0757c46eceb3a74341`.  
 **Cycle acceptance:** distinct authenticated telemetry resource-amplification weakness with evidence, root cause, bounded impact, remediation, alternative, dependencies and measurable verification criteria.  
-**Meaningful cycles completed:** 104  
+**Historical reported tally (unverified):** 104  
 **Target:** 500  
 **Last verified documentation checkpoint:** `0cd6189b7474b3b199366c0757c46eceb3a74341`  
 **Next cycle:** Cycle 164 — read-only audit of global request parsing and rate-limit coverage, including unauthenticated JSON parsing cost and consistency between endpoint-specific protections. Do not send live requests or load-test production.
@@ -4783,7 +4794,7 @@ A further read-only inspection of `server.ts` lines 263–285 and `server/ipProt
 **Approval/status:** Owner approval required before production request-admission/body-limit behavior changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
 **Deliverable:** `docs/GLOBAL_JSON_PARSER_ORDERING_AUDIT.md`, commit `87ddda46e36fd6b14e154673c297ac562e3c69a2`.  
 **Cycle acceptance:** distinct unauthenticated pre-authentication parsing cost with root cause, evidence, positive controls, remediation, alternative, dependencies and verification criteria.  
-**Meaningful cycles completed:** 105  
+**Historical reported tally (unverified):** 105  
 **Target:** 500  
 **Last verified documentation checkpoint:** `87ddda46e36fd6b14e154673c297ac562e3c69a2`  
 **Next cycle:** Cycle 165 — inspect the in-memory API rate-counter for unbounded key retention, stale timestamp cleanup, attacker-controlled IP cardinality and behavior under trusted-proxy configuration. Read-only; no live traffic.
@@ -4808,7 +4819,7 @@ A further read-only inspection of `server.ts` lines 263–285 and `server/ipProt
 **Approval/status:** Owner approval required for capacity/overflow behavior. Inspected; finding confirmed statically; solution/alternative designed; no source changes; no runtime tests; not independently verified.  
 **Deliverable:** `docs/SECURITY_RATE_COUNTER_CARDINALITY_AUDIT.md`, commit `ed46687d50f58c7207d532764056ca4478313f9e`.  
 **Cycle acceptance:** distinct unbounded process-memory growth path with root cause, evidence, positive controls, remediation, alternative, dependencies and measurable verification criteria.  
-**Meaningful cycles completed:** 106  
+**Historical reported tally (unverified):** 106  
 **Target:** 500  
 **Last verified documentation checkpoint:** `ed46687d50f58c7207d532764056ca4478313f9e`  
 **Next cycle:** Cycle 166 — inspect trusted-proxy hop configuration and IP-derived rate-limit key integrity, including malformed hop values and spoofing resistance. Read-only; do not change runtime configuration or send requests.
@@ -4839,7 +4850,7 @@ Read-only reinspection of `server.ts` confirms the current code now supports `RE
 **Approval/status:** Owner approval required before authentication/KDF behavior changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
 **Deliverable:** `docs/AUTHENTICATION_FAILURE_THROTTLING_AUDIT.md`, commit `2396628d4d03336e629f6b5eb9c6f24daaa931cc`.  
 **Cycle acceptance:** distinct pre-throttle synchronous credential-verification weakness with evidence, root cause, positive controls, remediation, alternative, dependencies and measurable verification criteria.  
-**Meaningful cycles completed:** 107  
+**Historical reported tally (unverified):** 107  
 **Target:** 500  
 **Last verified documentation checkpoint:** `2396628d4d03336e629f6b5eb9c6f24daaa931cc`  
 **Next cycle:** Cycle 167 — audit Owner claim/password bootstrap rate limiting and scrypt resource bounds, ensuring claim-secret verification, account claim state and first-run failure handling are protected before expensive operations. Read-only; do not submit claim attempts or inspect secret values.
@@ -4885,7 +4896,7 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 
 **Cycle acceptance:** distinct pre-auth isolation bypass and backup-gate omission with root cause/evidence, positive controls, data/security implications, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 108  
+**Historical reported tally (unverified):** 108  
 **Target:** 500  
 **Last verified documentation checkpoint:** abead338658f4c03dddc9e9b83f47c5eddb734b7  
 **Next cycle:** Cycle 168 — audit the Owner bootstrap secret lifecycle/configuration boundary (environment loading, startup validation, exposure in diagnostics, rotation and emergency recovery) without reading the secret value or changing environment configuration.
@@ -4908,20 +4919,20 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 
 **Cycle acceptance:** distinct public Owner-identity/configuration disclosure with evidence, impact, preferred/alternative remediation and measurable verification.
 
-**Meaningful cycles completed:** 109  
+**Historical reported tally (unverified):** 109  
 **Target:** 500  
 **Last verified documentation checkpoint:** ee012a14b86852740a27ef9d7f4fe58e2aea95ef  
 **Superseded parallel draft:** this review is supplemental and not a separate cycle. The canonical Cycle 168 entry follows below; the next meaningful task is the CI/workflow and project archive/export boundary audit recorded there.
 
 
-## Cycle 168 — Owner bootstrap secret lifecycle and configuration boundary audit
+## Supplemental report (Cycle 168) — Owner bootstrap secret lifecycle and configuration boundary audit [originally recorded under Cycle 168]
 
 **Objective:** inspect Owner bootstrap secret configuration, environment loading, startup validation, diagnostics exposure, session-signing key lifecycle, rotation and emergency recovery. Read-only; no secret values were read or changed.
 
 **Findings:**
-- **RE-256:** `.env.example` documents `RECURSIVE_EARTH_OWNER_PASSCODE` but omits the distinct `RECURSIVE_EARTH_OWNER_CLAIM_SECRET` required by `server/store.ts` (minimum 32 characters). Root cause is drift between the runtime configuration contract and tracked template. Remedy: additive template entry and secret lifecycle runbook; no real/default secret. Live provisioning or rotation requires Owner approval.
+- **RE-339:** `.env.example` documents `RECURSIVE_EARTH_OWNER_PASSCODE` but omits the distinct `RECURSIVE_EARTH_OWNER_CLAIM_SECRET` required by `server/store.ts` (minimum 32 characters). Root cause is drift between the runtime configuration contract and tracked template. Remedy: additive template entry and secret lifecycle runbook; no real/default secret. Live provisioning or rotation requires Owner approval.
 - **RE-257:** `server/security.ts` uses a process-local random `EPHEMERAL_SIGNING_KEY` whenever `SESSION_SECRET` is absent; inspected startup path does not fail closed for production. Root cause is fallback without an environment-specific production guard. Remedy: production startup validation, development-only fallback, and an Owner-approved session-key rotation/recovery protocol. Auth behavior changes require Owner approval.
-- **RE-258:** public `GET /api/auth/bootstrap-status` returns `store.isOwnerAuthConfigured()`, including Owner email and booleans for environment passcode/claim-secret configuration. Secret values are not returned. Remedy: minimal public first-run response and Owner-only detailed diagnostics after UI-consumer review; route contract change requires Owner approval.
+- **Revalidation of RE-256:** public `GET /api/auth/bootstrap-status` returns `store.isOwnerAuthConfigured()`, including Owner email and booleans for environment passcode/claim-secret configuration. Secret values are not returned. Remedy: minimal public first-run response and Owner-only detailed diagnostics after UI-consumer review; route contract change requires Owner approval.
 
 **Evidence:** main source commit `b26e12c1ec15377759ac540bac60be9c15c77473`; `.env.example` blob `89fa345c153a0069450df26d49ba433364857e0f`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`. Full evidence, alternatives, dependencies, security/data implications and measurable verification criteria: `docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AUDIT.md`, commit `5cc51e283fa951ef3b527ae72551d783df625ccf`, verified fetched blob `432c73bc22543241e9b5f8e697ad7538ecde3219`.
 
@@ -4929,7 +4940,7 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 
 **Cycle acceptance:** distinct configuration lifecycle and public diagnostics weaknesses have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification paths.
 
-**Meaningful cycles completed:** 109  
+**Historical reported tally (unverified):** 109  
 **Target:** 500  
 **Last verified documentation checkpoint:** `5cc51e283fa951ef3b527ae72551d783df625ccf` (Cycle 168 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 169 — inspect CI/workflow and project archive/export boundaries for accidental inclusion of environment files, local state, signing keys or secret-bearing artifacts; read-only, no archive generation or secret access.
@@ -4950,7 +4961,7 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 
 **Cycle acceptance:** distinct source-control, export-boundary and backup-preservation weaknesses have root causes, source evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 110  
+**Historical reported tally (unverified):** 110  
 **Target:** 500  
 **Last verified documentation checkpoint:** `34c79cbf9412780097d971d6e35cd071649117cd` (Cycle 169 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 170 — audit CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Read-only source review; do not send live cross-origin requests or change CORS configuration.
@@ -4978,7 +4989,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** middleware-ordering defect and explicit-origin-policy gap have root causes, evidence, preferred/alternative solutions, dependencies, security implications, approval status and measurable verification criteria; positive controls and runtime verification limits are explicit.
 
-**Meaningful cycles completed:** 111  
+**Historical reported tally (unverified):** 111  
 **Target:** 500  
 **Last verified documentation checkpoint:** `5c12d2bdf82c1eb2db11c0b2058a8933d3c5c75f` (Cycle 170 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 171 — audit request-body parsing, payload size limits, parser error handling and rate-limit ordering (including special backup-import route); read-only source inspection and isolated test design only.
@@ -5000,7 +5011,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct request-parsing audit with a verified positive control, evidence-based revalidation, and concrete implementation/verification plan. No repeated issue counted as a new finding.
 
-**Meaningful cycles completed:** 112  
+**Historical reported tally (unverified):** 112  
 **Target:** 500  
 **Last verified documentation checkpoint:** `9fa4049026dd10bf90d73ced1c4be950a86cf202` (Cycle 171 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 172 — inspect Owner project-archive cookie lifecycle and direct-download authorization boundaries, including cookie issuance, expiry, logout/revocation, SameSite/Secure behavior and proxy trust. Read-only; do not generate or download an archive.
@@ -5020,7 +5031,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct deployment-boundary weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 113  
+**Historical reported tally (unverified):** 113  
 **Target:** 500  
 **Last verified documentation checkpoint:** `5996a2ae7c5bb341ce9d8b3c719f7a26b1ba1bce` (Cycle 172 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 173 — audit session revocation, expiration, role changes and token-to-current-user authorization consistency across local and Supabase-authenticated sessions. Read-only; do not sign in, revoke sessions or change account state.
@@ -5043,7 +5054,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct session lifecycle findings have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria; revalidation is not double-counted.
 
-**Meaningful cycles completed:** 114  
+**Historical reported tally (unverified):** 114  
 **Target:** 500  
 **Last verified documentation checkpoint:** `a7443a0af4ddd63735d8dc8159a1eafefb53bd2e` (Cycle 173 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 174 — inspect Owner role-change, suspension and permission-revocation flows for session invalidation consistency across all active local and Supabase-authenticated sessions. Read-only; do not modify users, roles or permissions.
@@ -5065,7 +5076,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct credential/session invalidation weakness has root cause, evidence, preferred/alternative remediation, dependencies, security/data implications, approval status and measurable verification criteria; existing positive controls retained.
 
-**Meaningful cycles completed:** 115  
+**Historical reported tally (unverified):** 115  
 **Target:** 500  
 **Last verified documentation checkpoint:** `10e8e075cf7ed5ddde6ce123ff09c26856357784` (Cycle 174 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 175 — audit authentication and Owner-claim password input validation, Unicode/byte-length limits, hash cost bounds and malformed credential handling; read-only source review and isolated test design. Do not submit credentials or run scrypt load tests.
@@ -5087,7 +5098,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct password-hash lifecycle weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria; related findings are not double-counted.
 
-**Meaningful cycles completed:** 116  
+**Historical reported tally (unverified):** 116  
 **Target:** 500  
 **Last verified documentation checkpoint:** `ab68158cef4490fc25eaf90e6428df99f43a1e5a` (Cycle 175 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 176 — audit authentication failure logging, error messages, audit-event privacy and sensitive-field redaction across local and Supabase login/claim flows. Read-only source review; do not submit credentials or inspect logs containing personal data.
@@ -5110,7 +5121,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct authentication privacy/resource findings have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Existing findings not double-counted.
 
-**Meaningful cycles completed:** 117  
+**Historical reported tally (unverified):** 117  
 **Target:** 500  
 **Last verified documentation checkpoint:** `a549f7530ffd30391f923dfb1a990eb7f951fb7e` (Cycle 176 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 177 — audit security-incident and audit-log retention/archival behavior under repeated unauthenticated failures, including overflow failure handling and bounded storage guarantees. Read-only; do not generate incidents or alter audit archives.
@@ -5148,7 +5159,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** three distinct security-history/storage weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Positive controls and failure behavior are explicitly documented.
 
-**Meaningful cycles completed:** 118  
+**Historical reported tally (unverified):** 118  
 **Target:** 500  
 **Last verified documentation checkpoint:** `70ada2b4d2787bc8b8179b9568130bc6d7a9bfdc` (Cycle 177 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 178 — inspect anomaly-monitor counters, per-IP/per-account rate windows, expiry/cleanup, spoofing boundaries and memory growth. Read-only; do not generate suspicious probes or change rate-limit policy.
@@ -5170,7 +5181,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct process-memory exhaustion weakness has root cause, evidence, alternatives, dependencies, security implications, approval status and measurable verification criteria. Related issues are not double-counted.
 
-**Meaningful cycles completed:** 119  
+**Historical reported tally (unverified):** 119  
 **Target:** 500  
 **Last verified documentation checkpoint:** `43e3bcecc63c30261e21471ce0817de2a8f683d5` (Cycle 178 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 179 — audit anomaly policy defaults, enable/disable semantics, threshold enforcement, isolation cooldown transitions and Owner release behavior; read-only source review. Do not change policy or trigger isolation.
@@ -5192,7 +5203,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct Owner recovery/availability weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Policy defaults/toggle semantics recorded as controls.
 
-**Meaningful cycles completed:** 120  
+**Historical reported tally (unverified):** 120  
 **Target:** 500  
 **Last verified documentation checkpoint:** `4e6e441e6201c0e9c9e3cfebb8e97b47bfe9f26b` (Cycle 179 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 180 — inspect all security incident/isolation call sites for actor-key consistency, trusted source-IP provenance, event category/action mapping and grouping/bypass behavior. Read-only; do not trigger incidents.
@@ -5215,7 +5226,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct anomaly-enforcement and audit-integrity findings have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 121  
+**Historical reported tally (unverified):** 121  
 **Target:** 500  
 **Last verified documentation checkpoint:** `897a653b08ada7db50cf86db8c4395ca8a410ab8` (Cycle 180 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 181 — audit audit-log and incident read/export authorization, filtering, pagination, and archived-record access for Owner-only confidentiality and completeness. Read-only; do not export or mutate logs.
@@ -5238,7 +5249,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct audit completeness/integrity reporting weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Owner-only access controls are preserved.
 
-**Meaningful cycles completed:** 122  
+**Historical reported tally (unverified):** 122  
 **Target:** 500  
 **Last verified documentation checkpoint:** `5d10f4dbc8a402c4f4bf980b4c71a98580aecfa5` (Cycle 181 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 182 — audit audit-archive index/chunk schema validation, orphan discovery, write/index failure recovery, deduplication and full-chain integrity. Read-only source review; do not inspect or mutate live archive files.
@@ -5261,7 +5272,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct archive integrity/recovery weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Positive atomic-write controls preserved.
 
-**Meaningful cycles completed:** 123  
+**Historical reported tally (unverified):** 123  
 **Target:** 500  
 **Last verified documentation checkpoint:** `4fe938229e9e66fb2b16c7890cad399f741cc298` (Cycle 182 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 183 — audit local state write transaction ordering and audit/backup interactions around archive compaction, including primary/last-good state consistency after archive success/failure. Read-only; do not invoke persistence or backup operations.
@@ -5283,7 +5294,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct pre-operation backup safety-gate weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Related findings not double-counted.
 
-**Meaningful cycles completed:** 124  
+**Historical reported tally (unverified):** 124  
 **Target:** 500  
 **Last verified documentation checkpoint:** `b05176dacb1853bd5742c8a109a234b4375519ec` (Cycle 183 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 184 — audit startup migration/backfill backup gating and state recovery when pre-migration backup creation fails; verify whether startup continues schema mutations despite a failed safety backup. Read-only; do not restart or mutate the app.
@@ -5304,7 +5315,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct RECOIN authorization/accounting defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Related startup issues are not double-counted.
 
-**Meaningful cycles completed:** 125  
+**Historical reported tally (unverified):** 125  
 **Target:** 500  
 **Last verified documentation checkpoint:** `c853814d1a836769a941ae9dd4a730acb6562ab2` (Cycle 184 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 185 — audit RECOIN wallet balance calculation, ledger replay/reconciliation, transaction write ordering and idempotency across issuance/debit/transfer/reward paths. Read-only source review; do not execute or simulate a live transaction.
@@ -5328,7 +5339,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** three distinct RECOIN accounting/idempotency defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 126  
+**Historical reported tally (unverified):** 126  
 **Target:** 500  
 **Last verified documentation checkpoint:** `318743752a058741e165e5ffc27797c625394d78` (Cycle 185 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 186 — audit RECOIN reward eligibility and evidence validation at every issuance call site, including internal source verification, duplicate-source binding, Owner approval thresholds and anti-gaming checks. Read-only; do not trigger or issue rewards.
@@ -5351,7 +5362,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** four distinct reward verification/governance/settlement defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. No unverified reward/test is represented as complete.
 
-**Meaningful cycles completed:** 127  
+**Historical reported tally (unverified):** 127  
 **Target:** 500  
 **Last verified documentation checkpoint:** `1c1f5cca9c287c548d21137a2dfc069ad4b9f210` (Cycle 186 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 187 — audit RECOIN wallet initialization/ensureWallet behavior, balance component invariants, frozen state, non-negative constraints, integer precision and direct balance mutation paths. Read-only; do not create wallets or alter balances.
@@ -5375,7 +5386,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** three distinct RECOIN wallet governance/accounting defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 128  
+**Historical reported tally (unverified):** 128  
 **Target:** 500  
 **Last verified documentation checkpoint:** `331ac7f8760de2722f30104f280b57154ed37a0b` (Cycle 187 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 188 — audit RECOIN treasury/reserve supply invariants, source accounts, issuance/burn definitions and aggregate reporting for double counting or unbacked value. Read-only; do not calculate from or query live wallet balances.
@@ -5398,7 +5409,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct supply-governance/reporting weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 129  
+**Historical reported tally (unverified):** 129  
 **Target:** 500  
 **Last verified documentation checkpoint:** `9f2f0a3ccea16c7e1477ceeaa539635fa695935b` (Cycle 188 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 189 — audit RECOIN lending/borrowing, loan lifecycle, collateral/limits, interest/fees, consent, default/recovery and double-entry settlement. Read-only; do not create or simulate a live loan.
@@ -5416,7 +5427,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** missing economic capability has evidence, root cause, preferred design, alternative, dependencies, security/data implications, approval status and measurable acceptance criteria.
 
-**Meaningful cycles completed:** 130  
+**Historical reported tally (unverified):** 130  
 **Target:** 500  
 **Last verified documentation checkpoint:** `1724ff69966c77701d04e2c0736351eab93590f8` (Cycle 189 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 190 — audit RECOIN offline synchronization and conflict reconciliation for wallet/ledger mutations, including idempotency, ordering, stale snapshots, replay and double-spend prevention. Read-only; do not sync or mutate live economic state.
@@ -5438,7 +5449,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** missing offline economic capability has evidence, root cause, preferred design, alternative, dependencies, security/data implications, approval status and measurable criteria.
 
-**Meaningful cycles completed:** 131  
+**Historical reported tally (unverified):** 131  
 **Target:** 500  
 **Last verified documentation checkpoint:** `c015d0038058639f88586b83adaf68bb7e3a1e1b` (Cycle 190 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 191 — audit local offline queue identity isolation, persistence limits, queue corruption/recovery, payload size and logout/account-switch behavior. Read-only; do not enqueue or clear user queue data.
@@ -5461,7 +5472,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** two distinct offline queue identity/capacity weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Latent risks are not misrepresented as active.
 
-**Meaningful cycles completed:** 133  
+**Historical reported tally (unverified):** 133  
 **Target:** 500  
 **Last verified documentation checkpoint:** `c0bade356634bb5fb8104ffe9d5d880f95021636` (Cycle 191 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 192 — audit offline snapshot freshness/version binding, stale-read fallback, cache invalidation and whether restored snapshots can overwrite newer server state. Read-only; do not restore or overwrite snapshots.
@@ -5481,7 +5492,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 **Cycle acceptance:** distinct offline snapshot privacy/freshness weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Active snapshot fallback and per-user key control are stated; no direct server overwrite path was found.
 
-**Meaningful cycles completed:** 134  
+**Historical reported tally (unverified):** 134  
 **Target:** 500  
 **Last verified documentation checkpoint:** `418d54a0799070d81202d251b4ec48d5567aa2c2` (Cycle 192 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 193 — audit offline queue and snapshot integration coverage, application startup behavior, stale-state indicators and UI messaging to determine whether users can mistake cached or missing data for current authoritative data. Read-only; do not load or alter stored snapshots.
@@ -5491,7 +5502,7 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 
 The original Cycle 192 report's statement that no active snapshot application call site was found was incorrect. The corrected report now confirms `src/App.tsx` actively saves a per-user snapshot after a successful overview response and loads it after overview failure. App-level per-user keys mitigate the generic shared-key risk, but the record still lacks a versioned identity/freshness contract and the payload identity/schema is not checked before hydration. No real cache was accessed. The corrected report commit is `9353f43cd7bc29041f0d38cdf51ae94269b3bacc`.
 
-A supplementary Cycle 192 review also found **RE-312**: sign-out clears token/user/policies but leaves user-scoped application state in memory; the next login does not clear/gate that state, and late overview responses are not fenced by a session generation. This is a statically identified cross-account display risk, not a reproduced disclosure. The remedy is complete state isolation, identity-gated hydration and stale-response fencing. Owner approval required. Expanded supplemental report: `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_ACCOUNT_TRANSITION_AUDIT.md`, correction commit `caf492b3cc59d6e9649698efdf3804ea9192a56a`. Cycle tally remains 134 after Cycle 192.
+A supplementary Cycle 192 review also revalidated **RE-332**: sign-out clears token/user/policies but leaves user-scoped application state in memory; the next login does not clear/gate that state, and late overview responses are not fenced by a session generation. This is a statically identified cross-account display risk, not a reproduced disclosure. The remedy is complete state isolation, identity-gated hydration and stale-response fencing. Owner approval required. Expanded supplemental report: `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_ACCOUNT_TRANSITION_AUDIT.md`, correction commit `caf492b3cc59d6e9649698efdf3804ea9192a56a`. Cycle tally remains 134 after Cycle 192.
 
 A duplicate supplemental Cycle 190 report created during checkpoint reconciliation is preserved but explicitly marked uncounted: `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_RECONCILIATION_AUDIT.md`, commit `740bbc9af8685ea1b6a92630f9d6ddd0496f9ebb`. The canonical Cycle 190 report remains `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_AUDIT.md`; no additional cycle is claimed.
 
@@ -5502,8 +5513,8 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 **Positive controls:** active App snapshot save/load call sites confirmed; App keys snapshots by user ID; offline queue read errors are not treated as empty; offline fallback displays an offline message when `navigator.onLine` is false; RECOIN network failures are surfaced rather than falsely confirmed.
 
 **Findings:**
-- **RE-310:** `handleUpdatePreferences()` optimistically updates React state and returns immediately when offline; it does not persist a local snapshot or enqueue the patch. A reload loses the apparent change. Remedy: actor-scoped durable preference outbox with revision-aware reconciliation; safe alternative is disable edits offline and label them unsaved. Owner approval required.
-- **RE-311:** desktop tooltip says “local mutations saved locally” although the active queue is limited to descendant create/evolve and does not cover preferences or RECOIN and preference changes are not persisted; RecoinEconomyView receives no connectivity/cache freshness props and leaves financial controls active, while handlers call direct API requests. That server-error cached-source presentation is covered by canonical RE-303 and is revalidated, not counted again. Remedy: truthful durable-queue messaging, full timestamp/cache provenance, contextual stale RECOIN labels, and online-only financial controls until RE-299 is implemented. Owner approval required.
+- **RE-333:** `handleUpdatePreferences()` optimistically updates React state and returns immediately when offline; it does not persist a local snapshot or enqueue the patch. A reload loses the apparent change. Remedy: actor-scoped durable preference outbox with revision-aware reconciliation; safe alternative is disable edits offline and label them unsaved. Owner approval required.
+- **RE-334:** desktop tooltip says “local mutations saved locally” although the active queue is limited to descendant create/evolve and does not cover preferences or RECOIN and preference changes are not persisted; RecoinEconomyView receives no connectivity/cache freshness props and leaves financial controls active, while handlers call direct API requests. That server-error cached-source presentation is covered by canonical RE-303 and is revalidated, not counted again. Remedy: truthful durable-queue messaging, full timestamp/cache provenance, contextual stale RECOIN labels, and online-only financial controls until RE-299 is implemented. Owner approval required.
 - **Revalidations:** RE-299/300/301/302/303; no duplicate IDs.
 
 **Evidence:** `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/components/OverviewSectorsView.tsx` blob `288c7517d1911c721e9ade20516aa009609dc4ef`; `src/components/desktop/DesktopEnvironment.tsx` blob `edf0466e844272e5d5706a2acba6a3163c30c905`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `tests/offlineSyncPersistence.test.ts` blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`; report `docs/OFFLINE_SYNC_INTEGRATION_AND_USER_STATUS_AUDIT.md`, commit `92269bb998ee9ea27e1be14afe9ab2aca4d7c490`, verified fetched blob `517c972d2d9e6167ce3c11397c4fc6c6bc9ae4cd`.
@@ -5532,7 +5543,7 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 
 **Cycle acceptance:** new stale-data presentation issue has root cause, evidence, alternatives, dependencies, security/data implications, approval status and verification criteria. Two earlier findings corrected with direct evidence; no claim of live user data exposure or server overwrite.
 
-**Meaningful cycles completed:** 135  
+**Historical reported tally (unverified):** 135  
 **Target:** 500  
 **Last verified documentation checkpoint:** `00af3fbaec1cb84e746e1540b95a711802794736` (Cycle 193 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 194 — audit descendant offline mutation actor authorization, server revision semantics, automatic reconnect retry behavior, conflict handling and whether a queued mutation can be applied after the creator's permissions change. Read-only; do not enqueue or replay mutations.
@@ -5555,7 +5566,7 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 
 **Cycle acceptance:** two distinct offline authorization/replay weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Current server-side permission checks and rollback controls are retained.
 
-**Meaningful cycles completed:** 137  
+**Historical reported tally (unverified):** 137  
 **Target:** 500  
 **Last verified documentation checkpoint:** `c694ca10ef0b5e2fa87268361dddd2b459f06b25` (Cycle 194 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 195 — audit descendant creation/evolution mutation atomicity, lineage signing, post-commit audit logging and recovery if state persistence succeeds but secondary records or signatures fail. Read-only; do not create/evolve descendants.
@@ -5579,7 +5590,7 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 
 **Cycle acceptance:** four distinct descendant lineage, validation and transaction-integrity defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 141  
+**Historical reported tally (unverified):** 141  
 **Target:** 500  
 **Last verified documentation checkpoint:** `e83537e6ba0ea8e85700d193fa175070ece27112` (Cycle 195 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 196 — audit descendant authorization changes, parent/child lineage invariants, ownership transfer, permission updates and export/reverse-engineering gates for complete enforcement and seal refresh. Read-only; do not change descendant permissions or ownership.
@@ -5590,9 +5601,9 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 During checkpoint reconciliation, a separate read-only audit inspected `server/store.ts`, `server/backupManager.ts`, relevant `server.ts` authentication paths, and `ws1_ws2_hardening.test.ts`. Its report is `docs/SECURITY_INCIDENT_AND_AUDIT_ARCHIVE_RETENTION_AUDIT.md`, commit `0d0903a20fe4d2aa61300b706cde9e12f40cdf3d`.
 
 **New static findings queued for remediation:**
-- **RE-272:** structured security incidents are silently truncated to 300 records without a lossless archive or disposition receipt.
-- **RE-273:** active audit state can grow without bound during archive failure; the append-only archive/index also has no total count/byte quota, and event fields lack a central byte ceiling.
-- **RE-274:** each security incident causes two synchronous persistence calls because `recordSecurityIncident()` calls `recordAudit()` (which persists) and then persists again.
+- **Revalidation of RE-272:** structured security incidents are silently truncated to 300 records without a lossless archive or disposition receipt.
+- **RE-352:** active audit state can grow without bound during archive failure; the append-only archive/index also has no total count/byte quota, and event fields lack a central byte ceiling.
+- **Revalidation of RE-274:** each security incident causes two synchronous persistence calls because `recordSecurityIncident()` calls `recordAudit()` (which persists) and then persists again.
 
 Each finding has root cause, source evidence, preferred and alternative remedies, dependencies, security/data implications, Owner approval status, and measurable verification criteria. Existing WS-2.4 tests cover successful archival at 515 entries and preservation of at least 510 entries when archival is blocked, but do not test these new conditions. No local tests were run; test source was inspected only. No incidents, requests, backups, archives, database, or production state were generated/read/changed.
 
@@ -5616,24 +5627,24 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** two distinct authorization findings and one verified capability gap have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria. Existing RE-306/307 and RE-300/304/305 are revalidated as relevant, not duplicated.
 
-**Meaningful cycles completed:** 142  
+**Historical reported tally (unverified):** 142  
 **Target:** 500  
 **Last verified documentation checkpoint:** `19953980bc7677e0f6fe7f4a1a0f06f81253922f` (Cycle 196 audit report; ledger update follows).  
 **Next cycle:** Cycle 197 — read-only audit of descendant policy mutation atomicity, seal refresh and persistence ordering, including partial commits and redundant writes. Do not edit policies or inject persistence failures.
 
 
 
-## Cycle 196 — descendant authorization, parent lineage and registry consistency audit
+## Supplemental report (Cycle 196) — descendant authorization, parent lineage and registry consistency audit [originally recorded under Cycle 196]
 
 **Objective:** inspect parent/child lineage authorization, ownership changes, policy updates, export/reverse-engineering gates and UCRE synchronization. Read-only; no descendant/policy/ownership/export/reverse-engineering action.
 
 **Positive controls:** descendant listing enforces owner-only/sector-scoped visibility; export checks visibility, owner-only, per-descendant allow_export, export lock, global policy and actor permission; reverse-engineering checks target visibility, ownership scope, per-descendant permission and actor clearance; no ownership-transfer route/method found.
 
 **Findings:**
-- **RE-310:** createDescendant() checks parent exists and allow_fork but does not require parent visibility through listDescendantsForUser(). A non-Owner with a visible target sector can fork a hidden sector-scoped parent if allow_fork=true, copying lineage_path. Remedy: require parent visibility before fork permission; Owner-scoped grant alternative. Owner approval required.
-- **RE-311:** when require_owner_approval_for_re is true, ownerApprovalPermissionMissing only blocks if target allow_reverse_engineering is false. If target flag is true, a non-Owner can submit owner_authorized_internal analysis without a separate Original Owner approval record; case can complete with owner_verified=false. Remedy: separate signed target-owner consent and Original Owner approval; explicit approval record required. Owner approval required.
-- **RE-312:** reverse-engineering route requires a non-empty authorization_reference but does not validate license/partner agreement/open-source license/Owner approval evidence; arbitrary text can be stored with completed case. Remedy: scope-specific evidence registry and server validation; self-owned-only alternative until ready. Owner approval required.
-- **RE-313:** descendant evolution updates descendant version/revision but not linked UCRE version/provenance; policy updates do not update UCRE permissions_summary/timestamp or increment descendants sync revision. Remedy: atomic append-only UCRE lifecycle/policy history and revision update; creation-snapshot alternative. Owner approval required.
+- **Revalidation of RE-311:** createDescendant() checks parent exists and allow_fork but does not require parent visibility through listDescendantsForUser(). A non-Owner with a visible target sector can fork a hidden sector-scoped parent if allow_fork=true, copying lineage_path. Remedy: require parent visibility before fork permission; Owner-scoped grant alternative. Owner approval required.
+- **RE-312:** when require_owner_approval_for_re is true, ownerApprovalPermissionMissing only blocks if target allow_reverse_engineering is false. If target flag is true, a non-Owner can submit owner_authorized_internal analysis without a separate Original Owner approval record; case can complete with owner_verified=false. Remedy: separate signed target-owner consent and Original Owner approval; explicit approval record required. Owner approval required.
+- **RE-313:** reverse-engineering route requires a non-empty authorization_reference but does not validate license/partner agreement/open-source license/Owner approval evidence; arbitrary text can be stored with completed case. Remedy: scope-specific evidence registry and server validation; self-owned-only alternative until ready. Owner approval required.
+- **RE-314:** descendant evolution updates descendant version/revision but not linked UCRE version/provenance; policy updates do not update UCRE permissions_summary/timestamp or increment descendants sync revision. Remedy: atomic append-only UCRE lifecycle/policy history and revision update; creation-snapshot alternative. Owner approval required.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/DESCENDANT_AUTHORIZATION_AND_UCRE_CONSISTENCY_AUDIT.md`, commit `fb279885e4a1996b84a961236be812e6d1ef1751`, verified fetched blob `ae58bac8e519934188cf3f269adc57216d31bf12`.
 
@@ -5641,7 +5652,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** four distinct descendant authorization/registry weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 145  
+**Historical reported tally (unverified):** 145  
 **Target:** 500  
 **Last verified documentation checkpoint:** `fb279885e4a1996b84a961236be812e6d1ef1751` (Cycle 196 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 197 — audit descendant contained runtime isolation, execution permissions, inter-descendant communication and external integration boundaries. Read-only; do not launch or execute descendants.
@@ -5654,8 +5665,8 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Positive controls:** atomic persistence records `lastPersistError` and blocks writes while corruption recovery is unresolved; offline batch reconciliation snapshots and rolls back state on final persist failure; descendant creation/evolution append audit without a separate audit persist; descendant cloud writes remain excluded and disabled.
 
 **Findings:**
-- **RE-312:** `persistToDisk()` returns void and can return early for corruption-blocked state or catch a write failure. `updateDescendantPolicy()` and `evolveDescendantVersion()` do not inspect `lastPersistError` and still return success. A policy/version change can therefore appear committed in memory/API while not being durable and can revert after restart. Remedy: typed commit result, staged candidate+audit+seal transaction, publish only after verified persistence, rollback on failure. Owner approval required.
-- **RE-313:** `updateDescendantPolicy()` calls `recordAudit()` (which already persists the entire state) and then calls `persistToDisk()` again. Remedy: single staged candidate commit with explicit result; do not remove the duplicate call until failure semantics are tested. Owner approval required.
+- **Revalidation of RE-160:** `persistToDisk()` returns void and can return early for corruption-blocked state or catch a write failure. `updateDescendantPolicy()` and `evolveDescendantVersion()` do not inspect `lastPersistError` and still return success. A policy/version change can therefore appear committed in memory/API while not being durable and can revert after restart. Remedy: typed commit result, staged candidate+audit+seal transaction, publish only after verified persistence, rollback on failure. Owner approval required.
+- **RE-315:** `updateDescendantPolicy()` calls `recordAudit()` (which already persists the entire state) and then calls `persistToDisk()` again. Remedy: single staged candidate commit with explicit result; do not remove the duplicate call until failure semantics are tested. Owner approval required.
 - **Revalidation:** RE-306/307 in-memory seal lifecycle and digest-coverage gaps remain open; not duplicated. Supabase adapter confirms descendant cloud writes are disabled/excluded.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`; report `docs/DESCENDANT_POLICY_MUTATION_ATOMICITY_AUDIT.md`, commit `848c4c93b26c383402077d3b2431f5d974d8cbc3`.
@@ -5664,7 +5675,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** two distinct persistence-integrity/performance findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 143  
+**Historical reported tally (unverified):** 143  
 **Target:** 500  
 **Last verified documentation checkpoint:** `848c4c93b26c383402077d3b2431f5d974d8cbc3` (Cycle 197 audit report; ledger update follows).  
 **Next cycle:** Cycle 198 — read-only audit of descendant version-history and metadata input bounds, untrusted text/array growth, generation/lineage depth, and backup/state amplification. Do not submit oversized input or modify descendants.
@@ -5678,8 +5689,8 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Positive controls:** standard Express JSON parser is limited to 10 MB; the 64 MB parser is reserved for Owner backup-import preview; routes filter some primitive types and strict permission booleans; backup validation checks descendant history/lineage arrays are non-empty.
 
 **Findings:**
-- **RE-314:** `evolveDescendantVersion()` accepts non-empty version labels and changelogs without per-field byte limits, appends unbounded `version_history` entries, and has no cumulative count/byte or archival policy. Remedy: Owner-approved version contract, strict UTF-8 limits, append-only retrievable version archive and release-volume controls; preserve all history. Owner approval required.
-- **RE-315:** create/update paths accept unbounded metadata arrays/strings; parent derivation copies the full lineage path and increments generation without depth/byte bounds. Backup validation checks only non-empty arrays. Remedy: shared route/store schema+byte validator and parent-ID lineage registry with bounded display paths; alternative conservative depth/size admission limit without altering existing descendants. Owner approval required.
+- **RE-320:** `evolveDescendantVersion()` accepts non-empty version labels and changelogs without per-field byte limits, appends unbounded `version_history` entries, and has no cumulative count/byte or archival policy. Remedy: Owner-approved version contract, strict UTF-8 limits, append-only retrievable version archive and release-volume controls; preserve all history. Owner approval required.
+- **RE-321:** create/update paths accept unbounded metadata arrays/strings; parent derivation copies the full lineage path and increments generation without depth/byte bounds. Backup validation checks only non-empty arrays. Remedy: shared route/store schema+byte validator and parent-ID lineage registry with bounded display paths; alternative conservative depth/size admission limit without altering existing descendants. Owner approval required.
 - **Revalidation:** RE-271 raw login identifier and RE-312/313 persistence findings remain open; parser/backup size controls do not cap cumulative descendant metadata growth.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; report `docs/DESCENDANT_VERSION_HISTORY_AND_LINEAGE_GROWTH_AUDIT.md`, commit `5e1215565ac10d9ee81659bee5caac09375cce81`.
@@ -5688,24 +5699,24 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** two distinct state-growth/validation findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 144  
+**Historical reported tally (unverified):** 144  
 **Target:** 500  
 **Last verified documentation checkpoint:** `5e1215565ac10d9ee81659bee5caac09375cce81` (Cycle 198 audit report; ledger update follows).  
 **Next cycle:** Cycle 199 — read-only audit of backup/restore handling for descendant histories and lineage: parent references, generation continuity, version ordering and total resource budgets. Do not import, restore or modify backups.
 
 
 
-## Cycle 197 — descendant runtime, communication and external gateway boundary audit
+## Supplemental report (Cycle 197) — descendant runtime, communication and external gateway boundary audit [originally recorded under Cycle 197]
 
 **Objective:** inspect contained runtime isolation, execution permissions, inter-descendant communication, external connector boundary and quota/rate enforcement. Read-only; no launch/compute/connector/channel/bridge operation.
 
 **Positive controls:** launch checks visibility/sector/role/integrity; UI states no public hosting; descendant compute is server-mediated, bounded to 2–6 qubits and marks hardware_verified=false; non-Owner channels require Owner review; only Owner approves/revokes; probes enforce allowlists, permissions, status, expiry, quota and RPM; inter-descendant calls check visibility and Owner-approved channel; source internals require Owner/IP exception.
 
 **Findings:**
-- **RE-314:** launch returns a policy-validated metadata/workspace object; no descendant process/container/VM/WASM runner or arbitrary descendant code execution was found. Compute bridge runs a bounded server-side experiment, not descendant modules. Remedy: relabel as workspace preview until a real isolated sandbox is independently tested; design sandbox only with Owner approval.
-- **RE-315:** connection probe performs local policy checks, increments usage and sets last_connected_at but does not call an external connector/remote API. Remedy: separate policy-probe from actual connector status; only set connected after authenticated remote handshake. Owner approval required.
-- **RE-316:** inter-descendant bridge returns sanitized metadata/status only; no message payload, target-module invocation or command exchange. Remedy: typed, allowlisted, idempotent internal message bus or keep explicitly status-only. Owner approval required.
-- **RE-317:** daily_usage_quota compares cumulative persisted usage_count with no daily reset; RPM timestamps are in-memory and reset on process restart. Remedy: persistent daily-window counters and shared rolling RPM limiter, or rename to lifetime quota. Owner approval required.
+- **RE-316:** launch returns a policy-validated metadata/workspace object; no descendant process/container/VM/WASM runner or arbitrary descendant code execution was found. Compute bridge runs a bounded server-side experiment, not descendant modules. Remedy: relabel as workspace preview until a real isolated sandbox is independently tested; design sandbox only with Owner approval.
+- **RE-317:** connection probe performs local policy checks, increments usage and sets last_connected_at but does not call an external connector/remote API. Remedy: separate policy-probe from actual connector status; only set connected after authenticated remote handshake. Owner approval required.
+- **RE-318:** inter-descendant bridge returns sanitized metadata/status only; no message payload, target-module invocation or command exchange. Remedy: typed, allowlisted, idempotent internal message bus or keep explicitly status-only. Owner approval required.
+- **RE-319:** daily_usage_quota compares cumulative persisted usage_count with no daily reset; RPM timestamps are in-memory and reset on process restart. Remedy: persistent daily-window counters and shared rolling RPM limiter, or rename to lifetime quota. Owner approval required.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/components/desktop/ContainedDescendantAppView.tsx` blob `99d01bfdb49fba153624dbbb38ae9e03ab482e20`; full report `docs/DESCENDANT_RUNTIME_AND_CONNECTION_GATEWAY_AUDIT.md`, commit `729910e5da9d32be7e41b157161e4ca2b8e615e5`, verified fetched blob `54c989a954569fee586c3077c776a26fd312f5d5`.
 
@@ -5713,7 +5724,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** four distinct runtime/connector/communication/quota defects or capability gaps have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. No actual sandbox, connector or messaging capability is claimed as verified.
 
-**Meaningful cycles completed:** 149  
+**Historical reported tally (unverified):** 149  
 **Target:** 500  
 **Last verified documentation checkpoint:** `729910e5da9d32be7e41b157161e4ca2b8e615e5` (Cycle 197 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 198 — audit external connector credential lifecycle, token storage, secret exposure, OAuth scope enforcement, webhook verification and connector allowlist integrity. Read-only; do not connect or rotate credentials.
@@ -5726,8 +5737,8 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Positive controls:** encrypted bundle verification checks manifest/archive/payload hashes, decompression, JSON, isolated staging round-trip and record counts; restore is staged behind explicit Owner confirmation; mandatory pre-restore backup, staged-payload hash, primary read-back hash/count verification and rollback exist. Checkpoint restore separately checks newer history, parent IDs, generation and lineage path.
 
 **Findings:**
-- **RE-316:** `hasValidBackupStructure()` checks non-empty descendant ID/version/history/path fields, while `isValidLoadedState()` checks only basic root/user/Owner/policy/sector/descendant-array shape. Encrypted backup import does not validate unique IDs, parent references/cycles, generation continuity, lineage path consistency or version ordering before restoring and rebuilding in-memory seals. Remedy: shared versioned descendant graph/history validator across import, startup, restore and checkpoint paths; quarantine invalid candidates, never auto-repair/re-sign. Owner approval required.
-- **RE-317:** `buildBackupImportDiff()` compares descendant version, updated_at and version-history count only; it omits owner, parent, generation, lineage, access policy, individual permissions, export lock, protected resources and security invariants. A candidate changing only these fields can be absent from the modified list. Remedy: deterministic field-level security/lineage diff; interim alternative blocks restore on unreviewed security-sensitive differences. Owner approval required.
+- **RE-326:** `hasValidBackupStructure()` checks non-empty descendant ID/version/history/path fields, while `isValidLoadedState()` checks only basic root/user/Owner/policy/sector/descendant-array shape. Encrypted backup import does not validate unique IDs, parent references/cycles, generation continuity, lineage path consistency or version ordering before restoring and rebuilding in-memory seals. Remedy: shared versioned descendant graph/history validator across import, startup, restore and checkpoint paths; quarantine invalid candidates, never auto-repair/re-sign. Owner approval required.
+- **RE-327:** `buildBackupImportDiff()` compares descendant version, updated_at and version-history count only; it omits owner, parent, generation, lineage, access policy, individual permissions, export lock, protected resources and security invariants. A candidate changing only these fields can be absent from the modified list. Remedy: deterministic field-level security/lineage diff; interim alternative blocks restore on unreviewed security-sensitive differences. Owner approval required.
 - **Revalidation:** RE-306/307 and RE-314/315 remain open/relevant; not duplicated. Checkpoint restore lineage checks are not invoked by encrypted backup restore.
 
 **Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/BACKUP_RESTORE_DESCENDANT_LINEAGE_INTEGRITY_AUDIT.md`, commit `d32f97f4e5f192dc1098d05d6cc2d58e419b01e5`.
@@ -5736,24 +5747,24 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** two distinct backup-integrity/Owner-review findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 145  
+**Historical reported tally (unverified):** 145  
 **Target:** 500  
 **Last verified documentation checkpoint:** `d32f97f4e5f192dc1098d05d6cc2d58e419b01e5` (Cycle 199 audit report; ledger update follows).  
 **Next cycle:** Cycle 200 — read-only audit of restore rollback and post-restore seal/audit consistency, including failures after primary commit but before last-good promotion and mismatches between disk, memory and seal state. Do not execute restore or induce filesystem failures.
 
 
 
-## Cycle 198 — external connector credential, allowlist and endpoint-security audit
+## Supplemental report (Cycle 198) — external connector credential, allowlist and endpoint-security audit [originally recorded under Cycle 198]
 
 **Objective:** inspect credential lifecycle, token storage, secret exposure, OAuth scopes, webhook verification, connector allowlist and SSRF/egress boundary. Read-only; no credential, token, connector, URL or webhook operation.
 
 **Positive controls:** catalog exposes configured booleans, not secret values; non-Owner channel requests require Owner review; only Owner approves/revokes; auth mechanism is enum-validated; scopes documented; probe does not reveal credentials; external calls are not currently executed.
 
 **Findings:**
-- **RE-318:** no OAuth callback/PKCE/token exchange/refresh/revoke, encrypted token vault, webhook HMAC verification/replay defense or actual connector adapter found. Catalog is descriptive only. Remedy: Owner-approved server-only credential broker and adapters; alternative keep external connectors disabled. Owner approval required.
-- **RE-319:** arbitrary connector_key string accepted without resolving against catalog or binding auth mechanism/scopes/adapter version. Remedy: closed immutable server registry and allowlisted dispatch; alternative internal_bus only. Owner approval required.
-- **RE-320:** authenticated GET /api/governance/connections returns connector secret_env_var names and credential_configured booleans to all authenticated users. No secret values returned. Remedy: role-filtered catalog; configuration diagnostics Owner-only. Owner approval required.
-- **RE-321:** external URI guard accepts HTTP and blocks only selected host patterns; no DNS resolution/pinning or comprehensive IPv6/reserved-range validation. No outbound fetch occurs in inspected path, so no current SSRF demonstrated. Remedy: HTTPS-only DNS-pinned egress allowlist or fixed Owner-maintained endpoint IDs. Owner approval required.
+- **RE-322:** no OAuth callback/PKCE/token exchange/refresh/revoke, encrypted token vault, webhook HMAC verification/replay defense or actual connector adapter found. Catalog is descriptive only. Remedy: Owner-approved server-only credential broker and adapters; alternative keep external connectors disabled. Owner approval required.
+- **RE-323:** arbitrary connector_key string accepted without resolving against catalog or binding auth mechanism/scopes/adapter version. Remedy: closed immutable server registry and allowlisted dispatch; alternative internal_bus only. Owner approval required.
+- **RE-324:** authenticated GET /api/governance/connections returns connector secret_env_var names and credential_configured booleans to all authenticated users. No secret values returned. Remedy: role-filtered catalog; configuration diagnostics Owner-only. Owner approval required.
+- **RE-325:** external URI guard accepts HTTP and blocks only selected host patterns; no DNS resolution/pinning or comprehensive IPv6/reserved-range validation. No outbound fetch occurs in inspected path, so no current SSRF demonstrated. Remedy: HTTPS-only DNS-pinned egress allowlist or fixed Owner-maintained endpoint IDs. Owner approval required.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; full report `docs/EXTERNAL_CONNECTOR_CREDENTIAL_AND_EGRESS_AUDIT.md`, commit `7fb81dc6c895cd7b81f87076a7f35d52e474da1e`, verified fetched blob `55b7e5a1a2224a8da5c799c7dcfa717ad725c19a`.
 
@@ -5761,7 +5772,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** four distinct connector credential/registry/metadata/egress weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. No connector lifecycle is claimed as operational.
 
-**Meaningful cycles completed:** 153  
+**Historical reported tally (unverified):** 153  
 **Target:** 500  
 **Last verified documentation checkpoint:** `7fb81dc6c895cd7b81f87076a7f35d52e474da1e` (Cycle 198 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 199 — audit security incident persistence, append-only archive integrity, alerting, retention and owner recovery paths. Read-only; do not generate test incidents or alter security records.
@@ -5774,7 +5785,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Positive controls:** exact primary/.last-good bytes and hashes are snapshotted; primary candidate is read back/hash/structure/count verified before last-good promotion; caught failure restores both files independently and verifies exact hashes; failed rollback blocks persistence; existing injected test checks exact-byte rollback after primary write and before last-good promotion.
 
 **Finding:**
-- **RE-318:** on caught restore failure, the code restores exact original primary/.last-good bytes, resets memory to the previous snapshot, appends `BACKUP_RESTORE_FAILED` only with `pushAuditNoPersist()`, and does not persist that failure receipt. The earlier `BACKUP_RESTORE_APPROVED` entry is also absent from active disk after exact rollback (it may exist in the pre-operation backup, which does not contain the later failure outcome). The running process has the failure event in memory, but restart loses the terminal failure record. Remedy: separate append-only restore-operation journal with durable attempt-start and terminal outcome receipts, independent hashes and Owner-only diagnostics; alternative immutable sidecar receipt. Owner approval required.
+- **RE-328:** on caught restore failure, the code restores exact original primary/.last-good bytes, resets memory to the previous snapshot, appends `BACKUP_RESTORE_FAILED` only with `pushAuditNoPersist()`, and does not persist that failure receipt. The earlier `BACKUP_RESTORE_APPROVED` entry is also absent from active disk after exact rollback (it may exist in the pre-operation backup, which does not contain the later failure outcome). The running process has the failure event in memory, but restart loses the terminal failure record. Remedy: separate append-only restore-operation journal with durable attempt-start and terminal outcome receipts, independent hashes and Owner-only diagnostics; alternative immutable sidecar receipt. Owner approval required.
 - **Revalidations:** RE-306/307 seal-map clearing/re-sign on rollback/restore remains open; prior last-good read-back and directory-fsync findings remain open. Not duplicated.
 
 **Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/ENCRYPTED_RESTORE_ROLLBACK_AUDIT_DURABLE_FAILURE_RECEIPTS.md`, commit `b0c93af29a0fcbff442ad2f7893cff531696d8da`.
@@ -5783,7 +5794,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** one distinct recovery-audit durability finding has root cause, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 146  
+**Historical reported tally (unverified):** 146  
 **Target:** 500  
 **Last verified documentation checkpoint:** `b0c93af29a0fcbff442ad2f7893cff531696d8da` (Cycle 200 audit report; ledger update follows).  
 **Next cycle:** Cycle 201 — read-only audit of Owner backup verification/reporting visibility and whether archive, state, index, manifest, quarantine and recovery-journal errors are exposed completely without leaking sensitive paths or payload data. Do not create, verify, export, import or restore backups.
@@ -5797,9 +5808,9 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Positive controls:** backup and audit-archive routes in the inspected server block require authentication and Original Owner authorization; archive list limit is capped; atomic writer uses restrictive temp-file permissions, file fsync and rename; quarantine API omits stored `original_path`; existing tests assert backend audit archive failures are surfaced in status and active logs are not truncated.
 
 **Findings:**
-- **RE-319:** malformed/unreadable backup manifest and quarantine metadata sidecars are silently skipped by inventory listing; Owner receives no skipped/invalid count. Remedy: structured safe inventory diagnostics and incomplete-inventory status; preserve all artifacts.
-- **RE-320:** raw filesystem exception messages can reach `last_persist_error`, verification errors and audit archive errors; `readAuditArchiveSummary()` includes an absolute `archive_dir` in the Owner-only API response. Remedy: safe structured error codes/diagnostic IDs, server-side protected raw diagnostics, remove absolute path from client schema.
-- **RE-321:** `audit_archive_status` is returned by backup status but not rendered in the inspected `OwnerAuthorityView`; the audit archive route has no call site in that view. `verifyBackupRestorability()` reads the archive outside a local try/catch, so some I/O failures can escape the structured report. Remedy: Owner-visible archive health/error panel and typed per-step failure reporting.
+- **RE-329:** malformed/unreadable backup manifest and quarantine metadata sidecars are silently skipped by inventory listing; Owner receives no skipped/invalid count. Remedy: structured safe inventory diagnostics and incomplete-inventory status; preserve all artifacts.
+- **RE-330:** raw filesystem exception messages can reach `last_persist_error`, verification errors and audit archive errors; `readAuditArchiveSummary()` includes an absolute `archive_dir` in the Owner-only API response. Remedy: safe structured error codes/diagnostic IDs, server-side protected raw diagnostics, remove absolute path from client schema.
+- **RE-331:** `audit_archive_status` is returned by backup status but not rendered in the inspected `OwnerAuthorityView`; the audit archive route has no call site in that view. `verifyBackupRestorability()` reads the archive outside a local try/catch, so some I/O failures can escape the structured report. Remedy: Owner-visible archive health/error panel and typed per-step failure reporting.
 
 **Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/components/OwnerAuthorityView.tsx` blob `c9b4c9926b8cd4a253f53b40e09c21b2d4b1e427`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/OWNER_BACKUP_ERROR_VISIBILITY_AND_REDACTION_AUDIT.md`, commit `279b1faa8c893982cccd46844d330d01d80119a8`.
 
@@ -5807,7 +5818,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** one distinct read-only audit cycle produced three findings with root causes, evidence, remedies, alternatives, dependencies, security/data implications, Owner approval gates and measurable verification criteria.
 
-**Meaningful cycles completed:** 147 (provisional; historical ledger reconciliation remains open)  
+**Historical reported tally (unverified):** 147 (provisional; historical ledger reconciliation remains open)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `279b1faa8c893982cccd46844d330d01d80119a8` (Cycle 201 audit report; ledger update follows).  
 **Next cycle:** Cycle 202 — reconcile duplicate cycle numbers, issue IDs and non-monotonic accepted tallies in the progress ledger. Preserve every historical report and do not count duplicate cycles or duplicate findings.
@@ -5827,22 +5838,23 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Status:** inspected; root cause and evidence confirmed; reconciliation proposal created; no historical records, source, backups, data, permissions, database or Supabase changed; no runtime tests. Owner approval required before historical numbering/ID/tally mutation.
 
-**Meaningful cycles completed:** 148 (provisional; exact cumulative total remains unverified)  
+**Historical reported tally (unverified):** 148 (provisional; exact cumulative total remains unverified)  
 **Target:** 500  
 **Last verified documentation checkpoint:** 9bebd9a8602fb2005e069dace2a00da82d8fe7bd (Cycle 202 reconciliation proposal; ledger update follows).  
+**Cycle acceptance:** the ledger-integrity finding has been resolved at the documentation level under explicit Owner approval. Duplicate cycle headings are classified as supplemental reports; conflicting primary finding labels are assigned stable canonical IDs or converted to explicit revalidations; the accepted-cycle tally is recomputed from unique cycle numbers with acceptance records. Verification: 179 canonical cycle headings, 151 accepted cycle records, 28 unaccepted entries, and zero duplicate canonical primary finding IDs. All historical source reports remain preserved. No application/source code, project data, backups, database/Supabase, permissions or deployment changed.
 **Next cycle:** Cycle 203 — audit security-incident persistence, archival/retention, actor-isolation expiry and recovery behavior. Read-only; do not generate incidents, clear isolation records, truncate archives or modify security state.
 
 
-## Cycle 203 — security-incident persistence and actor-isolation expiry audit
+## Supplemental report (Cycle 203) — security-incident persistence and actor-isolation expiry audit [originally recorded under Cycle 203]
 
 **Objective:** inspect incident retention, actor-isolation expiry validation, automatic release auditability, Owner visibility and recovery. Read-only; no incident or isolation mutation.
 
 **Positive controls:** request middleware enforces both IP-keyed and user-keyed isolation; Owner-only snapshot/clear routes are protected; valid expiry is persisted when observed; manual release is audited.
 
 **Findings:**
-- **RE-340:** malformed isolation expiry timestamps can evaluate as NaN; request middleware treats the active record as an indefinite lock, while the Owner snapshot filters it out. Remedy: strict per-record timestamp/schema validation, visible invalid state and Owner-authorized recovery.
-- **RE-341:** automatic expiry sets active=false and persists without a dedicated expiry audit event or lifecycle provenance. Remedy: one atomic, idempotent ACTOR_ISOLATION_EXPIRED transition event.
-- **RE-342:** no consumer for the Owner IP-protection snapshot was found in the inspected App, OwnerAuthorityView or DesktopEnvironment; the Owner UI does not present active isolation/incident state. Remedy: Owner-only dashboard with complete pagination and archive health.
+- **RE-343:** malformed isolation expiry timestamps can evaluate as NaN; request middleware treats the active record as an indefinite lock, while the Owner snapshot filters it out. Remedy: strict per-record timestamp/schema validation, visible invalid state and Owner-authorized recovery.
+- **RE-344:** automatic expiry sets active=false and persists without a dedicated expiry audit event or lifecycle provenance. Remedy: one atomic, idempotent ACTOR_ISOLATION_EXPIRED transition event.
+- **RE-345:** no consumer for the Owner IP-protection snapshot was found in the inspected App, OwnerAuthorityView or DesktopEnvironment; the Owner UI does not present active isolation/incident state. Remedy: Owner-only dashboard with complete pagination and archive health.
 
 **Revalidation:** RE-272 incident truncation without archival; RE-273 unbounded inactive isolation records; RE-274 duplicate persistence; RE-160 persistence-result propagation. No duplicate IDs assigned.
 
@@ -5850,7 +5862,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Status:** inspected; RE-340/341/342 confirmed statically; remedies documented; Owner approval required; no source, security state, archive, backup, database/Supabase or production operation; no runtime tests; not independently verified.
 
-**Meaningful cycles completed:** 149 (provisional; ledger reconciliation remains open)  
+**Historical reported tally (unverified):** 149 (provisional; ledger reconciliation remains open)  
 **Target:** 500  
 **Last verified documentation checkpoint:** 8cbd61af63cabcaa237cfa16cd4db271cad557d0 (Cycle 203 report; ledger update follows).  
 **Next cycle:** Cycle 204 — audit RECOIN transaction/ledger durability, idempotency receipt recovery and wallet projection reconciliation. Read-only; do not create, transfer, reward, borrow, lend or mutate any wallet/ledger data.
@@ -5875,7 +5887,7 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 **Cycle acceptance:** three distinct archive-recovery, Owner-alerting and historical-retrieval gaps have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria. The known automatic backup deletion remains explicitly prohibited and unfixed.
 
-**Meaningful cycles completed:** 149 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 149 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `129b65be80f4ab4d075372f684e7a00a7277a6bf` (Cycle 203 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design; prepare a minimal Owner-review patch and isolated tests, but do not change production/main or create/delete backups.
@@ -5885,9 +5897,9 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 
 The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOVERY_AUDIT.md (RE-340–RE-342). The following supplemental reports add distinct findings without creating another numbered cycle:
 
-- **RE-343:** malformed isolation expiry can remain active indefinitely while being omitted from the Owner snapshot; strict timestamp/schema validation and visible Owner recovery are required.
-- **RE-344:** automatic isolation expiry is persisted without a dedicated expiry audit event; an idempotent atomic lifecycle event is required.
-- **RE-345:** no Owner UI consumer for the IP-protection snapshot was found in the inspected App/OwnerAuthorityView/DesktopEnvironment; an Owner-only dashboard and complete pagination are required.
+- **Revalidation of RE-343:** malformed isolation expiry can remain active indefinitely while being omitted from the Owner snapshot; strict timestamp/schema validation and visible Owner recovery are required.
+- **Revalidation of RE-344:** automatic isolation expiry is persisted without a dedicated expiry audit event; an idempotent atomic lifecycle event is required.
+- **Revalidation of RE-345:** no Owner UI consumer for the IP-protection snapshot was found in the inspected App/OwnerAuthorityView/DesktopEnvironment; an Owner-only dashboard and complete pagination are required.
 - Source report: docs/SECURITY_INCIDENT_AND_ACTOR_ISOLATION_EXPIRY_AUDIT.md, commit 447e70f72aaf38cda3d052044751bb6a3ef5e4c9.
 
 **Supplemental RECOIN finding — not a numbered cycle:** **RE-346** records that getRecoinState() and RecoinEconomyView silently expose at most 80 ledger entries with no cursor, total count or load-more control. The source revalidation report is docs/RECOIN_LEDGER_HISTORY_PAGINATION_AND_DURABILITY_REVALIDATION.md, commit bfc8afda2679f1ae98be5f61810fa4cf92f92b94. This is not Cycle 204 and does not increment the tally.
@@ -5913,7 +5925,7 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Cycle acceptance:** a distinct backup-preservation and verification deliverable contains a minimal non-destructive patch proposal, Owner approval boundaries and measurable isolated tests. No correction is claimed implemented or verified.
 
-**Meaningful cycles completed:** 150 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 150 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `151336e50b286123c7fefea2086dfcebd2d45aba` (Cycle 204 proposal; no code change).  
 **Next cycle:** Cycle 205 — prepare the staged implementation checklist and inspect the current backup tests/tooling available in CI; do not modify main, trigger deployment, or touch any live backup directory.
@@ -5936,7 +5948,7 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Cycle acceptance:** a distinct CI/test-readiness deliverable documents actual tooling, missing backup tests, overlapping workflow behavior, staged implementation steps and exact verification commands. No test or code change is claimed.
 
-**Meaningful cycles completed:** 151 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 151 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `212dc8276a2cd04abc0d0ccdd0fcc6ac56add47f` (Cycle 205 readiness audit; no code change).  
 **Next cycle:** Cycle 206 — inspect encrypted backup export/import staging and restore confirmation boundaries, focusing on manifest binding, archive completeness, replay/idempotency and pre-restore rollback guarantees. Read-only; do not export/import/restore any backup.
@@ -5962,7 +5974,7 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Cycle acceptance:** two distinct import/restore integrity findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria. No restore success or fix is claimed.
 
-**Meaningful cycles completed:** 152 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 152 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `221be26688cacbf9bce32e8a32483a56c31308b9` (Cycle 206 audit deliverable; no code change).  
 **Next cycle:** Cycle 207 — audit restore state-domain reconciliation and financial/security invariants, including RECOIN wallet/ledger consistency, Owner policy state, security incidents/isolations, descendant roots/lineage and the full import diff. Read-only; do not import or restore.
@@ -5985,7 +5997,7 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Cycle acceptance:** a distinct restore-state/financial-invariant audit produced RE-351 with root cause, evidence, preferred/alternative solutions, dependencies, security/data implications, Owner approval status and measurable verification criteria.
 
-**Meaningful cycles completed:** 153 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 153 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `902bac807f653788ca7d899545298396ef0ca5ff` (Cycle 207 audit deliverable; no code change).  
 **Next cycle:** Cycle 208 — inspect the RECOIN ledger event schema, idempotency and transaction atomicity as used by backup validation; design a deterministic accounting snapshot/validator contract with test vectors. Read-only; no wallet/ledger mutation.
@@ -6005,7 +6017,18 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Cycle acceptance:** distinct deterministic snapshot/validator deliverable builds on the existing Cycle 21–27 event-ledger architecture and gives the backup validator exact status semantics, invariants and test vectors. No financial value or fix is claimed verified.
 
-**Meaningful cycles completed:** 154 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Historical reported tally (unverified):** 154 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
 **Target:** 500  
 **Last verified documentation checkpoint:** `aa356cfe698ef4c9bd7784eae1d944609c07156a` (Cycle 208 accounting snapshot contract; no code change).  
 **Next cycle:** Cycle 209 — map each current-main RECOIN mutation method and route to the proposed snapshot/journal contract, including exact persistence boundaries and known non-atomic windows; prepare a route-to-invariant matrix. Read-only; do not execute a financial operation.
+
+
+## Canonical reconciliation checkpoint — 7 December 2026
+
+- **Accepted cycle records:** 151/500, based on unique numbered cycle records with explicit acceptance blocks, including the now-accepted Cycle 202 reconciliation. This is not a claim that every underlying test ran; per-cycle status text controls.
+- **Canonical cycle headings:** 179 unique numbered headings; 9 duplicate heading instances relabelled as supplemental reports. All 188 original report sections are retained.
+- **Unaccepted/incomplete numbered entries:** 28; they remain visible and excluded from the accepted count.
+- **Primary finding registry:** duplicate labels have been reconciled through the canonical crosswalk; revalidations are not new primary declarations.
+- **Historical cumulative values:** preserved as historical reported tallies, explicitly unverified. The previous 154/500 claim is withdrawn.
+- **Missing cycle numbers:** no historical records were fabricated or backfilled; continuity from Cycle 1 remains unproven.
+- **Full reconciliation and mapping:** `docs/PROGRESS_LEDGER_CANONICAL_RECONCILIATION.md`.
