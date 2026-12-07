@@ -5287,3 +5287,24 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `b05176dacb1853bd5742c8a109a234b4375519ec` (Cycle 183 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 184 — audit startup migration/backfill backup gating and state recovery when pre-migration backup creation fails; verify whether startup continues schema mutations despite a failed safety backup. Read-only; do not restart or mutate the app.
+
+
+## Cycle 184 — startup migration, pre-migration backup gate and RECOIN genesis audit
+
+**Objective:** inspect startup backfill backup gating, automatic wallet seeding and immutable RECOIN ledger provenance. Read-only; no restart, state/backup/wallet/ledger read or transaction.
+
+**Findings:**
+- **RE-284:** startup migration calls `createDefaultWallets()` when RECOIN wallets are absent/empty and appends missing default wallet IDs when partial. Helper assigns non-zero balances: treasury 10,000,000; reserve 2,500,000; 100,000 generosity per user by default/configured allocation. This is automatic internal RECOIN seeding without an explicit Owner genesis action. Remedy: no non-zero auto-seeding; missing wallet state blocks issuance or creates zero-balance shells; explicit Owner-approved immutable genesis only.
+- **RE-285:** helper directly sets non-zero balances, while initial state/migration initializes `recoin_ledger: []`; no matching genesis ledger entries are created. Remedy: every non-zero balance must be derived from an immutable ledger chain, with atomic genesis entries and independent balance replay/reconciliation.
+- **Revalidations:** RE-283 — startup migration records pre-migration backup failure but still persists/returns migrated state; RE-160 persistence failure can still allow startup; RE-261 automatic backup pruning remains a no-deletion conflict. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; full report `docs/STARTUP_RECOIN_GENESIS_AND_LEDGER_AUDIT.md`, commit `c853814d1a836769a941ae9dd4a730acb6562ab2`, verified fetched blob `d81461de3ba12ed8f133abf30894f777c44ce28c`.
+
+**Status:** inspected; RE-284/285 confirmed statically; preferred/alternative solutions designed; RE-283/160/261 revalidated; no restart/state/backup/wallet/ledger/database/Supabase operation or runtime test; not independently verified. No claim is made that current live state has missing wallets or that seed logic has run.
+
+**Cycle acceptance:** two distinct RECOIN authorization/accounting defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Related startup issues are not double-counted.
+
+**Meaningful cycles completed:** 125  
+**Target:** 500  
+**Last verified documentation checkpoint:** `c853814d1a836769a941ae9dd4a730acb6562ab2` (Cycle 184 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 185 — audit RECOIN wallet balance calculation, ledger replay/reconciliation, transaction write ordering and idempotency across issuance/debit/transfer/reward paths. Read-only source review; do not execute or simulate a live transaction.
