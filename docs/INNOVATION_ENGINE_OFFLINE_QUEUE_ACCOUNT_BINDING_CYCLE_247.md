@@ -1,0 +1,53 @@
+# Cycle 247 — offline queue account ownership and cross-account replay
+
+## Finding and direct evidence
+RE-241 is confirmed in the inspected `main` branch (`b26e12c1ec15377759ac540bac60be9c15c77473`):
+- `src/lib/offlineSync.ts` stores all mutations in one IndexedDB object store (`mutation_queue`) and `listOfflineMutations()` returns every record without an account filter.
+- `OfflineMutation` in `src/types/recursiveEarth.ts` has no originating principal, authorization grant, or account partition key.
+- `src/App.tsx` submits the full queue to `POST /api/sync/reconcile` using the currently authenticated session.
+- `server.ts` passes the current `req.authUser` to `store.reconcileOfflineMutations`.
+- In `server/store.ts`, queued descendant creation is executed as that replaying actor. Consequently, a mutation created while account A was active may be attributed to account B after an account switch. Evolution has an ownership check, but the queue is not consistently principal-bound.
+- The server checks the global processed transaction ID set before checking any origin principal because no origin principal is represented. This also leaves transaction replay status unscoped to an account.
+
+The issue is not hypothetical: the current data model and call path establish the cross-account replay path. This is a source-level finding, not a claim of live exploitation.
+
+## Resolution design in this isolated reference model
+- Partition local queue reads by originating account. Account switching must never present another account's pending records for replay.
+- Bind each queued operation to a server-issued, signed, short-lived offline authorization grant. The grant binds subject, exact method/endpoint scope, issue time, expiry and grant ID.
+- On replay, the server must validate the grant signature, grant revocation, time window, exact subject match, and exact operation scope against the authenticated principal before idempotency lookup or any mutation.
+- Attribute creation to the validated grant subject, not an arbitrary client-supplied owner field.
+- Scope idempotency by authenticated principal and transaction ID. A different principal must not receive an idempotent-success response for another account's transaction.
+- Preserve the existing descendant-owner check for evolution.
+- On account switch, queue reads are filtered to the current principal; other account records remain stored and untouched. Unreadable storage remains distinct from an empty queue.
+
+## Prototype tests
+A standard-library Python reference model and 13 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, tampering, exact scope, per-account idempotency, replay-status privacy and descendant ownership. CI must verify the exact branch head before this cycle can be accepted.
+
+## Critical trust boundary
+A plain `user_id` stored in IndexedDB is only a UI partition key and is attacker-controlled. It is not an authorization control. Production must not trust a client-supplied account ID. The server-issued signed grant is the security boundary; its signing key must remain server-side, grants must be narrowly scoped and short-lived, revocation must be checked online, and the grant must be bound to the authenticated principal. Offline actions without a valid cached grant must remain queued and require re-authentication/re-authorization rather than being replayed under a different account.
+
+HMAC is used only as a test stand-in here. Production requires reviewed asymmetric or equivalent server-protected signing, key rotation/revocation, grant issuance policy, secure storage and audit controls.
+
+## Acceptance criteria
+1. Queue listing and replay are account-partitioned.
+2. A queue item created under A cannot be replayed under B, including create operations.
+3. Server validates a server-issued grant before idempotency or state changes.
+4. Grants bind principal, method, endpoint, issue/expiry and revocation state.
+5. Rejected cross-account replay leaves both queue item and server state unchanged.
+6. Idempotency keys are principal-scoped and do not disclose another principal's transaction status.
+7. Owner checks and existing server authorization remain enforced.
+8. Tests cover account switching, grant expiry/revocation/tampering, retries, and restart persistence.
+9. Production integration requires explicit Owner authorization; this prototype does not change application source, database, permissions, deployment or queue data.
+
+## Resolution register
+- RE-241: root cause evidenced; reference-model remedy drafted; production remediation remains open pending grant architecture review and Owner authorization.
+- RE-240: separate identity/session draft has CI evidence; integration/review pending.
+- RE-143 / RE-144: preserve original evidence; no closure asserted.
+- Durable atomic writer fencing and anti-rollback transaction: open.
+- Independent storage durability, immutable provider versions and read-back: open.
+- Replicated commit authority and recovery fault testing: open.
+- Production identity binding, receipt ACLs and asymmetric signing/key custody: open.
+- Backup/restore, session revocation, QPU fail-closed and integration findings: open and carried forward.
+
+## Scope and status
+Prototype and documentation only. No application source, production runtime, database/Supabase, deployment, permissions, credentials, backup, live queue contents, protected roots/descendants, or canonical progress ledger changed. This work is not counted until CI and independent review pass.
