@@ -73,6 +73,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 55 | Designed backward-compatible RECOIN/LOVE state dimensions and durable transaction receipt contract separating contribution review, Owner approval, reward lifecycle and ULVEES settlement. Added atomic commit, retry, ambiguous-outcome and legacy migration acceptance matrix. | Design deliverable committed; not implemented; production changes require explicit Owner approval |
 | 56 | Built an isolated RECOIN/LOVE transaction contract model for atomic composite records, Owner approval, durable receipt/idempotency and degraded redundancy. Initial test review found pending-approval key substitution; fixed the model and added a regression. GitHub Actions run 47765019579 passed against exact model blob 5934baf3f1d7c3a38f4dca53002cdc57f994c759; 14 test methods present. | Isolated model and regression suite verified by successful CI; production RECOIN code remains unchanged and approval-gated |
 | 57 | Extended the isolated RECOIN model with durable snapshot/restart behavior, pending Owner-approval recovery, and crash-after-primary-commit-before-response recovery. CI run 47765107669 passed against exact model blob 03c63de06f0013be7aeef0a9a00ca60297601825; 17 test methods present. | Isolated crash/retry model verified by successful CI; production persistence and transaction recovery remain unimplemented and approval-gated |
+| 58 | Built an isolated immutable-history/idempotency/archive model covering 350 rewards, 510 login sessions, archive rotation, hash-chain verification, tamper/reorder detection and replay after archival. Combined CI run 47765202439 passed; 17 transaction-model and 10 history-model tests present; exact blobs verified. | Isolated models verified by successful CI; production history retention/archive remains unimplemented and approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1799,3 +1800,36 @@ No production code, live financial data, SQL/Supabase/database, permissions, sec
 **Cycle acceptance:** distinct crash/restart model extension, 17-test suite and exact source-to-CI verification all completed successfully.
 
 **Next cycle:** Cycle 58 — design and test the immutable idempotency index and unbounded financial-history/archive model; explicitly test beyond the current 300-entry ledger and 500-session guard limits.
+
+
+## Cycle 58 — Immutable RECOIN history and idempotency archive model
+
+**Objective:** address RE-062 in an isolated contract model by testing history beyond the current bounded ledger/session guards, preserving idempotency across archive rotation, and detecting tampering.
+
+### Deliverable
+Created `docs/prototypes/recoin_immutable_history_model.py`, commit `048daaaa2d3946d16ff3b33e5bc2f583c15d40dc`. The model includes:
+- unbounded append-only event sequence for the fixture;
+- separate persistent idempotency index retained across archive rotation;
+- login-session replay index;
+- ordered archive segments with previous-segment linkage;
+- per-event payload hash, previous-event hash and event hash;
+- archive/chain verification and tamper/reorder detection.
+
+Updated `.github/workflows/recoin-love-model.yml`, commit `89f9264815cc9ca881bb9a292ccca29a60b545b2`, to compile both models and run both unittest suites.
+
+### Verification
+- GitHub Actions run `47765202439`, head `89f9264815cc9ca881bb9a292ccca29a60b545b2`, completed with conclusion success.
+- Job `model-tests` completed successfully; compile step and both test steps passed.
+- Exact history model blob at the run head: `1bf8d439aa7ab16ddf2f8671b35d9a747ecec89c`, containing 10 test methods.
+- Exact transaction model blob at the same run head: `03c63de06f0013be7aeef0a9a00ca60297601825`, containing 17 test methods.
+- Fixture tests 350 reward events (beyond the legacy 300 cap), 510 login sessions (beyond the legacy 500 cap), archive rotation, replay after archive, same-key payload/actor mismatch, archive tampering, segment reordering and continued append after archive.
+
+### Limitations
+The model is in-memory and does not prove production file/database durability, cryptographic signatures, legal retention, secure external archival, backup/restore or accounting reconciliation. It demonstrates design invariants only. RE-062 remains open until an Owner-approved production design is implemented and independently verified.
+
+### Preservation
+No production code, live financial data, SQL/Supabase/database, permissions, secrets, deployment, backups, canonical roots or protected descendants changed. No real RECOIN transaction executed.
+
+**Cycle acceptance:** distinct isolated model, 10 history tests plus 17 transaction tests, compile and test steps passed in CI, and exact source blobs matched to the CI head.
+
+**Next cycle:** Cycle 59 — inspect the complete current-main RECOIN history truncation and backup/archive inventory, including any archive mechanisms not yet examined, and reconcile the proposed model with the actual retention architecture.
