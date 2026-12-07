@@ -5989,3 +5989,23 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Target:** 500  
 **Last verified documentation checkpoint:** `902bac807f653788ca7d899545298396ef0ca5ff` (Cycle 207 audit deliverable; no code change).  
 **Next cycle:** Cycle 208 — inspect the RECOIN ledger event schema, idempotency and transaction atomicity as used by backup validation; design a deterministic accounting snapshot/validator contract with test vectors. Read-only; no wallet/ledger mutation.
+
+
+## Cycle 208 — deterministic RECOIN accounting snapshot and backup validator contract
+
+**Objective:** define a deterministic, read-only accounting snapshot/validator contract for backup import and restore, based on current-main RECOIN types and the prior append-only event-ledger architecture. No wallet/ledger mutation.
+
+**Current-main conformance:** RecoinLedgerEntry still lacks required transaction ID, direction/debit-credit legs, counterparty wallet, durable idempotency key, sequence and hash-chain fields. Reward/login paths truncate the ledger to 300; transfer updates two wallet projections but records only one recipient credit and uses a fresh random event ID; Owner balances are derived from truncated awarded entries; Treasury/Reserve/user generosity defaults have no matching genesis journal entries; awardVerifiedRecoin can credit a frozen wallet and mirror the same award into an intelligence pool; LOVE contribution/reward/value/ULVEES persistence is not one atomic transaction and Owner approval is inferred from reward success. These revalidate existing RE-045/046/049/050/063–065/113–127/160/210/286–296/287/289/290. Lending remains absent under RE-051/198/298. No new issue IDs assigned.
+
+**Deliverable:** a deterministic canonical snapshot envelope, legacy classification rules, wallet/journal/transaction schema, 20 accounting invariants, backup-restore integration requirements and 25 test vectors. Current-main incomplete/truncated legacy history must be marked unverified_legacy or incomplete_history, never certified as complete financial value.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `003_recursive_earth_ucre_recoin_atomic.sql` blob `e58d83113f9dbef970415277c54408d761fc9432`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; full contract `docs/RECOIN_DETERMINISTIC_ACCOUNTING_SNAPSHOT_CONTRACT.md`, commit `aa356cfe698ef4c9bd7784eae1d944609c07156a`.
+
+**Status:** inspected; existing findings revalidated; contract and 25 test vectors documented; no code, wallet, ledger, backup, database/Supabase or production mutation; no tests run.
+
+**Cycle acceptance:** distinct deterministic snapshot/validator deliverable builds on the existing Cycle 21–27 event-ledger architecture and gives the backup validator exact status semantics, invariants and test vectors. No financial value or fix is claimed verified.
+
+**Meaningful cycles completed:** 154 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `aa356cfe698ef4c9bd7784eae1d944609c07156a` (Cycle 208 accounting snapshot contract; no code change).  
+**Next cycle:** Cycle 209 — map each current-main RECOIN mutation method and route to the proposed snapshot/journal contract, including exact persistence boundaries and known non-atomic windows; prepare a route-to-invariant matrix. Read-only; do not execute a financial operation.
