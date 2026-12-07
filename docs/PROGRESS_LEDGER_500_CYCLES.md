@@ -112,6 +112,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 94 | Audited current-main RECOIN policy, awards, login rewards, wallet transfers and genesis balances. Identified RE-112 non-finite valuation input, RE-113 non-finite award/freeze inconsistency, RE-114 300-entry history truncation, RE-115 dedupe/daily-cap dependence on truncated history, RE-116 transfer lacks idempotency receipt, RE-117 genesis balances lack ledger postings. Corrected Cycle 92 branch mix-up. | Read-only findings and full remedies committed; no financial mutations |
 | 95 | Designed additive RECOIN full-history, double-entry, idempotency, genesis/opening-balance and versioned snapshot architecture, with phased read-only inventory, isolated rehearsal and approval-gated rollout. | Design-only artifact committed; no SQL, balances, ledgers, wallets or cloud sync changed |
 | 96 | Built source-defined wallet opening-balance model and audited startup loader. Identified RE-118: startup seeds wallets despite existing ledger history; RE-119: malformed ledger can be replaced with []; RE-120: startup migration persists even if pre-migration backup fails. | Read-only findings and full remediation paths committed; no wallet/backup/data changes |
+| 97 | Mapped all RECOIN reward call sites and auth routes. Identified RE-121 login rewards bypass daily cap; RE-122 canned sandbox earns verified-fix reward; RE-123 challenge reward lacks independent validation; RE-124 BALANCE uses heuristic scores; RE-125 reward falsely sets owner_approved; RE-126 double-credits intelligence pool; RE-127 ULVEES claims Treasury source without debit; RE-128 NEGATIVE/BALANCE routes bypass sector access and expose global challenges. | Read-only critical findings and complete remedies committed; no financial/permission actions |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -3078,3 +3079,32 @@ Startup migration, RECOIN recovery and backup-gate changes require explicit Owne
 **Cycle acceptance:** three distinct startup/data-preservation issues have complete remediation paths.
 
 **Next cycle:** Cycle 97 — inspect all RECOIN transaction/award call sites and authorization routes; map each source to verification evidence and approval path; identify unverified issuance paths without issuing awards or transfers.
+
+
+## Cycle 97 — RECOIN reward provenance, verification and authorization audit
+
+**Objective:** map every RECOIN reward source and route to its evidence/approval path and identify issuance/authorization gaps.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: awardVerifiedRecoin, awardLoginCoin, runNegativeSandboxSimulation, createBalanceComparison, executeNegativeChallenge, submitLoveContribution, getEconomyOverview, listNegativeChallenges, listSectorsForUser.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: login routes, Negative sandbox/challenge routes, BALANCE evaluation and LOVE contribution routes.
+
+### Findings
+- **RE-121:** awardLoginCoin enforces 15-minute cooldown but not daily_user_cap; default 5-unit reward can total 480/day versus default cap 250.
+- **RE-122:** NEGATIVE sandbox returns hard-coded scenario data and literal rollback_verified=true, then issues reward without executing a real test/rollback.
+- **RE-123:** Negative challenge reward follows text length/regex/duplicate screening; no evidence bundle or independent validation.
+- **RE-124:** BALANCE reward follows heuristic/default metrics (including fixed NEGATIVE security score), not independent evidence validation.
+- **RE-125:** submitLoveContribution sets owner_approved true for a non-Owner whenever a reward is awarded, falsely recording Owner approval.
+- **RE-126:** awardVerifiedRecoin credits recipient and intelligence pool by the same amount; getEconomyOverview counts both as circulating, with no funding debit.
+- **RE-127:** LOVE ULVEES record reports Treasury as source and settled but awardVerifiedRecoin does not debit Treasury.
+- **RE-128:** NEGATIVE sandbox/challenge and BALANCE routes do not use listSectorsForUser's Owner access_policy/allowed_user_ids enforcement; GET challenge list returns global records to any authenticated user.
+
+### Deliverable
+Created `docs/RECOIN_REWARD_PROVENANCE_AUTHORIZATION_AUDIT.md`, commit `7403b5e15b0ebc6c8e15c7480fc39a30dbe53341`. Each finding includes root cause/evidence, solution, alternative, dependencies, security/data implications, verification, approval and next action.
+
+### Approval and preservation
+Reward, accounting, sector access and Owner approval changes require separate Owner approval. No login/reward/challenge/sandbox/contribution/transfer/wallet operation executed. No code, data, wallet, ledger, database, permission, secret, backup, canonical root or protected descendant changed.
+
+**Cycle acceptance:** eight distinct reward/provenance/authorization findings have complete remediation paths. RE-125 and RE-128 are critical Owner authority/access issues.
+
+**Next cycle:** Cycle 98 — audit Owner approval/value-registry and ULVEES persistence; design isolated states separating submission, verification, approval and settlement; no financial actions.
