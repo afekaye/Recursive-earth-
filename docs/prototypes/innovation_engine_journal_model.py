@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import math
 
 ALLOWED = {
     "CREATED": {"QUEUED", "BLOCKED", "REJECTED", "CANCELLED"},
@@ -35,6 +36,11 @@ MAX_TASKS = 2_000
 MAX_EVENT_BYTES = 128 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_CHECKPOINT_BYTES = 1024 * 1024
+
+
+def _is_finite_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and (not isinstance(value, float) or math.isfinite(value)))
 
 
 def _check_json_depth(raw, max_depth=None):
@@ -280,10 +286,25 @@ class InnovationJournal:
             raise JournalError("Malformed or excessively nested journal JSON") from exc
         if not isinstance(data, dict):
             raise JournalError("Journal root must be an object")
-        if data.get("version") != cls.VERSION:
+        root_fields = {"version", "members", "quorum", "events", "leases", "checkpoints", "paused"}
+        if set(data) != root_fields:
+            raise JournalError("Journal root schema mismatch")
+        if isinstance(data["version"], bool) or data["version"] != cls.VERSION:
             raise JournalError("Unsupported journal version")
-        events = data.get("events")
-        checkpoints = data.get("checkpoints", [])
+        members = data["members"]
+        quorum = data["quorum"]
+        if (not isinstance(members, list) or not members or len(members) > 16
+                or any(not isinstance(member, str) or not member or len(member) > 64 for member in members)
+                or len(set(members)) != len(members)):
+            raise JournalError("Invalid journal voter membership")
+        if isinstance(quorum, bool) or not isinstance(quorum, int) or not 1 <= quorum <= len(members):
+            raise JournalError("Invalid journal quorum")
+        if not isinstance(data["leases"], dict):
+            raise JournalError("Journal leases must be an object")
+        if not isinstance(data["paused"], bool):
+            raise JournalError("Invalid pause state")
+        events = data["events"]
+        checkpoints = data["checkpoints"]
         if not isinstance(events, list) or not isinstance(checkpoints, list):
             raise JournalError("Malformed events or checkpoint history")
         if len(events) > MAX_EVENTS:
@@ -307,7 +328,7 @@ class InnovationJournal:
                 raise JournalError("Checkpoint is ahead of the event stream")
             prior_checkpoint_seq = seq
 
-        journal = cls(tuple(data["members"]), int(data["quorum"]))
+        journal = cls(tuple(members), quorum)
         previous_hash, task_seq = "0" * 64, {}
         checkpoint_index = 0
 
@@ -328,9 +349,38 @@ class InnovationJournal:
                 checkpoint_index += 1
 
         verify_checkpoints_at(0)
+        event_fields = {"version", "global_seq", "task_seq", "task_id", "from", "to",
+                        "operation_id", "idempotency_key", "request_hash", "payload",
+                        "payload_hash", "actor", "layer", "epoch", "at",
+                        "previous_hash", "event_hash"}
+        known_states = set(ALLOWED) | TERMINAL
         for index, event in enumerate(events, 1):
-            if not isinstance(event, dict):
-                raise JournalError("Malformed journal event")
+            if not isinstance(event, dict) or set(event) != event_fields:
+                raise JournalError("Journal event schema mismatch")
+            if (isinstance(event["version"], bool) or event["version"] != cls.VERSION
+                    or isinstance(event["global_seq"], bool) or not isinstance(event["global_seq"], int)
+                    or event["global_seq"] != index
+                    or isinstance(event["task_seq"], bool) or not isinstance(event["task_seq"], int)
+                    or event["task_seq"] <= 0):
+                raise JournalError("Invalid journal event sequence or version")
+            if (not isinstance(event["task_id"], str) or not event["task_id"] or len(event["task_id"]) > 128
+                    or not isinstance(event["operation_id"], str) or not event["operation_id"] or len(event["operation_id"]) > 128
+                    or not isinstance(event["idempotency_key"], str) or not event["idempotency_key"] or len(event["idempotency_key"]) > 128
+                    or not isinstance(event["actor"], str) or not event["actor"] or len(event["actor"]) > 128
+                    or not isinstance(event["layer"], str) or event["layer"] not in members
+                    or isinstance(event["epoch"], bool) or not isinstance(event["epoch"], int) or event["epoch"] <= 0
+                    or not _is_finite_number(event["at"])):
+                raise JournalError("Invalid journal event identity or metadata")
+            if ((event["from"] is not None and
+                 (not isinstance(event["from"], str) or event["from"] not in known_states))
+                    or not isinstance(event["to"], str) or event["to"] not in known_states):
+                raise JournalError("Unknown journal task state")
+            if event["from"] is not None and event["to"] not in ALLOWED.get(event["from"], set()):
+                raise JournalError("Invalid journal state transition")
+            for hash_field in ("request_hash", "payload_hash", "previous_hash", "event_hash"):
+                value = event[hash_field]
+                if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+                    raise JournalError("Invalid journal event hash field")
             if len(cls.canonical(event).encode("utf-8")) > MAX_EVENT_BYTES:
                 raise JournalError("Journal event size limit exceeded")
             if not isinstance(event.get("payload"), dict):
@@ -343,6 +393,10 @@ class InnovationJournal:
                 raise JournalError("Global sequence or hash-chain gap")
             if event.get("payload_hash") != cls.digest(event.get("payload", {})) or supplied != cls.digest(unsigned):
                 raise JournalError("Event payload/hash mismatch")
+            expected_request_hash = cls.digest({"task_id": event["task_id"], "to": event["to"],
+                                                "payload": event["payload"], "actor": event["actor"]})
+            if event["request_hash"] != expected_request_hash:
+                raise JournalError("Event request hash mismatch")
             task_id = event["task_id"]
             expected_seq = task_seq.get(task_id, 0) + 1
             if event.get("task_seq") != expected_seq:
@@ -352,6 +406,13 @@ class InnovationJournal:
             if source is None:
                 if target != "CREATED" or task_id in journal.tasks:
                     raise JournalError("Invalid creation event")
+                if set(payload) != {"task_type", "input_hash", "created_by"}:
+                    raise JournalError("Invalid task creation payload schema")
+                if (not isinstance(payload["task_type"], str) or not payload["task_type"] or len(payload["task_type"]) > 64
+                        or not isinstance(payload["created_by"], str) or not payload["created_by"] or len(payload["created_by"]) > 128
+                        or not isinstance(payload["input_hash"], str) or len(payload["input_hash"]) != 64
+                        or any(ch not in "0123456789abcdef" for ch in payload["input_hash"])):
+                    raise JournalError("Invalid task creation payload values")
                 if len(journal.tasks) >= MAX_TASKS:
                     raise JournalError("Journal task count limit exceeded")
                 journal.tasks[task_id] = {
@@ -386,18 +447,21 @@ class InnovationJournal:
 
         if checkpoint_index != len(checkpoints):
             raise JournalError("Checkpoint history could not be reconciled")
-        journal.leases = data.get("leases", {})
+        journal.leases = data["leases"]
+        lease_fields = {"task_id", "holder", "epoch", "expires_at", "certificate_id", "acknowledgements"}
         for key, lease in journal.leases.items():
-            acks = lease.get("acknowledgements", [])
-            if (key != lease.get("task_id") or lease.get("holder") not in journal.members
-                    or lease.get("epoch", 0) <= 0 or len(set(acks)) != len(acks)
-                    or any(x not in journal.members for x in acks)
-                    or len(acks) < journal.quorum or lease.get("holder") not in acks
-                    or not lease.get("certificate_id")):
+            if not isinstance(key, str) or not key or not isinstance(lease, dict) or set(lease) != lease_fields:
+                raise JournalError("Invalid restored lease schema")
+            acks = lease["acknowledgements"]
+            if (lease["task_id"] != key or key not in journal.tasks
+                    or not isinstance(lease["holder"], str) or lease["holder"] not in journal.members
+                    or isinstance(lease["epoch"], bool) or not isinstance(lease["epoch"], int) or lease["epoch"] <= 0
+                    or not _is_finite_number(lease["expires_at"]) or lease["expires_at"] <= 0
+                    or not isinstance(lease["certificate_id"], str) or not lease["certificate_id"] or len(lease["certificate_id"]) > 128
+                    or not isinstance(acks, list) or any(not isinstance(x, str) for x in acks)
+                    or len(set(acks)) != len(acks) or any(x not in journal.members for x in acks)
+                    or len(acks) < journal.quorum or lease["holder"] not in acks):
                 raise JournalError("Invalid restored quorum lease")
         journal.checkpoints = checkpoints
-        paused = data.get("paused", False)
-        if not isinstance(paused, bool):
-            raise JournalError("Invalid pause state")
-        journal.paused = paused
+        journal.paused = data["paused"]
         return journal
