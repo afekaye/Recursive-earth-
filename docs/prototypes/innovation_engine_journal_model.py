@@ -1,0 +1,276 @@
+"""Isolated logical prototype; not production persistence, consensus or authentication."""
+import hashlib
+import json
+
+ALLOWED = {
+    "CREATED": {"QUEUED", "BLOCKED", "REJECTED", "CANCELLED"},
+    "QUEUED": {"TRIAGED", "BLOCKED", "CANCELLED"},
+    "TRIAGED": {"RESEARCHING", "BLOCKED", "REJECTED", "CANCELLED"},
+    "RESEARCHING": {"EVIDENCE_REVIEW", "FAILED_RETRYABLE", "BLOCKED", "QUARANTINED"},
+    "EVIDENCE_REVIEW": {"HYPOTHESIS", "RESEARCHING", "BLOCKED", "REJECTED"},
+    "HYPOTHESIS": {"EXPERIMENT_READY", "PROPOSED", "BLOCKED"},
+    "EXPERIMENT_READY": {"SANDBOX_RUNNING", "BLOCKED"},
+    "SANDBOX_RUNNING": {"VALIDATING", "FAILED_RETRYABLE", "BLOCKED", "QUARANTINED"},
+    "VALIDATING": {"PROPOSED", "EXPERIMENT_READY", "BLOCKED", "REJECTED"},
+    "PROPOSED": {"OWNER_REVIEW", "BLOCKED"},
+    "OWNER_REVIEW": {"APPROVED", "REJECTED", "BLOCKED"},
+    "APPROVED": {"IMPLEMENTING", "BLOCKED", "CANCELLED"},
+    "IMPLEMENTING": {"INDEPENDENT_VERIFY", "FAILED_RETRYABLE", "BLOCKED", "QUARANTINED"},
+    "INDEPENDENT_VERIFY": {"MEASURED", "BLOCKED", "REJECTED"},
+    "MEASURED": {"ARCHIVED"},
+    "BLOCKED": {"QUEUED", "TRIAGED", "RESEARCHING", "EVIDENCE_REVIEW", "HYPOTHESIS",
+                "EXPERIMENT_READY", "VALIDATING", "PROPOSED", "OWNER_REVIEW", "CANCELLED"},
+    "FAILED_RETRYABLE": {"QUEUED", "CANCELLED", "QUARANTINED"},
+    "QUARANTINED": {"BLOCKED", "CANCELLED"},
+}
+TERMINAL = {"REJECTED", "CANCELLED", "ARCHIVED"}
+
+
+class JournalError(ValueError):
+    pass
+
+
+class ConflictError(JournalError):
+    pass
+
+
+class InnovationJournal:
+    """Hash-chained task journal with quorum-checked leases and replay validation."""
+
+    VERSION = 1
+
+    def __init__(self, members=("L1", "L2", "L3"), quorum=2):
+        if len(set(members)) != len(members) or not 1 <= quorum <= len(members):
+            raise JournalError("Invalid voter configuration")
+        self.members, self.quorum = tuple(members), quorum
+        self.events, self.tasks, self.leases = [], {}, {}
+        self.operations, self.idempotency, self.checkpoints = {}, {}, []
+        self.paused = False
+
+    @staticmethod
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+    @classmethod
+    def digest(cls, value):
+        return hashlib.sha256(cls.canonical(value).encode()).hexdigest()
+
+    def grant_lease(self, task_id, holder, epoch, expires_at, certificate_id, acknowledgements):
+        if holder not in self.members or epoch <= 0 or not certificate_id:
+            raise JournalError("Invalid lease holder, epoch or certificate")
+        if len(set(acknowledgements)) != len(acknowledgements):
+            raise JournalError("Quorum acknowledgements must be distinct")
+        if any(x not in self.members for x in acknowledgements):
+            raise JournalError("Unknown quorum member")
+        if len(acknowledgements) < self.quorum or holder not in acknowledgements:
+            raise JournalError("A valid quorum certificate is required")
+        prior = self.leases.get(task_id)
+        if prior and epoch <= prior["epoch"]:
+            raise JournalError("Fencing epoch must increase")
+        self.leases[task_id] = {
+            "task_id": task_id, "holder": holder, "epoch": epoch,
+            "expires_at": expires_at, "certificate_id": certificate_id,
+            "acknowledgements": list(acknowledgements),
+        }
+
+    def _check_lease(self, task_id, layer, epoch, now):
+        if self.paused:
+            raise JournalError("Innovation engine is paused")
+        lease = self.leases.get(task_id)
+        if not lease or lease["holder"] != layer or lease["epoch"] != epoch:
+            raise JournalError("Stale or non-holder layer fenced")
+        if now >= lease["expires_at"]:
+            raise JournalError("Task lease expired")
+
+    @staticmethod
+    def _check_approval(receipt, proposal_hash, actor, now):
+        if not actor.startswith("owner:") or not isinstance(receipt, dict):
+            raise JournalError("Only a verified Owner receipt can approve")
+        if receipt.get("approved_by") != actor.split(":", 1)[1]:
+            raise JournalError("Owner identity mismatch")
+        # Model stub only: production must cryptographically verify the Owner signature.
+        if receipt.get("signature_verified") is not True:
+            raise JournalError("Owner signature has not been verified")
+        if receipt.get("proposal_hash") != proposal_hash:
+            raise JournalError("Approval does not match exact proposal")
+        if receipt.get("allowed_action") != "implement":
+            raise JournalError("Approval scope does not authorize implementation")
+        if receipt.get("revoked") or int(receipt.get("expires_at", 0)) <= now:
+            raise JournalError("Approval is revoked or expired")
+
+    def _append(self, task_id, to_state, payload, operation_id, idem_key,
+                layer, epoch, now, actor, from_state):
+        request = {"task_id": task_id, "to": to_state, "payload": payload, "actor": actor}
+        request_hash = self.digest(request)
+        prior = self.operations.get(operation_id) or self.idempotency.get(idem_key)
+        if prior:
+            if prior["request_hash"] != request_hash:
+                raise ConflictError("Idempotency key reused with different content")
+            return prior["event"]
+        self._check_lease(task_id, layer, epoch, now)
+        if from_state is None:
+            if task_id in self.tasks or to_state != "CREATED":
+                raise ConflictError("Task already exists or invalid creation state")
+            task_seq = 1
+        else:
+            task = self.tasks.get(task_id)
+            if not task or task["status"] != from_state or to_state not in ALLOWED.get(from_state, set()):
+                raise JournalError("Invalid task state transition")
+            if from_state in TERMINAL:
+                raise JournalError("Terminal task cannot transition")
+            task_seq = task["event_seq"] + 1
+        if to_state == "PROPOSED" and len(payload.get("proposal_hash", "")) != 64:
+            raise JournalError("Proposal must be bound to a SHA-256 hash")
+        if to_state == "APPROVED":
+            self._check_approval(payload.get("approval_receipt"),
+                                 self.tasks[task_id]["proposal_hash"], actor, now)
+        if to_state == "IMPLEMENTING":
+            self._check_approval(self.tasks[task_id].get("approval_receipt"),
+                                 self.tasks[task_id].get("proposal_hash"), "owner:verified", now)
+        event = {
+            "version": self.VERSION, "global_seq": len(self.events) + 1,
+            "task_seq": task_seq, "task_id": task_id, "from": from_state, "to": to_state,
+            "operation_id": operation_id, "idempotency_key": idem_key,
+            "request_hash": request_hash, "payload": payload,
+            "payload_hash": self.digest(payload), "actor": actor, "layer": layer,
+            "epoch": epoch, "at": now,
+            "previous_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
+        }
+        event["event_hash"] = self.digest(event)
+        self.events.append(event)
+        receipt = {"request_hash": request_hash, "event": event}
+        self.operations[operation_id] = receipt
+        self.idempotency[idem_key] = receipt
+        if from_state is None:
+            self.tasks[task_id] = {
+                "task_id": task_id, "task_type": payload["task_type"],
+                "input_hash": payload["input_hash"], "created_by": payload["created_by"],
+                "status": "CREATED", "event_seq": 1,
+                "proposal_hash": None, "approval_receipt": None,
+            }
+        else:
+            task = self.tasks[task_id]
+            task["status"], task["event_seq"] = to_state, task_seq
+            if to_state == "PROPOSED":
+                task["proposal_hash"] = payload["proposal_hash"]
+            if to_state == "APPROVED":
+                task["approval_receipt"] = payload["approval_receipt"]
+        return event
+
+    def create_task(self, task_id, task_type, input_hash, created_by,
+                    operation_id, idem_key, layer, epoch, now):
+        return self._append(
+            task_id, "CREATED",
+            {"task_type": task_type, "input_hash": input_hash, "created_by": created_by},
+            operation_id, idem_key, layer, epoch, now, "owner:" + created_by, None,
+        )
+
+    def transition(self, task_id, to_state, operation_id, idem_key,
+                   layer, epoch, now, actor="engine", payload=None):
+        task = self.tasks.get(task_id)
+        from_state = task["status"] if task else None
+        return self._append(task_id, to_state, payload or {}, operation_id,
+                            idem_key, layer, epoch, now, actor, from_state)
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self, health_ok, quorum_available):
+        if not health_ok or not quorum_available:
+            raise JournalError("Resume requires healthy runtime and quorum")
+        self.paused = False
+
+    def checkpoint(self):
+        snapshot = {
+            "version": self.VERSION, "global_seq": len(self.events),
+            "last_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
+            "tasks": [self.tasks[k] for k in sorted(self.tasks)],
+        }
+        checkpoint = {**snapshot, "state_hash": self.digest(snapshot)}
+        self.checkpoints.append(checkpoint)
+        return checkpoint
+
+    def verify_checkpoint(self):
+        if not self.checkpoints:
+            return False
+        cp = self.checkpoints[-1]
+        snapshot = {k: v for k, v in cp.items() if k != "state_hash"}
+        current = {
+            "version": self.VERSION, "global_seq": len(self.events),
+            "last_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
+            "tasks": [self.tasks[k] for k in sorted(self.tasks)],
+        }
+        return cp["global_seq"] == len(self.events) and snapshot == current and cp["state_hash"] == self.digest(snapshot)
+
+    def export_json(self):
+        return self.canonical({
+            "version": self.VERSION, "members": self.members, "quorum": self.quorum,
+            "events": self.events, "leases": self.leases,
+            "checkpoints": self.checkpoints, "paused": self.paused,
+        })
+
+    @classmethod
+    def restore_json(cls, raw):
+        data = json.loads(raw)
+        if data.get("version") != cls.VERSION:
+            raise JournalError("Unsupported journal version")
+        journal = cls(tuple(data["members"]), int(data["quorum"]))
+        previous_hash, task_seq = "0" * 64, {}
+        for index, event in enumerate(data["events"], 1):
+            supplied = event.get("event_hash")
+            unsigned = {k: v for k, v in event.items() if k != "event_hash"}
+            if event.get("global_seq") != index or event.get("previous_hash") != previous_hash:
+                raise JournalError("Global sequence or hash-chain gap")
+            if event.get("payload_hash") != cls.digest(event.get("payload", {})) or supplied != cls.digest(unsigned):
+                raise JournalError("Event payload/hash mismatch")
+            task_id = event["task_id"]
+            expected_seq = task_seq.get(task_id, 0) + 1
+            if event.get("task_seq") != expected_seq:
+                raise JournalError("Task sequence gap")
+            task_seq[task_id] = expected_seq
+            payload, target, source = event["payload"], event["to"], event["from"]
+            if source is None:
+                if target != "CREATED" or task_id in journal.tasks:
+                    raise JournalError("Invalid creation event")
+                journal.tasks[task_id] = {
+                    "task_id": task_id, "task_type": payload["task_type"],
+                    "input_hash": payload["input_hash"], "created_by": payload["created_by"],
+                    "status": "CREATED", "event_seq": 1,
+                    "proposal_hash": None, "approval_receipt": None,
+                }
+            else:
+                task = journal.tasks.get(task_id)
+                if not task or task["status"] != source or target not in ALLOWED.get(source, set()):
+                    raise JournalError("Invalid replayed transition")
+                if target == "PROPOSED":
+                    task["proposal_hash"] = payload["proposal_hash"]
+                if target == "APPROVED":
+                    cls._check_approval(payload.get("approval_receipt"), task["proposal_hash"],
+                                        event["actor"], event["at"])
+                    task["approval_receipt"] = payload["approval_receipt"]
+                if target == "IMPLEMENTING":
+                    cls._check_approval(task["approval_receipt"], task["proposal_hash"],
+                                        "owner:verified", event["at"])
+                task["status"], task["event_seq"] = target, expected_seq
+            receipt = {"request_hash": event["request_hash"], "event": event}
+            if event["operation_id"] in journal.operations or event["idempotency_key"] in journal.idempotency:
+                raise JournalError("Duplicate operation in journal")
+            journal.operations[event["operation_id"]] = receipt
+            journal.idempotency[event["idempotency_key"]] = receipt
+            journal.events.append(event)
+            previous_hash = supplied
+        journal.leases = data.get("leases", {})
+        for key, lease in journal.leases.items():
+            acks = lease.get("acknowledgements", [])
+            if (key != lease.get("task_id") or lease.get("holder") not in journal.members
+                    or lease.get("epoch", 0) <= 0 or len(set(acks)) != len(acks)
+                    or any(x not in journal.members for x in acks)
+                    or len(acks) < journal.quorum or lease.get("holder") not in acks
+                    or not lease.get("certificate_id")):
+                raise JournalError("Invalid restored quorum lease")
+        journal.checkpoints = data.get("checkpoints", [])
+        journal.paused = bool(data.get("paused", False))
+        if journal.checkpoints and journal.checkpoints[-1]["global_seq"] == len(journal.events):
+            if not journal.verify_checkpoint():
+                raise JournalError("Checkpoint does not match replayed state")
+        return journal
