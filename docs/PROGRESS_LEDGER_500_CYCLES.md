@@ -109,6 +109,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 91 | Audited current main and draft PR #32 RECOIN cloud adapter. Main has no adapter/gate (local-only); draft uses server-side RPC/service role, explicit env gate and Owner bootstrap. Identified RE-107 status endpoint suppresses RPC-unavailable error; RE-108 competition read can hydrate full private snapshot without RECOIN access check. | Read-only draft findings and remedies committed; PR remains Draft, no cloud calls/writes |
 | 92 | Audited draft RECOIN snapshot completeness and validation. The draft store removes the current-main 300-entry ledger cap; identified RE-109 partial financial invariant validation, RE-110 missing 8 MiB preflight, RE-111 memory/disk divergence on hydration after primary commit/last-good failure. An intermediate branch comparison was later corrected in Cycle 94. | Read-only findings and full remedies committed; no cloud/DB operations |
 | 93 | Inspected draft PR #32 validator tests (14 tests); found no focused wallet/ledger/policy/relationship/loan/cross-record/8 MiB preflight cases. Created full RECOIN snapshot invariant and verification matrix. | Test specification committed; existing tests not run; no code/cloud/DB changes |
+| 94 | Audited current-main RECOIN policy, awards, login rewards, wallet transfers and genesis balances. Identified RE-112 non-finite valuation input, RE-113 non-finite award/freeze inconsistency, RE-114 300-entry history truncation, RE-115 dedupe/daily-cap dependence on truncated history, RE-116 transfer lacks idempotency receipt, RE-117 genesis balances lack ledger postings. Corrected Cycle 92 branch mix-up. | Read-only findings and full remedies committed; no financial mutations |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2983,3 +2984,33 @@ No cloud RPC, SQL, database, financial mutation, credentials, permissions, backu
 
 ### Cycle 94 correction to Cycle 92
 Current-main blob 030aee399229c5a0a5975eac80343fec101173f3 confirms recoin_ledger.slice(0,300) in awardVerifiedRecoin() and awardLoginCoin(). The Cycle 92 correction was based on draft PR #32's store branch, which removes the cap. Cycle 90's original finding is restored as correct. Cycle 92's document and summary now state this explicitly.
+
+## Cycle 94 — RECOIN local policy, wallet mutation and ledger integrity audit
+
+**Objective:** inspect current-main policy update, verified awards, login rewards, transfers and initial wallet balances.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: updateRecoinPolicy line ~6095; awardVerifiedRecoin ~6230; awardLoginCoin ~6339; transferRecoin ~8111; createDefaultWallets ~330.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: Owner-only policy route ~2278; transfer route ~2854.
+- Current-main awardVerifiedRecoin and awardLoginCoin both truncate persisted recoin_ledger to 300 entries. Transfer prepends without a cap but can be removed by a later award/login truncation.
+
+### Findings
+- **RE-112:** launch_day_project_valuation_units uses Math.max(0,value) without Number.isFinite or upper bound; JSON 1e400 can become Infinity then serialize as null.
+- **RE-113:** awardVerifiedRecoin lacks finite amount validation and does not check frozen user/intelligence wallets; login award and transfer do check frozen state. Freeze semantics inconsistent.
+- **RE-114:** awardVerifiedRecoin and awardLoginCoin truncate persisted ledger to 300, losing older financial history.
+- **RE-115:** duplicate/dedupe and daily cap calculations scan the truncated ledger; evicted event IDs and same-day totals can be forgotten, weakening anti-farming.
+- **RE-116:** transfer route has no stable idempotency key; store creates a new random event ID on each call, so retry after lost response can create another transfer.
+- **RE-117:** createDefaultWallets/ensureWallet seed treasury/reserve/intelligence/user generosity balances directly without corresponding genesis ledger postings, so balances are not fully reconcilable from ledger.
+
+### Deliverable
+Created `docs/RECOIN_POLICY_WALLET_LEDGER_INTEGRITY_AUDIT.md`, commit `0c1f6175aa8ef831c66378bf1d8df6eadae8b642`. Each issue has root cause/evidence, solution, alternative, dependencies, security/data implications, verification, approval and exact next action.
+
+### Correction to Cycle 92
+Cycle 92 incorrectly used the draft PR #32 store branch as if it were current main. Draft PR #32 removes the ledger cap; current main still truncates to 300 in awardVerifiedRecoin and awardLoginCoin. Cycle 90's original cap finding was correct. Cycle 90 and 92 documents and ledger summaries were corrected in commit `7f5f777fe8f38c37d86d94375c9d2e31e1861072`. No production data was changed.
+
+### Approval and preservation
+All financial/policy/genesis/idempotency changes require separate Owner approval. No wallet, reward, policy, transfer, ledger, database, backup, permission, secret, canonical root or protected descendant was changed. No financial tests or mutations were run.
+
+**Cycle acceptance:** six new financial/accounting issues have complete remediation paths; prior inaccurate branch comparison corrected transparently.
+
+**Next cycle:** Cycle 95 — design an additive RECOIN full-history/idempotency/genesis accounting migration and read-only reconciliation report; do not modify balances or database.
