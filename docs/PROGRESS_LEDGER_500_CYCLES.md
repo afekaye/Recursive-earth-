@@ -65,6 +65,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 47 | Audited current-main RECOIN wallets, issuance, ledger, rewards, transfers, reporting, and policy. Confirmed ledger truncation, missing double-entry debits, non-atomic success responses, auto-verified LOVE rewards, unledgered opening balances, circulation double-counting, missing approval workflow, and absent borrow/lend implementation. | Critical financial-integrity and programme-completeness gaps documented; no balances or transactions changed |
 | 48 | Audited current-main runtime topology, local persistence, offline queue, OS profile coverage, and AFEKAYE/WILL interfaces; documented the Owner-approved three-layer resilience, portable-runtime, governed-upgrade and standby architecture with remediation paths RE-052–RE-054. | Source-level findings and design deliverable recorded; no production code or tests changed/run; implementation remains separately approval-gated |
 | 49 | Designed workload consistency classes, a quorum/fencing-based three-node state machine, safe degraded-mode rules, rotational scheduling gates, candidate RTO/RPO targets, and a deterministic fault-injection acceptance matrix. | Design artifact committed on ledger branch; candidate targets explicitly unapproved; no production changes or runtime tests |
+| 50 | Built and tested an isolated three-node failover simulator covering quorum commits, leader crash, minority fencing, two-node outage, idempotent retry, uncommitted append recovery, rotation and rejoin. Fixed two initial model/test defects plus a rotated-leader replication defect. | Exact committed simulator blob matches locally executed source; 7/7 tests passed; explicitly non-production model |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1434,3 +1435,64 @@ Created `docs/THREE_LAYER_CONSISTENCY_STATE_MACHINE_RTO_RPO.md` on the existing 
 **Cycle acceptance:** distinct design deliverable and two new remediation entries recorded with root cause, evidence, alternatives, dependencies, security/data implications, implementation/verification path, approval status and exact next action.
 
 **Next cycle:** Cycle 50 — build a deterministic isolated three-node simulator covering election, quorum, fencing, role rotation and crash/partition/replay cases; do not connect production data or credentials.
+
+
+## Cycle 50 — Isolated three-node failover simulator and fault-injection tests
+
+**Objective:** create a deterministic, isolated proof of concept for quorum, fencing, replay, role rotation and rejoin before proposing any production runtime work.
+
+### Implementation
+- Created `docs/prototypes/three_layer_failover_simulator.py` on the documentation branch.
+- Simulator commit: `d4a0a41841836db1eea09f063ceb95cd251e29c0`.
+- Committed blob SHA: `7e3a596c8971fbd81572f8000af459ee387a284a`.
+- The local test file's Git blob hash was independently checked with `git hash-object` and matched the committed blob exactly. Local SHA-256: `58871cd90a21aabe115ff0d98199e6e55f42b0f659921a7d794e8ecf90f1cec6`.
+
+### Mandatory fix-or-solution applied to prototype defects
+The first simulator draft exposed two failing tests:
+1. The stale-writer test called the newly elected leader instead of explicitly attempting a write as the old leader. Added actor-scoped `commit_as` so the test exercises stale-writer fencing.
+2. A committed operation was not recoverable after the leader crash because the model required two currently connected copies even when the surviving replica held a quorum certificate. Added an explicit model-level quorum certificate and recovery of certified entries after election.
+
+A further role-rotation test found that the sorted replication recipient selection could omit the new active leader after rotation. Corrected replication to always include the active writer and one healthy peer, and added a regression test.
+
+These are simulator defects, not claims of production defects. The model intentionally abstracts away cryptographic certificate verification, real consensus protocol details, physical storage durability, network timing, concurrency and process supervision.
+
+### Verification
+Executed the exact committed file locally:
+`python /mnt/data/recursive_earth_three_layer_simulator.py`
+
+Result: exit code 0; **7 tests passed, 0 failed**:
+- quorum commit survives leader crash;
+- minority old leader is fenced;
+- two-node outage denies authoritative commit;
+- ambiguous-response retry is idempotent and same-key/different-payload is rejected;
+- uncommitted single-node append is not promoted;
+- role rotation and repaired-node rejoin catch up;
+- new active leader retains a replica of its own commit.
+
+The committed Git blob SHA matched the locally executed file's `git hash-object` output. This verifies the prototype artifact and its model tests only. It does not verify production failover, real quorum, zero data loss, RECOIN transactions, or cross-host recovery.
+
+### RE-057 — Simulator role rotation could omit the active leader from replication
+- **Root cause:** the first recipient-selection implementation chose the two lexicographically first nodes rather than ensuring the active writer was among them.
+- **Evidence:** a new regression test rotating leadership to L3 showed the active leader had no local record for its own acknowledged operation.
+- **Solution implemented:** include the active actor plus one other healthy member; added a regression test for leadership rotation through L2 to L3.
+- **Alternative:** use a proven consensus implementation and test its actual replication/election behavior rather than relying on a simplified model.
+- **Dependencies/security/data:** real quorum membership, durable acknowledgements and authenticated certificates remain outside this prototype; do not use the simulator as a financial or production authority.
+- **Verification:** exact committed blob locally executed; 7/7 tests pass.
+- **Approval:** isolated prototype authorized; no production change.
+- **Status:** prototype defect corrected and tested; production protocol remains unimplemented.
+- **Next action:** strengthen the model's quorum-certificate validation and explicit failure-state assertions before using it to assess a production protocol.
+
+### RE-058 — Simulator is not a production consensus or durability proof
+- **Root cause:** a deterministic local model uses simplified node state and model-level acknowledgement metadata; it does not implement cryptographic quorum certificates, durable storage, real leader election under concurrency, or operating-system/process failure handling.
+- **Evidence:** simulator source is intentionally labeled as a teaching/acceptance model; tests run in one local Python process.
+- **Solution:** keep it as an architecture regression model, then compare the design against a mature consensus protocol and run disposable multi-process fault-injection tests with durable storage and real network partitions.
+- **Alternative:** managed database/application HA with vendor-supported failover and independent application nodes, subject to cost and Owner approval.
+- **Dependencies:** protocol selection, independent test nodes, network fault injection, durable volumes, monitoring, signing/key management and reproducible test automation.
+- **Security/data implications:** never rely on model certificates or local test results to authorize production RECOIN or Owner-state commits.
+- **Verification:** multi-process election and fencing, power-loss/fsync faults, stale lease, quorum loss, restart, replay and data-integrity tests; independent review of protocol and implementation.
+- **Approval:** design and isolated model are approved; infrastructure, costs and production implementation require separate approval.
+- **Exact next action:** evaluate a suitable consensus protocol and create a threat/assumption matrix; do not connect production data or credentials.
+
+**Cycle acceptance:** isolated prototype committed and exact artifact executed; discovered simulator defects were corrected and regression-tested; remaining limitations have documented remediation paths.
+
+**Next cycle:** Cycle 51 — strengthen quorum-certificate validation and explicit failure-state assertions, then evaluate consensus protocol options; keep all work isolated.
