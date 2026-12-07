@@ -79,13 +79,56 @@ class SyntheticKeyTrustLedger:
         return copy.deepcopy({"key_id": key_id, **self.keys[key_id]})
 
     def verify_history(self) -> bool:
+        """Verify the hash chain, replay legal transitions, and compare live projection."""
         previous = "0" * 64
+        replayed = {}
+        required = {"sequence", "type", "key_id", "owner_id", "version",
+                    "previous_hash", "event_hash"}
         for index, event in enumerate(self.events, 1):
-            unsigned = {k: v for k, v in event.items() if k != "event_hash"}
-            if (event.get("sequence") != index or event.get("previous_hash") != previous
-                    or event.get("event_hash") != digest(unsigned)):
+            if not isinstance(event, dict) or set(event) != required:
                 raise LifecycleError("Key trust history integrity failure")
+            sequence = event["sequence"]
+            version = event["version"]
+            key_id = event["key_id"]
+            owner_id = event["owner_id"]
+            if (isinstance(sequence, bool) or not isinstance(sequence, int) or sequence != index
+                    or not isinstance(key_id, str) or not key_id
+                    or not isinstance(owner_id, str) or not owner_id
+                    or isinstance(version, bool) or not isinstance(version, int) or version < 1
+                    or event["previous_hash"] != previous):
+                raise LifecycleError("Key trust history integrity failure")
+            unsigned = {k: v for k, v in event.items() if k != "event_hash"}
+            if event["event_hash"] != digest(unsigned):
+                raise LifecycleError("Key trust history integrity failure")
+
+            event_type = event["type"]
+            state = replayed.get(key_id)
+            if event_type == "KEY_ENROLLED":
+                if state is not None:
+                    raise LifecycleError("Duplicate key enrollment in trust history")
+                state = {"owner_id": owner_id, "version": version, "status": "ACTIVE",
+                         "event_seq": index, "event_hash": event["event_hash"]}
+                replayed[key_id] = state
+            elif event_type == "KEY_ROTATED":
+                if (state is None or state["status"] != "ACTIVE"
+                        or state["owner_id"] != owner_id or version <= state["version"]):
+                    raise LifecycleError("Invalid key rotation transition in trust history")
+                state["version"] = version
+                state["event_seq"] = index
+                state["event_hash"] = event["event_hash"]
+            elif event_type == "KEY_REVOKED":
+                if (state is None or state["status"] != "ACTIVE"
+                        or state["owner_id"] != owner_id or version != state["version"]):
+                    raise LifecycleError("Invalid key revocation transition in trust history")
+                state["status"] = "REVOKED"
+                state["event_seq"] = index
+                state["event_hash"] = event["event_hash"]
+            else:
+                raise LifecycleError("Unknown key trust event type")
             previous = event["event_hash"]
+
+        if replayed != self.keys:
+            raise LifecycleError("Key trust state projection does not match event history")
         return True
 
 
