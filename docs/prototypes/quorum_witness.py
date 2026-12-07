@@ -74,6 +74,8 @@ class QuorumWitnessCluster:
         self.sequence = 0
         self.previous_hash = ZERO
         self.epoch = 0
+        self.leader_holder = None
+        self.lease_until = 0
         self.history = []
         self.lock = threading.RLock()
 
@@ -92,15 +94,25 @@ class QuorumWitnessCluster:
             if len(grants) < self.quorum:
                 raise QuorumError("lease quorum unavailable")
             self.epoch = epoch
-            return {"epoch": epoch, "holder": holder, "lease_until": now + duration, "voters": tuple(grants)}
+            self.leader_holder = holder
+            self.lease_until = now + duration
+            return {"epoch": epoch, "holder": holder, "lease_until": self.lease_until, "voters": tuple(grants)}
 
-    def propose(self, payload, epoch, reachable=None):
+    def propose(self, payload, epoch, holder, now, reachable=None):
         with self.lock:
-            if epoch != self.epoch or epoch <= 0:
-                raise QuorumError("proposal does not use current fenced leader epoch")
+            if epoch != self.epoch or epoch <= 0 or holder != self.leader_holder:
+                raise QuorumError("proposal does not use current fenced leader identity/epoch")
+            if now >= self.lease_until:
+                raise QuorumError("leader lease expired")
+            chosen = self._reachable(reachable)
+            live_lease_voters = [v for v in self.voters if v in chosen
+                                 and self.replicas[v].epoch == epoch
+                                 and self.replicas[v].lease_holder == holder
+                                 and now < self.replicas[v].lease_until]
+            if len(live_lease_voters) < self.quorum:
+                raise QuorumError("live leader lease quorum unavailable")
             proposal = {"sequence": self.sequence + 1, "previous_hash": self.previous_hash,
                         "epoch": epoch, "payload": copy.deepcopy(payload)}
-            chosen = self._reachable(reachable)
             acknowledgements = [v for v in self.voters if v in chosen and self.replicas[v].promise(proposal)]
             if len(acknowledgements) < self.quorum:
                 raise QuorumError("prepare quorum unavailable; any minority promises remain fenced")
