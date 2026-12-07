@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records: 151 / 500.** This count is derived from 150 distinct cycle numbers with an explicit acceptance block in the pre-reconciliation ledger, plus Cycle 202, whose reconciliation deliverable is now accepted after Owner approval. It is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 209: 152 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycle 209 adds one distinct accepted read-only route-to-invariant matrix deliverable. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 179 numbered cycle headings; 9 repeated headings are retained as separately labelled supplemental reports, not additional cycles. The 188 original report sections remain present. **28 numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 180 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the new Cycle 209 report added. **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6032,3 +6032,40 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Historical cumulative values:** preserved as historical reported tallies, explicitly unverified. The previous 154/500 claim is withdrawn.
 - **Missing cycle numbers:** no historical records were fabricated or backfilled; continuity from Cycle 1 remains unproven.
 - **Full reconciliation and mapping:** `docs/PROGRESS_LEDGER_CANONICAL_RECONCILIATION.md`.
+
+## Cycle 209 — RECOIN mutation route-to-invariant matrix
+
+**Objective:** Trace every discovered current-main RECOIN mutation trigger, policy mutation, value metadata route and read path to its store method, exact persistence boundary and required deterministic snapshot/journal invariants.
+
+**Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.
+
+**Source evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; Cycle 208 snapshot contract blob `684f398b565a3533f6673ad243bc8c47e050a8ba`.
+
+**Deliverable:** `docs/RECOIN_MUTATION_ROUTE_TO_INVARIANT_MATRIX.md`. The matrix covers authentication-triggered Login Coin; descendant creation; NEGATIVE sandbox simulation; BALANCE evaluation; NEGATIVE challenges; LOVE/ULVEES contribution; wallet transfer; Owner policy mutation; value-registry metadata; and RECOIN status/economy read routes. It records call chains, mutation order, persistence calls, contract invariants and existing finding cross-references.
+
+**Finding RE-353:** Pending Owner approval has no review/release path. `awardVerifiedRecoin()` can set `pending_owner_approval` at `server/store.ts:6280–6287`, but no matching review/approve/reject method or route was found in the inspected current-main `server/store.ts` and `server.ts`. Remedy: Owner-only pending → approved/rejected → posted/reversed state machine with explicit approval evidence, idempotent decision receipt and balanced journal posting. Until approved and implemented, pending rewards must remain non-posting and visibly pending. Owner approval is required before changing financial semantics.
+
+**Finding RE-354:** RECOIN policy mutation ignores failed pre-operation backup. `createPreOperationBackup()` at `server/store.ts:1880–1939` returns a manifest or `null`; `updateRecoinPolicy()` invokes it at line 6096 but does not check the result before changing policy. Remedy: fail closed on null or invalid backup, verify the backup before mutation, and return a typed durable commit receipt. Owner approval is required before source modification.
+
+**Existing findings revalidated:** RE-045, RE-046, RE-049, RE-113, RE-114, RE-125, RE-126, RE-160, RE-210, RE-286, RE-287, RE-289, RE-290, RE-294, RE-295 and RE-296. Revalidations do not create new primary IDs.
+
+**Resolution status:** both new findings have documented root cause, source evidence, impact, remedy, safe alternative, dependencies, approval blockers and measurable acceptance criteria. No code change was authorized or made.
+
+**Tests and operations:** static source inspection only. No tests were run; no API route was called; no wallet, RECOIN ledger, backup, database/Supabase or production state was changed.
+
+**Cycle acceptance:** the distinct route-to-invariant matrix is complete and linked. It maps every discovered current-main RECOIN posting trigger, policy mutation, value metadata route and read path to its store method, persistence boundary and required contract invariants. RE-353 and RE-354 each have actionable resolution records. This cycle is accepted as a read-only documentation deliverable; no execution or production verification is claimed.
+
+**Accepted cycle records:** 152 / 500.
+
+**Next cycle:** Cycle 210 — inspect current-main RECOIN-related test files and package scripts; map each route/method in the Cycle 209 matrix to existing tests, missing failure-injection cases, idempotency/replay tests and acceptance gaps. Read-only; do not run financial operations or change source/tests until separately approved.
+
+## Current continuation checkpoint — Cycle 209
+
+- **Canonical accepted-cycle records:** 152/500.
+- **Numbered cycle headings:** 180 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 172, with 172 unique IDs; RE-353 and RE-354 are the new declarations.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 210 test-coverage and fault-injection inventory, read-only.
