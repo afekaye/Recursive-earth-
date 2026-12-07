@@ -4075,3 +4075,33 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 **Target:** 500
 **Last verified documentation checkpoint:** 4f9b3abc69465237395b58b194489a04df1c4a20
 **Next cycle:** Cycle 142 — inspect the session-store-loss recovery and HMAC key-rotation test/CI coverage; determine whether the documented empty-store/key-invalidation procedure is executable and independently verified in a disposable environment. Do not rotate or access live secrets or session artifacts.
+
+## Cycle 142 — Session-store loss and HMAC key-rotation recovery verification audit
+
+**Objective:** inspect whether the documented missing/corrupt session-store recovery procedure is covered by executable component and integration tests, and verify actual CI status on the source/test head.
+
+**Evidence:**
+- `tests/sessionRepository.test.ts` blob `e919e9d6fc7bc3c9cd1c453c45cde21b239965b1`, lines 163–181: temporary session-file loss test creates/revokes a session, deletes the test file, creates a fresh repository and confirms the old session cannot be authorized with legacy adoption disabled.
+- `tests/sessionTokenSecurity.test.ts` blob `9f2e59780c9bbf48f6c7e1008e4f73b420725363`, lines 101–133: tests previous-key overlap, active-key-only signing, retired-key rejection and duplicate-key fail-closed behavior.
+- `docs/SESSION_SIGNING_KEY_ROTATION.md` describes empty-store recovery and key invalidation, and explicitly states production recovery drills/multi-instance recovery have not been executed.
+- Actual GitHub Actions results for source/test head `0004c4b71c6f7902df9d005b6d423b2e5a8dbf14`: Recursive Earth verification run 549 success; hardening regression run 982 success; disposable PostgreSQL identity/session integration run 81 success; disposable GoTrue Auth integration run 55 success. These runs prove the included component and provider integration suites passed, not the combined missing-store/key-rotation recovery sequence.
+- PR #33 remains open, Draft and unmerged at head `10257a9be088905968bbc89062aea0d87f4677ce`; no production deployment or live key rotation occurred.
+
+**Finding RE-229:** the session-store-loss and HMAC key-rotation safeguards are tested separately, but no inspected test composes them into one disposable recovery drill. The operational procedure is designed but not end-to-end verified.
+
+**Remediation:** add a temporary integration test that issues an old-key session, confirms authorization, simulates session-store loss, starts an empty repository with legacy adoption disabled, verifies the old token is rejected even during key overlap, rotates to a new test-only key and removes the previous key, confirms old-token signature rejection, issues a new session and verifies it after restart. Include failure injection for repository creation/key validation/restart and prove no raw token or secret is persisted/logged. Keep local-file single-host scope explicit.
+
+**Alternative:** keep component tests, classify the combined recovery as designed/not end-to-end verified, and require a disposable manual drill before production recovery/deployment approval.
+
+**Dependencies and verification:** temporary filesystem fixture, environment isolation, session/token helpers, failure injection, CI suite inclusion and accurate runbook. Acceptance requires the full valid-session → store-loss → empty repository → key rotation → old-token rejection → new-session/restart sequence, no stale restore, no raw credential persistence and fail-closed failures.
+
+**Approval/status:** Owner approval required for source/test changes, recovery procedure, secrets/deployment config, key rotation, production invalidation and multi-instance design. Inspected; component tests and CI confirmed; integration gap identified; solution designed; awaiting approval; not implemented; not runtime-tested in this session; not independently verified as a complete drill. No live secret, session file, backup or deployment changed.
+
+**Deliverable:** `docs/SESSION_STORE_LOSS_KEY_ROTATION_RECOVERY_AUDIT.md`, commit `986e44c05633a6888877be518c65975b33956762`.
+
+**Cycle acceptance:** distinct integration-test gap with evidence, root cause, preferred and alternative remediation, security/data safeguards, dependencies and measurable verification criteria.
+
+**Meaningful cycles completed:** 84  
+**Target:** 500  
+**Last verified documentation checkpoint:** `986e44c05633a6888877be518c65975b33956762`  
+**Next cycle:** Cycle 143 — inspect the interrupted-commit recovery marker format and operator-recovery path; determine whether the marker contains enough evidence to select safe recovery or whether the safe solution must always be an empty repository plus signing-key invalidation. Do not clear, rewrite or inspect any live marker/session artifact.
