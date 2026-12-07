@@ -5174,3 +5174,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `43e3bcecc63c30261e21471ce0817de2a8f683d5` (Cycle 178 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 179 — audit anomaly policy defaults, enable/disable semantics, threshold enforcement, isolation cooldown transitions and Owner release behavior; read-only source review. Do not change policy or trigger isolation.
+
+
+## Cycle 179 — anti-abuse policy defaults, isolation thresholds and Owner recovery audit
+
+**Objective:** inspect policy defaults/toggles, suspicious-probe thresholds, cooldown, actor keying and Owner early-release path. Read-only; no probes, isolation or policy changes.
+
+**Positive controls:** defaults enable rate limiting and temporary isolation; threshold 12/minute, isolation after threshold+3 (15/60s), cooldown 180s; Owner update clamps threshold 4–120 and cooldown 30–3600 seconds. Separate toggles behave independently. Unauthenticated probes group by IP; authenticated probes group by actor ID.
+
+**Finding RE-276:** `requireAuth()` checks IP isolation before verifying Bearer identity. The Owner clear-isolation route also requires `requireAuth`, so a valid Owner on the isolated same IP is blocked before reaching the release route. A shared-NAT unauthenticated attacker can therefore temporarily block Owner access from that IP; with defaults, 15 suspicious probes in 60 seconds isolates for 180 seconds. Remedy: tightly scoped Owner step-up break-glass clearing only the current IP isolation, or verified out-of-band recovery; never exempt all Owner traffic or bypass authentication. Owner approval required.
+
+**Revalidations:** RE-275 unbounded anomaly-monitor map keys; RE-273 inactive isolation-map retention; RE-265 proxy trust/IP provenance. No duplicate IDs.
+
+**Evidence:** `server/ipProtection.ts` blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/ANTI_ABUSE_POLICY_AND_OWNER_RECOVERY_AUDIT.md`, commit `4e6e441e6201c0e9c9e3cfebb8e97b47bfe9f26b`, verified fetched blob `94c5ea0597f2b5e7b698252fe008a973b8b44892`.
+
+**Status:** inspected; RE-276 confirmed statically; recovery alternatives designed; RE-275/273/265 revalidated; no source/policy/state changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct Owner recovery/availability weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Policy defaults/toggle semantics recorded as controls.
+
+**Meaningful cycles completed:** 120  
+**Target:** 500  
+**Last verified documentation checkpoint:** `4e6e441e6201c0e9c9e3cfebb8e97b47bfe9f26b` (Cycle 179 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 180 — inspect all security incident/isolation call sites for actor-key consistency, trusted source-IP provenance, event category/action mapping and grouping/bypass behavior. Read-only; do not trigger incidents.
