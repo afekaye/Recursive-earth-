@@ -115,7 +115,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 97 | Mapped all RECOIN reward call sites and auth routes. Identified RE-121 login rewards bypass daily cap; RE-122 canned sandbox earns verified-fix reward; RE-123 challenge reward lacks independent validation; RE-124 BALANCE uses heuristic scores; RE-125 reward falsely sets owner_approved; RE-126 double-credits intelligence pool; RE-127 ULVEES claims Treasury source without debit; RE-128 NEGATIVE/BALANCE routes bypass sector access and expose global challenges. | Read-only critical findings and complete remedies committed; no financial/permission actions |
 | 98 | Audited LOVE contribution, value registry and ULVEES commit flow. Refined RE-125: verified/owner-approved flags are derived from reward outcome; pending/zero-reward contributions can be marked verified and valued. Identified RE-129 split persistence and RE-130 evidence hash omits evidence payload. | State-machine design and remedies committed; no contribution/financial operations |
 
-**Meaningful cycles completed:** 48  
+**Meaningful cycles completed:** 47  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -3079,7 +3079,7 @@ Startup migration, RECOIN recovery and backup-gate changes require explicit Owne
 
 **Cycle acceptance:** three distinct startup/data-preservation issues have complete remediation paths.
 
-**Next cycle:** Cycle 98 — inspect all RECOIN transaction/award call sites and authorization routes; map each source to verification evidence and approval path; identify unverified issuance paths without issuing awards or transfers.
+**Next cycle:** Cycle 97 — inspect all RECOIN transaction/award call sites and authorization routes; map each source to verification evidence and approval path; identify unverified issuance paths without issuing awards or transfers.
 
 
 ## Cycle 97 — RECOIN reward provenance, verification and authorization audit
@@ -3134,20 +3134,3 @@ Financial persistence, approval workflow and evidence schema changes require Own
 **Cycle acceptance:** split-commit and provenance issues have full remediation paths and a coherent state-machine design.
 
 **Next cycle:** Cycle 99 — audit RECOIN transfer and treasury/reserve source/destination semantics, then design a read-only accounting reconciliation report; no transfers or balance changes.
-
-
-## Cycle 97 — RECOIN award and transaction call-site audit
-
-**Objective:** inspect current-main RECOIN reward call sites, LOVE contribution/value registration, transfer API, and persistence boundary.
-
-**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`.
-
-**Findings:** refined RE-019: `persistToDisk` swallows persistence errors and returns void while RECOIN mutation methods can return success-shaped results; RE-121: LOVE contribution status can be `verified` even when reward remains pending Owner approval, and reward issuance is incorrectly conflated with Owner approval of a value item; RE-122: value-registry valuation accepts positive Infinity through current coercion and lacks explicit finite/range validation. RE-116/114/115 transfer idempotency and history truncation risks were reconfirmed, not fixed.
-
-**Deliverable:** `docs/RECOIN_AWARD_AND_TRANSACTION_CALLSITE_AUDIT.md`, commit `f0255a57d3727169d1e49c0708c3a42ebf58ed87`. It contains root cause, evidence, solution, alternative, dependencies, security/data implications, tests, approval status and exact next action for each finding.
-
-**Status:** Inspected; investigated; solution designed; awaiting Owner approval for financial/persistence code changes. No source/SQL/database/financial/backup/permission/canonical-root/protected-descendant changes. No tests run in this read-only cycle.
-
-**Cycle acceptance:** distinct source-level audit and durable remediation deliverable completed. Accepted meaningful-cycle tally advanced from 47 to 48; numbered work through Cycle 97.
-
-**Next cycle:** Cycle 98 — audit login reward invocation, policy update validation/backup preconditions, and all remaining award call sites without issuing RECOIN.
