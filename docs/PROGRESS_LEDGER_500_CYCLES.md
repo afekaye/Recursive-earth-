@@ -103,6 +103,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 85 | Audited backup path validation, symlink handling and ACLs. Identified RE-099: readVerifiedBackupState re-reads manifest/archive after verification without rechecking containment/hash, creating local TOCTOU risk; RE-100: directory ACL/mode not explicitly enforced across OSes. | Read-only findings and full remediation paths committed; no live paths/files accessed |
 | 86 | Audited shared atomicWriteFile durability semantics. Confirmed file fsync and same-directory rename, but all directory-open/fsync errors are swallowed after rename. Reopened Cycle 2 issue as RE-101 with OS-specific error classification and typed durability outcomes. | Read-only finding and full remedy committed; no fault injection or writes |
 | 87 | Audited primary/.last-good sequential commit. Identified RE-102: primary can commit while last-good fails, with no typed committed-degraded result; RE-103: persistence failure audit is only in memory/console and may disappear after restart. Documented journaled commit and independent failure log. | Read-only findings and full remedies committed; no writes/fault injection |
+| 88 | Built isolated journaled primary/last-good commit simulator with phase fault injection, restart recovery, degraded commit classification, replay receipts and fail-closed ambiguous journal handling. CI run 47767503535 passed; exact model blob aebf336013ad49653dcd2aa1cd5ea2c92e66c1c5; 13 tests. | Isolated commit/recovery contract verified by CI; production persistence unchanged and approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2782,3 +2783,35 @@ Created `docs/PRIMARY_LASTGOOD_COMMIT_FAILURE_AUDIT.md`, commit `69d9b471b91f284
 **Cycle acceptance:** two distinct persistence/failure-audit findings have full remediation paths and exact next actions.
 
 **Next cycle:** Cycle 88 — build an isolated journaled two-file commit simulator and inject failures at every commit phase.
+
+
+## Cycle 88 — Journaled primary/last-good commit simulator and fault injection
+
+**Objective:** test RE-102's journaled commit proposal with deterministic failures at each stage, using only temporary files.
+
+### Deliverable
+Created `docs/prototypes/journaled_two_file_commit_model.py`, initial commit `f2353c76283da40d24d9b0dc01bbeb10d9131e66`; hardened with idempotency/corrupt-journal checks in `c94168226d1c35a721ca68725170d0deaf8281b2`; added additional commit-marker/journal-completion crash tests in `1a24ce634d64630e647eb0a81fd4a8d4b366c86e`. Workflow updated at `f9afd6d57eabcddc34ff29c8bccb64dea3547afb`.
+
+### Prototype defects found and corrected
+- Reusing an operation ID with changed payload originally returned the prior receipt without rejecting the mismatch. Corrected to reject.
+- A corrupt existing journal was initially treated as if no journal existed. Corrected to fail closed and require review rather than overwrite the journal.
+- Added crash-point coverage after primary replacement, primary commit marker, last-good replacement and journal completion.
+
+### Test coverage
+13 tests cover successful commit, journal prepare failure, primary write failure, recovery after primary rename, commit-marker failure, last-good failure, crash after last-good, ambiguous primary state, duplicate replay, changed payload rejection, corrupt journal fail-closed and recovery completion.
+
+### Verification
+- GitHub Actions run `47767503535`, head `1a24ce634d64630e647eb0a81fd4a8d4b366c86e`, completed successfully.
+- Compile step and all five model test steps completed successfully.
+- Exact model blob at run head: `aebf336013ad49653dcd2aa1cd5ea2c92e66c1c5`, containing 13 test methods.
+- The simulator uses temporary directories and Python atomic replace/fsync; it is not production Node.js, a distributed database, a full power-loss test or multi-host consensus verification.
+
+### Mandatory Fix-or-Solution
+Both prototype defects were fixed and regression-tested before cycle acceptance. RE-102 remains open in production; the simulator is a design proof, not a production correction.
+
+### Preservation
+No Recursive Earth production state, backup, .last-good, database, permissions, secrets, canonical roots or protected descendants touched. All simulator files are isolated temporary directories.
+
+**Cycle acceptance:** distinct simulator, 13 tests and exact source-to-CI verification completed successfully.
+
+**Next cycle:** Cycle 89 — audit the Supabase migration history and current-main migration source provenance again in read-only mode, then map missing migration sources to safe recovery options without applying SQL.
