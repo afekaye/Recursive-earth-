@@ -3723,3 +3723,31 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Previous verified documentation checkpoint:** `07ba9d8ec4edb485b8330c22d3d636daa82fd35d`  
 **Next cycle:** Cycle 126 — audit RECOIN wallet bucket invariants and derived balance/reporting projections across all roles and endpoints; check for double counting, negative/overlapping buckets, overflow, inconsistent totals and disclosure of stale or uncommitted balances. No wallet or balance mutation.
+
+
+## Cycle 127 — AFEKAYE request budget and input boundary audit
+
+**Objective:** trace Owner-only AFEKAYE investigation input through HTTP parsing, route validation, prompt construction, provider invocation and session persistence; identify whether each request has a defensible resource budget.
+
+**Evidence:**
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: shared JSON parser uses a 10 MB limit around line 261; `POST /api/afekaye/investigate` around line 1890 checks only that query is a string with at least eight trimmed characters and has no AFEKAYE-specific maximum.
+- `server/gemini.ts`, blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`: full query and metadata are interpolated into the Gemini prompt and sent with HIGH thinking; no explicit prompt-token budget, per-Owner rate/concurrency limit or provider timeout is configured in the inspected call.
+- `src/components/AfekayeView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: UI submits query without a maximum; client validation would not replace server enforcement.
+- `tests/roleCapabilityAccess.test.ts`, blob `a765696e8cd3e89ad9082d40eb7bb6f4d08d0bb9`: no direct AFEKAYE oversized-request/provider-call test found in this inspected test file.
+
+**Finding:** RE-220 — AFEKAYE accepts very large Owner queries up to the shared 10 MB parser ceiling, then forwards the full text to the AI provider without an endpoint-specific input/token budget. The query is subsequently retained in the AFEKAYE session record. This can cause excessive provider-token consumption, long-running requests, memory pressure, contention and amplified state growth. This is distinct from RE-078, which concerns long-term session retention. No oversized request, provider call, charge, outage or incident was observed.
+
+**Remediation:** introduce an Owner-approved server-side request contract with maximum query and metadata lengths; reject before provider invocation or persistence; derive token/output limits from the actual model; bound output shape/size; add Owner-scoped rate/concurrency limits and provider timeout/cancellation; never silently truncate; mirror limits in UI only for usability; avoid logging prompt contents. An alternative for large research is a bounded, resumable chunked workflow, only after Owner approval.
+
+**Dependencies and verification:** confirm model context/output limits, SDK timeout support, acceptable prompt/cost/concurrency policy and rate-limit storage. Tests must cover Unicode and boundary sizes, malformed types, zero provider calls and zero session writes for rejected requests, timeout/cancellation/malformed outputs, concurrency, safe logging and unchanged state bytes.
+
+**Approval/status:** Owner approval required for AI request limits, provider behavior, cost controls and persistence changes. Inspected; investigated; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No provider call or source/data/configuration change occurred.
+
+**Deliverable:** `docs/AFEKAYE_REQUEST_BUDGET_AND_INPUT_BOUNDARY_AUDIT.md`, commit `c8b9eb723352b90ea8d74e0a467bc71543781e2b`.
+
+**Cycle acceptance:** distinct, documented resource-exhaustion/cost-control finding with root cause, evidence, alternatives, dependencies, security/data implications, implementation steps, verification criteria, approval status and exact next action.
+
+**Meaningful cycles completed:** 75  
+**Target:** 500  
+**Last verified documentation checkpoint:** `c8b9eb723352b90ea8d74e0a467bc71543781e2b`  
+**Next cycle:** Cycle 128 — inspect AFEKAYE structured-response validation and persistence failure handling. Determine whether malformed/incomplete provider output can be stored or displayed as a successful analysis; distinguish from request-budget and session-retention findings. No provider calls or session mutations.
