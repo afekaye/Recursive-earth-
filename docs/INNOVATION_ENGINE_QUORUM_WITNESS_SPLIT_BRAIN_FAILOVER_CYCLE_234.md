@@ -23,7 +23,11 @@ Added a fixed-membership quorum witness model:
 
 ## Verification
 
-**14/14 focused Python tests passed**, 0 failures and 0 errors, against a local reconstruction of the committed prototype logic and test cases. Python syntax compilation passed for the local prototype/test files. The committed GitHub files were fetched and reviewed; their blob IDs are recorded in the verification evidence. The executed local files were not byte-for-byte identical to the fetched blobs, so this is not claimed as an exact-blob execution. The suite exercises majority/minority partitions, conflicting leader views sharing replica state, retry after minority preparation, quorum membership, lease expiry and takeover, stale epochs, certificate tampering, and history verification.
+**17/17 focused Python tests passed**, 0 failures and 0 errors, against a local reconstruction of the updated prototype logic and test cases. Python syntax compilation passed for the local prototype/test files. The committed GitHub files were fetched and reviewed; the executed local files were not byte-for-byte identical to the fetched blobs, so this is not claimed as exact-blob execution. Coverage includes majority/minority partitions, conflicting leader views sharing replica state, retry after minority preparation, quorum membership, lease expiry and takeover, stale epochs, expired-leader rejection, wrong-holder rejection, live-lease-quorum loss, certificate tampering, and history verification.
+
+## Additional finding and correction
+
+Review identified that the first prototype revision checked the leader epoch but did not re-check the holder identity, expiry time, and live lease quorum on every proposal. That could allow a stale holder to submit after its lease expired if no replacement leader had yet been elected. The model now requires the holder identity and logical time on each proposal, checks the lease expiry, and independently confirms a live lease quorum. Tests cover expired leaders, impostor holders, and loss of the live lease quorum. This is a prototype correction, not proof of real clock or distributed lease safety.
 
 ## Mandatory Fix-or-Solution: production requirements
 
