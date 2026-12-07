@@ -102,6 +102,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 84 | Classified persisted credential fields: password_hash is a salted verifier needed for restore; api_key_secret is an auth-mechanism enum; secret_env_var is metadata; credential_configured is boolean; credentials are request/local handling. Identified RE-098: local gzip snapshots are unencrypted and contain full state, relying on file ACLs/volume encryption. | Read-only classification and full remediation path committed; no backup/hash/secret values accessed |
 | 85 | Audited backup path validation, symlink handling and ACLs. Identified RE-099: readVerifiedBackupState re-reads manifest/archive after verification without rechecking containment/hash, creating local TOCTOU risk; RE-100: directory ACL/mode not explicitly enforced across OSes. | Read-only findings and full remediation paths committed; no live paths/files accessed |
 | 86 | Audited shared atomicWriteFile durability semantics. Confirmed file fsync and same-directory rename, but all directory-open/fsync errors are swallowed after rename. Reopened Cycle 2 issue as RE-101 with OS-specific error classification and typed durability outcomes. | Read-only finding and full remedy committed; no fault injection or writes |
+| 87 | Audited primary/.last-good sequential commit. Identified RE-102: primary can commit while last-good fails, with no typed committed-degraded result; RE-103: persistence failure audit is only in memory/console and may disappear after restart. Documented journaled commit and independent failure log. | Read-only findings and full remedies committed; no writes/fault injection |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2742,3 +2743,42 @@ Created `docs/FILESYSTEM_DURABILITY_ATOMIC_COMMIT_AUDIT.md`, commit `06323a8713d
 **Cycle acceptance:** distinct durability finding with complete remediation path; Cycle 2 issue is accurately reopened, not marked fixed.
 
 **Next cycle:** Cycle 87 — inspect primary/.last-good two-file commit ordering and rollback under failure between the two renames; define a single-file envelope or journal protocol.
+
+
+## Cycle 87 — Primary/.last-good commit ordering and failure-audit review
+
+**Objective:** inspect the two-file persistence sequence and identify failure states that cannot be represented by the current void persistence API.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: persistToDisk around lines 2570–2604.
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: shared atomicWriteFile.
+
+### Current ordering
+Primary state is written/replaced first; .last-good is written/replaced second. Any error enters one catch block, sets lastPersistError, appends PERSISTENCE_WRITE_FAILED to in-memory state with pushAuditNoPersist, logs to console and returns normally. It does not distinguish primary failure from last-good failure or return a typed outcome.
+
+### RE-102 — Primary and last-good are not one transaction
+- **Root cause/evidence:** sequential independent writes; primary may succeed while .last-good fails; catch does not report committed-degraded; in-memory candidate is not automatically rolled back on primary failure.
+- **Impact:** stale last-good can later recover an older state; callers cannot distinguish committed, committed-degraded and not-committed.
+- **Solution:** candidate-state transaction + journal/commit marker; verify primary; return typed outcome; mark last-good stale and alert if secondary update fails; deterministic restart recovery.
+- **Alternative:** transactional database authoritative state with last-good as export/checkpoint.
+- **Dependencies/security/data:** RE-101 durability, RE-060/073 typed persistence, journal, candidate state and recovery protocol.
+- **Verification:** inject failure at every write/rename/read-back/commit-marker/last-good phase; prove outcome classification and deterministic recovery.
+- **Approval:** production persistence/journal changes require Owner approval.
+- **Next action:** design authoritative commit state machine and journal format.
+
+### RE-103 — Persistence failure evidence is not durable
+- **Root cause/evidence:** PERSISTENCE_WRITE_FAILED is appended only via pushAuditNoPersist to in-memory state; lastPersistError is process memory; console output is the other signal.
+- **Impact:** restart can erase failure event and phase details.
+- **Solution:** independent append-only persistence-attempt journal with attempt ID, phase, hashes, file outcomes and recovery result; no secrets/raw state; alert if journal unavailable.
+- **Alternative:** approved durable external log sink plus local journal.
+- **Dependencies/security/data:** RE-060/073, RE-101, audit archive integrity and Owner health UI.
+- **Verification:** inject failures and restart; verify durable attempt evidence or explicit degraded audit state; no sensitive values logged.
+- **Approval:** source/logging/external sink require Owner approval.
+- **Next action:** include persistence-attempt journal in commit state machine.
+
+### Deliverable and preservation
+Created `docs/PRIMARY_LASTGOOD_COMMIT_FAILURE_AUDIT.md`, commit `69d9b471b91f284ec2179bca8452f983e23ab70c`. Read-only review; no state file, last-good, backup, restore, process, database, permission, secret or source changed; no tests run.
+
+**Cycle acceptance:** two distinct persistence/failure-audit findings have full remediation paths and exact next actions.
+
+**Next cycle:** Cycle 88 — build an isolated journaled two-file commit simulator and inject failures at every commit phase.
