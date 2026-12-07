@@ -93,6 +93,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 75 | Inspected custom HMAC and Supabase JWT auth paths. Identified RE-083: Supabase fallback skips local revocation lookup and uses user ID as session ID; RE-084: ephemeral HMAC signing key invalidates custom sessions after restart when SESSION_SECRET is absent. Documented safe fixes and test matrix. | Read-only security findings committed; no tokens/secrets/auth settings changed; approval-gated |
 | 76 | Audited rate-limit and security-incident resilience. Identified RE-085: per-key timestamp Maps have no global key/idle bound; RE-086: rate-limit counters are process-local and reset/diverge across layers; RE-087: security incident/isolation writes inherit void persistence failure. Documented remedies. | Read-only findings and full remediation paths committed; no probes/config changes |
 | 77 | Audited audit-log archival failure and integrity. Verified active audit logs are retained when archive fails; identified RE-088: orphan chunks can duplicate after index failure/retry; RE-089: archive index has structural but no independent integrity anchor; dedupe only scans 25 recent chunks. | Read-only findings and complete remedies committed; no archive files touched |
+| 78 | Verified backend exposes audit archive status/errors and keeps active logs on archive failure, but OwnerAuthorityView does not render archive health or call archived-audit endpoint. Identified RE-090: audit archive degradation is not visible in primary Owner UI. | Read-only UI/API finding and complete remediation path committed; no archive operations |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2466,3 +2467,35 @@ Created `docs/AUDIT_ARCHIVE_FAILURE_INTEGRITY_AUDIT.md`, commit `c6170c88d52e5de
 **Cycle acceptance:** positive retention control verified and two archive integrity/failure-path findings have full remediation paths.
 
 **Next cycle:** Cycle 78 — inspect archive restore/summary consumers and backup status reporting to determine whether archive failures and integrity errors are visible to the Owner and trigger safe degraded mode.
+
+
+## Cycle 78 — Audit archive health visibility and Owner monitoring review
+
+**Objective:** verify whether archive failures/integrity errors are visible to the Owner through the primary governance UI.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: getAuditArchiveStatus around line 4737; listArchivedAuditLogs around 4740; getBackupStatusSnapshot includes audit_archive_status around 8540.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: Owner-only /api/owner/backups and /api/owner/audit-archive routes.
+- `src/components/OwnerAuthorityView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: loads BackupSystemStatus and renders persistence errors/recovery event, but no audit_archive_status/last_archive_error fields or /api/owner/audit-archive request found.
+
+### RE-090 — Audit archive failure/integrity state is not surfaced in Owner UI
+- **Root cause/evidence:** backend exposes archive counts/status/errors, but OwnerAuthorityView ignores these fields and does not fetch archived audit details.
+- **Impact:** Owner may not see archive write/index failures, missing chunks or hash errors while viewing the main backup panel.
+- **Solution:** add Owner-only Audit Archive Health panel with active count, retention ceiling, chunk/entry totals, last success, last error, integrity errors and paginated entries. Any non-empty error is degraded, not green.
+- **Alternative:** separate Owner-only archive page linked from backup panel.
+- **Dependencies/security/data:** UI/API types, pagination, accessible/localized errors; keep records Owner-only and do not expose paths/secrets/private data.
+- **Verification:** injected write/index failure, missing chunk and hash mismatch show degraded state; clean archive shows healthy; non-Owner denied.
+- **Approval:** Owner UI/API changes require explicit approval. No change made.
+- **Next action:** prepare UI contract/mock and test fixtures.
+
+### Related controls
+- Archive failure preserves active audit_logs; this must remain.
+- RE-088 orphan chunk and RE-089 index integrity issues must feed the same degraded status.
+- listArchivedAuditLogs may return ok=true with errors array; consumers must inspect errors and not equate HTTP success with integrity success.
+
+### Deliverable and preservation
+Created `docs/AUDIT_ARCHIVE_OWNER_HEALTH_VISIBILITY.md`, commit `67293da574bcf6975b63a5b36d0e7e56114e2126`. Read-only review; no API call to live app, archive read, backup operation, tests, code, data, database, permission, secret, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** distinct Owner observability gap documented with complete remedy and verification criteria.
+
+**Next cycle:** Cycle 79 — audit backup status/Owner UI for automatic pruning visibility, pre-operation backup failures and manifest mutation; consolidate recovery health indicators.
