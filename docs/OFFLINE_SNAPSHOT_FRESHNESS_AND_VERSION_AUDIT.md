@@ -11,13 +11,13 @@
 - Storage errors return `false` from save and a distinct `unavailable` result from load.
 - The reader distinguishes a missing snapshot from an unavailable/malformed record.
 - `apiRequest()` always uses the server fetch path; no automatic stale-snapshot fallback or snapshot-to-server restore path was found in the inspected API helper.
-- No active `saveOfflineSnapshot()` or `loadOfflineSnapshot()` application call site was found; the helper currently appears unintegrated.
+- `App.tsx` actively saves and loads ecosystem snapshots using per-user keys (`snapshot_<user.id>`); `DesktopEnvironment` separately saves per-user window-state snapshots. The app-level key mitigates cross-account cache loading, but the snapshot record itself is not versioned.
 
 ## Finding RE-302 — offline snapshots have no user identity, schema version, server revision or freshness contract
 
-**Root cause:** `OfflineSnapshotRecord` stores only `key`, arbitrary `data` and `saved_at`. `saveOfflineSnapshot()` accepts arbitrary data and key without account binding, schema version, server revision, source checkpoint or byte limit. `loadOfflineSnapshot()` checks only for a data property and string `saved_at`; it does not validate timestamp format/age, compare against a current server revision, validate the data schema or scope the record to the authenticated user. No snapshot deletion/expiry/compaction API was found.
+**Root cause:** `OfflineSnapshotRecord` stores only `key`, arbitrary `data` and `saved_at`. The active App currently constructs a per-user key (`snapshot_<user.id>`) and loads using the authenticated current user's ID, which mitigates cross-account access at that caller; the generic helper does not enforce this binding. The record has no schema version, server revision, source checkpoint or byte limit. `loadOfflineSnapshot()` checks only for a data property and string `saved_at`; it does not validate timestamp format/age, compare against a current server revision or validate the data schema. No snapshot expiry/compaction API was found.
 
-**Impact/evidence:** if a future consumer uses a shared key such as an ecosystem overview, one browser account could load another account's snapshot; stale data can be presented without an age/revision warning; and a future restore/sync consumer could submit stale state unless it adds its own compare-and-swap guard. No direct server overwrite path was found in the current helper, so this is a latent cache-integrity/privacy risk rather than a confirmed current server-state overwrite.
+**Impact/evidence:** the current App does load cached ecosystem data, including RECOIN state/wallets, after API failures. Its per-user key reduces cross-account exposure, but no maximum age or server revision is checked, so stale balances/metrics can be displayed without a reliable freshness guarantee. No direct snapshot-to-server write-back path was found; this is a current stale-display risk, not a confirmed server-state overwrite.
 
 **Preferred solution:** define a versioned, user-scoped snapshot envelope containing user ID, dataset/key, schema version, server revision/ETag, source timestamp, local save time, integrity hash and expiry policy. On load, verify identity, schema, hash and age; label stale data explicitly and never treat it as authoritative. Any future write-back must use server-side compare-and-swap against the recorded revision and require conflict review—never blind overwrite. Add Owner/user-controlled invalidation and non-destructive export before expiry.
 
@@ -37,7 +37,7 @@
 7. Snapshot byte/key quotas and expiry are enforced non-destructively.
 8. Tests cover unavailable IndexedDB, malformed record, stale version, schema migration, account switch and crash/restart.
 
-**Approval/status:** snapshot schema, retention and restore behavior require explicit Owner approval. Inspected; missing identity/version/freshness contract confirmed statically; preferred/disabled-write-back alternatives designed; no snapshot/source/state operation or runtime test; not independently verified.
+**Approval/status:** snapshot schema, retention and restore behavior require explicit Owner approval. Inspected; missing schema/server-version/freshness contract confirmed statically; app-level per-user key identified as a positive control; preferred/disabled-write-back alternatives designed; no live snapshot read/write or runtime test; not independently verified.
 
 ## Remediation register and cycle acceptance
 
