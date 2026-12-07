@@ -31,12 +31,23 @@ class WriterLease:
     active: bool
 
 @dataclass(frozen=True)
+class ReceiptSigningKey:
+    key_id: str
+    issuer: str
+    secret: bytes
+    valid_from: int
+    valid_until: int
+    revoked: bool = False
+
+@dataclass(frozen=True)
 class StorageDurabilityReceipt:
     object_id: str
+    object_version: str
     digest: str
     size_bytes: int
     retained_until: int
     issuer: str
+    key_id: str
     signature: str
 
 @dataclass(frozen=True)
@@ -52,7 +63,9 @@ def durability_receipt_payload(receipt: StorageDurabilityReceipt) -> bytes:
     fields = {
         "digest": receipt.digest,
         "issuer": receipt.issuer,
+        "key_id": receipt.key_id,
         "object_id": receipt.object_id,
+        "object_version": receipt.object_version,
         "retained_until": receipt.retained_until,
         "size_bytes": receipt.size_bytes,
     }
@@ -61,7 +74,7 @@ def durability_receipt_payload(receipt: StorageDurabilityReceipt) -> bytes:
 class AtomicCommitAuthorityModel:
     """In-memory serializable model; not durable and not a production service."""
     def __init__(self, state: CommitState, lease: WriterLease, *,
-                 trusted_receipt_keys: Mapping[str, bytes],
+                 trusted_receipt_keys: Mapping[str, ReceiptSigningKey],
                  minimum_retention_seconds: int = 3600,
                  clock: Callable[[], int] = lambda: 0):
         if minimum_retention_seconds < 1:
@@ -71,6 +84,8 @@ class AtomicCommitAuthorityModel:
         self._lease = lease
         self._receipts: Dict[str, CommitReceipt] = {}
         self._trusted_receipt_keys = dict(trusted_receipt_keys)
+        if any(key_id != record.key_id for key_id, record in self._trusted_receipt_keys.items()):
+            raise ValueError("receipt signing-key registry IDs must match their records")
         self._minimum_retention_seconds = minimum_retention_seconds
         self._clock = clock
 
@@ -97,19 +112,30 @@ class AtomicCommitAuthorityModel:
             raise CommitRejected("candidate byte length does not match receipt")
         if not isinstance(receipt.object_id, str) or not receipt.object_id:
             raise CommitRejected("immutable storage object identifier required")
+        if not isinstance(receipt.object_version, str) or not receipt.object_version:
+            raise CommitRejected("immutable storage object version required")
         if isinstance(receipt.size_bytes, bool) or not isinstance(receipt.size_bytes, int) or receipt.size_bytes < 0:
             raise CommitRejected("receipt byte length is invalid")
         if isinstance(receipt.retained_until, bool) or not isinstance(receipt.retained_until, int):
             raise CommitRejected("receipt retention deadline is invalid")
         if not isinstance(receipt.issuer, str) or not receipt.issuer:
             raise CommitRejected("storage receipt issuer is invalid")
-        key = self._trusted_receipt_keys.get(receipt.issuer)
-        if key is None:
-            raise CommitRejected("untrusted storage receipt issuer")
+        if not isinstance(receipt.key_id, str) or not receipt.key_id:
+            raise CommitRejected("storage receipt key ID is invalid")
+        key_record = self._trusted_receipt_keys.get(receipt.key_id)
+        if key_record is None or key_record.issuer != receipt.issuer:
+            raise CommitRejected("untrusted storage receipt signing key")
+        now = self._clock()
+        if key_record.revoked:
+            raise CommitRejected("storage receipt signing key is revoked")
+        if now < key_record.valid_from or now >= key_record.valid_until:
+            raise CommitRejected("storage receipt signing key is outside its validity interval")
+        if not isinstance(key_record.secret, bytes) or not key_record.secret:
+            raise CommitRejected("storage receipt signing key material is invalid")
         if not isinstance(receipt.signature, str) or re.fullmatch(r"[0-9a-f]{64}", receipt.signature) is None:
             raise CommitRejected("receipt signature encoding invalid")
         expected_signature = hmac.new(
-            key, durability_receipt_payload(receipt), hashlib.sha256
+            key_record.secret, durability_receipt_payload(receipt), hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(expected_signature, receipt.signature):
             raise CommitRejected("storage durability receipt signature invalid")
