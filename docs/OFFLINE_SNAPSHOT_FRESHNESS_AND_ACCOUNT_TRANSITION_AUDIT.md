@@ -14,7 +14,7 @@
 - Reconnection invokes a fresh authenticated overview request; successful server data is used to refresh the local snapshot.
 - A local snapshot read failure is distinguished from a missing snapshot and is not treated as permission to overwrite or delete stored data.
 
-## Supplementary finding (canonical ID RE-312) — account transition does not clear or gate previous user-scoped in-memory state
+## Supplementary finding (canonical ID RE-317) — account transition does not clear or gate previous user-scoped in-memory state
 
 **Root cause:** `handleSignOut()` clears the bearer token, user and policies, but leaves user-scoped state arrays and objects (including RECOIN state/wallets, contributions, audit logs, descendants and other ecosystem data) in memory. The `AuthGate` success callback sets the newly authenticated user and policies without first resetting those data stores or gating the desktop. The `user` effect then starts asynchronous `loadEcosystem()`; until its request completes, the desktop can render using the previous account's state. The request completion path also applies the returned `data.user` and related state without checking that the response still belongs to the currently active session/account, so a late response from an earlier session can race with a subsequent account transition.
 
@@ -66,7 +66,7 @@
 ## Remediation register and cycle acceptance
 
 - RE-302: inspected; account-transition state leak/race risk confirmed statically; session-generation fencing, complete state reset and identity-gated hydration designed; Owner approval required.
-- RE-312: inspected; no snapshot schema/version or max-age validation; stale financial display risk confirmed statically; versioned envelope and safe read-only fallback designed; Owner approval required.
+- RE-317: inspected; no snapshot schema/version or max-age validation; stale financial display risk confirmed statically; versioned envelope and safe read-only fallback designed; Owner approval required.
 - RE-299/300/301 remain open and are revalidated without duplicate IDs.
 - No real cache, account, token, source state, database, Supabase or production operation occurred; no runtime tests were run.
 - **Exact next action:** Cycle 193 — audit local offline snapshot confidentiality, at-rest protection, shared-device exposure, retention and user-consent controls. Read-only; do not inspect real browser storage or alter cached records.
@@ -78,4 +78,4 @@
 **Cycle acceptance:** two distinct account-isolation and snapshot-freshness weaknesses have root causes, multi-file evidence, preferred and alternative solutions, dependencies, security/data implications, Owner approval status and measurable verification criteria. No actual disclosure, server rollback or cache corruption is claimed.
 
 
-**Canonical numbering note:** This supplementary report was created while the authoritative Cycle 192 report was being reconciled. Its original internal RE-302/RE-312 labels are superseded: the canonical Cycle 192 register assigns RE-302 to snapshot freshness/version validation and RE-312 to account-transition state isolation. This document does not create or count an additional cycle.
+**Canonical numbering note:** This supplementary report was created while the authoritative Cycle 192 report was being reconciled. Its original internal RE-302/RE-317 labels are superseded: the canonical Cycle 192 register assigns RE-302 to snapshot freshness/version validation and RE-317 to account-transition state isolation. This document does not create or count an additional cycle.
