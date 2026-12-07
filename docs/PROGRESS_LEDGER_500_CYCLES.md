@@ -4473,3 +4473,31 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** 2d286e47b02f00cdcbe4322adb30f2f8cb08168d  
 **Next cycle:** Cycle 156 — inspect ZIP writer metadata, CRC/size/offset limits, filename-length encoding and archive finalization for malformed output or size/count bypasses. Do not generate an archive.
+
+## Cycle 156 — Project ZIP writer size/offset and finalization audit
+
+**Objective:** inspect actual ZIP writer size/file-count ceilings, filename length, 32-bit header fields, CRC and EOCD finalization for bypasses or malformed output.
+
+**Evidence:** server/projectArchive.ts blob f50a2bcab1b9209ab1675ce4a0ce711e556b9266:
+- MAX_ARCHIVE_FILES=10,000 and MAX_ARCHIVE_RAW_BYTES=128 MiB are declared at lines 20–21.
+- lstat.size and file count are checked during collection at lines 123–128.
+- Files are later read via unbounded readFileSync at lines 158–160 without comparing actual raw.length to collected item.size or rechecking cumulative actual bytes.
+- Returned rawBytes at lines 238–250 is the earlier preflight total, not actual bytes consumed.
+- The file count ceiling is below ZIP's 16-bit maximum; 128 MiB is below ZIP 32-bit size/offset bounds if honored; UInt16 filename length write throws on out-of-range rather than silently truncating. No independent ZIP64/offset overflow was found under the intended cap.
+
+**Finding RE-243:** the total raw-byte/memory ceiling is enforced on pre-read lstat metadata, not actual bytes consumed. A file that grows or is replaced by a larger regular file between collection and read can bypass the 128 MiB ceiling, increase memory pressure/process-exhaustion risk, and make rawBytes under-report actual content. No oversized file was read.
+
+**Remediation:** open files once with no-follow handles; verify fstat identity/size against collection; bounded stream/descriptor reads with per-file and cumulative actual-byte limits; post-read metadata checks; report actualRawBytes; explicitly validate ZIP field ranges before header writes; abort without returning partial ZIP on any mismatch. Alternative: immutable read-only snapshot plus bounded reader.
+
+**Verification:** injected filesystem adapter mutates file between collection/read (grow, replace, shrink/mtime change); per-file and total-byte over-limit tests; boundary fixtures for 10,000/10,001 files, 65,535/65,536 filename bytes and 32-bit fields; parse small ZIP fixtures for CRC/header/EOCD consistency; assert rawBytes equals actual consumed bytes and re-run RE-240/241/242 controls.
+
+**Approval/status:** Owner approval required for ZIP writer refactor, bounded streaming/read adapter, limits and snapshot approach. Inspected; gap confirmed statically; no oversized read/archive generation; solution/alternative designed; no code changes; no runtime tests; not independently verified.
+
+**Deliverable:** docs/PROJECT_ZIP_WRITER_SIZE_AND_FINALIZATION_AUDIT.md, commit 96ecc477791def38d782aa72ccf2f98f549174d9.
+
+**Cycle acceptance:** distinct actual-byte-budget bypass with root cause/evidence, security/availability impact, preferred/alternative remediation and deterministic verification criteria.
+
+**Meaningful cycles completed:** 97  
+**Target:** 500  
+**Last verified documentation checkpoint:** 96ecc477791def38d782aa72ccf2f98f549174d9  
+**Next cycle:** Cycle 157 — audit ZIP compression behavior and memory amplification for highly compressible/incompressible content, plus archive response streaming vs whole-buffer delivery. Do not generate a project archive.
