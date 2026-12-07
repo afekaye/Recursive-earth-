@@ -1,0 +1,34 @@
+name: Cycle 251 key trust history replay verification
+
+on:
+  push:
+    branches:
+      - "prototype/cycle-251-key-trust-history-state-replay-2026-12-07"
+    paths:
+      - "docs/prototypes/journal_v2_approval_lifecycle.py"
+      - "docs/prototypes/test_journal_v2_approval_lifecycle.py"
+      - ".github/workflows/cycle251-key-history.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/journal_v2_approval_lifecycle.py"
+      - "docs/prototypes/test_journal_v2_approval_lifecycle.py"
+      - ".github/workflows/cycle251-key-history.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  key-history-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run key lifecycle replay tests
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m unittest -v test_journal_v2_approval_lifecycle.py
+      - name: Compile prototype
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m py_compile journal_v2_approval_lifecycle.py test_journal_v2_approval_lifecycle.py
