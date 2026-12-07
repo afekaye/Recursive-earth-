@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore, retainRecentRecoinLedgerEntries } from '../server/store';
@@ -157,4 +157,113 @@ test('RECOIN ledger retention preserves every current-day award beyond the 300-e
   assert.equal(retained.length, 305, 'all current-day awards survive even when older history fills the first 300 slots');
   assert.equal(retained.filter(entry => entry.created_at.startsWith('2026-12-05')).length, 5);
   assert.ok(retained.slice(0, 300).every(entry => entry.id.startsWith('older-')));
+});
+
+
+test('RECOIN transfer rolls back in memory when the primary state commit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-primary-failure-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const funding = store.awardVerifiedRecoin({
+      recipient: owner, amount: 25, reason: 'Verified isolated transfer funding',
+      verified_source_type: 'test', verified_source_id: 'transfer-funding-1',
+      dedupeKey: 'test:transfer-funding-1',
+    });
+    assert.equal(funding.awardedAmount, 25);
+    const beforeWallets = JSON.stringify(store.getEconomyOverview(owner).wallets);
+    const beforeLedger = JSON.stringify(store.getRecoinState(owner).ledger);
+    const beforeDisk = readFileSync(dataFile, 'utf8');
+
+    const internal = store as unknown as {
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary state write failure';
+    };
+
+    const result = store.transferRecoin({
+      to_wallet_id: 'wallet-treasury', amount: 10, note: 'isolated failure-injection test',
+    }, owner);
+
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1, 'transfer and its audit event must share one persistence attempt');
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(store.getEconomyOverview(owner).wallets), beforeWallets);
+    assert.equal(JSON.stringify(store.getRecoinState(owner).ledger), beforeLedger);
+    assert.equal(readFileSync(dataFile, 'utf8'), beforeDisk);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfer remains committed when primary state is durable but last-good promotion fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-shadow-failure-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const funding = store.awardVerifiedRecoin({
+      recipient: owner, amount: 25, reason: 'Verified isolated transfer funding',
+      verified_source_type: 'test', verified_source_id: 'transfer-funding-2',
+      dedupeKey: 'test:transfer-funding-2',
+    });
+    assert.equal(funding.awardedAmount, 25);
+    const sourceId = `wallet-user-${owner.id}`;
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = (targetState) => {
+      calls++;
+      // Simulate the real persistence order: primary state atomic commit succeeds,
+      // then the separate .last-good promotion fails.
+      writeFileSync(dataFile, JSON.stringify(targetState ?? internal.state, null, 2));
+      internal.lastPersistPrimaryCommitted = true;
+      internal.lastPersistError = 'injected .last-good promotion failure';
+    };
+
+    const result = store.transferRecoin({
+      to_wallet_id: 'wallet-treasury', amount: 10, note: 'isolated shadow-failure test',
+    }, owner);
+
+    internal.persistToDisk = originalPersist;
+    assert.equal(calls, 1, 'audit must not cause an earlier independent commit');
+    assert.equal(result.ok, true, 'a committed transfer must not be reported as failed/retryable');
+    assert.match(result.warning || '', /last-good promotion failure/);
+
+    const memoryWallets = store.getEconomyOverview(owner).wallets;
+    const diskState = JSON.parse(readFileSync(dataFile, 'utf8'));
+    const memorySource = memoryWallets.find(wallet => wallet.id === sourceId)!;
+    const memoryTreasury = memoryWallets.find(wallet => wallet.id === 'wallet-treasury')!;
+    const diskSource = diskState.recoin_wallets.find((wallet: any) => wallet.id === sourceId);
+    const diskTreasury = diskState.recoin_wallets.find((wallet: any) => wallet.id === 'wallet-treasury');
+    assert.equal(memorySource.earned_balance, diskSource.earned_balance);
+    assert.equal(memoryTreasury.earned_balance, diskTreasury.earned_balance);
+
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedWallets = restarted.getEconomyOverview(owner).wallets;
+    assert.equal(restartedWallets.find(wallet => wallet.id === sourceId)!.earned_balance, memorySource.earned_balance);
+    assert.equal(restartedWallets.find(wallet => wallet.id === 'wallet-treasury')!.earned_balance, memoryTreasury.earned_balance);
+    assert.equal(restarted.getRecoinState(owner).ledger.some(entry =>
+      entry.issuance_category === 'transfer' && entry.verified_source_id === sourceId && entry.amount === 10
+    ), true, 'restart must recover exactly one committed transfer');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
