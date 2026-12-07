@@ -5308,3 +5308,27 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `c853814d1a836769a941ae9dd4a730acb6562ab2` (Cycle 184 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 185 — audit RECOIN wallet balance calculation, ledger replay/reconciliation, transaction write ordering and idempotency across issuance/debit/transfer/reward paths. Read-only source review; do not execute or simulate a live transaction.
+
+
+## Cycle 185 — RECOIN ledger integrity, balance reconciliation and transaction idempotency audit
+
+**Objective:** inspect reward issuance, login reward, wallet transfer, ledger retention, idempotency and intelligence-pool accounting. Read-only; no live wallet/ledger query, reward, transfer, replay or database action.
+
+**Positive controls:** current Owner-granted RECOIN access is enforced; peer-to-peer transfers remain paused pending Verified Loved Ones verification/consent/Owner authorization; frozen wallets and generosity ring-fence are checked; reward function has a dedupe key and daily cap; login reward has session guard/cooldown.
+
+**Findings:**
+- **RE-286:** `awardVerifiedRecoin()` and `awardLoginCoin()` truncate authoritative `recoin_ledger` to 300 entries. Dedupe and daily-cap calculations also rely on that truncated ledger. Remedy: append-only immutable ledger plus verified archive and durable full-history idempotency/daily indexes. Owner approval required.
+- **RE-287:** `transferRecoin()` accepts no request idempotency key and generates a fresh random event ID each call. A lost response followed by retry can execute another transfer. Remedy: durable actor-scoped idempotency key + request hash + atomic wallet/ledger commit. Owner approval required.
+- **RE-288:** when `intelligence_pool_id` is supplied, one reward increments both recipient and intelligence-pool wallet balances, but creates only one ledger entry for the recipient; intelligence wallets are included in circulating supply. This can double-count monetary value. Remedy: define intelligence pools as actual balanced accounts or non-monetary metrics; align ledger legs and supply calculations. Owner approval required.
+- **Revalidations:** RE-284 auto-seeding also occurs through `ensureWallet()` called by `getEconomyOverview()`; RE-285 unbacked genesis balances; RE-160 persistence success not checked and transfer double persistence. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_LEDGER_IDEMPOTENCY_AND_RECONCILIATION_AUDIT.md`, commit `318743752a058741e165e5ffc27797c625394d78`, verified fetched blob `d0d74f158106d7640926ca9f95f25eb313a28d61`.
+
+**Status:** inspected; RE-286/287/288 confirmed statically; solutions designed; RE-284/285/160 revalidated; no live wallet/ledger access, reward/transfer/replay, source/state/database/Supabase change or runtime tests; not independently verified.
+
+**Cycle acceptance:** three distinct RECOIN accounting/idempotency defects have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 126  
+**Target:** 500  
+**Last verified documentation checkpoint:** `318743752a058741e165e5ffc27797c625394d78` (Cycle 185 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 186 — audit RECOIN reward eligibility and evidence validation at every issuance call site, including internal source verification, duplicate-source binding, Owner approval thresholds and anti-gaming checks. Read-only; do not trigger or issue rewards.
