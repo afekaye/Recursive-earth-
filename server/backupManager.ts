@@ -23,8 +23,6 @@ import type {
 } from '../src/types/recursiveEarth.ts';
 
 const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
-const MAX_MANUAL_BACKUPS = 50;
-const MAX_PREOP_BACKUPS = 80;
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -271,33 +269,6 @@ export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo
   return results.sort((a, b) => (a.quarantined_at < b.quarantined_at ? 1 : -1));
 }
 
-function pruneBackups(backupDir: string): void {
-  const manifests = listBackupManifests(backupDir);
-  const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
-  const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
-
-  const removeManifest = (m: BackupManifest) => {
-    try {
-      const archivePath = path.join(backupDir, m.archive_filename);
-      const manifestPath = path.join(backupDir, `${m.id}.manifest.json`);
-      if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
-      if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
-    } catch {
-      // Retention cleanup is best-effort
-    }
-  };
-
-  if (manuals.length > MAX_MANUAL_BACKUPS) {
-    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) {
-      removeManifest(stale);
-    }
-  }
-  if (preOps.length > MAX_PREOP_BACKUPS) {
-    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) {
-      removeManifest(stale);
-    }
-  }
-}
 
 export function createBackupBundle(params: {
   state: unknown;
@@ -341,7 +312,9 @@ export function createBackupBundle(params: {
 
   atomicWriteFile(path.join(backupDir, archiveFilename), gzBuf);
   atomicWriteFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
-  pruneBackups(backupDir);
+  // Owner preservation policy: backups are append-only. Never prune or unlink older
+  // backup archives/manifests automatically. Capacity management must pause new
+  // backup creation or request Owner-approved storage expansion, not delete history.
   return manifest;
 }
 
