@@ -1,6 +1,12 @@
 name: Prototype security tests
 
 on:
+  push:
+    branches:
+      - "prototype/cycle-245-receipt-key-lifecycle-2026-12-07"
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-security-tests.yml"
   pull_request:
     paths:
       - "docs/prototypes/**"
@@ -13,6 +19,7 @@ permissions:
 jobs:
   prototype-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
