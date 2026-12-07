@@ -91,6 +91,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 73 | Audited existing WILL/AFEKAYE consent and privacy model. Identified RE-079: assistant access permission is not separate opt-in for proactive standby; RE-080: no user-controlled session export/pin/clear/expiry workflow found. Defined consent, quiet-hours, context, retention and privacy gates. | Read-only findings/design committed; no standby/data collection enabled; Owner policy approval required |
 | 74 | Audited Owner claim, logout/session revocation and user-governance persistence. Identified RE-081: logout always returns success although durable revocation may fail; RE-082: Owner claim/governance continue when pre-operation backup returns null. Documented remedies. | Read-only security findings and full remediation paths committed; no auth/permission/backup changes |
 | 75 | Inspected custom HMAC and Supabase JWT auth paths. Identified RE-083: Supabase fallback skips local revocation lookup and uses user ID as session ID; RE-084: ephemeral HMAC signing key invalidates custom sessions after restart when SESSION_SECRET is absent. Documented safe fixes and test matrix. | Read-only security findings committed; no tokens/secrets/auth settings changed; approval-gated |
+| 76 | Audited rate-limit and security-incident resilience. Identified RE-085: per-key timestamp Maps have no global key/idle bound; RE-086: rate-limit counters are process-local and reset/diverge across layers; RE-087: security incident/isolation writes inherit void persistence failure. Documented remedies. | Read-only findings and full remediation paths committed; no probes/config changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2410,3 +2411,28 @@ Created `docs/SUPABASE_SESSION_REVOCATION_TOKEN_LIFECYCLE_AUDIT.md`, commit `f42
 **Cycle acceptance:** two distinct auth lifecycle issues have complete remediation paths and exact next actions.
 
 **Next cycle:** Cycle 76 — inspect login/claim rate limiting and security-incident persistence, including restart behavior.
+
+
+## Cycle 76 — Rate-limit, security incident and restart resilience audit
+
+**Objective:** inspect anti-enumeration rate limits, suspicious-probe tracking and persistence of security incidents/temporary isolation.
+
+### Evidence
+- `server/ipProtection.ts`, blob `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc`: SecurityAnomalyMonitor around line 449 uses in-memory Maps for suspiciousHits/apiRouteHits.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: global API rate middleware around line 369 calls recordApiRequestRate(ip, 240).
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: recordSecurityIncident around line 5162 mutates incidents/isolations and calls void persistToDisk.
+
+### Findings
+- **RE-085:** per-key timestamp maps have no global key-count bound or idle-key cleanup; high-cardinality source IPs/actors can cause memory growth.
+- **RE-086:** counters are process-local, reset on restart and not shared across future execution layers; aggregate rate limits can be bypassed by distribution across instances.
+- **RE-087:** security incident and temporary isolation state uses the void persistence path; failed writes may lose durable incident/isolation state on restart.
+
+### Deliverable
+Created `docs/RATE_LIMIT_SECURITY_INCIDENT_RESILIENCE_AUDIT.md`, commit `482f3565a1b2fcee798e3e16b69f053d5bb0d19c`. It defines bounded token buckets, shared/global rate limits, failure modes, durable security transactions, tests and approval gates.
+
+### Verification and preservation
+Read-only source review; no rate-limit probes, attack/load tests, authentication attempts, incident/isolation generation, restarts or configuration changes. No tests run; no code, data, backups, database, permissions, secrets, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** three distinct security resilience findings have complete remediation paths and exact next actions.
+
+**Next cycle:** Cycle 77 — inspect security event/audit archival failure handling and verify that overflow cannot be silently dropped or accepted without a degraded status.
