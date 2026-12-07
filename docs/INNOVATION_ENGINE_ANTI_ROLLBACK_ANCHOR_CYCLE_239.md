@@ -18,7 +18,7 @@ The anchor may advance before the local manifest commit becomes visible. That cr
 
 ## Verification
 - Tests cover matching state, restored old epoch, local epoch ahead, same-epoch digest mismatch, unavailable anchor, monotonic advance, stale-generation conflict, invalid epoch/digest, corrupt local metadata, anchor-ahead recovery with exact candidate, and mismatch rejection.
-- **Local verification:** 12/12 protocol-level tests passed (0 failures, 0 errors) in a reconstructed local harness, including anchor outage, rollback detection, compare-and-advance conflicts, crash recovery matching/mismatch, and malformed advancement receipts. This is not byte-for-byte execution of the committed Git blobs, not independent CI, and not production-anchor verification. Exact-blob execution remains open.
+- **Local verification:** 12/12 protocol-level tests passed (0 failures, 0 errors) in a reconstructed local harness, including anchor outage, rollback detection, compare-and-advance conflicts, crash recovery matching/mismatch, and malformed advancement receipts. A test defect found during source inspection (missing imports and overly broad exception assertions) was corrected; the suite was rerun with precise exception types and passed. This is not byte-for-byte execution of the committed Git blobs, not independent CI, and not production-anchor verification. Exact-blob execution remains open.
 - The memory anchor is only a deterministic test double; it is not durable, independent, or suitable for production.
 
 ## Mandatory resolution register
