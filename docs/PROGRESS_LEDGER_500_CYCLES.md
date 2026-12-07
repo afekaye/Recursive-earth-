@@ -3362,7 +3362,27 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct backup-preservation and manifest-path safety audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 58  
+**Meaningful cycles completed:** 59  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `de1cf2a47ef6e7b0ee491197f4790d212277e64d`  
 **Next cycle:** Cycle 110 — inspect backup creation/manifest generation for immutable artifact identity, unique naming, write ordering and verification-before-advertisement; propose safe additive improvements without creating backups. No live backup creation.
+
+
+## Cycle 110 — Backup creation, artifact identity and verification-before-commit audit
+
+**Objective:** inspect backup generation, ID uniqueness, archive/manifest write ordering, pre-operation backup gate and verification before success reporting.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`.
+
+**Findings:** RE-169: `createBackupBundle` hashes in-memory buffers and returns a manifest without reading back/verifying the actual files; `createPreOperationBackup` records success and returns a non-null manifest without proving restorability, so high-impact callers may proceed on an unverified backup. RE-170: backup ID uses only 24 random bits and final rename has no no-replace guarantee, so a rare collision can overwrite an existing artifact. RE-171: archive and manifest are separate writes; a crash between them leaves an unindexed orphan archive invisible to normal manifest listing.
+
+**Deliverable:** `docs/BACKUP_CREATION_IMMUTABILITY_AUDIT.md`, commit `ee18df28e60c67853655fccc4290c568d2bb81d0`. It includes root cause, evidence, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions for all three findings.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for backup creation and pre-operation gate changes. No backup creation, verification, restore, prune, quarantine, file listing, database, permission, canonical-root or protected-descendant operation occurred. No tests run.
+
+**Cycle acceptance:** distinct backup artifact integrity audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 59  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `667c48e971a074f53221926e905ac799fe71dd96`  
+**Next cycle:** Cycle 111 — inspect backup manifest schema/version compatibility, timestamp ordering, archive format evolution and recovery candidate selection; ensure older verified backups remain readable without mutation. No live backup access or migration.
