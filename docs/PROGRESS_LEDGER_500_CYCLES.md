@@ -5717,3 +5717,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** `729910e5da9d32be7e41b157161e4ca2b8e615e5` (Cycle 197 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 198 — audit external connector credential lifecycle, token storage, secret exposure, OAuth scope enforcement, webhook verification and connector allowlist integrity. Read-only; do not connect or rotate credentials.
+
+
+## Cycle 199 — backup/restore descendant lineage and version-integrity audit
+
+**Objective:** inspect encrypted backup validation/restore of descendant parent references, generation continuity, lineage paths, version history, and Owner-visible import-diff completeness. Read-only; no backup import/restore/decryption operation or data mutation.
+
+**Positive controls:** encrypted bundle verification checks manifest/archive/payload hashes, decompression, JSON, isolated staging round-trip and record counts; restore is staged behind explicit Owner confirmation; mandatory pre-restore backup, staged-payload hash, primary read-back hash/count verification and rollback exist. Checkpoint restore separately checks newer history, parent IDs, generation and lineage path.
+
+**Findings:**
+- **RE-316:** `hasValidBackupStructure()` checks non-empty descendant ID/version/history/path fields, while `isValidLoadedState()` checks only basic root/user/Owner/policy/sector/descendant-array shape. Encrypted backup import does not validate unique IDs, parent references/cycles, generation continuity, lineage path consistency or version ordering before restoring and rebuilding in-memory seals. Remedy: shared versioned descendant graph/history validator across import, startup, restore and checkpoint paths; quarantine invalid candidates, never auto-repair/re-sign. Owner approval required.
+- **RE-317:** `buildBackupImportDiff()` compares descendant version, updated_at and version-history count only; it omits owner, parent, generation, lineage, access policy, individual permissions, export lock, protected resources and security invariants. A candidate changing only these fields can be absent from the modified list. Remedy: deterministic field-level security/lineage diff; interim alternative blocks restore on unreviewed security-sensitive differences. Owner approval required.
+- **Revalidation:** RE-306/307 and RE-314/315 remain open/relevant; not duplicated. Checkpoint restore lineage checks are not invoked by encrypted backup restore.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/BACKUP_RESTORE_DESCENDANT_LINEAGE_INTEGRITY_AUDIT.md`, commit `d32f97f4e5f192dc1098d05d6cc2d58e419b01e5`.
+
+**Status:** inspected; RE-316/317 confirmed statically; preferred/alternative remedies documented; no backup/state/descendant/lineage/permission/source/database/Supabase/production changes; no local runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct backup-integrity/Owner-review findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 145  
+**Target:** 500  
+**Last verified documentation checkpoint:** `d32f97f4e5f192dc1098d05d6cc2d58e419b01e5` (Cycle 199 audit report; ledger update follows).  
+**Next cycle:** Cycle 200 — read-only audit of restore rollback and post-restore seal/audit consistency, including failures after primary commit but before last-good promotion and mismatches between disk, memory and seal state. Do not execute restore or induce filesystem failures.
+
