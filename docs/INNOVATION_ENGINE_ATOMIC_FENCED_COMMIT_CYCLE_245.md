@@ -14,7 +14,7 @@ This is isolated prototype/documentation work. No production runtime, database/S
 - Old and new keys may overlap during a bounded rotation window; retirement is modelled by expiry or revocation.
 
 ## Verification
-The source and tests are committed on this isolated branch. The test suite now contains 23 test methods, including new key-ID, validity, revocation and overlap cases. This is not a passing test result: GitHub Actions execution must complete successfully before the cycle can be considered verified. Application regression checks are separate and do not prove provider durability or production readiness.
+The source and tests are committed on this isolated branch. The test suite now contains 24 test methods, including signed key-ID binding, key validity, revocation, and successful verification under both old and new keys during rotation overlap. This is not a passing test result: GitHub Actions execution must complete successfully before the cycle can be considered verified. Application regression checks are separate and do not prove provider durability or production readiness.
 
 ## Limitations
 This is an in-memory reference model using HMAC test secrets. It does not implement asymmetric issuer signatures, hardware-backed key storage, certificate chains, secure key distribution, revocation publication/consistency, compromise recovery, provider immutability, or independent physical-durability proof. Production design must specify protected trust roots, asymmetric algorithms, key rotation/revocation distribution, clock-skew policy, historical-receipt semantics after revocation, and independent object/version read-back.
