@@ -26,6 +26,43 @@ ALLOWED = {
 }
 TERMINAL = {"REJECTED", "CANCELLED", "ARCHIVED"}
 
+# Conservative prototype limits; production values require measured workload sizing.
+MAX_JOURNAL_BYTES = 16 * 1024 * 1024
+MAX_JSON_DEPTH = 32
+MAX_EVENTS = 10_000
+MAX_CHECKPOINTS = 256
+MAX_TASKS = 2_000
+MAX_EVENT_BYTES = 128 * 1024
+MAX_PAYLOAD_BYTES = 64 * 1024
+MAX_CHECKPOINT_BYTES = 1024 * 1024
+
+
+def _check_json_depth(raw, max_depth=None):
+    if max_depth is None:
+        max_depth = MAX_JSON_DEPTH
+    depth, in_string, escaped = 0, False, False
+    for char in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > max_depth:
+                raise JournalError("Journal JSON nesting limit exceeded")
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                raise JournalError("Malformed journal JSON structure")
+    if in_string or depth != 0:
+        raise JournalError("Malformed journal JSON structure")
+
 
 class JournalError(ValueError):
     pass
@@ -108,6 +145,10 @@ class InnovationJournal:
             if prior["request_hash"] != request_hash:
                 raise ConflictError("Idempotency key reused with different content")
             return prior["event"]
+        if len(self.events) >= MAX_EVENTS:
+            raise JournalError("Journal event limit exceeded")
+        if from_state is None and len(self.tasks) >= MAX_TASKS:
+            raise JournalError("Journal task limit exceeded")
         self._check_lease(task_id, layer, epoch, now)
         if from_state is None:
             if task_id in self.tasks or to_state != "CREATED":
@@ -138,6 +179,8 @@ class InnovationJournal:
             "epoch": epoch, "at": now,
             "previous_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
         }
+        if len(self.canonical(event).encode("utf-8")) > MAX_EVENT_BYTES:
+            raise JournalError("Journal event size limit exceeded")
         event["event_hash"] = self.digest(event)
         self.events.append(event)
         receipt = {"request_hash": request_hash, "event": event}
@@ -183,12 +226,16 @@ class InnovationJournal:
         self.paused = False
 
     def checkpoint(self):
+        if len(self.checkpoints) >= MAX_CHECKPOINTS:
+            raise JournalError("Journal checkpoint limit exceeded")
         snapshot = {
             "version": self.VERSION, "global_seq": len(self.events),
             "last_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
             "tasks": [copy.deepcopy(self.tasks[k]) for k in sorted(self.tasks)],
         }
         checkpoint = {**snapshot, "state_hash": self.digest(snapshot)}
+        if len(self.canonical(checkpoint).encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+            raise JournalError("Journal checkpoint size limit exceeded")
         self.checkpoints.append(checkpoint)
         return checkpoint
 
@@ -205,25 +252,50 @@ class InnovationJournal:
         return cp["global_seq"] == len(self.events) and snapshot == current and cp["state_hash"] == self.digest(snapshot)
 
     def export_json(self):
-        return self.canonical({
+        raw = self.canonical({
             "version": self.VERSION, "members": self.members, "quorum": self.quorum,
             "events": self.events, "leases": self.leases,
             "checkpoints": self.checkpoints, "paused": self.paused,
         })
+        if len(raw.encode("utf-8")) > MAX_JOURNAL_BYTES:
+            raise JournalError("Journal export size limit exceeded")
+        return raw
 
     @classmethod
     def restore_json(cls, raw):
-        data = json.loads(raw)
+        if not isinstance(raw, str):
+            raise JournalError("Journal input must be text")
+        try:
+            raw_size = len(raw.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise JournalError("Journal input is not valid UTF-8 text") from exc
+        if raw_size > MAX_JOURNAL_BYTES:
+            raise JournalError("Journal input size limit exceeded")
+        _check_json_depth(raw)
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            raise JournalError("Malformed or excessively nested journal JSON") from exc
+        if not isinstance(data, dict):
+            raise JournalError("Journal root must be an object")
         if data.get("version") != cls.VERSION:
             raise JournalError("Unsupported journal version")
         events = data.get("events")
         checkpoints = data.get("checkpoints", [])
         if not isinstance(events, list) or not isinstance(checkpoints, list):
             raise JournalError("Malformed events or checkpoint history")
+        if len(events) > MAX_EVENTS:
+            raise JournalError("Journal event count limit exceeded")
+        if len(checkpoints) > MAX_CHECKPOINTS:
+            raise JournalError("Journal checkpoint count limit exceeded")
         prior_checkpoint_seq = -1
         for checkpoint in checkpoints:
             if not isinstance(checkpoint, dict):
                 raise JournalError("Malformed checkpoint record")
+            if len(cls.canonical(checkpoint).encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+                raise JournalError("Journal checkpoint size limit exceeded")
+            if not isinstance(checkpoint.get("tasks"), list) or len(checkpoint["tasks"]) > MAX_TASKS:
+                raise JournalError("Journal checkpoint task limit exceeded")
             seq = checkpoint.get("global_seq")
             if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
                 raise JournalError("Invalid checkpoint sequence")
@@ -255,6 +327,14 @@ class InnovationJournal:
 
         verify_checkpoints_at(0)
         for index, event in enumerate(events, 1):
+            if not isinstance(event, dict):
+                raise JournalError("Malformed journal event")
+            if len(cls.canonical(event).encode("utf-8")) > MAX_EVENT_BYTES:
+                raise JournalError("Journal event size limit exceeded")
+            if not isinstance(event.get("payload"), dict):
+                raise JournalError("Journal event payload must be an object")
+            if len(cls.canonical(event["payload"]).encode("utf-8")) > MAX_PAYLOAD_BYTES:
+                raise JournalError("Journal payload size limit exceeded")
             supplied = event.get("event_hash")
             unsigned = {k: v for k, v in event.items() if k != "event_hash"}
             if event.get("global_seq") != index or event.get("previous_hash") != previous_hash:
@@ -270,6 +350,8 @@ class InnovationJournal:
             if source is None:
                 if target != "CREATED" or task_id in journal.tasks:
                     raise JournalError("Invalid creation event")
+                if len(journal.tasks) >= MAX_TASKS:
+                    raise JournalError("Journal task count limit exceeded")
                 journal.tasks[task_id] = {
                     "task_id": task_id, "task_type": payload["task_type"],
                     "input_hash": payload["input_hash"], "created_by": payload["created_by"],
