@@ -70,21 +70,17 @@ class DurableOfflineLedgerTests(unittest.TestCase):
         self.assertEqual(result["status"], "rejected_unauthorized")
 
     def test_effect_and_receipt_are_atomic_on_effect_insert_failure(self):
+        with self.ledger._connect() as db:
+            db.execute("""
+                CREATE TRIGGER force_effect_failure
+                BEFORE INSERT ON applied_effects
+                BEGIN
+                    SELECT RAISE(ABORT, 'injected effect failure');
+                END
+            """)
+
         with self.assertRaises(Exception):
-            with self.ledger._connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute(
-                    """INSERT INTO offline_receipts
-                       (principal_id, transaction_id, mutation_id, fingerprint, result_json)
-                       VALUES ('account-A','tx-rollback','local-r','fingerprint','{}')"""
-                )
-                # Force a duplicate primary-key error in the same transaction.
-                db.execute(
-                    """INSERT INTO offline_receipts
-                       (principal_id, transaction_id, mutation_id, fingerprint, result_json)
-                       VALUES ('account-A','tx-rollback','local-r','fingerprint','{}')"""
-                )
-                db.commit()
+            self.ledger.apply("account-A", mutation(), grant_valid=True)
         self.assertEqual(self.ledger.counts(), (0, 0))
 
     def test_concurrent_same_mutation_commits_once(self):
