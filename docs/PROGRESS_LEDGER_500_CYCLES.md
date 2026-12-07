@@ -3853,3 +3853,35 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 **Target:** 500  
 **Last verified documentation checkpoint:** `085efcf6c40c51f433916bb52773bc198d30fa10`  
 **Next cycle:** Cycle 134 — inspect offline snapshot persistence durability and failure reporting (write completion, transaction atomicity, quota/eviction behavior and per-user isolation) without changing stored snapshots or activating sync.
+
+## Cycle 134 — Offline snapshot persistence durability and eviction audit
+
+**Objective:** inspect browser-side IndexedDB snapshot and mutation-queue persistence for transaction completion, durability, quota/eviction handling, failure reporting and user isolation without changing stored records or activating synchronization.
+
+**Evidence:**
+- `src/lib/offlineSync.ts`: IndexedDB database `recursive_earth_offline_v1` stores snapshots and mutation_queue. Writes resolve on transaction `complete`, but do not request a strict durability hint or read back critical writes.
+- `saveOfflineSnapshot()` catches all errors and returns only a boolean, so quota exhaustion, abort, blocked database and unsupported storage are not distinguished.
+- No use of `navigator.storage.persist()`, `persisted()`, or `estimate()` was found in the inspected offline storage module or application entry point.
+- `src/App.tsx` uses a per-user key for ecosystem snapshots and warns on a failed snapshot save, but queue listing remains global. Global queue/account isolation is already tracked as RE-154 and is not recounted.
+- `tests/offlineSyncPersistence.test.ts` covers unavailable IndexedDB and deterministic queue ordering; it does not cover quota failure, transaction abort, persistence denial, browser eviction or cleared-origin recovery.
+
+**Finding:** RE-224 — offline recovery data relies on best-effort browser-origin storage without a persistence/eviction assurance contract. IndexedDB transaction completion is useful evidence of a committed transaction, but does not guarantee that browser storage will be retained under storage pressure, profile cleanup, browser data deletion or device failure. The app does not request persistent origin storage or monitor quota/persistence status. No actual eviction or data-loss incident was observed.
+
+**Remediation:** add a versioned offline-storage health contract; feature-detect StorageManager and transaction durability support; request persistent origin storage only with suitable user-facing UX and report the actual granted/denied/unsupported result; monitor quota metadata without logging payloads; use strict transaction durability for critical queue writes where supported; replace boolean-only snapshot results with structured outcomes; provide an Owner-approved, user-controlled integrity-checked recovery export; distinguish local transaction completion, persistent-storage grant, verified export and server synchronization. Never automatically prune pending mutations. Preserve v1 records and migrate additively.
+
+**Alternative:** where persistent browser storage is unavailable or denied, clearly classify local storage as best-effort and provide a user-controlled export/recovery path. Evaluate a platform-native durable adapter for managed desktop deployments only after platform-specific testing.
+
+**Security/data implications:** offline queue payloads may be sensitive; quota telemetry must contain metadata only. Recovery export/import must be actor-bound, integrity-checked and exclude credentials. RE-154 remains a separate blocker for global queue user isolation; no replay or export path may bypass it. No existing IndexedDB record may be cleared, pruned or overwritten as part of this remediation.
+
+**Dependencies and verification:** browser/device support matrix; Owner decision on persistence-request UX, exports/imports, encryption, retention and native adapters; browser automation capable of quota/abort/eviction simulation. Verify persistence granted/denied/unsupported, quota classification, strict durability and fallback reporting, aborted writes, simulated origin eviction, exact export/import hashes, wrong-account rejection, v1 compatibility and no loss of pending queue records.
+
+**Approval/status:** Owner approval required for storage-format changes, persistence UX, recovery export/import, encryption/key handling, retention/cleanup, native adapters and data migration. Inspected; investigated; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. Documentation-only deliverable. No browser storage, source, database, backup, user data, permission, cloud-sync setting, canonical root, descendant or RECOIN balance was changed.
+
+**Deliverable:** `docs/OFFLINE_SNAPSHOT_PERSISTENCE_DURABILITY_EVICTION_AUDIT.md`, commit `4fe399e5703b7c803435b9fb32d7a7df1ac3d4fa`.
+
+**Cycle acceptance:** distinct offline recovery durability/eviction gap documented with root cause, evidence, preferred and alternative solutions, dependencies, security/data implications, implementation and independent verification criteria, approval status and exact next action.
+
+**Meaningful cycles completed:** 79  
+**Target:** 500  
+**Last verified documentation checkpoint:** `4fe399e5703b7c803435b9fb32d7a7df1ac3d4fa`  
+**Next cycle:** Cycle 135 — inspect offline snapshot hydration and application-state application for runtime schema validation, stale/corrupt-record handling and safe fallback. Reconcile with existing snapshot validation findings before counting any new issue. No browser storage mutation or cloud sync.
