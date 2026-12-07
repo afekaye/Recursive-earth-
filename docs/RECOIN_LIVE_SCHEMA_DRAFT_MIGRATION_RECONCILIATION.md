@@ -48,7 +48,7 @@ The draft/live recoin_sync_mutations table stores mutation_id, actor IDs/email, 
 The current-main local RECOIN ledger is bounded to 300 entries (RE-062). Therefore a snapshot exported from current main can omit older financial history; the cloud mutation journal cannot reconstruct omitted ledger entries because it stores only snapshot hashes and metadata.
 
 ### Impact
-The cloud adapter provides transactional snapshot synchronization and idempotency, but it is not by itself a permanent financial event ledger or historical snapshot archive. If local history is truncated before snapshot commit, the cloud schema cannot restore the missing event details. The live tables are currently empty, so no existing cloud financial rows are at risk in this cycle.
+The cloud adapter provides transactional snapshot synchronization and idempotency. Its latest snapshot contains the full ledger array, but it is not a versioned historical snapshot archive; if the current snapshot is lost/corrupted, mutation metadata alone cannot reconstruct prior balances/events. The live tables are currently empty, so no existing cloud financial rows are at risk in this cycle.
 
 ### Solution
 Keep responsibilities distinct:
@@ -66,7 +66,7 @@ Store immutable versioned full snapshots at every committed mutation, but this i
 RE-060/073 durable commit contract, RE-062 full history, RE-061 idempotency, RE-064 composite LOVE/ULVEES settlement, transaction schema, retention/archive, RLS/grants and independent accounting review. No live table creation or data seed is authorized.
 
 ### Verification
-- Simulate >300 RECOIN events and prove all remain in local and cloud history.
+- Simulate a large RECOIN event history and prove the full ledger remains in the latest local/cloud snapshot; separately prove snapshot recovery from a prior verified version.
 - Concurrent same-ID/same-payload retries create one effect; same ID/different payload conflicts.
 - Double-entry debits/credits balance; reversal references original transaction; no reward without verified funding/approval.
 - Restore from event archive reconstructs wallet balances and matches snapshot.
@@ -90,3 +90,7 @@ Read-only live catalog/migration/function metadata and draft source inspection o
 RE-105 has root cause, evidence, solution, alternative, dependencies, security/data implications, verification criteria, approval status and exact next action. RE-104 remains open.
 
 **Next cycle:** Cycle 91 — audit the RECOIN application adapter and feature-gate state against the live RPC contract, verify no accidental direct table access or browser credential exposure, and map remaining activation blockers; no cloud calls or writes.
+
+
+## Correction recorded in Cycle 92
+The earlier assertion that the current-main RECOIN ledger is capped at 300 entries was incorrect. Current-main source inspection found no 300-entry truncation of the persisted recoin_ledger array; 80-entry slices are UI display projections only. The snapshot builder includes the full ledger. RE-105 is therefore a historical cloud snapshot recovery gap, not a current-main 300-entry truncation issue. The progress ledger summary and Cycle 90 assessment are corrected.
