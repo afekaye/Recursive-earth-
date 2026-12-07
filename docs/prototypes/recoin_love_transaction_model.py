@@ -20,9 +20,15 @@ class RecoinContractModel:
             "idempotency": {},
             "approvals": {},
         }
+        self.durable_state = deepcopy(self.state)
         self.fail_primary = False
         self.fail_secondary = False
         self.corruption_blocked = False
+        self.crash_after_primary_commit = False
+
+    def restart(self):
+        """Simulate process restart from the last durable committed snapshot."""
+        self.state = deepcopy(self.durable_state)
 
     @staticmethod
     def payload_hash(payload):
@@ -48,6 +54,7 @@ class RecoinContractModel:
                 "status": "pending", "actor": actor, "payload_hash": digest,
                 "owner_approved": False,
             }
+            self.durable_state = deepcopy(self.state)
             return {"status": "pending_owner_approval", "committed": False}
         return self._commit(actor, key, payload, digest, reward, role == "owner")
 
@@ -59,6 +66,7 @@ class RecoinContractModel:
             raise ValueError("no pending approval")
         approval["status"] = "approved"
         approval["owner_approved"] = True
+        self.durable_state = deepcopy(self.state)
 
     def commit_approved(self, actor, key, payload, reward):
         approval = self.state["approvals"].get(key)
@@ -107,6 +115,9 @@ class RecoinContractModel:
         candidate["idempotency"][key] = {
             "actor": actor, "payload_hash": digest, "receipt": receipt,
         }
+        self.durable_state = deepcopy(candidate)
+        if self.crash_after_primary_commit:
+            raise TimeoutError("simulated response/process loss after durable primary commit")
         self.state = candidate
         return dict(receipt)
 
@@ -115,6 +126,31 @@ class RecoinContractTests(unittest.TestCase):
     def setUp(self):
         self.model = RecoinContractModel()
         self.payload = {"title": "A verified contribution", "category": "idea"}
+
+    def test_pending_approval_survives_restart_without_financial_posting(self):
+        self.model.submit("alice", "love", "k15", self.payload, owner_approval_required=True)
+        self.model.restart()
+        self.assertEqual(self.model.state["approvals"]["k15"]["status"], "pending")
+        self.assertEqual(self.model.state["wallets"]["alice"], 0)
+        self.assertEqual(self.model.state["ledger"], [])
+
+    def test_owner_approval_survives_restart(self):
+        self.model.submit("alice", "love", "k16", self.payload, owner_approval_required=True)
+        self.model.approve("owner", "k16")
+        self.model.restart()
+        receipt = self.model.commit_approved("alice", "k16", self.payload, 10)
+        self.assertTrue(receipt["committed"])
+
+    def test_crash_after_durable_commit_before_response_recovers_same_receipt(self):
+        self.model.crash_after_primary_commit = True
+        with self.assertRaises(TimeoutError):
+            self.model.submit("alice", "love", "k17", self.payload, reward=10)
+        self.model.restart()
+        self.model.crash_after_primary_commit = False
+        receipt = self.model.submit("alice", "love", "k17", self.payload, reward=10)
+        self.assertTrue(receipt["committed"])
+        self.assertEqual(self.model.state["wallets"]["alice"], 10)
+        self.assertEqual(len(self.model.state["ledger"]), 1)
 
     def test_non_owner_reward_does_not_imply_owner_approval(self):
         receipt = self.model.submit("alice", "love", "k1", self.payload, reward=10)
