@@ -71,7 +71,13 @@ class AntiRollbackGate:
         if not isinstance(next_state_digest, str) or len(next_state_digest) != 64:
             raise RollbackDetected("invalid next state digest")
         try:
-            return self.anchor.compare_and_advance(expected.generation, next_epoch, next_state_digest)
+            advanced = self.anchor.compare_and_advance(expected.generation, next_epoch, next_state_digest)
+            if (not isinstance(advanced, AnchorRecord)
+                    or advanced.epoch != next_epoch
+                    or advanced.state_digest != next_state_digest
+                    or advanced.generation != expected.generation + 1):
+                raise AnchorUnavailable("anchor returned an invalid advancement receipt; deny local commit")
+            return advanced
         except AnchorConflict:
             raise
         except Exception as exc:
