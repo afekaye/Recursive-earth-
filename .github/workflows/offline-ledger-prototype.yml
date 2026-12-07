@@ -1,0 +1,29 @@
+name: Offline idempotency reference-model verification
+
+on:
+  push:
+    branches:
+      - "prototype/cycle-248-durable-offline-idempotency-2026-12-07"
+    paths:
+      - "docs/prototypes/durable_offline_idempotency.py"
+      - "docs/prototypes/test_durable_offline_idempotency.py"
+      - ".github/workflows/offline-ledger-prototype.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/durable_offline_idempotency.py"
+      - "docs/prototypes/test_durable_offline_idempotency.py"
+      - ".github/workflows/offline-ledger-prototype.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite-ledger-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run durable ledger tests
+        run: python -m unittest discover -s docs/prototypes -p "test_durable_offline_idempotency.py" -v
