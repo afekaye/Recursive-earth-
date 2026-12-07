@@ -5894,3 +5894,26 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 
 **Tally:** 149 raw reported meaningful cycles, provisional and not independently reconciled.  
 **Next cycle:** Cycle 204 — audit the backup-manager no-delete correction path, immutable backup-manifest verification and archive-inclusion design. Do not change production/main or create/delete/restore backups.
+
+
+## Cycle 204 — backup no-delete, manifest immutability and archive-inclusion proposal
+
+**Objective:** audit backup retention deletion, manifest verification mutability, manifest path/TOCTOU safety, quarantine copy verification, backup creation claims and audit archive inclusion. Prepare an Owner-review patch and isolated test plan only. No source change or backup operation.
+
+**Revalidated canonical findings:** RE-164/203 automatic pruning deletes old backup archives/manifests beyond 50 manual/80 pre-operation entries; RE-165 verification rewrites the original manifest; RE-166 unvalidated manifest IDs/archive filenames can reach prune path joins/unlinks; RE-167 reader re-reads manifest after validation; RE-168 quarantine fallback unlinks source without destination read-back SHA; RE-329 malformed inventory entries silently skipped; RE-320/321 safe diagnostics/archive health gaps; RE-340 archive not included in state-only backup/project ZIP.
+
+**New finding:**
+- **RE-347:** OwnerAuthorityView labels the action “Create Verified Backup” and reports “Created verified local backup archive”, but POST /api/owner/backups/create only calls createManualBackup()/createBackupBundle(); the returned manifest has last_verified_at=null and last_verification=null. No restorability verifier is run during creation. Remedy: separate creation from verification or run full verification against the exact immutable manifest snapshot and persist an append-only receipt before returning verified; otherwise show “verification pending/failed”.
+
+**Owner-review patch prepared:** replace destructive pruneBackups() with non-destructive retention status reporting; validate manifest identity and backup-root containment; preserve original manifest bytes and write separate append-only verification receipts; use one verified manifest snapshot for restore; verify quarantine copy SHA before removing corrupt source; add a versioned encrypted audit-archive artifact rather than bundling the entire backups directory. Exact proposed diff and isolated test matrix are in `docs/BACKUP_NO_DELETE_IMMUTABLE_MANIFEST_PATCH_PROPOSAL.md`, commit `151336e50b286123c7fefea2086dfcebd2d45aba`.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/components/OwnerAuthorityView.tsx` blob `c9b4c9926b8cd4a253f53b40e09c21b2d4b1e427`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`.
+
+**Status:** inspected; RE-164–168 and RE-329/320/321/340 revalidated; RE-347 confirmed statically; patch and isolated tests proposed; no source/main/production change, backup creation/verification/export/import/restore/prune/delete, live filesystem access or test execution.
+
+**Cycle acceptance:** a distinct backup-preservation and verification deliverable contains a minimal non-destructive patch proposal, Owner approval boundaries and measurable isolated tests. No correction is claimed implemented or verified.
+
+**Meaningful cycles completed:** 150 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `151336e50b286123c7fefea2086dfcebd2d45aba` (Cycle 204 proposal; no code change).  
+**Next cycle:** Cycle 205 — prepare the staged implementation checklist and inspect the current backup tests/tooling available in CI; do not modify main, trigger deployment, or touch any live backup directory.
