@@ -14,8 +14,10 @@ Cycle 241 accepted any 64-character string as a candidate digest. A direct negat
 The isolated model now requires exactly 64 lowercase hexadecimal characters (`[0-9a-f]{64}`) before state publication. The test suite adds explicit rejection cases for a 64-character non-hex string and uppercase hex, and confirms rejected inputs leave state unchanged.
 
 ## Verification
-- Local regression tests: pending exact-blob re-fetch and execution after this branch commit.
-- Required acceptance: all prior Cycle 241 tests plus new digest-format tests pass; syntax compilation passes; exact fetched blob SHAs match the locally executed files.
+- Exact Cycle 242 source and test files were re-fetched from commit `d175301f6714c23e0b47fdbde7d2e9d6ee294fea`; Git blob hashes matched the locally executed files (`0d41df8db4eede3045df0d4d4b1b85026712f504` and `4807783201e18290ee7881c1c2a3d2c174530283`).
+- **11/11 focused tests passed**, 0 failures and 0 errors; Python syntax compilation passed for both exact files.
+- GitHub Actions run 611 passed **4/4 existing application jobs**: production build, server TypeScript validation, canonical lint, and persistence/authorization tests. These jobs do not execute the Python prototype suite; the 11/11 result is from the independent exact-blob local run.
+- No independent review has yet been submitted. The test-only correction does not prove candidate bytes are bound to the digest or that storage durability is cryptographically attested.
 - Scope is limited to the documentation prototype and its tests.
 
 ## Outstanding remediation register — retained
