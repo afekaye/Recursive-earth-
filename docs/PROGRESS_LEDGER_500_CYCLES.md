@@ -3558,3 +3558,8 @@ Financial persistence, approval workflow and evidence schema changes require Own
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `59ae3b00731aab3cfde78d74aae44981f6bdd358`  
 **Next cycle:** Cycle 119 — inspect persistence commit/rollback semantics for every critical mutator; determine whether persistToDisk failure leaves in-memory changes, disk state and API success responses inconsistent, and design a typed durable commit outcome. No live state mutation or fault injection against production data.
+
+
+### Cycle 118 correction — automatic backup pruning revalidated
+
+Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` confirmed `createBackupBundle` calls `pruneBackups`; `pruneBackups` uses `fs.unlinkSync` to delete both archive and manifest files beyond configured retention thresholds. This revalidates prior RE-164 and directly conflicts with the Owner's no-deletion rule. No backup creation/pruning was run. Added RE-203 to `docs/OWNER_POLICY_PREOP_VERIFIED_BACKUP_GATE_AUDIT.md`. This is a correction/extension of Cycle 118, not an additional counted cycle.
