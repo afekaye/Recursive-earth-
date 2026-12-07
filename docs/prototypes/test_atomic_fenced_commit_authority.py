@@ -105,7 +105,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         tampered = StorageDurabilityReceipt(
             valid.object_id, "version-0002", valid.digest, valid.size_bytes,
-            valid.retained_until, valid.issuer, valid.key_id, valid.signature,
+            valid.retained_until, valid.issuer, valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "signature invalid"):
             self.request("tampered-version", receipt=tampered)
