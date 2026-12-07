@@ -6320,3 +6320,45 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Ledger branch head before this checkpoint update:** `8b159bd183399da4c85f90b8917dbee5c656f71c`.
 - **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 217 backup publication/retention audit, read-only.
+
+
+## Cycle 217 — central innovation engine operational gap audit
+
+**Objective:** determine whether the permanent central Recursive Earth innovation and improvement engine is operational in current main or represented only by individual AI functions, manually initiated investigations and planned catalogue entries.
+
+**Baseline:** application main `b26e12c1ec15377759ac540bac60be9c15c77473`; ledger branch before this update `7137dd26dfb3d6c33982adcd15220e8b080a540a`.
+
+**Deliverable:** `docs/CENTRAL_INNOVATION_ENGINE_OPERATIONAL_GAP_AUDIT_CYCLE_217.md`.
+
+**Evidence:** `server/gemini.ts` blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`; `src/components/AfekayeView.tsx` blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `src/data/sectorCatalogue.ts` blob `5d5b361a1fab3f7d28f2a0dfb10d6cc232041360`; `src/components/SectorDiscoveryCatalogueView.tsx` blob `fa497e01c336fadb2d43d5c0fe73e1069e096676`; `tests/sectorCatalogue.test.ts` blob `a995804a9bab769793b63c92fc8a7892af6db813`; `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`; `package.json` blob `29de41aeaaea5486b4556ac03e3149f699bc618f`.
+
+**Finding RE-357:** no operational central innovation and improvement engine is established in current main. AFEKAYE/WILL/reverse-engineering/quantum functions are request-oriented; AFEKAYE is manually invoked and stores investigation sessions. The persistent store has domain-specific quantum experiments, AFEKAYE sessions and sandbox simulation records, but no general innovation-task queue, research-run/proposal lifecycle, evidence registry or approval receipt. The sector catalogue includes research as a discovery domain and multiple approved/planned medical, business and governance entries; its UI and tests explicitly state that approved/planned records are not operational modules. No in-app durable research scheduler or worker was found in the inspected application entry point/dependencies.
+
+**Solution:** build an Owner-governed central orchestrator with a capability/dependency registry, durable task/event journal, research/proposal state machine, source provenance, isolated experiment runner, independent validation, immutable Owner approval receipts, outcome/learning registry, durable scheduler, pause/resume and sector adapters. Integrate AFEKAYE as an Owner-exclusive research interface and WILL as a separate user-scoped assistant, not as the engine or as autonomous authority.
+
+**Alternative:** until implemented, use manual Owner-invoked investigations and the existing documented external research workflow. This is an interim process, not continuous in-app operation.
+
+**Dependencies/security/data:** durable task storage, scheduler/lease/fencing, sandbox compute, artifact storage, approved read-only research connectors, resource budgets, provenance and validation. Treat sources/model output as untrusted; no production secrets or protected data in sandboxes; no self-approval, financial action, permission changes, deployment, destructive action or external sharing without separate Owner approval. New infrastructure, paid providers, external integrations, recurring costs and database changes require separate approval.
+
+**Verification:** restart-safe/idempotent jobs; immutable source/version provenance; reproducible experiments; crash/lease/duplicate/partition/model-timeout/prompt-injection/resource-exhaustion tests; sandbox isolation; exact artifact-bound Owner approval; independent verification and measured outcomes; Owner pause/resume/stop.
+
+**Tests and operations:** source and test inspection only. No tests run; no application scheduler or background job created; no external provider invoked; no source, data, permissions, database, production system or deployment changed.
+
+**Duplicate-work control:** the previously proposed backup-publication audit was compared with accepted Cycles 109, 110 and 213 and existing RE-164/RE-169–RE-171/RE-347. No distinct new backup finding was established, so it was not counted as another cycle. PR #37 remains Draft/open/unmerged; current main still contains the previously recorded pruning/publication gaps.
+
+**Cycle acceptance:** a distinct central innovation-engine implementation gap is documented with evidence, root cause, solution, alternative, dependencies, security/data safeguards, implementation sequence, verification criteria, approval boundary and exact next action. Accepted as Cycle 217.
+
+**Accepted cycle records:** 160 / 500.
+
+**Next cycle:** Cycle 218 — design the innovation engine's durable task/event journal and proposal state machine as a dependency-free, isolated specification; validate state transitions, idempotency, lease/fencing, pause/resume and restart recovery without implementing production code.
+
+## Current continuation checkpoint — Cycle 217
+
+- **Canonical accepted-cycle records:** 160/500.
+- **Numbered cycle headings:** 188 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 175, with 175 unique IDs; Cycle 217 adds RE-357.
+- **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **Ledger branch head before this checkpoint update:** `7137dd26dfb3d6c33982adcd15220e8b080a540a`.
+- **Next action:** Cycle 218 innovation-engine journal and state-machine design, isolated and non-production.
