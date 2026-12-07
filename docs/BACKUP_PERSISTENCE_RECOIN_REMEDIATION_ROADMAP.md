@@ -173,3 +173,21 @@ This update is additive; it does not authorize queue migration, replay, deletion
 **Cycle 154 status:** documentation only; queue contents were not accessed, replayed, changed or cleared. No code, database, SQL, permission or deployment changes.
 
 **Next read-only task:** Cycle 155 — examine offline revision/conflict semantics and client queue acknowledgement behavior without touching live queue data.
+
+## 10. Active remediation register addendum — Cycle 155
+
+| Issue | Finding / root cause | Current state | Required resolution | Approval gate | Next action |
+|---|---|---|---|---|---|
+| RE-242 | Client maps explicit `rejected_unauthorized` to `retry_required`; acknowledgement response is trusted without runtime completeness/ID/transaction validation | Identified in Cycle 155; static inspection; no queue changes or malformed-response injection; open | Add preserved terminal rejection/manual-review state; validate complete unique result mapping before any queue mutation; clear only on actor/transaction/payload-bound durable receipt | Owner approval for queue status/API schema and UI handling | Review response schema/state-machine proposal and fault-injection matrix |
+
+### RE-242 acceptance and closure
+
+- Explicit policy/authorization rejection is distinguishable from transient persistence/network failure and is not blindly retried.
+- Stale revision remains conflict review; operational errors remain retryable; rejected records remain preserved for manual action.
+- Missing, partial, duplicate, unknown or mismatched acknowledgement sets cause no queue deletion or status mutation until the full response is validated.
+- Every successful acknowledgement matches one submitted mutation ID, transaction ID, authenticated actor and canonical payload hash.
+- Same-base sequential operations continue to work; stale revision and cross-actor receipt tests pass.
+
+**Cycle 155 status:** documentation only; no queue access or replay; no source/API/schema/SQL/deployment changes.
+
+**Next read-only task:** Cycle 156 — inspect server-side offline batch validation and resource bounds without sending mutations.
