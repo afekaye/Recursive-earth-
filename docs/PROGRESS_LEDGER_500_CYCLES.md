@@ -78,6 +78,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 60 | Prepared a review-only minimal diff proposal to disable automatic backup pruning and replace it with non-destructive capacity monitoring/export; designed >50 manual and >80 pre-op regression tests. No backupManager source or backup files changed. | Proposal committed for Owner review; awaiting explicit approval before source implementation |
 | 61 | Audited backup verification/restore paths. Identified RE-068: verification rewrites the existing manifest sidecar; RE-069: local gzip verification has no explicit decompressed-size ceiling. Documented read-only verification and bounded-decompression remedies. | Read-only findings and solutions documented; no backup, code or production state changed; source changes await Owner review |
 | 62 | Audited startup recovery, last-good integrity and migration backup gating. Identified RE-070: startup migration persists even when pre-migration backup creation fails; RE-071: last-good recovery has no independent content-integrity proof; RE-072: primary state acceptance predicate is weaker than backup structural validation. | Read-only findings and complete remediation paths documented; no startup/restore/migration or data changes |
+| 63 | Consolidated RE-060–RE-072 and prior persistence findings into a dependency-ordered P0/P1 remediation programme covering backup preservation, read-only verification, migration gates, last-good integrity, bounded restore, durable financial commits, idempotency, immutable RECOIN history and LOVE/ULVEES atomicity/status. | Approval-ready roadmap committed; production implementation remains separately approval-gated |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1987,3 +1988,28 @@ Created `docs/STARTUP_RECOVERY_INTEGRITY_AUDIT.md`, commit `a51ae9dd856331732bb6
 **Cycle acceptance:** three distinct recovery/data-preservation weaknesses each have complete remediation paths. None is marked fixed.
 
 **Next cycle:** Cycle 63 — consolidate RE-067–RE-072 into one ordered backup/persistence remediation proposal with dependencies, approvals and staged test sequence; keep main and all data untouched.
+
+
+## Cycle 63 — Consolidated backup, persistence and RECOIN remediation roadmap
+
+**Objective:** consolidate all verified backup/persistence/RECOIN findings into one dependency-ordered implementation programme, including approvals and independent acceptance criteria.
+
+### Deliverable
+Created `docs/BACKUP_PERSISTENCE_RECOIN_REMEDIATION_ROADMAP.md`, commit `8671217c33f73c898b26483f2a834e5abb6ea7fa`.
+
+### Consolidated priorities
+- **P0:** preserve backups (RE-067); make verification read-only (RE-068); fail closed when pre-migration backup fails (RE-070); truthful durable financial commit (RE-060 and Cycle 2 directory-fsync issue); strict version-aware state validation (RE-072).
+- **P1:** last-good integrity envelope (RE-071); bounded gzip verification (RE-069); stable transfer idempotency (RE-061); immutable RECOIN journal/idempotency archive (RE-062); atomic LOVE/ULVEES composite settlement (RE-064); Owner-only approval semantics (RE-063); truthful contribution/reward/settlement UI states (RE-065/066).
+
+### Implementation sequencing
+The roadmap sequences backup preservation and read-only verification before migration changes; migration gates and recovery integrity before persistence refactoring; durable financial commit before RECOIN idempotency/history; and all of those before LOVE/ULVEES composite transaction and UI status work.
+
+### Verification strategy
+Defined unit/integration/fault-injection/recovery/independent-review/canary criteria. Explicitly separates model CI from production correctness and prohibits live financial operations or destructive backup tests.
+
+### Approval and preservation
+Architectural direction is approved; production code, data, schema, infrastructure, cost and deployment changes remain separately approval-gated. No main/source/SQL/Supabase/database, backup, financial state, permission, secret, canonical-root or protected-descendant changes occurred.
+
+**Cycle acceptance:** distinct consolidated roadmap with ordered dependencies, exact acceptance criteria, approval boundaries and next action.
+
+**Next cycle:** Cycle 64 — continue independent read-only audits of persistence and backup behavior, prioritizing the global persistToDisk caller inventory and any remaining paths that can report success after a failed write.
