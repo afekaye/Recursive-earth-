@@ -4105,3 +4105,30 @@ The parent-directory ownership/mode and symlink trust gap is already captured as
 **Target:** 500  
 **Last verified documentation checkpoint:** `986e44c05633a6888877be518c65975b33956762`  
 **Next cycle:** Cycle 143 — inspect the interrupted-commit recovery marker format and operator-recovery path; determine whether the marker contains enough evidence to select safe recovery or whether the safe solution must always be an empty repository plus signing-key invalidation. Do not clear, rewrite or inspect any live marker/session artifact.
+
+## Cycle 143 — Interrupted session commit marker recovery procedure audit
+
+**Objective:** inspect marker creation/consumption and crash tests; determine whether a safe operator can recover from a persistent .recovery-required marker without guessing which session-file generation committed.
+
+**Evidence:**
+- PR #33 SessionRepository blob 015583e1d3b528b03bff60d9cd43152acff7006c, lines 50–60: any marker existence blocks repository startup; no operator recovery mode is implemented.
+- Same file, lines 152–210: marker contains only schemaVersion, PID and createdAt; it is fsynced before rename. If rename was attempted and a later step fails, the repository stays blocked because commit outcome is uncertain.
+- tests/sessionRepositoryRecovery.test.ts blob c94917427385ee5e5312a66187b47d52c6e4e503 verifies fail-closed restart after ambiguous rename, directory fsync failure and killed-writer cases; it intentionally leaves the marker in place.
+- docs/SESSION_SIGNING_KEY_ROTATION.md describes generic store-loss recovery but lacks a complete marker-specific artifact-preservation/quarantine/empty-store/key-invalidation procedure. No operator recovery CLI or command was found in the inspected repository.
+
+**Finding RE-230:** durable marker fail-closed behavior is correct, but no complete marker-specific operator recovery procedure/tool is defined. The marker lacks hashes/commit phase sufficient to select a file generation, and normal repository startup cannot proceed while it exists. Improvised deletion or stale session restore could resurrect revoked sessions.
+
+**Resolution:** documented safe default: stop all writers; preserve and hash session file, marker, temp and lock artifacts; record non-secret key identifiers; rotate active HMAC key and remove previous verification key; quarantine artifacts without deletion/overwrite; start a new empty repository with legacy adoption disabled; verify all old tokens fail and a new session survives restart; re-enable only after all checks pass. A separate operator-only recovery utility is proposed with read-only dry run, explicit approval, no-follow/ownership checks, non-overwriting quarantine, hash verification, new-key proof and audited recovery report.
+
+**Alternative:** forensic restore only if an independent authoritative revocation source proves all revocations newer than the candidate snapshot; otherwise reject and use empty-store/key invalidation. Never choose old/new state by mtime, PID, marker timestamp or parse success.
+
+**Approval/status:** Owner approval required for live artifact movement, marker quarantine/clearing, key rotation, mass session invalidation, production restart and recovery-tool implementation. Inspected; root cause and operational gap confirmed; detailed runbook and alternative designed; not implemented; not runtime-tested; not independently verified. No live artifact or secret changed.
+
+**Deliverable:** docs/SESSION_INTERRUPTED_COMMIT_MARKER_RECOVERY_RUNBOOK.md, commit 850dbfba259c87103d565db8c78ebd47848b78d0.
+
+**Cycle acceptance:** concrete operator recovery procedure with root cause/evidence, alternatives, resources, data-preservation/security safeguards, implementation plan, acceptance criteria, Owner approval boundary and exact next action.
+
+**Meaningful cycles completed:** 85  
+**Target:** 500  
+**Last verified documentation checkpoint:** 850dbfba259c87103d565db8c78ebd47848b78d0  
+**Next cycle:** Cycle 144 — audit the proposed marker recovery utility's threat model and idempotency requirements against filesystem races, interrupted quarantine moves and key-rotation partial failure; produce a testable state machine before any code is authorized.
