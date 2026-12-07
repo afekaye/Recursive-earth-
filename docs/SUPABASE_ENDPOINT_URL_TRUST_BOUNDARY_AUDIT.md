@@ -68,3 +68,16 @@ If arbitrary self-hosted Supabase endpoints must be supported, require a signed/
 **Status:** client navigation scan found no user-controlled external anchor/window navigation sink in inspected source; local blob downloads are used. RE-249 URL trust weakness confirmed by static dataflow; no real secret/request sent; remediation/alternative designed; no source/config/database changes; no runtime tests; not independently verified.
 
 **Exact next action:** Owner confirmation of the exact allowed Supabase endpoint(s). After approval, implement pure URL validation tests and a mocked no-network test proving invalid URLs cannot receive the service-role key.
+
+## Cycle 163 revalidation — the unsafe URL policy is shared by the primary Supabase client factory
+
+A wider server-side client inventory confirms RE-249 is not isolated to the read/write verification helper:
+
+- server/security.ts blob 56a6032d9ed2dad5121737139d649e19261c70ae, lines 81–97, defines getNormalizedSupabaseUrl() with the same behavior: any syntactically valid URL is accepted; .supabase.co hosts are reduced to origin, all other hosts are returned as full URL, and HTTPS/exact project host/userinfo/query/fragment are not enforced.
+- Lines 99–115 pass that normalized URL and SUPABASE_SERVICE_ROLE_KEY to createClient() in getSupabaseAdmin().
+- Lines 118–129 use the same URL for getSupabaseAnon().
+- server/supabaseSync.ts blob 5f69a4d45e490a9fe3b1f8289e4c3bf438cee363 obtains its admin client from getSupabaseAdmin() for schema status, profile/sector/policy/experiment/audit synchronization and verifySupabaseAccessToken(). Therefore a wrong endpoint can receive the service-role key and, in auth verification, a user's supplied Supabase access token.
+- server/supabaseBridge.ts blob e0262457e7831f35c006178b128b34ae54e23cb2 receives an already-created AdminClient; it does not create or validate the endpoint itself.
+- The legacy root supabaseCheck.ts and supabaseSync.ts also use the permissive URL helper/admin factory, but the active server imports the newer src/lib/supabaseCheck.ts and server/supabaseSync.ts paths.
+
+**Conclusion:** one central strict endpoint validator must gate every client factory, including getSupabaseAdmin(), getSupabaseAnon(), verifySupabaseReadWrite() and verifySupabaseRlsProtection(). A wrapper-only fix to src/lib/supabaseCheck.ts would leave auth, sync and diagnostics exposed. This expands the affected call graph of RE-249 but is the same root cause and is not assigned a second finding ID or counted as a new issue. No env values, keys or network calls were used.
