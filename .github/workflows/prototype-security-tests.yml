@@ -1,0 +1,23 @@
+name: Prototype security tests
+
+on:
+  pull_request:
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-security-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prototype-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run atomic fenced commit prototype tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_atomic_fenced_commit_authority.py
