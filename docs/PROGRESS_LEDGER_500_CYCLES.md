@@ -3699,3 +3699,27 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Previous verified documentation checkpoint:** `fa8e0a6ffe9b7d10dafd4aae6ee4974196e8390f`  
 **Next cycle:** Cycle 125 — audit RECOIN numeric boundaries and conversion semantics end-to-end, including API parsing, integer rounding, overflow, negative/fractional values, wallet bucket arithmetic and report aggregation. No financial operations or balance changes.
+
+
+## Cycle 125 — RECOIN numeric boundary and unit integrity audit
+
+**Objective:** trace RECOIN amounts through HTTP parsing, Owner policy updates, award/login issuance, transfer arithmetic, wallet buckets and ledger postings.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b` (transfer route around line 2857); `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3` (`updateRecoinPolicy` around 6095–6155; `awardVerifiedRecoin` around 6232–6335; `awardLoginCoin` around 6342–6428; `transferRecoin` around 8112–8120).
+
+**Findings:** RE-218 — transfer route coerces arbitrary JSON values using `Number()`, and store rounds fractional transfer amounts rather than rejecting them. RE-219 — policy reward/allocation values can remain fractional; award and login issuance paths use them directly in wallet arithmetic and ledger postings without enforcing finite safe integer units. No transaction or policy change was made.
+
+**Remediation:** establish one Owner-approved RECOIN unit/precision contract; require strict JSON numeric types and positive safe integers at both API and store boundaries; reject rather than round fractions; apply shared domain validation to policy, reward, login, transfer, wallet and ledger fields; validate before any wallet provisioning or mutation. A fixed-point decimal alternative requires a separate Owner decision and consistent migration.
+
+**Approval:** Owner approval required before changing financial behavior, policy schema or monetary units. No source code, financial data, backup, database, permission, canonical root or protected descendant changed.
+
+**Tests:** no runtime tests executed; static source inspection only. Proposed invalid-type/fraction/overflow/failure-no-side-effect matrix documented.
+
+**Deliverable:** `docs/RECOIN_NUMERIC_BOUNDARY_UNIT_INTEGRITY_AUDIT.md`, commit `8d2ae2e255bcb06fc33546fc4968130bddf1c942`.
+
+**Status:** Inspected; investigated; solutions designed; awaiting Owner approval; not implemented; not runtime-tested; not independently runtime-verified.
+
+**Meaningful cycles completed:** 74  
+**Target:** 500  
+**Previous verified documentation checkpoint:** `07ba9d8ec4edb485b8330c22d3d636daa82fd35d`  
+**Next cycle:** Cycle 126 — audit RECOIN wallet bucket invariants and derived balance/reporting projections across all roles and endpoints; check for double counting, negative/overlapping buckets, overflow, inconsistent totals and disclosure of stale or uncommitted balances. No wallet or balance mutation.
