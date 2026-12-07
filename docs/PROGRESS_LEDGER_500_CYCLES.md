@@ -3779,3 +3779,31 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Last verified documentation checkpoint:** `0111248f2b8af8cef96cad6ecac364365ceb986a`  
 **Next cycle:** Cycle 129 — inspect AFEKAYE investigation history access, storage persistence and export/clear controls. Reconcile the existing RE-078/RE-080 retention and user-control findings without counting duplicates; identify any separate authorization, confidentiality or failure-propagation defect. No session deletion or mutation.
+
+
+## Cycle 129 — AFEKAYE collective attribution and evidence provenance audit
+
+**Objective:** determine whether the optional collective AFEKAYE answer is backed by actual POSITIVE, NEGATIVE, BALANCE and WILL subsystem participation and traceable evidence.
+
+**Evidence:**
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: AFEKAYE route invokes `invokeAfekayeReasoning()` once; no sibling subsystem orchestration occurs in this route.
+- `server/gemini.ts`, blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`: one Gemini generation call is prompted to synthesize sibling-system perspectives; when collective mode is enabled, contributor identities are assigned using a static literal array `['AFEKAYE', 'POSITIVE', 'NEGATIVE', 'BALANCE', 'WILL']`, not actual invocation records.
+- `src/components/AfekayeView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: contributor names are rendered as visible “Sources” attribution.
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: collective response includes a contributors array but no invocation/evidence provenance contract.
+
+**Finding:** RE-222 — collective mode statically attributes POSITIVE, NEGATIVE, BALANCE and WILL as contributors even though the inspected execution path makes one AFEKAYE Gemini call and does not invoke those subsystem engines. The UI presents those names as sources, overstating independent participation and validation. The Owner policy gate itself remains in place. No collective session was generated during this audit.
+
+**Remediation:** derive attribution from actual server-side subsystem invocation records. Until genuine orchestration is approved and implemented, truthfully label the output as a single AFEKAYE-generated multi-perspective synthesis and show only AFEKAYE as the actual contributor. If the Owner chooses genuine collective execution, add separate authorized subsystem calls, per-system scope/capability checks, bounded result contracts, failure isolation and immutable provenance (identity, version, invocation ID, time, scope, evidence and validation status). Never infer participation from model-generated text or a static array.
+
+**Dependencies and verification:** Owner decision on single-model relabeling versus genuine subsystem orchestration. Verify successful/partial/failed/timed-out calls, unauthorized scopes, fabricated contributor names, provenance persistence and rendered labels. No subsystem/provider calls or runtime tests were executed.
+
+**Approval/status:** Owner review required for product semantics and any cross-subsystem orchestration/data access/resource use. Inspected; investigated; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No source/session/data/permission/database change occurred.
+
+**Deliverable:** `docs/AFEKAYE_COLLECTIVE_ATTRIBUTION_PROVENANCE_AUDIT.md`, commit `ba0643198dd23404546b2084aa6a205f27439413`.
+
+**Cycle acceptance:** distinct evidence-provenance defect documented with root cause, evidence, alternatives, dependencies, security/data implications, implementation and verification steps, approval status and exact next action.
+
+**Meaningful cycles completed:** 77  
+**Target:** 500  
+**Last verified documentation checkpoint:** `ba0643198dd23404546b2084aa6a205f27439413`  
+**Next cycle:** Cycle 130 — inspect AFEKAYE history authorization, persistence and retention controls. Revalidate RE-078/RE-080 without recounting; examine Supabase projection gates and failure reporting read-only. No session deletion, database operation or cloud-sync activation.
