@@ -84,6 +84,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 66 | Built isolated typed persistence/candidate-state model for primary commit, last-good degradation, corruption blocking, restart and ambiguous retry. Review found two model defects—degraded receipt status lost on replay and restored last-good not promoted to primary—both fixed with regressions. CI run 47765748904 passed; exact model blob 0db011630990b9dfee51ba6758ceca6eaee91221; 12 tests. | Isolated persistence contract verified by successful CI; production persistence remains unchanged and approval-gated |
 | 67 | Audited single-writer and offline replay assumptions. Identified RE-074: process-local JSON singleton has no cross-process lock/fencing or CAS; RE-075: offline processed_tx_ids truncates at 2,000 and is not permanently bound to actor/payload. Documented remedies. | Read-only architecture findings and complete remediation paths committed; no concurrent/live operations |
 | 68 | Built isolated file-writer CAS/fencing and offline replay models. Demonstrated stale-snapshot lost update, tested version-CAS and stale epoch rejection, and verified idempotency beyond 2,000 IDs with actor/payload binding. CI run 47765912196 passed; exact model blob 378a0ba9c88d2a680426a47f5d31e1778d9c54ca; 7 tests. | Isolated concurrency/replay contract verified by successful CI; production file-store concurrency remains unimplemented and approval-gated |
+| 69 | Enumerated 99 API route registrations and reviewed auth/Owner boundaries plus selected RECOIN, Game, OS, Atomic and Negative routes. Identified RE-076: authenticated Negative challenge endpoint returns hidden weaknesses/contradictions without role/sector filtering; visibility policy requires Owner decision. | Read-only finding and complete remediation path committed; no access/permission changes; awaiting Owner policy clarification |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2187,3 +2188,37 @@ All file operations in the model use temporary directories created by the test r
 **Cycle acceptance:** distinct concurrency/replay model, seven tests and exact source-to-CI verification completed successfully.
 
 **Next cycle:** Cycle 69 — audit current-main Owner authority, authorization and permission enforcement at API boundaries, prioritizing any routes that rely on client-side state or do not re-check server-side permissions.
+
+
+## Cycle 69 — API authorization boundary review
+
+**Objective:** inspect route registration and server-side permission checks, prioritizing Owner routes and sensitive ecosystem intelligence.
+
+### Evidence
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: 99 API route registrations enumerated.
+- Reviewed shared requireAuth/requireOwner middleware, custom Owner project-archive authorization, RECOIN, game, OS profile, Atomic Earth and Negative challenge paths.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: `listNegativeChallenges()` around line 7717 returns full records without actor filtering.
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: NegativeChallengeRecord around line 1045 includes hidden_weaknesses and contradictions.
+
+### RE-076 — Full Negative challenge details are available to every authenticated account
+- **Root cause/evidence:** GET `/api/negative/challenges` uses requireAuth only and calls actor-unaware list method. No dedicated Negative sector access method was found in the inspected store.
+- **Impact:** full challenge details, including hidden weaknesses and contradictions, may be visible beyond the intended audience. This is a potential least-privilege gap pending confirmation of the Owner's visibility policy; no exploit observed.
+- **Solution:** define role/permission visibility; return full details only to Owner/authorized reviewers and a redacted summary to other approved users; enforce in store and API.
+- **Alternative:** if all authenticated users are intentionally authorized, document the classification and test that policy explicitly.
+- **Dependencies/security/data:** Owner policy decision, role/field matrix, DTO/UI compatibility and audit; preserve underlying records and provenance.
+- **Verification:** anonymous, suspended, restricted, Love/Steward and Owner tests; assert hidden weaknesses never appear outside approved audience; direct store and route enforce same policy.
+- **Approval:** explicit Owner confirmation of Negative Sector data visibility required. No change made.
+- **Exact next action:** confirm intended audience and prepare a role/field matrix.
+
+### Positive controls observed
+- Owner governance/backup/passkey/Afekaye routes generally use requireAuth + requireOwner.
+- Project archive implements custom token/revocation/suspension/Owner checks.
+- RECOIN, Game, OS profile and Atomic lifecycle methods re-check relevant access in the store.
+- These are selected source observations, not dynamic penetration-test certification.
+
+### Deliverable and preservation
+Created `docs/API_AUTHORIZATION_BOUNDARY_AUDIT.md`, commit `00ac7d4293dd084d771518fd911f01a82c36dbb3`. Read-only review; no requests, tests, permissions, source, data, backup, database, secret, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** distinct route/authorization audit and a fully documented potential information-disclosure issue with Owner decision gate.
+
+**Next cycle:** Cycle 70 — inspect authorization/visibility for Negative, social, UCRE and challenge endpoints; add isolated tests after policy requirements are confirmed.
