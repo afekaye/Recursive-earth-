@@ -7717,7 +7717,7 @@ export class RecursiveEarthStore {
       }
 
       const fingerprint = offlineMutationFingerprint(m);
-      const existingReceipts = this.state.processed_tx_receipts.filter(
+      const existingReceipts = (this.state.processed_tx_receipts || []).filter(
         (receipt) => receipt.transaction_id === txId
       );
       const actorReceipt = existingReceipts.find((receipt) => receipt.actor_id === actor.id);
