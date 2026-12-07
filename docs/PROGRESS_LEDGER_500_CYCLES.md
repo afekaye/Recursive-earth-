@@ -5669,3 +5669,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Last verified documentation checkpoint:** `848c4c93b26c383402077d3b2431f5d974d8cbc3` (Cycle 197 audit report; ledger update follows).  
 **Next cycle:** Cycle 198 — read-only audit of descendant version-history and metadata input bounds, untrusted text/array growth, generation/lineage depth, and backup/state amplification. Do not submit oversized input or modify descendants.
 
+
+
+## Cycle 198 — descendant version-history, metadata and lineage-growth audit
+
+**Objective:** inspect version-history growth, metadata input bounds, protected-resource/module arrays, generation depth, lineage-path amplification and backup/state validation. Read-only; no oversized request or descendant mutation.
+
+**Positive controls:** standard Express JSON parser is limited to 10 MB; the 64 MB parser is reserved for Owner backup-import preview; routes filter some primitive types and strict permission booleans; backup validation checks descendant history/lineage arrays are non-empty.
+
+**Findings:**
+- **RE-314:** `evolveDescendantVersion()` accepts non-empty version labels and changelogs without per-field byte limits, appends unbounded `version_history` entries, and has no cumulative count/byte or archival policy. Remedy: Owner-approved version contract, strict UTF-8 limits, append-only retrievable version archive and release-volume controls; preserve all history. Owner approval required.
+- **RE-315:** create/update paths accept unbounded metadata arrays/strings; parent derivation copies the full lineage path and increments generation without depth/byte bounds. Backup validation checks only non-empty arrays. Remedy: shared route/store schema+byte validator and parent-ID lineage registry with bounded display paths; alternative conservative depth/size admission limit without altering existing descendants. Owner approval required.
+- **Revalidation:** RE-271 raw login identifier and RE-312/313 persistence findings remain open; parser/backup size controls do not cap cumulative descendant metadata growth.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; report `docs/DESCENDANT_VERSION_HISTORY_AND_LINEAGE_GROWTH_AUDIT.md`, commit `5e1215565ac10d9ee81659bee5caac09375cce81`.
+
+**Status:** inspected; RE-314/315 confirmed statically; preferred/alternative remedies documented; no oversized input, descendant, backup, source, database or production change; no local runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct state-growth/validation findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 144  
+**Target:** 500  
+**Last verified documentation checkpoint:** `5e1215565ac10d9ee81659bee5caac09375cce81` (Cycle 198 audit report; ledger update follows).  
+**Next cycle:** Cycle 199 — read-only audit of backup/restore handling for descendant histories and lineage: parent references, generation continuity, version ordering and total resource budgets. Do not import, restore or modify backups.
+
