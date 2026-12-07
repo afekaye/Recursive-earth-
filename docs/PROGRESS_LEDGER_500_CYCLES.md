@@ -4602,3 +4602,30 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** 90712986249311ed7ce7cb4b2615e6f43bbb6c9  
 **Next cycle:** Cycle 159 — inspect the archive cookie issuance/clearing attributes, token lifetime and CSRF protections for direct browser navigation; determine whether cross-site requests can trigger an Owner archive download. Do not issue cookies or request archives.
+
+## Cycle 159 — Owner archive cookie and CSRF boundary audit
+
+**Objective:** inspect archive cookie attributes/lifetime, direct browser navigation, cross-site request handling and CSRF protections without issuing cookies or requesting an archive.
+
+**Positive controls:**
+- server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 78–120: re_archive_session is HttpOnly, SameSite=Lax, Path=/api/owner/project-archive, Max-Age=12h; Secure is set when req.secure; clearing matches attributes.
+- server/security.ts blob 56a6032d9ed2dad5121737139d649e19261c70ae, lines 43–49: signed session token expiry is 12 hours, matching cookie lifetime.
+- Global API middleware applies Cache-Control no-store/private and X-Content-Type-Options nosniff.
+- Cookie is issued only for Owner login and cleared for non-Owners.
+
+**Finding RE-246:** SameSite=Lax permits cookies on top-level cross-site safe-method navigation. The GET /api/owner/project-archive accepts the cookie for direct browser navigation, has no Origin/Referer/Sec-Fetch-Site validation or CSRF token, and returns a sensitive ZIP attachment. A malicious site may trigger an unsolicited download in an authenticated Owner's browser. Same-origin policy prevents the attacker from reading the response; the risk is forced download/local exposure and resource consumption. No request or download was made.
+
+**Remediation:** separate GET confirmation/status from POST download; require session-bound CSRF token and one-time nonce; validate Origin/Host and Sec-Fetch-Site for cookie requests; reject cross-site navigation; consider SameSite=Strict if compatible; keep HttpOnly/Secure/narrow Path/short lifetime/no-store/nosniff; use authoritative session validator R-005; add per-Owner rate limit and one-time archive authorization. Alternative: retain GET but reject cross-site cookie requests and require same-origin confirmation/nonce.
+
+**Verification:** browser automation for same-origin/external navigation, iframe/image, GET/POST, missing/forged Origin and Fetch Metadata; prove cross-site cookie navigation cannot trigger archive; valid same-origin confirmed Owner download succeeds; test one-use session-bound CSRF token; verify cookie and response headers; verify revoked/expired local/Supabase sessions rejected. Use disposable stub responses only.
+
+**Approval/status:** Owner approval required for confirmation UX, CSRF flow, Origin/Fetch Metadata policy, SameSite and endpoint method changes. Inspected; positive controls confirmed; conditional forced-download path identified; no actual request/download; solution/alternative designed; no source change; no runtime tests; not independently verified.
+
+**Deliverable:** docs/OWNER_ARCHIVE_COOKIE_CSRF_AUDIT.md, commit cd7214b83dee7771ef590928df38adbec3c43c82.
+
+**Cycle acceptance:** distinct cross-site forced-download risk with root cause/evidence, bounded impact, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 100  
+**Target:** 500  
+**Last verified documentation checkpoint:** cd7214b83dee7771ef590928df38adbec3c43c82  
+**Next cycle:** Cycle 160 — inspect archive cookie token issuance and local/Supabase login/logout lifecycle for token duplication, cookie clearing, rotation and session revocation consistency; map the entire browser-download credential lifecycle without performing sign-in/out.
