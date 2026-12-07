@@ -257,6 +257,27 @@ class JournaledCommitTests(unittest.TestCase):
             self.assertEqual(store.recover(), "recovered_committed")
             self.assertEqual(store._read(store.last_good_path)["version"], 1)
 
+    def test_crash_after_primary_commit_marker_repairs_last_good(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            store.crash_at = "after_primary_marker"
+            with self.assertRaises(SimulatedCrash):
+                store.commit("op-11", {"x": 11})
+            store.crash_at = None
+            self.assertEqual(store.recover(), "recovered_committed")
+            self.assertEqual(store._read(store.last_good_path)["payload"]["x"], 11)
+
+    def test_journal_complete_failure_is_recovered_without_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            store.fail_at = "journal_complete"
+            result = store.commit("op-12", {"x": 12})
+            self.assertEqual(result["status"], "committed_degraded")
+            store.fail_at = None
+            self.assertEqual(store.recover(), "recovered_committed")
+            self.assertEqual(store.state()["version"], 1)
+            self.assertEqual(store._journal()["status"], "complete")
+
     def test_crash_after_last_good_before_journal_complete_is_recovered(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = self.make_store(tmp)
