@@ -4423,3 +4423,30 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** c5ce6616d45606da1c440c8ba44b6209532fe241  
 **Next cycle:** Cycle 155 — inspect ZIP entry-name normalization for cross-platform extraction safety, especially POSIX filenames containing backslashes, drive prefixes, control characters or traversal-like components. Do not generate an archive.
+
+## Cycle 153 — Express error-boundary CI coverage audit
+
+**Objective:** inspect current test/build/CI configuration for Express 4 async rejection and safe error-response coverage; identify reusable implementation/tests on existing branches.
+
+**Evidence:**
+- Main `package.json` blob 29de41aeaaea5486b4556ac03e3149f699bc618f uses Express 4.21.2; its test script has no Express async-handler or HTTP error-boundary suite and no Supertest dependency.
+- Main `.github/workflows/ci.yml` blob 4dbac2b40e01ab6639ba6c7f0529cc894531a61c runs tests, app TypeScript validation, server typecheck and production build, but no dedicated async/parser/safe-error response coverage.
+- `.github/workflows/recursive-earth-verify.yml` blob 5026d7d86d7627207921060e0cdc8c2b5625595f likewise has tests, typecheck and build without an HTTP error-boundary suite.
+- Existing offline tests and WS-1/WS-2 hardening tests cover browser storage and store-level reconciliation; they do not instantiate Express or verify async rejection and parser-error HTTP behavior.
+- Main server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b has no shared async wrapper or final four-argument error middleware in the inspected pipeline.
+- Reusable isolated candidate on branch `hardening/identity-session-boundary` (head 10257a9be088905968bbc89062aea0d87f4677ce): helper `server/asyncHandler.ts` blob 7e509d3f0fba0daff3849b44d9673fedd9ff1675 and tests `tests/expressAsyncHandler.test.ts` blob 5d4d8474865248997c592a4366780342e6c951db cover rejected promises and synchronous throws forwarded to Express `next(error)`. Its package test script includes those tests. The branch still lacks a final centralized safe error middleware and parser-error mapping in the inspected server.ts.
+
+**Finding RE-240:** current main CI has no targeted regression coverage for the Express 4 async/error boundary or safe HTTP error contract. This is a distinct verification gap associated with RE-239, not a claim that an incident occurred.
+
+**Remediation:** review and port only the helper and unit tests; inventory and wrap every async route/middleware; add final four-argument safe error middleware and parser-error mapping; add isolated HTTP tests for rejected promises, synchronous throws, malformed/oversized/aborted JSON, unknown errors, response-already-sent, secret/path/stack redaction and auth/Owner gating. Alternative: port the helper/tests and wrap known handlers in an isolated branch, but do not release until the final middleware and parser contract are covered.
+
+**Status:** static inspection only; no source, workflow or dependency changes; no tests/build/runtime requests executed; no deployment; awaiting Owner approval for source/API/diagnostic boundary changes.
+
+**Deliverable:** docs/EXPRESS_ERROR_BOUNDARY_CI_COVERAGE_AUDIT.md.
+
+**Cycle acceptance:** separate CI verification gap with exact evidence, root cause, existing reusable candidate, preferred/alternative remedy and measurable acceptance criteria.
+
+**Meaningful cycles completed:** 95  
+**Target:** 500  
+**Last verified documentation checkpoint:** pending commit verification.  
+**Next cycle:** Cycle 154 — inspect the complete offline mutation ownership/replay boundary, including the descendant forge producers, shared IndexedDB queue, current-user replay identity and server-side transaction deduplication scope. Keep the queue untouched; no replay or mutation.
