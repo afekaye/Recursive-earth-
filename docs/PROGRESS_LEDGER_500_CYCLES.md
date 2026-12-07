@@ -4528,3 +4528,26 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Meaningful cycles completed:** 96  
 **Target:** 500  
 **Next cycle:** Cycle 155 — inspect whether offline mutation revision baselines and server conflict semantics remain valid across multiple queued operations and account-scoped replay; distinguish stale-revision conflicts from authorization failures and verify that no queue item is cleared on ambiguous or incomplete server responses. Read-only only.
+
+## Cycle 157 — Project ZIP compression, memory amplification and streaming audit
+
+**Objective:** inspect synchronous compression, retained payload buffers, final Buffer.concat, HTTP delivery and concurrency controls.
+
+**Evidence:** server/projectArchive.ts blob f50a2bcab1b9209ab1675ce4a0ce711e556b9266, lines 158–169 uses readFileSync and deflateRawSync; lines 171–205 retains entry payload/header buffers; lines 223–225 Buffer.concat allocates a second complete archive buffer. server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 1848–1864 builds the full buffer and res.send()s it with Content-Length. No per-process single-flight/semaphore was found in the inspected route.
+
+**Finding RE-244:** synchronous compression and whole-buffer response create avoidable memory amplification and event-loop blocking. At the configured 128 MiB preflight ceiling, payload buffers and final concatenated buffer coexist; multiple simultaneous Owner requests multiply memory use. deflateRawSync blocks unrelated requests. No OOM/latency event was observed.
+
+**Remediation:** use asynchronous streaming ZIP writer with backpressure; preferably write to a restricted temporary archive outside project root, verify manifest/hash/EOCD, then stream to response; bounded producer/consumer and worker pool; per-process single-flight/semaphore; actual-byte/per-file/total ZIP limits; incremental hash; fsync and independent validation; cancellation on client disconnect; approved cleanup of only new temporary archive. Alternative: temporarily lower size ceiling, single-flight, worker thread while retaining whole-buffer behavior.
+
+**Verification:** peak RSS/external Buffer memory, event-loop delay and duration on compressible/incompressible/mixed fixtures; concurrent requests; slow/aborted clients; disk-full/zlib/worker failures; CRC/header/EOCD/hash validation; limits and source immutability; temp archive isolation/permissions; re-run RE-240–243 matrix. No benchmark or archive generated in this cycle.
+
+**Approval/status:** Owner approval required for writer/library, staging volume, worker/concurrency limits, response and cleanup policy. Inspected; issue confirmed statically; solution/alternative designed; no code changes; no archive generated; no runtime performance tests; not independently verified.
+
+**Deliverable:** docs/PROJECT_ZIP_COMPRESSION_MEMORY_AND_STREAMING_AUDIT.md, commit 3cd07eed527c2bc43a8e4e2ff027c1fd0865ecf1.
+
+**Cycle acceptance:** distinct CPU/memory availability weakness with exact evidence, root cause, security/availability implications, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 98  
+**Target:** 500  
+**Last verified documentation checkpoint:** 3cd07eed527c2bc43a8e4e2ff027c1fd0865ecf1  
+**Next cycle:** Cycle 158 — inspect project ZIP HTTP response headers, browser caching, content disposition/filename safety, authorization/session handling and audit-event ordering; identify any download caching or partial-response issue. Do not request or generate an archive.
