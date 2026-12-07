@@ -4889,3 +4889,26 @@ These are operational follow-ups, not counted as additional meaningful cycles. *
 **Target:** 500  
 **Last verified documentation checkpoint:** abead338658f4c03dddc9e9b83f47c5eddb734b7  
 **Next cycle:** Cycle 168 — audit the Owner bootstrap secret lifecycle/configuration boundary (environment loading, startup validation, exposure in diagnostics, rotation and emergency recovery) without reading the secret value or changing environment configuration.
+
+## Cycle 168 — Owner bootstrap secret lifecycle and public status disclosure audit
+
+**Objective:** inspect environment secret handling, bootstrap status response, secret rotation/recovery semantics and public error details. No environment secret value was read and no authentication/configuration operation was performed.
+
+**Positive controls:** server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3 reads RECURSIVE_EARTH_OWNER_PASSCODE and RECURSIVE_EARTH_OWNER_CLAIM_SECRET from process.env; claim secret requires at least 32 characters and is compared using timingSafeEqual; environment passcode disables first-run claim and is also timing-safe compared; no raw secret value was found in the inspected API response/audit detail. Claim secret is no longer usable once owner_claimed is true.
+
+**Finding RE-256:** unauthenticated GET /api/auth/bootstrap-status in server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 419–421, returns store.isOwnerAuthConfigured() directly. server/store.ts lines 2608–2620 includes the full ownerEmail plus ownerClaimed, envPasscodeActive and claimSecretConfigured. This discloses the Original Owner login identifier and bootstrap configuration flags to any unauthenticated caller. The failed claim path also returns an error string containing the stored Owner email when the claim secret is correct but the email is wrong. The raw secret itself is not exposed.
+
+**Remediation:** return a minimal public DTO containing only bootstrapAvailable/ownerClaimed if the UI needs it; never expose ownerEmail or secret/passcode-presence flags; make claim failures generic; keep exact email server-side. Require cryptographically random 32-byte secret (base64url), store only in approved environment secret manager, rotate by update+restart, remove bootstrap secret after successful claim; use separate time-bounded environment passcode recovery only through Owner-approved process. Alternative: a single bootstrapAvailable boolean that does not reveal which condition is false.
+
+**Verification:** unauthenticated status response contains no email or secret metadata; wrong secret/email/already-claimed responses are generic; test random secret format and weak/repeated strings; isolated rotation and post-claim lockout; emergency passcode lifecycle; sentinel secret absent from logs/audit/client bundle/ZIP/API. No live environment changed.
+
+**Approval/status:** Owner approval required for public status DTO, secret format, secret manager and recovery policy. RE-256 confirmed statically; raw secret not exposed; no config/auth operation; no code change or runtime test; not independently verified.
+
+**Deliverable:** docs/OWNER_BOOTSTRAP_SECRET_LIFECYCLE_AND_STATUS_AUDIT.md, commit ee012a14b86852740a27ef9d7f4fe58e2aea95ef.
+
+**Cycle acceptance:** distinct public Owner-identity/configuration disclosure with evidence, impact, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 109  
+**Target:** 500  
+**Last verified documentation checkpoint:** ee012a14b86852740a27ef9d7f4fe58e2aea95ef  
+**Next cycle:** Cycle 169 — inspect CORS and cache behavior for public bootstrap/auth endpoints; determine whether cross-origin sites can read Owner bootstrap metadata or submit cross-site claim attempts. Do not send live cross-origin requests or change CORS configuration.
