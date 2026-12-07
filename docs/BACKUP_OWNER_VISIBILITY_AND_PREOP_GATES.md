@@ -73,3 +73,34 @@ Read-only source/UI inspection only. No backup operation, archive creation, veri
 RE-091 and RE-092 have full remediation paths; RE-067/068/082 are cross-referenced and remain open. No issue is marked fixed.
 
 **Next cycle:** Cycle 80 — review backup restore confirmation and rollback paths for exact-byte preservation, especially failure after primary restore commit but before last-good/backup bookkeeping completes.
+
+
+## 6. Non-counted revalidation — RE-092 caller inventory expansion (Cycle 167 preparation)
+
+A current full-file inventory of `server/store.ts` confirms the original RE-092 pattern remains present and is broader than the two callers named in this Cycle 79 document. Current blob: `030aee399229c5a0a5975eac80343fec101173f3`.
+
+### Call-site classification
+
+**Pre-operation backup result is checked and failure aborts:**
+- `restoreEcosystemCheckpoint()`, approximately line 5905: stores `preRestoreBackup` and returns 409 if null.
+- `confirmEncryptedBackupRestore()`, approximately line 8921: stores `preRestoreBackup` and aborts if null.
+
+**Pre-operation backup result is ignored and mutation/merge continues:**
+- `claimOwnerPassword()`, line 2671: Owner credential hash and claimed state mutate after unchecked backup call.
+- `updateUserGovernance()`, line 2967: role/clearance/permission/password governance changes proceed after unchecked backup call.
+- `updatePolicies()`, line 3005: global platform policy and derived quantum hardware profile statuses mutate after unchecked backup call.
+- `updateSector()`, line 3093: sector governance fields mutate after unchecked backup call.
+- `hydrateAndSyncSupabase()`, line 4874: remote snapshot merge proceeds after unchecked pre-sync backup call.
+- `updateRecoinPolicy()`, line 6096: RECOIN issuance/reward policy changes proceed after unchecked backup call.
+- `updateCreationLifecycle()`, line 7321: creation registry lifecycle state changes proceed after unchecked backup call.
+
+### Revalidation result
+
+RE-092 remains unresolved and is a cross-cutting backup gate defect. The two previously known callers are confirmed, and five additional unguarded callers have been identified. The two restore paths demonstrate the correct existing fail-closed pattern and can be used as the implementation reference. This expands the same root cause; it is not a separate finding and is not counted as a new meaningful cycle.
+
+### Required resolution
+
+Introduce one typed helper contract for mandatory pre-operation backup creation and verification. Every Tier 0 caller must abort before mutating in-memory state or beginning a merge if the helper returns failure. The Supabase hydration path must preserve the local state and report a sync/backup error without applying the remote merge. The helper must distinguish backup creation, manifest write, hash/restore verification and audit-record failure; do not report success when the required recovery point is missing.
+
+**Approval/status:** Owner approval remains required for changes to credential, governance, policy, RECOIN and sync commit behavior. No source, database, backup or live state was changed during this revalidation. No tests were run.  
+**Exact next action:** prepare one additive typed pre-operation backup gate proposal, migrate all seven unguarded callers, preserve the two already guarded restore paths, and add fault-injection tests for every caller before implementation approval.
