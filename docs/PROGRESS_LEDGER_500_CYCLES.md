@@ -110,6 +110,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 92 | Audited draft RECOIN snapshot completeness and validation. The draft store removes the current-main 300-entry ledger cap; identified RE-109 partial financial invariant validation, RE-110 missing 8 MiB preflight, RE-111 memory/disk divergence on hydration after primary commit/last-good failure. An intermediate branch comparison was later corrected in Cycle 94. | Read-only findings and full remedies committed; no cloud/DB operations |
 | 93 | Inspected draft PR #32 validator tests (14 tests); found no focused wallet/ledger/policy/relationship/loan/cross-record/8 MiB preflight cases. Created full RECOIN snapshot invariant and verification matrix. | Test specification committed; existing tests not run; no code/cloud/DB changes |
 | 94 | Audited current-main RECOIN policy, awards, login rewards, wallet transfers and genesis balances. Identified RE-112 non-finite valuation input, RE-113 non-finite award/freeze inconsistency, RE-114 300-entry history truncation, RE-115 dedupe/daily-cap dependence on truncated history, RE-116 transfer lacks idempotency receipt, RE-117 genesis balances lack ledger postings. Corrected Cycle 92 branch mix-up. | Read-only findings and full remedies committed; no financial mutations |
+| 95 | Designed additive RECOIN full-history, double-entry, idempotency, genesis/opening-balance and versioned snapshot architecture, with phased read-only inventory, isolated rehearsal and approval-gated rollout. | Design-only artifact committed; no SQL, balances, ledgers, wallets or cloud sync changed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -3014,3 +3015,31 @@ All financial/policy/genesis/idempotency changes require separate Owner approval
 **Cycle acceptance:** six new financial/accounting issues have complete remediation paths; prior inaccurate branch comparison corrected transparently.
 
 **Next cycle:** Cycle 95 — design an additive RECOIN full-history/idempotency/genesis accounting migration and read-only reconciliation report; do not modify balances or database.
+
+
+## Cycle 95 — RECOIN full-history, idempotency and genesis accounting design
+
+**Objective:** translate RE-114–RE-117 into an additive accounting architecture without changing existing balances or database schema.
+
+### Deliverable
+Created `docs/RECOIN_FULL_HISTORY_GENESIS_IDEMPOTENCY_DESIGN.md`, commit `75297987cb3146b8e26fadf5039a49fc28a728bc`.
+
+The design specifies:
+- immutable transaction headers and paired debit/credit postings;
+- permanent idempotency records with payload-hash conflict detection;
+- rebuildable wallet balance projections;
+- daily anti-farming aggregates independent of UI history;
+- verified genesis/opening-balance provenance;
+- versioned cloud snapshots and restore checkpoints;
+- phased read-only discovery, Owner policy approval, isolated proof of concept, shadow migration rehearsal and explicit production approval;
+- full verification acceptance criteria.
+
+### Mandatory Fix-or-Solution
+RE-114–RE-117 now have a coherent migration path. No live financial value was reclassified, no genesis event invented, and no wallet balance changed. The design explicitly prohibits simply raising the 300-entry limit.
+
+### Preservation
+No SQL/DDL, Supabase schema, wallet, ledger, backup, permission, cloud gate, canonical root or protected descendant changed.
+
+**Cycle acceptance:** distinct accounting architecture deliverable committed with phased implementation and independent verification criteria.
+
+**Next cycle:** Cycle 96 — prepare a read-only RECOIN wallet-to-ledger reconciliation model from source semantics, identify opening balances and missing event provenance without reading or modifying live wallet records.
