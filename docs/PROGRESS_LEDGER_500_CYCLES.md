@@ -85,6 +85,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 67 | Audited single-writer and offline replay assumptions. Identified RE-074: process-local JSON singleton has no cross-process lock/fencing or CAS; RE-075: offline processed_tx_ids truncates at 2,000 and is not permanently bound to actor/payload. Documented remedies. | Read-only architecture findings and complete remediation paths committed; no concurrent/live operations |
 | 68 | Built isolated file-writer CAS/fencing and offline replay models. Demonstrated stale-snapshot lost update, tested version-CAS and stale epoch rejection, and verified idempotency beyond 2,000 IDs with actor/payload binding. CI run 47765912196 passed; exact model blob 378a0ba9c88d2a680426a47f5d31e1778d9c54ca; 7 tests. | Isolated concurrency/replay contract verified by successful CI; production file-store concurrency remains unimplemented and approval-gated |
 | 69 | Enumerated 99 API route registrations and reviewed auth/Owner boundaries plus selected RECOIN, Game, OS, Atomic and Negative routes. Identified RE-076: authenticated Negative challenge endpoint returns hidden weaknesses/contradictions without role/sector filtering; visibility policy requires Owner decision. | Read-only finding and complete remediation path committed; no access/permission changes; awaiting Owner policy clarification |
+| 70 | Compared Negative, Social, UCRE and Sponsorship API/store visibility controls. Confirmed role-aware filtering for Social, actor-aware UCRE filtering, and explicit sponsorship permission gates; narrowed RE-076 to Negative challenge read endpoint. | Read-only cross-sector visibility matrix committed; no permission changes or runtime tests |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2222,3 +2223,28 @@ Created `docs/API_AUTHORIZATION_BOUNDARY_AUDIT.md`, commit `00ac7d4293dd084d7715
 **Cycle acceptance:** distinct route/authorization audit and a fully documented potential information-disclosure issue with Owner decision gate.
 
 **Next cycle:** Cycle 70 — inspect authorization/visibility for Negative, social, UCRE and challenge endpoints; add isolated tests after policy requirements are confirmed.
+
+
+## Cycle 70 — Cross-sector visibility and authorization matrix
+
+**Objective:** refine RE-076 by comparing Negative challenge visibility with Social, UCRE and Sponsorship route/store enforcement.
+
+### Evidence and results
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: Negative GET around line 2730; Social overview around 2513; UCRE GET around 2665; Sponsorship overview around 2579.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: listNegativeChallenges around 7717; listSocialCommunities/listSocialMessages around 6740–6753; listUcreRecords around 7620; getSponsorshipSnapshot around 6873 and createSponsorshipRequest around 6946.
+
+### Findings
+- **RE-076 narrowed:** Negative challenge list remains actor-unaware and exposes full hidden_weaknesses/contradictions to any authenticated account. Owner policy clarification remains required.
+- **Social positive control:** community visibility and message moderation are filtered by actor role and allowed community set.
+- **UCRE positive control:** restricted/suspended receive no records; Owner sees all; other users receive actor/authorized-descendant/non-descendant classes according to store logic. Broad non-descendant visibility remains a data-classification consideration, not a confirmed defect in this audit.
+- **Sponsorship positive control:** overview requires Owner or explicit can_manage_sponsorship permission; store also checks policy and sunset on request creation.
+
+### Deliverable
+Created `docs/SECTOR_VISIBILITY_POLICY_MATRIX.md`, commit `02c5440437aa416bf247c3afabc1b26144ef7b87`.
+
+### Verification and preservation
+Static source inspection only; no runtime HTTP or role-impersonation tests. No source, permissions, user data, database, backup, financial state, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** distinct cross-sector visibility matrix verifies several positive controls and narrows one unresolved access issue. RE-076 remains open with its full remediation path.
+
+**Next cycle:** Cycle 71 — inspect AFEKAYE/WILL API access and standby-related capabilities, preserving Owner/user boundaries and not enabling background execution.
