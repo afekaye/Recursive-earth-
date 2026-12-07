@@ -1,4 +1,5 @@
 """Isolated logical prototype; not production persistence, consensus or authentication."""
+import copy
 import hashlib
 import json
 
@@ -185,7 +186,7 @@ class InnovationJournal:
         snapshot = {
             "version": self.VERSION, "global_seq": len(self.events),
             "last_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
-            "tasks": [self.tasks[k] for k in sorted(self.tasks)],
+            "tasks": [copy.deepcopy(self.tasks[k]) for k in sorted(self.tasks)],
         }
         checkpoint = {**snapshot, "state_hash": self.digest(snapshot)}
         self.checkpoints.append(checkpoint)
@@ -215,9 +216,45 @@ class InnovationJournal:
         data = json.loads(raw)
         if data.get("version") != cls.VERSION:
             raise JournalError("Unsupported journal version")
+        events = data.get("events")
+        checkpoints = data.get("checkpoints", [])
+        if not isinstance(events, list) or not isinstance(checkpoints, list):
+            raise JournalError("Malformed events or checkpoint history")
+        prior_checkpoint_seq = -1
+        for checkpoint in checkpoints:
+            if not isinstance(checkpoint, dict):
+                raise JournalError("Malformed checkpoint record")
+            seq = checkpoint.get("global_seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+                raise JournalError("Invalid checkpoint sequence")
+            if seq < prior_checkpoint_seq:
+                raise JournalError("Checkpoint history is reordered")
+            if seq > len(events):
+                raise JournalError("Checkpoint is ahead of the event stream")
+            prior_checkpoint_seq = seq
+
         journal = cls(tuple(data["members"]), int(data["quorum"]))
         previous_hash, task_seq = "0" * 64, {}
-        for index, event in enumerate(data["events"], 1):
+        checkpoint_index = 0
+
+        def verify_checkpoints_at(sequence):
+            nonlocal checkpoint_index
+            while (checkpoint_index < len(checkpoints)
+                   and checkpoints[checkpoint_index]["global_seq"] == sequence):
+                checkpoint = checkpoints[checkpoint_index]
+                snapshot = {
+                    "version": cls.VERSION,
+                    "global_seq": sequence,
+                    "last_hash": journal.events[-1]["event_hash"] if journal.events else "0" * 64,
+                    "tasks": [journal.tasks[k] for k in sorted(journal.tasks)],
+                }
+                expected = {**snapshot, "state_hash": cls.digest(snapshot)}
+                if set(checkpoint) != set(expected) or checkpoint != expected:
+                    raise JournalError("Checkpoint does not match replayed event prefix")
+                checkpoint_index += 1
+
+        verify_checkpoints_at(0)
+        for index, event in enumerate(events, 1):
             supplied = event.get("event_hash")
             unsigned = {k: v for k, v in event.items() if k != "event_hash"}
             if event.get("global_seq") != index or event.get("previous_hash") != previous_hash:
@@ -261,6 +298,10 @@ class InnovationJournal:
             journal.idempotency[event["idempotency_key"]] = receipt
             journal.events.append(event)
             previous_hash = supplied
+            verify_checkpoints_at(index)
+
+        if checkpoint_index != len(checkpoints):
+            raise JournalError("Checkpoint history could not be reconciled")
         journal.leases = data.get("leases", {})
         for key, lease in journal.leases.items():
             acks = lease.get("acknowledgements", [])
@@ -270,9 +311,9 @@ class InnovationJournal:
                     or len(acks) < journal.quorum or lease.get("holder") not in acks
                     or not lease.get("certificate_id")):
                 raise JournalError("Invalid restored quorum lease")
-        journal.checkpoints = data.get("checkpoints", [])
-        journal.paused = bool(data.get("paused", False))
-        if journal.checkpoints and journal.checkpoints[-1]["global_seq"] == len(journal.events):
-            if not journal.verify_checkpoint():
-                raise JournalError("Checkpoint does not match replayed state")
+        journal.checkpoints = checkpoints
+        paused = data.get("paused", False)
+        if not isinstance(paused, bool):
+            raise JournalError("Invalid pause state")
+        journal.paused = paused
         return journal
