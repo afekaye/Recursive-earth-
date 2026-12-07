@@ -3534,7 +3534,27 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct Owner approval bypass and lending capability gap audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 66  
+**Meaningful cycles completed:** 67  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `66d52e60d4e1c1117b944673023dd39dc6997035`  
 **Next cycle:** Cycle 118 — inspect Owner policy update paths and pre-operation backup gating across every privileged mutation; verify no Owner policy or governance change can proceed when its required recovery checkpoint is absent or unverified. No policy change or backup operation.
+
+
+## Cycle 118 — Owner policy mutation and verified pre-operation backup gate audit
+
+**Objective:** revalidate all pre-operation backup callers and extend the inventory to Owner-only identity, security, ecosystem, bridge, sync-conflict, passkey and governance mutations.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`.
+
+**Findings:** RE-200 (revalidates RE-155/092): createPreOperationBackup returns a manifest without read-back/restorability verification; several callers ignore the result and two restore callers check only non-null. RE-201: additional high-impact Owner mutations have no pre-operation recovery gate, including ecosystem config, Anti-RE policy, hydration conflict acceptance, connection-channel approval/write enablement, IP exceptions/isolation, Owner passkey metadata, user/sector creation. RE-202: several Owner-reserved store mutators lack method-level Owner identity checks, although their current HTTP routes are Owner-protected.
+
+**Deliverable:** `docs/OWNER_POLICY_PREOP_VERIFIED_BACKUP_GATE_AUDIT.md`, commit `95b1c6774813a1d2691a9483ba283d1ecca85314`. Includes caller matrix, risk-tier proposal, root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed; Owner approval required for typed verified backup gate and store-level Owner authority refactor. No backup, policy, user governance, sector, ecosystem config, IP exception, passkey, connection bridge, sync conflict, RECOIN, database, canonical root or protected descendant was changed. No tests run.
+
+**Cycle acceptance:** distinct expanded privileged-mutation inventory with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 67  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `59ae3b00731aab3cfde78d74aae44981f6bdd358`  
+**Next cycle:** Cycle 119 — inspect persistence commit/rollback semantics for every critical mutator; determine whether persistToDisk failure leaves in-memory changes, disk state and API success responses inconsistent, and design a typed durable commit outcome. No live state mutation or fault injection against production data.
