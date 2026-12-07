@@ -5811,3 +5811,23 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** `279b1faa8c893982cccd46844d330d01d80119a8` (Cycle 201 audit report; ledger update follows).  
 **Next cycle:** Cycle 202 — reconcile duplicate cycle numbers, issue IDs and non-monotonic accepted tallies in the progress ledger. Preserve every historical report and do not count duplicate cycles or duplicate findings.
+
+
+## Cycle 202 — progress ledger integrity and reconciliation audit
+
+**Objective:** identify duplicate cycle headings, reused primary issue IDs, out-of-order continuations, stale checkpoint writes and non-monotonic accepted totals. Read-only reconciliation proposal; no historical report was deleted or rewritten.
+
+**Findings:**
+- **RE-335:** 180 cycle headings but only 172 unique cycle numbers; duplicate headings at 134, 135, 154, 155, 168, 196, 197 and 198.
+- The ledger records a non-monotonic tally sequence (including 145→143, 149→145 and 153→146), so the latest raw value 147 cannot be independently certified as the exact accepted cumulative total.
+- Duplicate primary issue declarations include RE-240/241/242/256/272–274 and RE-310–321. Some are repeated findings; others are different issues that reused an ID.
+- A non-destructive cycle consolidation and canonical issue-ID mapping is documented in docs/PROGRESS_LEDGER_RECONCILIATION_AUDIT.md, commit 9bebd9a8602fb2005e069dace2a00da82d8fe7bd.
+
+**Resolution:** preserve every historical report; mark duplicate headings as supplemental; merge related findings into one canonical cycle; maintain a unique primary RE ID with explicit aliases for historical duplicates; use a single-writer ledger update with branch-head/blob-SHA checks; keep raw and verified tallies separate. Historical renumbering and accepted-tally correction remain pending Owner approval.
+
+**Status:** inspected; root cause and evidence confirmed; reconciliation proposal created; no historical records, source, backups, data, permissions, database or Supabase changed; no runtime tests. Owner approval required before historical numbering/ID/tally mutation.
+
+**Meaningful cycles completed:** 148 (provisional; exact cumulative total remains unverified)  
+**Target:** 500  
+**Last verified documentation checkpoint:** 9bebd9a8602fb2005e069dace2a00da82d8fe7bd (Cycle 202 reconciliation proposal; ledger update follows).  
+**Next cycle:** Cycle 203 — audit security-incident persistence, archival/retention, actor-isolation expiry and recovery behavior. Read-only; do not generate incidents, clear isolation records, truncate archives or modify security state.
