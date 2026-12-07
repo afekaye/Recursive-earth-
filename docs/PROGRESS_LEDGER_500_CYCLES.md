@@ -5587,3 +5587,17 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 **Target:** 500  
 **Last verified documentation checkpoint:** `e83537e6ba0ea8e85700d193fa175070ece27112` (Cycle 195 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 196 — audit descendant authorization changes, parent/child lineage invariants, ownership transfer, permission updates and export/reverse-engineering gates for complete enforcement and seal refresh. Read-only; do not change descendant permissions or ownership.
+
+
+## Supplemental audit — security-incident and audit-archive retention (not cycle-counted)
+
+During checkpoint reconciliation, a separate read-only audit inspected `server/store.ts`, `server/backupManager.ts`, relevant `server.ts` authentication paths, and `ws1_ws2_hardening.test.ts`. Its report is `docs/SECURITY_INCIDENT_AND_AUDIT_ARCHIVE_RETENTION_AUDIT.md`, commit `0d0903a20fe4d2aa61300b706cde9e12f40cdf3d`.
+
+**New static findings queued for remediation:**
+- **RE-272:** structured security incidents are silently truncated to 300 records without a lossless archive or disposition receipt.
+- **RE-273:** active audit state can grow without bound during archive failure; the append-only archive/index also has no total count/byte quota, and event fields lack a central byte ceiling.
+- **RE-274:** each security incident causes two synchronous persistence calls because `recordSecurityIncident()` calls `recordAudit()` (which persists) and then persists again.
+
+Each finding has root cause, source evidence, preferred and alternative remedies, dependencies, security/data implications, Owner approval status, and measurable verification criteria. Existing WS-2.4 tests cover successful archival at 515 entries and preservation of at least 510 entries when archival is blocked, but do not test these new conditions. No local tests were run; test source was inspected only. No incidents, requests, backups, archives, database, or production state were generated/read/changed.
+
+**Accounting:** supplemental audit only; it does not increment the meaningful-cycle tally or alter the canonical next cycle. **Latest numbered cycle remains 195; accepted meaningful tally remains 141/500.** Resume Cycle 196 — read-only audit descendant authorization changes, parent/child lineage invariants, ownership transfer, permission updates, and export/reverse-engineering gates for complete enforcement and seal refresh. Do not change descendant permissions or ownership.
