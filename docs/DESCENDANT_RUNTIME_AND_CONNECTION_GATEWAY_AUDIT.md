@@ -1,6 +1,6 @@
 # Descendant Runtime, Communication and External Gateway Boundary Audit
 
-**Cycle:** 197  
+**Cycle:** 199  
 **Scope:** contained runtime isolation, execution permissions, inter-descendant communication, external connector boundary and connection quota/rate enforcement.  
 **Baseline:** main at b26e12c1ec15377759ac540bac60be9c15c77473; read-only source review.  
 **Method:** inspected launchDescendantContained(), ContainedDescendantAppView, descendant compute route, executeInterDescendantBridgeCall(), connection evaluation/registration/probe/status methods and relevant API routes. No descendant was launched, no compute job was executed, no connector was invoked and no channel was created/probed/modified.
@@ -15,7 +15,7 @@
 - Inter-descendant calls require visibility of both descendants; source-internals inspection requires an Owner/IP exception; non-Owner channels must be explicitly Owner-approved.
 - These controls are meaningful governance protections, but the current runtime/connector/bridge implementation is more limited than some labels imply.
 
-## Finding RE-314 — “Contained runtime launch” is a governed workspace view, not an isolated descendant code-execution sandbox
+## Finding RE-319 — “Contained runtime launch” is a governed workspace view, not an isolated descendant code-execution sandbox
 
 **Root cause:** launchDescendantContained() verifies policy and returns a DescendantRuntimeLaunch metadata object with contained=true, runtime profile, modules and allowed_actions. ContainedDescendantAppView renders this information as a “Contained Internal Workspace”. The inspected code does not start a descendant process, container, VM, WASM runtime or other isolated code-execution environment; it does not execute the descendant's runtime/modules. The compute route runs a bounded server-side computation experiment using a supplied circuit/problem specification, not the descendant's application code.
 
@@ -33,7 +33,7 @@
 
 **Approval/status:** runtime architecture and any execution service require explicit Owner approval. Inspected; no actual descendant runtime runner found in the reviewed path; preferred safe relabel and sandbox alternatives designed; no launch/compute/source/runtime test; not independently verified.
 
-## Finding RE-315 — connection “probe” updates last_connected_at without establishing an external connector session
+## Finding RE-320 — connection “probe” updates last_connected_at without establishing an external connector session
 
 **Root cause:** invokeGovernedChannelProbe() performs local policy/allowlist/status/expiry/quota/rate checks and re-evaluates the route. On success it increments usage_count, sets last_connected_at and records CONNECTION_GATEWAY_EXECUTED. It does not invoke an adapter for the connector_key, perform OAuth/token exchange, send a signed webhook, call a cloud API or verify a remote response. getAvailableExternalConnectors() reports only whether a related environment variable is configured.
 
@@ -51,7 +51,7 @@
 
 **Approval/status:** actual connector adapters and credential handling require explicit Owner approval. Inspected; local-only probe behavior confirmed statically; preferred/label-only alternative designed; no connector call or runtime test; not independently verified.
 
-## Finding RE-316 — inter-descendant “bridge call” currently returns sanitized metadata, not application-to-application message/command exchange
+## Finding RE-321 — inter-descendant “bridge call” currently returns sanitized metadata, not application-to-application message/command exchange
 
 **Root cause:** executeInterDescendantBridgeCall() accepts only read_public_status or read_source_internals. After access and approved-channel checks, it returns descendant names, version, interface_status and sanitized module metadata. It does not accept a message payload, invoke a target module, deliver an event, return an application response or execute an approved command. Source code remains blocked except for the Owner/IP exception.
 
@@ -69,7 +69,7 @@
 
 **Approval/status:** message bus design and implementation require Owner approval. Inspected; metadata-only bridge behavior confirmed statically; preferred/limited alternative designed; no bridge call/runtime test; not independently verified.
 
-## Finding RE-317 — daily connection quota is cumulative, while RPM throttling is memory-only
+## Finding RE-322 — daily connection quota is cumulative, while RPM throttling is memory-only
 
 **Root cause:** invokeGovernedChannelProbe() compares the persisted channel usage_count directly with daily_usage_quota and increments usage_count on each successful probe, but no daily usage date/window reset exists. Therefore the setting named daily_usage_quota acts as a lifetime cumulative quota and can permanently block a channel after enough uses. The per-minute rate-limit timestamps are stored only in the in-memory channelRequestTimestamps Map, so process restart clears the RPM history.
 
@@ -89,10 +89,10 @@
 
 ## Remediation register and cycle acceptance
 
-- RE-314: inspected; contained launch is a policy-validated workspace/metadata view, not a descendant code sandbox; accurate relabel and sandbox architecture alternatives designed; Owner approval required.
-- RE-315: inspected; connection probe is local policy evaluation but updates last_connected_at; separate policy-probe and real connector states designed; Owner approval required.
-- RE-316: inspected; bridge returns metadata only, not message/command exchange; typed governed bus and status-only alternative designed; Owner approval required.
-- RE-317: inspected; daily quota is cumulative and RPM history is memory-only; persistent window counters and rename alternative designed; Owner approval required.
+- RE-319: inspected; contained launch is a policy-validated workspace/metadata view, not a descendant code sandbox; accurate relabel and sandbox architecture alternatives designed; Owner approval required.
+- RE-320: inspected; connection probe is local policy evaluation but updates last_connected_at; separate policy-probe and real connector states designed; Owner approval required.
+- RE-321: inspected; bridge returns metadata only, not message/command exchange; typed governed bus and status-only alternative designed; Owner approval required.
+- RE-322: inspected; daily quota is cumulative and RPM history is memory-only; persistent window counters and rename alternative designed; Owner approval required.
 - Existing Owner approval, revocation, access allowlists, restricted-role checks and bounded quantum simulation are preserved as positive controls.
 - No descendant launch/compute, connector call, channel registration/probe, bridge call, source/state/database/Supabase or production operation occurred; no runtime tests were run.
 - **Exact next action:** Cycle 198 — audit external connector credential lifecycle, token storage, secret exposure, OAuth scope enforcement, webhook verification and connector allowlist integrity. Read-only; do not connect or rotate credentials.
