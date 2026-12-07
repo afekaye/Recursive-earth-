@@ -6281,5 +6281,5 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - **Ledger branch head before this checkpoint update:** `3477d761ba2cc72b82f5faf6e57e71a1b6d59040`.
 - **PR #37:** Draft/open/unmerged; existing capacity, inventory and durability gates remain unresolved.
-- **No source, tests, backups, application state, database/Supabase, permissions or production changes.
+- **No source, tests, backups, application state, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 216 required-backup call-site audit, read-only.
