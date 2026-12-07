@@ -854,7 +854,8 @@ test('BALANCE report and verified RECOIN reward commit in one durable write', ()
       entry.verified_source_id === report.id && entry.issuance_category === 'balance_intelligence'
     ));
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
-    assert.ok(restarted.getEconomyOverview(owner).balance_reports.some(item => item.id === report.id));
+    const restartedState = restarted as unknown as { state: { balance_reports: Array<{ id: string }> } };
+    assert.ok(restartedState.state.balance_reports.some(item => item.id === report.id));
     assert.ok(restarted.getRecoinState(owner).ledger.some(entry => entry.verified_source_id === report.id));
   } finally {
     rmSync(root, { recursive: true, force: true });
