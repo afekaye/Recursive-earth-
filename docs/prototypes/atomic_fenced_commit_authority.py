@@ -33,6 +33,7 @@ class WriterLease:
 @dataclass(frozen=True)
 class StorageDurabilityReceipt:
     object_id: str
+    object_version: str
     digest: str
     size_bytes: int
     retained_until: int
@@ -53,6 +54,7 @@ def durability_receipt_payload(receipt: StorageDurabilityReceipt) -> bytes:
         "digest": receipt.digest,
         "issuer": receipt.issuer,
         "object_id": receipt.object_id,
+        "object_version": receipt.object_version,
         "retained_until": receipt.retained_until,
         "size_bytes": receipt.size_bytes,
     }
@@ -97,6 +99,8 @@ class AtomicCommitAuthorityModel:
             raise CommitRejected("candidate byte length does not match receipt")
         if not isinstance(receipt.object_id, str) or not receipt.object_id:
             raise CommitRejected("immutable storage object identifier required")
+        if not isinstance(receipt.object_version, str) or not receipt.object_version:
+            raise CommitRejected("immutable storage object version required")
         if isinstance(receipt.size_bytes, bool) or not isinstance(receipt.size_bytes, int) or receipt.size_bytes < 0:
             raise CommitRejected("receipt byte length is invalid")
         if isinstance(receipt.retained_until, bool) or not isinstance(receipt.retained_until, int):
