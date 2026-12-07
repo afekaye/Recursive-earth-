@@ -5445,7 +5445,7 @@ export class RecursiveEarthStore {
       target_model: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string } {
+  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string; warning?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
     }
@@ -5524,6 +5524,7 @@ export class RecursiveEarthStore {
       },
     };
 
+    const stateBefore = JSON.stringify(this.state);
     const spec = scenarios[input.scenario_type] || scenarios.failure_cascade;
     const run: SandboxSimulationRun = {
       id: crypto.randomUUID(),
@@ -5558,9 +5559,9 @@ export class RecursiveEarthStore {
       dedupeKey: `neg-sb:${run.id}`,
       issuance_category: 'negative_intelligence',
       intelligence_pool_id: 'wallet-intel-negative',
-    });
+    }, { skipPersist: true });
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'NEGATIVE_SANDBOX_EXECUTED',
@@ -5571,7 +5572,12 @@ export class RecursiveEarthStore {
       details: `Executed isolated NEGATIVE sandbox "${run.title}" (resilience=${run.resilience_score}%, production_data_touched=false).`,
     });
     this.persistToDisk();
-    return { ok: true, simulation: run };
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'NEGATIVE sandbox result and its RECOIN reward were rolled back because the primary state commit failed.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, simulation: run, warning: this.lastPersistError || undefined };
   }
 
   public createBalanceComparison(
@@ -7888,7 +7894,7 @@ export class RecursiveEarthStore {
       severity?: NegativeChallengeRecord['severity'];
     },
     actor: EcosystemUser
-  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string } {
+  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string; warning?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE challenges.' };
     }
@@ -7914,6 +7920,7 @@ export class RecursiveEarthStore {
           c.challenge_thesis.toLowerCase() === thesis.toLowerCase()
       );
 
+    const stateBefore = JSON.stringify(this.state);
     const id = crypto.randomUUID();
     let recoinAwarded = 0;
     if (!isManufactured) {
@@ -7926,7 +7933,7 @@ export class RecursiveEarthStore {
         dedupeKey: `neg-chal:${id}`,
         issuance_category: 'negative_intelligence',
         intelligence_pool_id: 'wallet-intel-negative',
-      });
+      }, { skipPersist: true });
       recoinAwarded = rewardOut.awardedAmount;
     }
 
@@ -7963,7 +7970,7 @@ export class RecursiveEarthStore {
     this.state.negative_challenges.unshift(challenge);
     this.state.negative_challenges = this.state.negative_challenges.slice(0, 60);
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: isManufactured ? 'NEGATIVE_CHALLENGE_REJECTED' : 'NEGATIVE_CHALLENGE_RECORDED',
@@ -7974,7 +7981,12 @@ export class RecursiveEarthStore {
       details: `NEGATIVE Rebellious Challenger evaluated "${challenge.target_title}" (status=${challenge.manufactured_risk_check}, recoin=${recoinAwarded}).`,
     });
     this.persistToDisk();
-    return { ok: true, challenge };
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'NEGATIVE challenge and its RECOIN reward were rolled back because the primary state commit failed.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, challenge, warning: this.lastPersistError || undefined };
   }
 
   // ---------------------------------------------------------------------------
