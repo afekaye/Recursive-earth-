@@ -13,6 +13,6 @@ test('pending emergency-stop replication gate rejects unreplicated clear and ver
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
   assert.equal(result.error, undefined, output);
   assert.equal(result.status, 0, output);
-  assert.match(output, /Ran 13 tests/);
+  assert.match(output, /Ran 14 tests/);
   assert.match(output, /OK/);
 });
