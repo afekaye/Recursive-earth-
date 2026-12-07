@@ -82,6 +82,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 64 | Enumerated 70 current-main persistToDisk call sites across authentication, permissions, sectors, descendants, security, RECOIN, offline sync and other modules. Confirmed only selected paths explicitly check lastPersistError; documented RE-073 for broad false-success risk. | Read-only inventory and full remediation path committed; no source/data changes |
 | 65 | Classified the 70 persistToDisk occurrences across 60 distinct methods into Tier 0 security/Owner/financial/recovery, Tier 1 core application state, and Tier 2 supporting audit/telemetry; defined staged typed-outcome migration and exhaustive test plan. | Read-only classification and staged proposal committed; no source changes; Owner approval required for refactor |
 | 66 | Built isolated typed persistence/candidate-state model for primary commit, last-good degradation, corruption blocking, restart and ambiguous retry. Review found two model defects—degraded receipt status lost on replay and restored last-good not promoted to primary—both fixed with regressions. CI run 47765748904 passed; exact model blob 0db011630990b9dfee51ba6758ceca6eaee91221; 12 tests. | Isolated persistence contract verified by successful CI; production persistence remains unchanged and approval-gated |
+| 67 | Audited single-writer and offline replay assumptions. Identified RE-074: process-local JSON singleton has no cross-process lock/fencing or CAS; RE-075: offline processed_tx_ids truncates at 2,000 and is not permanently bound to actor/payload. Documented remedies. | Read-only architecture findings and complete remediation paths committed; no concurrent/live operations |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2115,3 +2116,41 @@ No production code, main branch, live state, backup, financial transaction, SQL/
 **Cycle acceptance:** isolated model, two discovered defects fixed, 12 tests plus related model suites passed in CI, exact source blob matched to run head.
 
 **Next cycle:** Cycle 67 — inspect concurrency/single-writer assumptions in the existing Express/store architecture and define safe locking/fencing requirements for persistence migration.
+
+
+## Cycle 67 — Single-writer, concurrency and offline replay audit
+
+**Objective:** examine current single-process assumptions against the three-layer target and review offline replay idempotency retention.
+
+### Evidence
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: one Express app/listener in `startServer()` around line 3081; no cluster/worker_threads orchestration found in inspected entry point.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: one process-local `RecursiveEarthStore` singleton around line 9113; `atomicWriteFile()` uses unique temp names/rename but no inter-process lock or compare-and-swap.
+- `reconcileOfflineMutations()` around line 7548 truncates `processed_tx_ids` to 2,000.
+
+### RE-074 — No cross-process single-writer/fencing contract
+- **Root cause:** process-local singleton and shared JSON file are not protected against concurrent independent processes; atomic rename alone does not serialize whole-state mutations.
+- **Evidence:** single listener, one singleton per process, no lock/lease/epoch/CAS found in inspected persistence path.
+- **Impact:** two processes can load the same snapshot and overwrite each other's updates; unsafe for three-layer multi-writer assumptions.
+- **Solution:** current local mode must enforce one exclusive writer and fail closed on lock conflict; future multi-layer writes require transactional authoritative storage, unique constraints, concurrency control and fencing enforced at commit.
+- **Alternative:** single writer with read-only replicas until HA storage is approved.
+- **Dependencies/security/data:** safe lock/lease recovery, PID/start identity, monotonic fencing, versioned state, transactional backend; do not break stale locks based only on PID absence.
+- **Verification:** two-process temp-path test, concurrent update test, stale leader and network partition tests; prove no lost update/stale write.
+- **Approval:** production topology and persistence changes require Owner approval.
+- **Next action:** define current single-writer policy and future storage fencing contract.
+
+### RE-075 — Offline replay idempotency set is bounded to 2,000 IDs
+- **Root cause/evidence:** successful offline mutation IDs are prepended and truncated to 2,000; no permanent actor/payload-bound index found in the inspected path.
+- **Impact:** old IDs can be evicted; base_revision offers an additional guard but is not permanent idempotency, especially if a request is reconstructed with a current revision or altered payload.
+- **Solution:** durable transaction ID index bound to authenticated actor, endpoint, canonical payload hash and result; archive with verifiable lookup and retain independently of UI projection.
+- **Alternative:** transactional DB unique constraint and append-only journal; local cache only for performance.
+- **Dependencies/security/data:** RE-060 commit contract, canonicalization, schema/API and retention policy.
+- **Verification:** >2,000 mutation fixture then replay oldest; altered actor/payload rejection; concurrent duplicates, restart, archive/restore and failure injection.
+- **Approval:** production code/schema changes require Owner approval.
+- **Next action:** add permanent offline idempotency index to design and create >2,000 replay fixture.
+
+### Deliverable and preservation
+Created `docs/SINGLE_WRITER_AND_OFFLINE_REPLAY_AUDIT.md`, commit `7ce4c2edae5ce6d01fc26802a1a57c76be5fbfa2`. Read-only audit; no second process or live operation; no tests run; no source, data, backup, database, permission, secret, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** two distinct architecture/replay findings each have complete remediation paths and exact next actions.
+
+**Next cycle:** Cycle 68 — create isolated multi-process lost-update and offline replay fixtures with explicit no-production-file guarantees.
