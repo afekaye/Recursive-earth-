@@ -3581,7 +3581,29 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 
 **Cycle acceptance:** distinct restore-commit and last-good verification audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 68  
+**Meaningful cycles completed:** 69  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `0474b6c83c2ef26665a3ea07b0fac09c2cc3279b`  
 **Next cycle:** Cycle 120 — inspect offline replay and nested mutation transaction boundaries, including RECOIN reward side effects, rollback failure handling and idempotency records; determine whether every replayed mutation commits atomically or can partially persist. No offline mutations or financial operations submitted.
+
+
+## Cycle 120 — Offline replay idempotency input and batch resource audit
+
+**Objective:** inspect offline mutation transaction IDs, batch bounds, nested RECOIN persistence and replay resource limits.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`.
+
+**Findings:** RE-206: client transaction_id/id strings have no format or length limit and are stored in the 2,000-entry processed_tx_ids array; normal request body limit is 10mb. RE-207: /api/sync/reconcile accepts any mutations array length within the 10mb body limit, the store has no batch count limit, and createDescendant has no per-user count quota in the inspected method. Each positive descendant can trigger nested RECOIN persistence and another outer replay write.
+
+**Revalidated:** RE-159 nested RECOIN persistence breaks the replay transaction boundary; RE-160 false success after persistence failure; RE-157/RE-062 bounded global idempotency retention; RE-060/073/154 swallowed persistence failures.
+
+**Deliverable:** `docs/OFFLINE_REPLAY_IDEMPOTENCY_BATCH_LIMIT_AUDIT.md`, commit `de6494e95b65713b7ca1055cfd5caddbe569899f`. Complete root cause, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions included.
+
+**Status:** Inspected; investigated; remediation designed; Owner review required for transaction ID schema, batch limits, per-user quotas and transaction-context changes. No replay, descendant creation, RECOIN reward/transfer, database, backup, permission, canonical root or protected descendant operation. No tests run.
+
+**Cycle acceptance:** distinct offline replay input/resource-exhaustion findings with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 69  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `852da19236c94fb17eeb76cc3db1ef2f6743aaca`  
+**Next cycle:** Cycle 121 — inspect RECOIN reward eligibility, value verification, approval state, ledger posting and contribution lifecycle; determine whether any unverified or automatically self-approved value can create spendable balance. No rewards, balances or transactions changed.
