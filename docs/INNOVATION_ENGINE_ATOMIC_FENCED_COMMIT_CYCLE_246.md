@@ -33,6 +33,9 @@ Prototype and documentation only. No production runtime, database/Supabase, depl
 5. Isolated CI passes the complete suite and independent review confirms the time and revocation semantics.
 6. Production integration remains blocked pending explicit Owner authorization and the trust/timestamp controls above.
 
+## Boundary-test follow-up
+An additional independent review checked the half-open signing-key interval `[valid_from, valid_until)`. Two tests now exercise the exact start boundary (accepted) and exact end boundary (rejected), with the end-boundary test using a verifier clock after the key expiry to isolate the interval check. The expanded 31-test suite is awaiting CI on commit `1c1e02774449b559772f66e9e88deef0dfab933d`; the earlier 29-test pass does not verify these additional tests.
+
 ## Outstanding remediation register carried forward
 - Durable serializable transaction for lease/fence, anti-rollback high-water, generation, and manifest pointer.
 - Independent storage-provider confirmation of exact immutable object/version, digest, size, and retention.
