@@ -3946,3 +3946,31 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 **Target:** 500  
 **Last verified documentation checkpoint:** `94999aa345097aef91c7c54697e3482f0f4b89d3`  
 **Next cycle:** Cycle 136 — inspect offline queue creation, persistence and account-switch lifecycle against RE-154; determine whether any distinct durability/replay issue exists beyond the global actor-binding defect. Do not replay, delete, migrate or mutate queued records.
+
+
+## Cycle 135 — Local snapshot account-isolation and authentication-transition audit
+
+**Objective:** trace active local snapshot keys, asynchronous ecosystem loads, authentication transitions, sign-out and account switching for stale-session and cross-account isolation risks.
+
+**Evidence:**
+- `src/App.tsx`, blob `e8768b5032441361b394fa0307e70eda5b26eef1`: `loadEcosystem` starts an identity-bound overview request and applies its response to shared React state without verifying the initiating session/user is still current (around lines 267–270 and subsequent state setters); it writes to `snapshot_<data.user.id>` (338–353). Its error fallback uses mutable `userRef.current` to select a snapshot (356–410). Sign-out clears token/user/policies but does not invalidate in-flight loads or synchronously clear account-derived collections (548–561). New login immediately sets the new user/policies (566–593) while the shared desktop renders the same state stores.
+- `src/lib/api.ts`, blob `9af1c2914ab0182128e90ed08d8208b9acaed2b2`: token is copied into request headers at invocation, but API calls have no abort signal or authenticated-session generation guard.
+- `src/components/AuthGate.tsx`, blob `95ddd11385f7f5ba41172dfbd048d36ae825df26`: login sets the in-memory token and invokes the auth callback; no common session epoch invalidation is visible.
+- User-qualified snapshot keys are used by the inspected active ecosystem and desktop call sites, but they do not prevent stale promises from applying data to shared in-memory state.
+
+**Finding:** RE-225 — asynchronous ecosystem loading is not bound to the authenticated session generation. A response initiated for account A can still update shared state after logout or a subsequent account sign-in; in-memory A data is also not synchronously cleared before the next account's desktop renders. A late response can reset the user state or expose stale account-derived collections. The fallback path can use a different account's mutable current-user ref instead of the identity that initiated the failed request. No cross-account exposure or production incident was reproduced; this is a source-supported race risk, not a confirmed incident.
+
+**Remediation:** preferred fix is a centralized monotonically increasing auth-session generation. Increment/invalidate synchronously on logout and account transition; capture immutable user ID and generation per request; apply response, fallback, warning and snapshot write only if both remain current; require response identity match; add AbortController support but retain generation guards; clear/quarantine account-derived in-memory state before rendering a new account; use captured identity for cached fallback and recheck after IndexedDB reads. Audit offline queue ownership before multi-account replay: `OfflineMutation` currently has no owner/account field and queue listing is global, so all enqueue/replay paths must be bound to the authenticated account before use. Alternative is centralized response-generation guards first if API cancellation is deferred.
+
+**Dependencies and verification:** Owner approval required for auth lifecycle, API contract, in-memory reset behavior and offline queue schema. Tests must delay A requests across logout and B login, resolve A/B in both orders, reject stale error fallback, verify no A data flashes under B, verify stale writes cannot overwrite snapshots, prove queue replay is account-bound, and preserve existing snapshots and server authorization. Static inspection only; no runtime tests, build, login/logout flow or cross-account attempt was performed.
+
+**Approval/status:** inspected; root cause and credible remedies documented; awaiting Owner approval; not implemented; not runtime-tested; not independently verified. Containment is to avoid shared-browser account switching until the race is fixed; no stored data is to be deleted. No source, IndexedDB, queue, database, backup, permission, canonical root, descendant or RECOIN data changed.
+
+**Deliverable:** `docs/LOCAL_SNAPSHOT_ACCOUNT_ISOLATION_AND_AUTH_TRANSITION_AUDIT.md`, commit `2bdf15ce2b02715fa3e624cfaed232ac2445ead1`.
+
+**Cycle acceptance:** distinct authentication/session isolation defect with evidence, root cause, technical and alternative solutions, dependencies, data/security implications, measurable verification criteria, approval blocker and exact next action.
+
+**Meaningful cycles completed:** 80  
+**Target:** 500  
+**Last verified documentation checkpoint:** `2bdf15ce2b02715fa3e624cfaed232ac2445ead1`  
+**Next cycle:** Cycle 136 — audit offline mutation queue lifecycle and account ownership end-to-end, including every enqueue/update/replay/clear call site and server-side idempotency binding. No queue mutation, replay, or account switching.
