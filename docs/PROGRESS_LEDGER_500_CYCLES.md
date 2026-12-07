@@ -4688,3 +4688,26 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** f16239636461338db4be5439f52d2eb78b7aebd4  
 **Next cycle:** Cycle 162 — inspect external-link handling, URL validation and navigation sinks in the React application; identify whether user-controlled URLs can trigger javascript:, data:, file: or untrusted target=_blank navigation. Do not activate links or execute payloads.
+
+## Cycle 162 — External URL/navigation and Supabase endpoint trust audit
+
+**Objective:** inspect all 35 TypeScript/TSX files under src for external navigation sinks, then audit server-side URL normalization where privileged credentials are used.
+
+**Positive result:** no window.open, user-controlled location navigation, target=_blank or external anchor href was found in the inspected source. ProjectArchiveDownloadGate and OwnerAuthorityView create local blob URLs for downloads. ReverseEngineeringView uses FileReader data URLs for image input. clientIntegrityGuard detects and reports non-same-origin script elements but does not block them; CSP remains absent under RE-248.
+
+**Finding RE-249:** src/lib/supabaseCheck.ts blob b4d10361ddb952fb91d4751bc968cf6501a5c78f, lines 22–35 accepts any syntactically valid SUPABASE_URL (non-supabase hosts are returned as full URL; no https/host/userinfo/query/path allowlist). Lines 44–68 pass that URL and SUPABASE_SERVICE_ROLE_KEY to createClient(); lines 84–100 issue privileged read-only queries. server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 1586–1605 calls verifySupabaseReadWrite() without enforcing inspectSupabaseUrlShape() flags. A valid but unintended endpoint could receive the service-role key if configuration is misconfigured/compromised. No environment value or live secret was read and no network request was made.
+
+**Remediation:** validate URL before loading/using service-role key; require HTTPS in production; reject credentials/query/fragment/unexpected path/dashboard/lookalike hosts; require exact expected project host or Owner-approved self-hosted HTTPS allowlist; typed trusted endpoint result; both read-write and RLS check paths use same validator; fail closed before createClient; prevent cross-origin redirects. Alternative: signed Owner-managed exact-origin allowlist for self-hosted endpoints.
+
+**Verification:** accept exact approved origin; reject HTTP/FTP/file/javascript/dashboard/lookalike/arbitrary hosts, userinfo, query/fragment/path, trailing-dot/punycode confusion; mock createClient/fetch and assert rejected URLs cause zero network/client calls and service key is never passed; test config mutation and redirect behavior. No live DB writes.
+
+**Approval/status:** Owner approval required for exact Supabase host allowlist, self-hosted endpoints and HTTPS policy. Static dataflow confirms unsafe URL acceptance; no secret/request sent; solution/alternative designed; no source/config/database changes; no runtime tests; not independently verified.
+
+**Deliverable:** docs/SUPABASE_ENDPOINT_URL_TRUST_BOUNDARY_AUDIT.md, commit 5101404dc5b1d34f07c06c9989d5586e11aa5144.
+
+**Cycle acceptance:** distinct privileged-credential endpoint trust boundary with root cause/evidence, impact, preferred/alternative remediation and mocked no-network verification criteria.
+
+**Meaningful cycles completed:** 103  
+**Target:** 500  
+**Last verified documentation checkpoint:** 5101404dc5b1d34f07c06c9989d5586e11aa5144  
+**Next cycle:** Cycle 163 — inspect the same Supabase endpoint URL handling across every other server-side client factory and auth resolver; determine whether the unsafe host/scheme policy is isolated to supabaseCheck or shared across login, sync and diagnostics. No network calls or environment reads.
