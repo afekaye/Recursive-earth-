@@ -3885,3 +3885,31 @@ Confirmed that `POST /api/will/ask` persists `response_summary`, `guidance_steps
 **Target:** 500  
 **Last verified documentation checkpoint:** `4fe399e5703b7c803435b9fb32d7a7df1ac3d4fa`  
 **Next cycle:** Cycle 135 — inspect offline snapshot hydration and application-state application for runtime schema validation, stale/corrupt-record handling and safe fallback. Reconcile with existing snapshot validation findings before counting any new issue. No browser storage mutation or cloud sync.
+
+
+## Cycle 134 — Offline snapshot durability and failure-reporting audit
+
+**Objective:** inspect active offline snapshot persistence, ecosystem and desktop callers, and tests for transaction completion, failure observability, browser quota/eviction behavior, persistence status and per-user isolation.
+
+**Evidence:**
+- `src/lib/offlineSync.ts`, blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`: `writeStore` resolves only on transaction `complete` and rejects on transaction error/abort (lines 104–135); `saveOfflineSnapshot` catches every error and returns only `false` (lines 138–149); read path distinguishes missing/unavailable/malformed (lines 152–174). No `navigator.storage.persist()` or `navigator.storage.estimate()` call exists in the inspected module.
+- `src/App.tsx`, blob `e8768b5032441361b394fa0307e70eda5b26eef1`, lines 338–353: active ecosystem caller emits a generic warning when local snapshot save returns false.
+- `src/components/desktop/DesktopEnvironment.tsx`, blob `edf0466e844272e5d5706a2acba6a3163c30c905`, lines 394–418: desktop writes are serialized and failure is surfaced, but the boolean contract loses the diagnostic cause.
+- `tests/offlineSyncPersistence.test.ts`, blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`: covers IndexedDB unavailable and queue ordering, not quota, blocked open/upgrade, abort, eviction, persistent-storage permission or actual browser crash/restart durability.
+
+**Finding:** RE-224 — local snapshots are browser-managed IndexedDB records, not guaranteed permanent recovery points. Although a successful transaction completion is correctly awaited, the save API collapses quota, blocked, security, abort and other failures into a boolean, preventing accurate diagnosis and retry classification. The inspected module does not surface quota estimates or persistent-storage grant status. Browser eviction behavior and actual crash/restart retention on supported devices have not been tested. This is distinct from RE-223: RE-223 concerns absence of generic child-app draft checkpoints; RE-224 concerns durability and observability of the shared IndexedDB snapshot store itself.
+
+**Resolution:** preferred path is a typed save result (saved/quota/blocked/unavailable/aborted/security/unknown) with safe bounded diagnostics while preserving transaction-complete as the success boundary. Add feature-detected approximate quota reporting and request persistent storage only under a transparent, Owner-approved/user-consented policy. Never imply a grant guarantees permanent storage. Preserve the last committed snapshot on failure and never auto-clear/prune storage to recover quota. Alternative: classify browser storage as a best-effort cache and require an independently approved backup/checkpoint route before claiming durable offline recovery; do not activate cloud sync or external upload without approval.
+
+**Dependencies and verification:** Owner approval required for storage permission request policy, snapshot schema/integrity/last-known-good format, retention/cleanup and independent backup destination. Acceptance tests: exact read-after-write round trip; distinct error classification; previous snapshot unchanged after failed write; quota estimate explicitly approximate; permission denial/unsupported states; blocked/aborted/interrupted writes; corruption/concurrency; browser restart simulation; cross-user isolation; no credentials in diagnostics; preserve mutation queue ordering and all existing snapshots. Supported Android/desktop browser matrix must be tested. Static inspection only; no build, runtime test, quota/eviction simulation or device test was run.
+
+**Approval/status:** inspected; root cause and actionable solutions documented; awaiting Owner approval for contract and storage policy; not implemented; not runtime-tested; not independently verified. Current generic warning remains the containment; local IndexedDB is not to be represented as a guaranteed permanent backup.
+
+**Deliverable:** `docs/OFFLINE_SNAPSHOT_DURABILITY_AND_FAILURE_REPORTING_AUDIT.md`, commit `eb4b1a91bf8b4a0d56f78624601f116c9d97db2c`.
+
+**Cycle acceptance:** distinct offline persistence durability/failure-observability issue with evidence, root cause, alternative path, dependencies, data/security implications, measurable verification criteria, approval blocker and next action.
+
+**Meaningful cycles completed:** 79  
+**Target:** 500  
+**Last verified documentation checkpoint:** `eb4b1a91bf8b4a0d56f78624601f116c9d97db2c`  
+**Next cycle:** Cycle 135 — inspect the complete local snapshot lifecycle for stale-account isolation, authentication transitions, sign-out and account switching; trace every active snapshot read/write key and restore gate. No stored data deletion, mutation or cross-account access attempt.
