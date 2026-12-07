@@ -50,3 +50,26 @@
 - **Last verified documentation checkpoint:** pending ledger update after this audit commit.
 
 **Cycle acceptance:** a distinct offline snapshot privacy/freshness weakness has root cause, source evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria. Current dormant status and absence of direct server overwrite are explicitly stated.
+
+
+## Post-audit correction and supplementary finding — 7 December 2026
+
+A subsequent cross-file integration review found that the original statement above saying no active `saveOfflineSnapshot()` / `loadOfflineSnapshot()` application call site was found is incorrect and is superseded. The active `src/App.tsx` source (blob `e8768b5032441361b394fa0307e70eda5b26eef1`) calls `saveOfflineSnapshot(`snapshot_${data.user.id}`, data)` after a successful online overview request and calls `loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`)` after an overview request fails. The current App caller therefore uses a per-user key; the helper/envelope still does not independently enforce user identity or validate the cached payload's user ID/schema. No real browser snapshot was accessed.
+
+### Finding RE-303 — sign-out/account change does not isolate previous account's in-memory application state
+
+**Root cause/evidence:** `src/App.tsx` `handleSignOut()` clears the bearer token, user and policies but leaves user-scoped data state (including RECOIN wallets/ledger, contributions, audit logs and other sector records) intact. The AuthGate success callback sets the next user and policies without clearing/gating those fields. The user effect starts asynchronous `loadEcosystem()`, and the response path applies overview data without a session-generation or expected-user check. A late response from an earlier account can therefore race with a later login. If the new request fails, the fallback does not comprehensively reset all old fields. This is a statically identified cross-account display risk; no browser reproduction or actual disclosure was performed.
+
+**Preferred solution:** fence every account transition with a monotonically increasing session generation; clear or gate all user-scoped in-memory state before rendering the next account; apply online/cache data only when response and cached payload user IDs match the active session; discard late responses from prior generations; on 401 clear protected in-memory state. Preserve each user's persisted snapshot in its own namespace—do not delete it as a shortcut.
+
+**Alternative:** unmount/remount the entire authenticated application subtree keyed by user ID and session generation, with server-response and cached-payload identity checks before hydration.
+
+**Dependencies/resources:** Owner approval for authentication lifecycle/state changes; complete user-scoped state inventory; synthetic two-user delayed-response test harness.
+
+**Security/data implications:** prevents another account from seeing prior account's RECOIN, audit or ecosystem state during loading/error transitions. Do not weaken server auth or delete existing user caches.
+
+**Verification criteria:** User A loads private state, signs out, User B logs in; no A data is rendered before B hydration. Delay A's response until after B login and prove it cannot overwrite B. Repeat with offline/no-cache, malformed/mismatched cache and 401. Verify all state fields are gated and A's persisted cache remains preserved and inaccessible to B.
+
+**Approval/status:** Owner approval required before implementation. Inspected; race/incomplete reset path confirmed statically; remedy and alternative designed; no source/state/cache/account change; no runtime test; not independently verified.
+
+This supplementary finding is within Cycle 192's account-isolation/freshness scope and does not increase the cycle tally. See also `docs/OFFLINE_SNAPSHOT_FRESHNESS_AND_ACCOUNT_TRANSITION_AUDIT.md` for the expanded cross-file trace.
