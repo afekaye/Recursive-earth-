@@ -4659,3 +4659,32 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** db5d1e57a1a31bc0456f8384972b3fe68f2e7248  
 **Next cycle:** Cycle 161 — inspect Content-Security-Policy and client-side XSS surfaces, especially where the in-memory bearer token is available to JavaScript; identify whether inline scripts, unsafe HTML rendering or untrusted audit/error details can execute script. Do not inject payloads into live UI.
+
+## Cycle 161 — Content Security Policy and client-side XSS surface audit
+
+**Objective:** inspect CSP headers, HTML entry point and representative React rendering/injection surfaces, with attention to the in-memory bearer token.
+
+**Evidence:**
+- server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 270–280, sets X-Content-Type-Options, Referrer-Policy, Permissions-Policy and API no-store, but no Content-Security-Policy or report-only header.
+- index.html blob c59ec9c3951fdbbefbd19627c090c61cd5bff24c has an external Vite module script and Google Fonts stylesheet, no CSP meta or inline application script.
+- No CSP header/policy was found in inspected Vite/Netlify/_headers paths.
+- SystemApps.tsx renders audit details as React text nodes, which React escapes. No dangerouslySetInnerHTML, innerHTML, DOMParser, eval or new Function was found in inspected App/Desktop/Owner components; GitHub searches for common unsafe HTML APIs returned no matching files.
+- src/lib/api.ts keeps bearer token in module memory, not localStorage/sessionStorage. This reduces persistence but script execution in the app origin can still access it.
+- No actual XSS sink or payload was demonstrated; inspection is representative, not a full penetration test.
+
+**Finding RE-248:** the application has no Content-Security-Policy configured in inspected server/HTML/hosting files. If an injection flaw exists or is introduced, the browser lacks a CSP execution/resource allowlist to limit impact on the in-memory bearer token and authenticated API.
+
+**Remediation:** inventory production origins; deploy report-only first; design strict environment-specific CSP with nonce/hash, no unsafe-inline/eval, explicit font/connect/image origins, object-src none, base-uri self, form-action self and approved frame-ancestors; separate Vite development policy; enforce in server/hosting headers; retain React escaped text and sanitize any future rich text. Alternative: report-only plus removal of unsafe sinks and X-Frame-Options while policy is validated; report-only is not protection.
+
+**Verification:** production build resource inventory; browser compatibility for login/Owner archive/Supabase/AI/fonts/images; harmless sentinel XSS in disposable display fields; nonce tests; assert CSP on HTML and error/static fallback; ensure no token in persistent storage or reports.
+
+**Approval/status:** Owner approval required for CSP origins, report collector, frame policy and production headers. Absence confirmed; representative React text escaped; no unsafe sink/actual XSS demonstrated; solution/alternative designed; no source changes or payload tests; not independently verified.
+
+**Deliverable:** docs/CONTENT_SECURITY_POLICY_AND_XSS_SURFACE_AUDIT.md, commit f16239636461338db4be5439f52d2eb78b7aebd4.
+
+**Cycle acceptance:** distinct browser security-control gap with evidence, root cause, impact, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 102  
+**Target:** 500  
+**Last verified documentation checkpoint:** f16239636461338db4be5439f52d2eb78b7aebd4  
+**Next cycle:** Cycle 162 — inspect external-link handling, URL validation and navigation sinks in the React application; identify whether user-controlled URLs can trigger javascript:, data:, file: or untrusted target=_blank navigation. Do not activate links or execute payloads.
