@@ -5379,3 +5379,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `331ac7f8760de2722f30104f280b57154ed37a0b` (Cycle 187 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 188 — audit RECOIN treasury/reserve supply invariants, source accounts, issuance/burn definitions and aggregate reporting for double counting or unbacked value. Read-only; do not calculate from or query live wallet balances.
+
+
+## Cycle 188 — RECOIN treasury, reserve, supply and aggregate reporting audit
+
+**Objective:** inspect treasury/reserve policy, issuance source, burn definition, total-supply reconciliation and aggregate reporting. Read-only; no live balance query, calculation, wallet/ledger/transaction/database action.
+
+**Positive controls:** Treasury and Reserve are distinct wallet types and separately reported; non-Owner reserve/intelligence/descendant transfers are blocked; policy includes a treasury/reserve ratio and daily per-user cap; issuance categories are represented.
+
+**Findings:**
+- **RE-296:** `treasury_reserve_ratio_pct` is initialized/migrated but no backend enforcement path was found. `awardVerifiedRecoin()` credits recipients without a Treasury/Reserve source debit or total-supply cap; `transferRecoin()` uses the actor's user wallet as source; no burn method/policy was found. Remedy: Owner-approved supply constitution defining cap, issuance source, reserve ratio, reserve movement, burn policy and atomic enforcement; otherwise freeze issuance/disbursement pending approval. Owner approval required.
+- **RE-297:** `getEconomyOverview()` reports circulating and treasury/reserve separately, but no reconciled total supply; category totals rely on truncated ledger, intelligence wallets are included despite double-credit, and no supply equation is proven. Remedy: full-ledger replay and versioned reconciliation with explicit monetary vs attribution metrics; relabel current data provisional until then. Owner approval required.
+- **Revalidations:** RE-284/285 genesis; RE-286 ledger truncation; RE-288 intelligence double credit; RE-292 ULVEES treasury-source mismatch; RE-293/295 wallet invariants/precision. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `9a7b4e1d6c9f4a6f8c7d3b2a1e0f9c8d7b6a5e4f`; full report `docs/RECOIN_TREASURY_RESERVE_AND_SUPPLY_AUDIT.md`, commit `9f2f0a3ccea16c7e1477ceeaa539635fa695935b`, verified fetched blob `e4dcb386bbacced6b5bf5bede04913f4a62a7a98`.
+
+**Status:** inspected; RE-296/297 confirmed statically; solutions designed; related RECOIN findings revalidated; no live balances/ledger query, supply calculation, issuance/transfer/burn, source/state/database/Supabase or production operation; no runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct supply-governance/reporting weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 129  
+**Target:** 500  
+**Last verified documentation checkpoint:** `9f2f0a3ccea16c7e1477ceeaa539635fa695935b` (Cycle 188 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 189 — audit RECOIN lending/borrowing, loan lifecycle, collateral/limits, interest/fees, consent, default/recovery and double-entry settlement. Read-only; do not create or simulate a live loan.
