@@ -15,7 +15,7 @@
 
 These controls do not make direct synchronous descendant mutation methods report persistence failure to their API callers.
 
-## Finding RE-312 — descendant policy/version mutation can report success after durable persistence failed
+## Finding RE-315 — descendant policy/version mutation can report success after durable persistence failed
 
 **Root cause/evidence:** `persistToDisk()` returns `void`; it catches write errors, sets `lastPersistError`, and returns without throwing. It also returns early when persistence is blocked by unrecovered corruption. `updateDescendantPolicy()` mutates the descendant and in-memory seal, calls `recordAudit()` (which invokes `persistToDisk()`), then invokes `persistToDisk()` again and returns `{ ok: true }` without checking the result. `evolveDescendantVersion()` similarly mutates version/history/seal, appends an audit event with `pushAuditNoPersist()`, calls `persistToDisk()`, and returns success without checking `lastPersistError`. The corresponding HTTP routes return success whenever the store result is `ok`.
 
@@ -33,13 +33,13 @@ These controls do not make direct synchronous descendant mutation methods report
 
 **Status:** inspected; false-success path confirmed statically; preferred/alternative remedies designed; no fault-injection/runtime test; not independently verified; Owner approval required.
 
-## Finding RE-313 — policy update performs redundant full-state persistence
+## Finding RE-316 — policy update performs redundant full-state persistence
 
 **Root cause/evidence:** `updateDescendantPolicy()` calls `recordAudit()` after changing the descendant and seal. `recordAudit()` already appends the audit entry, enforces audit retention and calls `persistToDisk()`. The method then immediately calls `persistToDisk()` again on the same state before returning. The first write already includes the policy mutation and audit entry. Unlike `evolveDescendantVersion()`, which uses `pushAuditNoPersist()` followed by one persistence call, the policy path duplicates the full-state serialization and primary/last-good writes.
 
 **Impact:** every successful descendant policy change performs a redundant full-state write pair, increasing synchronous I/O and latency. This is especially wasteful as the JSON state grows. The duplicate second attempt also complicates interpretation of `lastPersistError` and can obscure whether the first write committed.
 
-**Preferred solution:** use the same staged mutation pattern as the one-commit design: append the audit entry without persisting, then commit the candidate state exactly once and verify the result. Do not simply delete a call until RE-312's persistence-result contract and rollback semantics are implemented.
+**Preferred solution:** use the same staged mutation pattern as the one-commit design: append the audit entry without persisting, then commit the candidate state exactly once and verify the result. Do not simply delete a call until RE-315's persistence-result contract and rollback semantics are implemented.
 
 **Alternative:** after adding an explicit commit result, remove the second persistence call if tests prove the first commit already durably includes descendant, seal representation and audit event.
 
@@ -65,8 +65,8 @@ These controls do not make direct synchronous descendant mutation methods report
 
 ## Remediation register and acceptance
 
-- **RE-312:** direct policy/version mutation can return success after failed/blocked persistence; typed commit result, staged atomic mutation and rollback solution designed; Owner approval required.
-- **RE-313:** policy update duplicates full-state persistence through `recordAudit()` plus explicit persist; one-commit candidate transaction designed; Owner approval required.
+- **RE-315:** direct policy/version mutation can return success after failed/blocked persistence; typed commit result, staged atomic mutation and rollback solution designed; Owner approval required.
+- **RE-316:** policy update duplicates full-state persistence through `recordAudit()` plus explicit persist; one-commit candidate transaction designed; Owner approval required.
 - RE-306/307 remain open and are revalidated, not duplicated.
 - No source/state/seal/policy/version/backup/database/Supabase/production change occurred.
 - **Next task:** Cycle 198 — read-only audit of descendant version-history and metadata input bounds, untrusted text/array growth, generation/lineage depth, and backup/state amplification. Do not submit oversized input or modify descendants.
