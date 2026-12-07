@@ -115,6 +115,13 @@ class InnovationJournalTests(unittest.TestCase):
         self.transition("IMPLEMENTING", "implement")
         self.assertEqual(self.journal.tasks["task-1"]["status"], "IMPLEMENTING")
 
+    def test_expired_approval_cannot_be_used_later(self):
+        self.reach_owner_review()
+        self.transition("APPROVED", "approve", {"approval_receipt": self.owner_receipt(expires_at=25)},
+                        "owner:owner-1", 20)
+        with self.assertRaisesRegex(JournalError, "revoked or expired"):
+            self.transition("IMPLEMENTING", "late-implement", now=26)
+
     def test_restart_replays_events_and_verifies_checkpoint(self):
         self.transition("QUEUED", "queue")
         self.transition("TRIAGED", "triage")
