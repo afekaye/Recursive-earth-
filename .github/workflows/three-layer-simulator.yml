@@ -6,6 +6,7 @@ on:
       - docs/recursive-earth-500-cycle-ledger-2026-12-06
     paths:
       - "docs/prototypes/three_layer_failover_simulator.py"
+      - "docs/CONSENSUS_PROTOCOL_EVALUATION_AND_CERTIFICATE_HARDENING.md"
       - ".github/workflows/three-layer-simulator.yml"
   pull_request:
     branches:
