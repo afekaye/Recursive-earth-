@@ -37,5 +37,8 @@ This is an in-memory reference model using HMAC test secrets. It does not implem
 - RE-143 and RE-144, retaining original evidence and acceptance criteria.
 - Production asymmetric issuer trust, key distribution, rotation, revocation, and compromise recovery.
 
+## CI verification — 2026-12-07
+GitHub Actions push run `47852684136` completed successfully on commit `69336bbdb6664cd7293532d17a60315ed1fa0b6f`: **24 tests, 0 failures, 0 errors**. This verifies the isolated HMAC/in-memory key-lifecycle reference model only. It does not verify production asymmetric signing, protected key custody, revocation distribution, provider durability or production readiness.
+
 ## Next action
-Run isolated CI, independently review key lifecycle and receipt semantics, and compare provider/trust-root options. Do not merge or integrate without explicit Owner approval.
+Complete independent review of key lifecycle and receipt semantics, compare provider/trust-root options, and retain production blockers. Do not merge or integrate without explicit Owner approval.
