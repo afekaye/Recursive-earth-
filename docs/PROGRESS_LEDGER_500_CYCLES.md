@@ -5940,3 +5940,29 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Target:** 500  
 **Last verified documentation checkpoint:** `212dc8276a2cd04abc0d0ccdd0fcc6ac56add47f` (Cycle 205 readiness audit; no code change).  
 **Next cycle:** Cycle 206 — inspect encrypted backup export/import staging and restore confirmation boundaries, focusing on manifest binding, archive completeness, replay/idempotency and pre-restore rollback guarantees. Read-only; do not export/import/restore any backup.
+
+
+## Cycle 206 — encrypted backup import, restore confirmation and rollback boundary audit
+
+**Objective:** inspect encrypted export/import staging, manifest binding, archive completeness, replay/idempotency, state-diff visibility, pre-restore backup guarantees and restore rollback. Read-only; no backup export/import/restore.
+
+**Positive controls:** Owner-only export/import/restore; AES-256-GCM + scrypt; current exporter sets AAD; import size/KDF/decompression bounds; ciphertext/compressed/plaintext hashes; isolated staging; random 15-minute stage; explicit Owner phrase; staged payload hash recheck; exact primary/.last-good snapshots; primary read-back SHA/schema/count verification; exact-byte rollback with hash checks; stage consumed in finally.
+
+**Revalidated canonical findings:** RE-326 import/restore lineage; RE-327 incomplete diff and security-state replacement; RE-328 non-durable failed-restore receipt; RE-164–168 backup retention/manifest/path/quarantine; RE-340 archive exclusion; existing last-good promotion read-back gap. No duplicate IDs assigned.
+
+**New findings:**
+- **RE-349:** current schema accepts crypto.aad_bound=false or missing and skips GCM AAD binding while retaining the current format/schema. Current exporter emits true. Remedy: require true for current schema; explicitly version any legacy no-AAD import; bind/validate declared byte lengths.
+- **RE-350:** confirmEncryptedBackupRestore() checks only that createPreOperationBackup() returned a manifest; it does not independently verify the pre-restore archive/manifest and persist a verification receipt before replacing live primary state. Remedy: fail closed until full pre-restore backup verification and durable receipt succeed.
+
+**Additional revalidation:** the preview diff has nine count rows and descendant details, but omits security incidents/isolations/exceptions and other policy domains. Restore merges audit_logs but replaces security_incidents/actor_isolations/security_exceptions from the backup snapshot without an explicit preview warning. The stage is consumed after any confirm attempt, so replay of the same stage is blocked; server restart invalidates the in-memory stage.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `src/components/OwnerAuthorityView.tsx` blob `c9b4c9926b8cd4a253f53b40e09c21b2d4b1e427`; full report `docs/ENCRYPTED_BACKUP_IMPORT_AND_PRE_RESTORE_GUARANTEE_AUDIT.md`, commit `221be26688cacbf9bce32e8a32483a56c31308b9`.
+
+**Status:** inspected; RE-326/327/328 and RE-164–168 revalidated; RE-349/350 confirmed statically; no passphrase, bundle, stage, backup, restore, source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** two distinct import/restore integrity findings have root causes, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria. No restore success or fix is claimed.
+
+**Meaningful cycles completed:** 152 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `221be26688cacbf9bce32e8a32483a56c31308b9` (Cycle 206 audit deliverable; no code change).  
+**Next cycle:** Cycle 207 — audit restore state-domain reconciliation and financial/security invariants, including RECOIN wallet/ledger consistency, Owner policy state, security incidents/isolations, descendant roots/lineage and the full import diff. Read-only; do not import or restore.
