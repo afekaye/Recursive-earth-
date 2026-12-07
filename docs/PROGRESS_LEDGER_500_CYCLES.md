@@ -3967,6 +3967,7 @@ For RE-226, define Owner-approved freshness thresholds per data class; mark offl
 **Approval/status:** inspected; root cause and credible remedies documented; awaiting Owner approval; not implemented; not runtime-tested; not independently verified. Containment is to avoid shared-browser account switching until the race is fixed; no stored data is to be deleted. No source, IndexedDB, queue, database, backup, permission, canonical root, descendant or RECOIN data changed.
 
 **Deliverable:** `docs/LOCAL_SNAPSHOT_ACCOUNT_ISOLATION_AND_AUTH_TRANSITION_AUDIT.md`, commit `2bdf15ce2b02715fa3e624cfaed232ac2445ead1`.
+**Remediation register:** additive open entries RE-223–RE-225 appended to `docs/BACKUP_PERSISTENCE_RECOIN_REMEDIATION_ROADMAP.md`, commit `0a0a88222bedcaf739c32cc087f7a6cb6393cb0a`; all three remain open pending approval, implementation and verification.
 
 **Cycle acceptance:** distinct authentication/session isolation defect with evidence, root cause, technical and alternative solutions, dependencies, data/security implications, measurable verification criteria, approval blocker and exact next action.
 
