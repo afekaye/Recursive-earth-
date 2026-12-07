@@ -1,7 +1,7 @@
 import unittest
 from independent_anti_rollback_anchor import (
     AnchorConflict, AnchorUnavailable, AntiRollbackGate, MemoryAnchorForTests,
-    RollbackDetected,
+    RollbackDetected, AnchorRecord, RecoveryRequired,
 )
 
 D0 = "0" * 64
@@ -47,7 +47,7 @@ class AntiRollbackAnchorTests(unittest.TestCase):
     def test_anchor_ahead_after_crash_recovers_only_matching_staged_candidate(self):
         current = self.gate.authorize(7, D0)
         self.gate.commit(current, 8, D1)
-        with self.assertRaises(Exception):
+        with self.assertRaises(RecoveryRequired):
             self.gate.authorize(7, D0)
         recovered = self.gate.recover_candidate(7, D0, 8, D1)
         self.assertEqual(recovered.epoch, 8)
@@ -55,7 +55,7 @@ class AntiRollbackAnchorTests(unittest.TestCase):
     def test_anchor_ahead_without_matching_candidate_requires_quarantine(self):
         current = self.gate.authorize(7, D0)
         self.gate.commit(current, 8, D1)
-        with self.assertRaises(Exception):
+        with self.assertRaises(RecoveryRequired):
             self.gate.recover_candidate(7, D0, 8, D2)
 
     def test_commit_advances_anchor_exactly_one_epoch(self):
