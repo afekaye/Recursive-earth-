@@ -5091,3 +5091,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `ab68158cef4490fc25eaf90e6428df99f43a1e5a` (Cycle 175 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 176 — audit authentication failure logging, error messages, audit-event privacy and sensitive-field redaction across local and Supabase login/claim flows. Read-only source review; do not submit credentials or inspect logs containing personal data.
+
+
+## Cycle 176 — authentication failure logging, error disclosure and sensitive-field redaction audit
+
+**Objective:** inspect local/Supabase login and Owner-claim error messages, failure audit events, untrusted identifier retention and sensitive-field redaction. Read-only; no credentials, logs with personal data, production or Supabase requests.
+
+**Positive controls:** inspected auth audit detail strings omit supplied passwords and Owner claim secret; claim failure incident text omits secret/account identifier; Supabase verification catches errors; complete audit log access is Owner-only.
+
+**Findings:**
+- **RE-270:** `authenticateUser()` returns distinct public errors for unknown, suspended, Owner-unclaimed, invalid Owner and Love/Steward password states; login route returns these errors. Remedy: generic external auth failure with Owner-only reason codes. Owner approval required.
+- **RE-271:** unknown login email is persisted unbounded as `actor_email`; `recordAudit()` persists and may sync the full record to Supabase. With the global 10 MB JSON parser this permits attacker-controlled large identifiers to inflate durable state/audit storage. Remedy: strict small UTF-8 validation, no raw unknown identifier persistence (keyed pseudonym only if needed), bounded audit writes and pre-parser admission. Owner approval required.
+- **Revalidations:** RE-258 Owner email/bootstrap disclosure; existing Cycle 131 error-redaction finding (`getSafeErrorMessage` redacts only limited prefixes); RE-253 password bounds. No duplicate IDs.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; full report `docs/AUTH_FAILURE_LOGGING_AND_REDACTION_AUDIT.md`, commit `a549f7530ffd30391f923dfb1a990eb7f951fb7e`, verified fetched blob `6ba199809cefcce6bd92998059337d2e4f5b2e9a`.
+
+**Status:** inspected; RE-270/RE-271 confirmed statically; solutions designed; RE-258/RE-253 and existing error-redaction issue revalidated; no source/state/backup/Supabase changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** two distinct authentication privacy/resource findings have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria. Existing findings not double-counted.
+
+**Meaningful cycles completed:** 117  
+**Target:** 500  
+**Last verified documentation checkpoint:** `a549f7530ffd30391f923dfb1a990eb7f951fb7e` (Cycle 176 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 177 — audit security-incident and audit-log retention/archival behavior under repeated unauthenticated failures, including overflow failure handling and bounded storage guarantees. Read-only; do not generate incidents or alter audit archives.
