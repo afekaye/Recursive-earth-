@@ -3254,7 +3254,27 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct archive-exclusion and production security-header audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 53  
+**Meaningful cycles completed:** 54  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `794beef30545df4d105266a17bcfa89857554975`  
 **Next cycle:** Cycle 105 — inspect three-layer recovery design/simulator against independent failure domains, shared journals/checkpoints, fencing, reconciliation and safe rejoin; identify unmodeled crash/partition cases. No production failover or infrastructure changes.
+
+
+## Cycle 105 — Three-layer failover simulator validation audit
+
+**Objective:** inspect the design state machine and deterministic simulator against independent failure domains, quorum/fencing, durable journals, pending-work preservation, rotation and recovery/rejoin requirements.
+
+**Evidence:** `docs/THREE_LAYER_CONSISTENCY_STATE_MACHINE_RTO_RPO.md` blob `fdfdb8f6092e12911605b0fd3706b3217412ba18`; `docs/THREE_LAYER_RESILIENCE_UNIVERSAL_RUNTIME_STANDBY_SPEC.md` blob `b62bf4d9f23b22ec932cbd21352a7914b53a7ec8`; `docs/prototypes/three_layer_failover_simulator.py` blob `cd06a8cc5f6aba38db21b91a5ad46d7842b77aa6`; CI workflows `ci.yml` blob `4dbac2b40e01ab6639ba6c7f0529cc894531a61c` and `recursive-earth-verify.yml` blob `5026d7d86d7627207921060e0cdc8c2b5625595f`.
+
+**Findings:** RE-148: shared global leader/epoch masks independent split-brain and leaves minority node state potentially ACTIVE_LEADER; RE-149: quorum certificate does not bind to exact configured membership or authenticated acknowledgements; RE-150: crash test retains in-memory logs and does not model durable storage/restart; RE-151: rejoin heals network and overwrites local pending work without reconciliation; RE-152: rotation/recovery omit health, lag, version, cooldown and repair-verification guards; RE-153: simulator unittest suite is not run by existing CI workflows.
+
+**Deliverable:** `docs/THREE_LAYER_SIMULATOR_VALIDATION_AUDIT.md`, commit `d2df05e56152815d06fbf630b693e92c3ee0eef0`. It includes root cause, evidence, solutions, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next action for all six findings.
+
+**Status:** Inspected; investigated; remediation designed; awaiting review for simulator/CI-only improvements. No production code, infrastructure, database, secrets, permissions, deployment, live data or backups changed. No simulator tests or CI runs executed; no passing result claimed.
+
+**Cycle acceptance:** distinct failure-model and simulator correctness audit with complete remediation paths. No production failover capability claimed.
+
+**Meaningful cycles completed:** 54  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `fc461af3ed02cd57d77aaaeb971363b6b2615475`  
+**Next cycle:** Cycle 106 — inspect offline mutation queue semantics and browser persistence tests against three-layer outbox/replay requirements; identify lost-work, duplicate-replay and conflict-resolution gaps. No live user data or production sync changes.
