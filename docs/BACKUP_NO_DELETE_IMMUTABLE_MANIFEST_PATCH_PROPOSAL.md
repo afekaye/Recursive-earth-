@@ -26,7 +26,7 @@
 - **RE-340:** audit archive index/chunks are excluded from normal state-only backup bundles and the project ZIP.
 - **RE-341/342:** critical Owner alerting and full archive pagination remain open.
 
-## Finding RE-343 — Owner UI reports a backup as verified when creation did not perform verification
+## Finding RE-347 — Owner UI reports a backup as verified when creation did not perform verification
 
 **Root cause:** POST /api/owner/backups/create calls store.createManualBackup(), which calls createBackupBundle(). createBackupBundle() writes the gzip archive and manifest, then calls pruneBackups(); it does not call verifyBackupRestorability(). The newly returned manifest has last_verified_at=null and last_verification=null. Nevertheless, OwnerAuthorityView labels the action “Create Verified Backup” and reports “Created verified local backup archive”.
 
