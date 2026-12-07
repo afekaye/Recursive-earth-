@@ -125,6 +125,10 @@ class AtomicCommitAuthorityModel:
         key_record = self._trusted_receipt_keys.get(receipt.key_id)
         if key_record is None or key_record.issuer != receipt.issuer:
             raise CommitRejected("untrusted storage receipt signing key")
+        if (isinstance(key_record.valid_from, bool) or not isinstance(key_record.valid_from, int)
+                or isinstance(key_record.valid_until, bool) or not isinstance(key_record.valid_until, int)
+                or key_record.valid_from >= key_record.valid_until):
+            raise CommitRejected("storage receipt signing-key validity interval is invalid")
         now = self._clock()
         if key_record.revoked:
             raise CommitRejected("storage receipt signing key is revoked")
