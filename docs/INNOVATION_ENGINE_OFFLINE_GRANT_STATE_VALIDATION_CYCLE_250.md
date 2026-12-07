@@ -26,10 +26,10 @@ The Cycle 248 model accepted caller-supplied `grant_valid` and `grant_revoked` b
 ## Verification performed locally
 
 Python 3.13.5:
-- `python -W error::ResourceWarning -m unittest -v test_durable_offline_idempotency.py`: **15 passed, 0 failures, 0 errors** on the initial corrected suite.
+- `python -W error::ResourceWarning -m unittest -v test_durable_offline_idempotency.py`: **16 passed, 0 failures, 0 errors** on the initial corrected suite.
 - `python -W error::ResourceWarning -m py_compile durable_offline_idempotency.py test_durable_offline_idempotency.py`: **passed** before the final six CI regression cases were appended.
 - The first local attempt exposed three test-fixture construction errors; the helper was corrected. A subsequent strict ResourceWarning run passed after explicit SQLite connection closure.
-- Six additional adversarial tests were then added for invalid signature, wrong subject, wrong scope, fingerprint mismatch, missing/malformed grant, and transaction-binding mismatch. These six await rerun and exact-head CI.
+- Seven additional adversarial tests were then added for invalid signature, wrong subject, wrong scope, fingerprint mismatch, missing/malformed grant, and transaction-binding mismatch. All seven adversarial tests passed in the final local strict run; exact-head GitHub Actions CI remains pending.
 
 ## Data, dependency and approval boundary
 
