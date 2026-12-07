@@ -75,6 +75,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 57 | Extended the isolated RECOIN model with durable snapshot/restart behavior, pending Owner-approval recovery, and crash-after-primary-commit-before-response recovery. CI run 47765107669 passed against exact model blob 03c63de06f0013be7aeef0a9a00ca60297601825; 17 test methods present. | Isolated crash/retry model verified by successful CI; production persistence and transaction recovery remain unimplemented and approval-gated |
 | 58 | Built an isolated immutable-history/idempotency/archive model covering 350 rewards, 510 login sessions, archive rotation, hash-chain verification, tamper/reorder detection and replay after archival. Combined CI run 47765202439 passed; 17 transaction-model and 10 history-model tests present; exact blobs verified. | Isolated models verified by successful CI; production history retention/archive remains unimplemented and approval-gated |
 | 59 | Reconciled RECOIN history against the complete current-main occurrence inventory and backup/archive mechanisms. Confirmed no RECOIN-specific archive/index for truncated ledger; identified RE-067: backupManager automatically unlinks archives/manifests beyond 50 manual and 80 pre-op backups, conflicting with preservation requirements. | Read-only findings confirmed and full remedies documented; no live backups or records changed; code change awaits Owner review |
+| 60 | Prepared a review-only minimal diff proposal to disable automatic backup pruning and replace it with non-destructive capacity monitoring/export; designed >50 manual and >80 pre-op regression tests. No backupManager source or backup files changed. | Proposal committed for Owner review; awaiting explicit approval before source implementation |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1868,3 +1869,34 @@ Created `docs/RECOIN_HISTORY_AND_BACKUP_RETENTION_AUDIT.md`, commit `060561a186e
 **Cycle acceptance:** RE-062 confirmed and RE-067 newly identified; both have root cause, evidence, solution, alternative, dependencies, security/data implications, implementation and verification criteria, approval status and exact next action. Neither is marked fixed.
 
 **Next cycle:** Cycle 60 — prepare a minimal review-only diff for non-destructive backup retention and an isolated test plan; continue read-only audits of backup verification/restore and persistence error propagation.
+
+
+## Cycle 60 — Review-only non-destructive backup-retention patch proposal
+
+**Objective:** prepare a precise, minimal correction for RE-067 without changing production code or touching existing backup files.
+
+### Repository evidence
+- Current main baseline remains `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- Target `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`.
+- Backup-specific retention tests were not found in the inspected repository tree; existing test tree includes offline persistence tests but no dedicated backup-retention test.
+
+### Proposal created
+Created `docs/patch-proposals/BACKUP_RETENTION_NON_DESTRUCTIVE_CHANGE.md`, commit `4e99d5863d4a02ec5d18321b48b8864894e92252`.
+
+The proposal:
+- removes automatic prune constants, deletion helper and automatic prune invocation;
+- preserves every existing archive and manifest;
+- adds an isolated regression plan for 51 manual and 81 pre-operation backups;
+- requires archive/manifest hash verification and pre/post inventory comparison;
+- proposes non-destructive capacity warnings and pausing noncritical new backups when storage is critically low;
+- keeps any future deletion behind a separate explicit Owner action and verified replacement-copy process.
+
+### Mandatory fix-or-solution
+RE-067 is not fixed because production source change is awaiting explicit Owner approval under existing change control. A concrete minimal diff, dependencies, storage risks, safeguards, test plan and exact next action are documented. No automatic backup file has been removed or altered by this work.
+
+### Verification and preservation
+This was a documentation-only cycle. No tests were run; no source code, live backup, production data, SQL/Supabase/database, permissions, secrets, canonical roots or protected descendants were changed.
+
+**Cycle acceptance:** review-ready patch proposal and regression plan delivered; issue remains accurately classified as awaiting approval, not fixed.
+
+**Next cycle:** Cycle 61 — continue read-only review of backup verification/restore and persistence failure propagation; do not apply the proposed source patch without Owner approval.
