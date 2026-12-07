@@ -5966,3 +5966,26 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Target:** 500  
 **Last verified documentation checkpoint:** `221be26688cacbf9bce32e8a32483a56c31308b9` (Cycle 206 audit deliverable; no code change).  
 **Next cycle:** Cycle 207 — audit restore state-domain reconciliation and financial/security invariants, including RECOIN wallet/ledger consistency, Owner policy state, security incidents/isolations, descendant roots/lineage and the full import diff. Read-only; do not import or restore.
+
+
+## Cycle 207 — restore state-domain and RECOIN invariant audit
+
+**Objective:** inspect restore state-domain reconciliation, RECOIN wallet/ledger invariants, Owner policy state, security incidents/isolations, descendant roots/lineage and import-diff completeness. Read-only; no import/restore.
+
+**Revalidated canonical findings:** RE-326 backup import/restore lineage and Owner identity validation; RE-327 incomplete state-domain diff and replacement of live security/policy state; RE-328 non-durable failed-restore receipt; RE-272/273 security incident/isolation preservation; RE-349/350 AAD/pre-restore backup requirements.
+
+**New finding:**
+- **RE-351:** backup validation only checks RECOIN wallet/ledger arrays structurally; it does not require wallet records when ledger history exists, validate unique wallet IDs/references/amounts/statuses, or reconcile wallet balances to immutable ledger movements. The diff shows counts only. A structurally accepted backup can leave RECOIN unusable or inconsistent. Remedy: fail-closed accounting snapshot validator, full ledger-derived reconciliation and Owner-only signed discrepancy receipt; legacy snapshots without sufficient provenance must remain staged/unverified.
+
+**Additional evidence:** Owner identity comparison is email-only and warning-based; policy values are not diffed; restore merges audit_logs but replaces security_incidents/actor_isolations/security_exceptions from the backup; descendant diff does not validate parent references, cycles, root identity or permissions; computeStateRecordCounts includes quantum experiments/AFEKAYE sessions that the import diff omits. Restore path inspected does not write Supabase/re_descendants rows.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; full report `docs/BACKUP_RESTORE_STATE_DOMAIN_AND_RECOIN_INVARIANT_AUDIT.md`, commit `902bac807f653788ca7d899545298396ef0ca5ff`.
+
+**Status:** inspected; RE-326/327/328 and RE-272/273/349/350 revalidated; RE-351 confirmed statically; no bundle/import/restore, wallet/ledger mutation, source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** a distinct restore-state/financial-invariant audit produced RE-351 with root cause, evidence, preferred/alternative solutions, dependencies, security/data implications, Owner approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 153 (raw ledger tally; provisional pending Cycle 202 reconciliation approval)  
+**Target:** 500  
+**Last verified documentation checkpoint:** `902bac807f653788ca7d899545298396ef0ca5ff` (Cycle 207 audit deliverable; no code change).  
+**Next cycle:** Cycle 208 — inspect the RECOIN ledger event schema, idempotency and transaction atomicity as used by backup validation; design a deterministic accounting snapshot/validator contract with test vectors. Read-only; no wallet/ledger mutation.
