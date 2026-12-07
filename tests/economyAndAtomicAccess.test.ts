@@ -488,6 +488,8 @@ test('pending RECOIN awards preserve requested amounts and require Owner approva
 
     const denied = store.decidePendingRecoinAward(pending.entry!.id, 'approve', steward);
     assert.equal(denied.ok, false, 'a non-Owner cannot decide a pending award');
+    assert.equal(store.listPendingRecoinAwards(steward).length, 0);
+    assert.equal(store.listPendingRecoinAwards(owner).length, 1);
 
     const approved = store.decidePendingRecoinAward(pending.entry!.id, 'approve', owner, 'Evidence reviewed and approved.');
     assert.equal(approved.ok, true);
@@ -547,6 +549,9 @@ test('pending RECOIN approvals fail closed when the requested amount would excee
       verified_source_type: 'test', verified_source_id: 'cap-pending-2',
       dedupeKey: 'cap-pending-2',
     });
+    const internal = store as unknown as { state: { recoin_ledger: any[] } };
+    const firstEntry = internal.state.recoin_ledger.find(entry => entry.id === first.entry!.id)!;
+    firstEntry.created_at = new Date(Date.now() - 86_400_000).toISOString();
     const before = JSON.stringify(store.getRecoinState(owner).ledger);
     const result = store.decidePendingRecoinAward(second.entry!.id, 'approve', owner);
     assert.equal(result.ok, false);
