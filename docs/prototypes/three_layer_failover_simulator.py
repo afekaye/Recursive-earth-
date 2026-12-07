@@ -49,18 +49,34 @@ class ThreeLayerSimulator:
         return seen
 
     @staticmethod
-    def _has_quorum_certificate(record):
-        return bool(
-            record
-            and record.get("committed")
-            and len(record.get("quorum_acks", [])) >= 2
-        )
+    def _has_quorum_certificate(record, operation_id=None):
+        """Validate the simulator's explicit 2-of-3 acknowledgement contract.
+
+        This is model-level validation only, not cryptographic authentication.
+        """
+        if not record or not record.get("committed"):
+            return False
+        voters = record.get("voters", [])
+        acknowledgements = record.get("quorum_acks", [])
+        if (
+            len(voters) != 3
+            or len(set(voters)) != 3
+            or len(acknowledgements) < 2
+            or len(set(acknowledgements)) < 2
+            or not set(acknowledgements).issubset(set(voters))
+        ):
+            return False
+        if operation_id is not None and record.get("operation_id") != operation_id:
+            return False
+        if not isinstance(record.get("epoch"), int) or record["epoch"] < 1:
+            return False
+        return True
 
     def _certified_record(self, operation_id, members):
         candidates = []
         for name in members:
             record = self.nodes[name].log.get(operation_id)
-            if self._has_quorum_certificate(record):
+            if self._has_quorum_certificate(record, operation_id):
                 candidates.append(record)
         if not candidates:
             return None
@@ -126,7 +142,10 @@ class ThreeLayerSimulator:
 
         recipients = [actor] + sorted(members - {actor})[:1]
         certificate = {
+            "operation_id": operation_id,
             "payload_hash": payload_hash,
+            "epoch": self.epoch,
+            "voters": sorted(self.nodes),
             "committed": True,
             "quorum_acks": recipients,
         }
@@ -156,7 +175,7 @@ class ThreeLayerSimulator:
         node.log = {
             operation_id: dict(record)
             for operation_id, record in source.log.items()
-            if self._has_quorum_certificate(record)
+            if self._has_quorum_certificate(record, operation_id)
         }
         node.epoch = source.epoch
         node.state = "READY_STANDBY"
@@ -174,6 +193,33 @@ class ThreeLayerSimulator:
 
 
 class ThreeLayerAcceptanceTests(unittest.TestCase):
+    def test_quorum_certificate_rejects_duplicate_acknowledgements(self):
+        cluster = ThreeLayerSimulator()
+        cluster.commit("tx-cert", "sha-a")
+        record = cluster.nodes["L1"].log["tx-cert"]
+        record["quorum_acks"] = ["L1", "L1"]
+        self.assertFalse(cluster._has_quorum_certificate(record, "tx-cert"))
+
+    def test_quorum_certificate_rejects_nonmember_acknowledgement(self):
+        cluster = ThreeLayerSimulator()
+        cluster.commit("tx-cert", "sha-a")
+        record = cluster.nodes["L1"].log["tx-cert"]
+        record["quorum_acks"] = ["L1", "outsider"]
+        self.assertFalse(cluster._has_quorum_certificate(record, "tx-cert"))
+
+    def test_quorum_certificate_is_bound_to_operation_id(self):
+        cluster = ThreeLayerSimulator()
+        cluster.commit("tx-cert", "sha-a")
+        record = cluster.nodes["L1"].log["tx-cert"]
+        self.assertFalse(cluster._has_quorum_certificate(record, "tx-other"))
+
+    def test_quorum_certificate_requires_positive_epoch(self):
+        cluster = ThreeLayerSimulator()
+        cluster.commit("tx-cert", "sha-a")
+        record = cluster.nodes["L1"].log["tx-cert"]
+        record["epoch"] = 0
+        self.assertFalse(cluster._has_quorum_certificate(record, "tx-cert"))
+
     def test_quorum_commit_survives_leader_crash(self):
         cluster = ThreeLayerSimulator()
         cluster.commit("tx-1", "sha-a")
