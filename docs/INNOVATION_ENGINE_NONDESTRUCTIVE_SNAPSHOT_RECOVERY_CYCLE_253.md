@@ -31,7 +31,7 @@ The inherited Cycle 237 suite had 14 tests. Four new adversarial tests were adde
 3. An uncommitted candidate and marker remain available while the previous committed snapshot remains readable.
 4. A stale CURRENT.json.tmp is preserved rather than blanket-deleted.
 
-Exact-head CI and strict syntax compilation are pending; no passing result is claimed yet.
+**Exact-head verification:** GitHub Actions PR run `47916723188` on final PR head `cb25991f6818ef190d17e6b66949e1612c06e017` passed **18/18 tests, 0 failures, 0 errors**; strict py_compile passed. Application run `47916723117` on the same head passed persistence/authorization tests (**88 passed, 0 failed, 2 skipped**), both TypeScript validation jobs, and production build. The earlier push run `47916670050` also passed 18/18 on workflow commit `6b2e36410e74d9bbe4f952c379922bf78bd93a15`.
 
 ## Security and data preservation
 
@@ -41,4 +41,4 @@ Production still requires filesystem qualification, durable transaction ownershi
 
 ## Next action
 
-Run the full updated suite on the exact branch head, inspect logs and final diff, and independently review that no recovery branch unlinks a snapshot or unowned temporary artifact. Keep Draft/unmerged pending sequential review and Owner authorization.
+Exact-head CI confirms the non-destructive recovery suite. Next: independently review that no recovery branch unlinks a snapshot or unowned temporary artifact, then reconcile with Cycle 252's final commit-boundary check. Keep Draft/unmerged pending sequential review and Owner authorization.
