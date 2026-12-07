@@ -5540,3 +5540,26 @@ A duplicate supplemental Cycle 190 report created during checkpoint reconciliati
 **Target:** 500  
 **Last verified documentation checkpoint:** `00af3fbaec1cb84e746e1540b95a711802794736` (Cycle 193 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 194 — audit descendant offline mutation actor authorization, server revision semantics, automatic reconnect retry behavior, conflict handling and whether a queued mutation can be applied after the creator's permissions change. Read-only; do not enqueue or replay mutations.
+
+
+## Cycle 194 — descendant offline reconciliation authorization, revision and replay audit
+
+**Objective:** inspect current-actor authorization, permission changes after queueing, revision conflicts, reconnect retry states and idempotency registry integrity. Read-only; no queue mutation, replay, permission change or sync.
+
+**Positive controls:** server rechecks current actor permissions via create/evolve methods; requires non-empty transaction ID and safe-integer base revision matching fixed batch baseline; successful IDs added only after persistence; persistence failure rolls back in-memory state and retains queue; offline create payload is server-restricted.
+
+**Findings:**
+- **RE-304:** server correctly returns `rejected_unauthorized`, but App treats every non-applied/non-conflict result as `retry_required`; online event auto-retries entire queue. A revoked action can later execute automatically if permissions are restored or a different authorized account syncs it, without renewed creator confirmation. Remedy: terminal permission rejection, preserve item, explicit creator/Owner review and re-consent after policy/permission version change. Owner approval required.
+- **RE-305:** `processed_tx_ids` stores only the newest 2000 strings, without actor, endpoint, payload hash, base revision or result receipt. Same ID with different payload is silently classified idempotent; after eviction, crafted replay with current base revision can be treated as new. Exact stale-base replay is normally caught by revision check. Remedy: durable append-only processed-mutation receipt with actor+payload hash and permanent/archive-backed idempotency. Owner approval required.
+- **RE-300 revalidation:** active cross-account queue path remains: no creator ID, all queue loaded, reconnect auto-sync, no sign-out isolation.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/components/DescendantForgeView.tsx` blob `643ebae0148ed8e9a3fbdbccd37faa23fd746d85`; full report `docs/OFFLINE_RECONCILIATION_AUTH_AND_REPLAY_AUDIT.md`, commit `c694ca10ef0b5e2fa87268361dddd2b459f06b25`, verified fetched blob `b880372ef76a1b92938661a4152724c6db1dd934`.
+
+**Status:** inspected; RE-304/305 confirmed statically; solutions designed; RE-300 revalidated; no source/queue/permission/sync/database/Supabase/production change or runtime test.
+
+**Cycle acceptance:** two distinct offline authorization/replay weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable criteria. Current server-side permission checks and rollback controls are retained.
+
+**Meaningful cycles completed:** 137  
+**Target:** 500  
+**Last verified documentation checkpoint:** `c694ca10ef0b5e2fa87268361dddd2b459f06b25` (Cycle 194 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 195 — audit descendant creation/evolution mutation atomicity, lineage signing, post-commit audit logging and recovery if state persistence succeeds but secondary records or signatures fail. Read-only; do not create/evolve descendants.
