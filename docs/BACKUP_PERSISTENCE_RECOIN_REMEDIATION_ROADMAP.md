@@ -131,3 +131,24 @@ This additive register update preserves all earlier entries and their status. It
 - Never clear or overwrite existing snapshots, queues, backups or user data as a remediation shortcut.
 - Keep Cycle 134 and Cycle 135 evidence as static inspections only; neither includes runtime tests or a reproduced incident.
 - Next remediation follow-up: Cycle 136 must trace every offline mutation enqueue/update/replay/clear call site and determine whether account ownership is bound before replay. Do not replay or mutate the queue during the audit.
+
+## 8. Active remediation register addendum — Cycle 153
+
+This update is additive. It preserves earlier entries and does not mark any source issue fixed.
+
+| Issue | Finding / root cause | Current state | Required resolution | Approval gate | Next action |
+|---|---|---|---|---|---|
+| RE-239 | Express 4 async route/middleware rejections and parser failures have no complete centralized safe error boundary on main | Identified in Cycle 152; no source change or runtime reproduction; open | Shared async forwarding for every async route/middleware; final four-argument error middleware; typed safe JSON errors and restricted redacted diagnostics; map parser errors | Owner approval for server error contract, diagnostic/logging policy and source integration | Review isolated helper candidate; inventory all async handlers; propose complete non-breaking patch and tests |
+| RE-240 | Main CI/test script has no targeted Express async rejection, parser-error or safe HTTP error-contract tests | Identified in Cycle 153; static configuration review only; open | Port/review helper tests from `hardening/identity-session-boundary`; add HTTP-level boundary tests; include in CI on PR/main; preserve auth/Owner gating | Owner approval for test harness and any API/error-contract changes; dependency addition separately approved | Prepare a narrow test/source proposal using existing Node test runner and Express dependency |
+
+### RE-240 acceptance and closure
+
+- Every async route and async middleware has an explicit forwarding strategy and appears in a reviewed route inventory.
+- Rejected promises, synchronous throws, malformed/oversized/aborted JSON and response-already-sent cases are tested through an isolated HTTP server.
+- Public responses contain no stack traces, paths, raw provider errors, request bodies, credentials or sentinel secrets.
+- CI runs the tests on pull requests and main pushes; exact head SHA and results are recorded.
+- The helper's two unit tests alone do not close RE-239 or RE-240. No issue is closed until complete integration and independent verification.
+
+**Cycle 153 status:** documentation only; no code/workflow/dependency changes; no tests/build/deployment executed. The separate branch is a reuse candidate, not a merged or production fix.
+
+**Next read-only task:** Cycle 154 — inspect offline mutation account ownership, queue replay identity and server idempotency scope without touching the queue.
