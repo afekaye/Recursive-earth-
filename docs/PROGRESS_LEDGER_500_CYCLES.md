@@ -5004,3 +5004,23 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `9fa4049026dd10bf90d73ced1c4be950a86cf202` (Cycle 171 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 172 — inspect Owner project-archive cookie lifecycle and direct-download authorization boundaries, including cookie issuance, expiry, logout/revocation, SameSite/Secure behavior and proxy trust. Read-only; do not generate or download an archive.
+
+
+## Cycle 172 — Owner archive cookie and trusted-proxy boundary audit
+
+**Objective:** inspect Owner archive cookie issuance, expiry, logout/revocation, SameSite/Secure behavior, direct-download authorization and proxy trust. Read-only; no archive download, cookie/session operation, environment read or production request.
+
+**Positive controls:** archive cookie is host-only, HttpOnly, SameSite=Lax, scoped to `/api/owner/project-archive`, and has 12-hour Max-Age matching the signed token expiry. It is issued only to Owner on claim/login; non-owner login clears it. Logout revokes the session and clears the cookie. Direct archive download validates signature/expiry, session revocation, current user and Owner role. Cookie is not used by ordinary state-changing API routes.
+
+**Finding RE-265:** Secure cookie issuance and client-IP isolation/rate limiting depend on `RECURSIVE_EARTH_TRUST_PROXY_HOPS`. Express trusts proxy headers only when configured to 1–3 hops; default is 0 and `.env.example` does not document the setting. Behind TLS termination, an unset/misconfigured value can omit Secure from the archive cookie and collapse client IPs to the proxy; an excessive hop count can trust spoofed forwarded metadata. No live deployment misconfiguration was confirmed. Remedy: document and validate the exact proxy topology/hop count, require production Secure-cookie behavior, and verify forwarded headers are overwritten by trusted proxies. Owner approval required for production configuration.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `.env.example` blob `89fa345c153a0069450df26d49ba433364857e0f`. Full report `docs/OWNER_ARCHIVE_COOKIE_AND_PROXY_TRUST_AUDIT.md`, commit `5996a2ae7c5bb341ce9d8b3c719f7a26b1ba1bce`, verified fetched blob `9e28393c407de2e106008b3b6c51a4737d4ee43e`.
+
+**Status:** inspected; proxy dependency confirmed statically; remediation designed; no source/environment/session/cookie change or runtime test; not independently verified. Positive cookie/revocation controls documented separately.
+
+**Cycle acceptance:** distinct deployment-boundary weakness has root cause, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 113  
+**Target:** 500  
+**Last verified documentation checkpoint:** `5996a2ae7c5bb341ce9d8b3c719f7a26b1ba1bce` (Cycle 172 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 173 — audit session revocation, expiration, role changes and token-to-current-user authorization consistency across local and Supabase-authenticated sessions. Read-only; do not sign in, revoke sessions or change account state.
