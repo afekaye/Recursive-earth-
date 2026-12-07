@@ -80,6 +80,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 62 | Audited startup recovery, last-good integrity and migration backup gating. Identified RE-070: startup migration persists even when pre-migration backup creation fails; RE-071: last-good recovery has no independent content-integrity proof; RE-072: primary state acceptance predicate is weaker than backup structural validation. | Read-only findings and complete remediation paths documented; no startup/restore/migration or data changes |
 | 63 | Consolidated RE-060–RE-072 and prior persistence findings into a dependency-ordered P0/P1 remediation programme covering backup preservation, read-only verification, migration gates, last-good integrity, bounded restore, durable financial commits, idempotency, immutable RECOIN history and LOVE/ULVEES atomicity/status. | Approval-ready roadmap committed; production implementation remains separately approval-gated |
 | 64 | Enumerated 70 current-main persistToDisk call sites across authentication, permissions, sectors, descendants, security, RECOIN, offline sync and other modules. Confirmed only selected paths explicitly check lastPersistError; documented RE-073 for broad false-success risk. | Read-only inventory and full remediation path committed; no source/data changes |
+| 65 | Classified the 70 persistToDisk occurrences across 60 distinct methods into Tier 0 security/Owner/financial/recovery, Tier 1 core application state, and Tier 2 supporting audit/telemetry; defined staged typed-outcome migration and exhaustive test plan. | Read-only classification and staged proposal committed; no source changes; Owner approval required for refactor |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2045,3 +2046,33 @@ Created `docs/GLOBAL_PERSISTENCE_CALLER_AUDIT.md`, commit `45027f398ba0501a83de5
 **Cycle acceptance:** distinct 70-call-site inventory and complete remediation path for RE-073.
 
 **Next cycle:** Cycle 65 — classify all 70 persistence call sites by risk and commit semantics; draft staged migration and tests for high-risk paths.
+
+
+## Cycle 65 — Persistence call-site risk classification and staged migration
+
+**Objective:** classify the 70 persistence call occurrences by risk and define a safe migration order for the 60 containing methods.
+
+### Evidence
+- Current-main `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`.
+- Fresh static scan found 70 `this.persistToDisk(` occurrences across 60 distinct methods.
+- Two paths have explicit caller-side failure handling: `reconcileOfflineMutations()` and `confirmEncryptedBackupRestore()`; most other mutation methods do not receive a typed durable outcome.
+
+### Deliverable
+Created `docs/PERSISTENCE_CALLSITE_RISK_CLASSIFICATION.md`, commit `feed146bc95fb2b6ee0327fb8817a91af156d843`.
+
+The document classifies:
+- Tier 0: authentication, Owner permissions, security, RECOIN, recovery and critical persistence;
+- Tier 1: core app, sectors, descendants, games, OS profiles, social, UCRE and Atomic Earth;
+- Tier 2: supporting audit/telemetry projections, with audit durability still protected.
+
+It defines a typed persistence result, candidate-state transaction wrapper, phased migration, post-commit remote sync outbox, and exhaustive static/test matrix.
+
+### Mandatory Fix-or-Solution
+RE-073 remains open; no code changed. The proposal has root cause/evidence, implementation alternatives, dependencies, security/data implications, test criteria, approval status and exact next action.
+
+### Preservation
+Read-only classification and additive documentation only. No tests run; no production source, user state, backup, SQL/Supabase/database, permissions, secrets, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** distinct complete call-site inventory and staged migration proposal committed.
+
+**Next cycle:** Cycle 66 — build an isolated typed persistence-result/candidate-state proof of concept and test primary failure, last-good failure, corruption-blocked writes and restart semantics without using production files.
