@@ -5621,3 +5621,27 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Last verified documentation checkpoint:** `19953980bc7677e0f6fe7f4a1a0f06f81253922f` (Cycle 196 audit report; ledger update follows).  
 **Next cycle:** Cycle 197 — read-only audit of descendant policy mutation atomicity, seal refresh and persistence ordering, including partial commits and redundant writes. Do not edit policies or inject persistence failures.
 
+
+
+## Cycle 196 — descendant authorization, parent lineage and registry consistency audit
+
+**Objective:** inspect parent/child lineage authorization, ownership changes, policy updates, export/reverse-engineering gates and UCRE synchronization. Read-only; no descendant/policy/ownership/export/reverse-engineering action.
+
+**Positive controls:** descendant listing enforces owner-only/sector-scoped visibility; export checks visibility, owner-only, per-descendant allow_export, export lock, global policy and actor permission; reverse-engineering checks target visibility, ownership scope, per-descendant permission and actor clearance; no ownership-transfer route/method found.
+
+**Findings:**
+- **RE-310:** createDescendant() checks parent exists and allow_fork but does not require parent visibility through listDescendantsForUser(). A non-Owner with a visible target sector can fork a hidden sector-scoped parent if allow_fork=true, copying lineage_path. Remedy: require parent visibility before fork permission; Owner-scoped grant alternative. Owner approval required.
+- **RE-311:** when require_owner_approval_for_re is true, ownerApprovalPermissionMissing only blocks if target allow_reverse_engineering is false. If target flag is true, a non-Owner can submit owner_authorized_internal analysis without a separate Original Owner approval record; case can complete with owner_verified=false. Remedy: separate signed target-owner consent and Original Owner approval; explicit approval record required. Owner approval required.
+- **RE-312:** reverse-engineering route requires a non-empty authorization_reference but does not validate license/partner agreement/open-source license/Owner approval evidence; arbitrary text can be stored with completed case. Remedy: scope-specific evidence registry and server validation; self-owned-only alternative until ready. Owner approval required.
+- **RE-313:** descendant evolution updates descendant version/revision but not linked UCRE version/provenance; policy updates do not update UCRE permissions_summary/timestamp or increment descendants sync revision. Remedy: atomic append-only UCRE lifecycle/policy history and revision update; creation-snapshot alternative. Owner approval required.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/DESCENDANT_AUTHORIZATION_AND_UCRE_CONSISTENCY_AUDIT.md`, commit `fb279885e4a1996b84a961236be812e6d1ef1751`, verified fetched blob `ae58bac8e519934188cf3f269adc57216d31bf12`.
+
+**Status:** inspected; RE-310/311/312/313 confirmed statically; solutions designed; no descendant/policy/ownership/fork/export/reverse-engineering/UCRE/source/state/database/Supabase/production operation or runtime test.
+
+**Cycle acceptance:** four distinct descendant authorization/registry weaknesses have root causes, evidence, alternatives, dependencies, security/data implications, approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 145  
+**Target:** 500  
+**Last verified documentation checkpoint:** `fb279885e4a1996b84a961236be812e6d1ef1751` (Cycle 196 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 197 — audit descendant contained runtime isolation, execution permissions, inter-descendant communication and external integration boundaries. Read-only; do not launch or execute descendants.
