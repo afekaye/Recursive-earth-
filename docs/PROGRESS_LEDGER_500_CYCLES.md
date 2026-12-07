@@ -4862,3 +4862,30 @@ Read-only review of GitHub Actions run `47506838700` on source commit `b26e12c1e
 - The CI run was from the source baseline, not from the documentation branch updated in this session. No CI run was triggered for additive documentation changes.
 
 These are operational follow-ups, not counted as additional meaningful cycles. **Next meaningful cycle remains Cycle 167:** audit Owner claim/password bootstrap throttling and scrypt resource bounds (read-only; no claim attempts or secret inspection). After Cycle 167 and the RE-092 backup-gate proposal are recorded, perform bundle analysis and dependency postinstall identification in an isolated CI branch; upgrade workflow actions only after compatibility verification. No production, data, secret, backup or deployment change occurred.
+
+## Cycle 167 — Owner first-run claim throttling, backup gate and durable-commit audit
+
+**Objective:** inspect unauthenticated Owner claim flow, failure throttling, scrypt resource bounds, pre-operation backup enforcement and persistence confirmation. No claim attempt or secret inspection was performed.
+
+**Positive controls:** server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 425–458, first-run claim route is explicit; server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3, lines 2622–2655, disables claim if Owner already claimed or env passcode active, requires 32+ character environment secret and timing-safe compares it; password hashing uses scrypt; failed audit text excludes supplied secret/account identifier.
+
+**Finding RE-254:** /api/auth/claim-owner does not perform an early active-IP-isolation or claim-specific quota check. It calls claimOwnerPassword() first, and only after failure records a suspicious probe and returns 429. requireAuth() has an IP-isolation check, but this public bootstrap route does not use it. Subsequent attempts from an already isolated IP can still enter the claim function and cause another audit/state write before returning 429. The global 240/min/IP limiter is also after JSON parsing. This weakens pre-auth resource protection; it does not bypass the 32+ character secret requirement or directly grant Owner authority.
+
+**Finding RE-255:** claimOwnerPassword() calls createPreOperationBackup('pre_owner_claim', ...) but ignores its return value. createPreOperationBackup() returns null on failure after recording BACKUP_CREATE_FAILED, yet the claim continues to mutate owner.password_hash and owner_claimed. The method then calls recordAudit() and persistToDisk(), both with void/false-success behavior, and returns ok:true without confirming durable commit. The persistence aspect is a route-specific revalidation of RE-160, not a new persistence finding. A failed backup can be followed by the claim mutation; a failed write can still be reported as successful.
+
+**RE-253 revalidation:** hashSecret()/verifySecret() use synchronous scryptSync and no explicit password byte-length ceiling. Owner claim checks only minimum password length and no maximum before hashSecret(). scrypt is reached only after the correct 32+ character environment secret and matching Owner email, narrowing exposure, but input bounds and bounded KDF execution remain required. Extend RE-253 acceptance tests to claim path; do not assign a duplicate finding.
+
+**Remediation:** add early trusted-IP isolation check and bounded claim-specific token bucket before claimOwnerPassword(); preserve progressive cooldown without permanent lockout; require a successful pre-operation backup manifest before claim mutation; build a candidate claim state and persist/verify primary+last-good atomically before publishing state or issuing a token; surface persistence failure; enforce password byte maximum and bounded async KDF/worker capacity. Alternative: early isolation check + bounded per-IP counter, check backup result, then check persistence status before issuing token, with fault-injection tests.
+
+**Verification:** repeated invalid claim attempts from isolated IP rejected before store mutation/incident write; valid Owner can claim after cooldown; no secret/email enumeration; backup failure leaves state unchanged; primary/last-good/fsync failure never returns success or issues token; restart sees prior or fully committed claim; overlong UTF-8 password rejected before scrypt; existing hash compatibility; no secret/password in logs/backups/responses.
+
+**Approval/status:** Owner approval required for claim limiter/cooldown, password byte ceiling/KDF behavior, mandatory backup policy and transactional claim semantics. Inspected; RE-254 and RE-255 confirmed statically; RE-160/RE-253 revalidated; no claim attempt, secret read, backup operation, code change or runtime test; not independently verified.
+
+**Deliverable:** docs/OWNER_FIRST_RUN_CLAIM_THROTTLING_AND_DURABILITY_AUDIT.md, commit abead338658f4c03dddc9e9b83f47c5eddb734b7.
+
+**Cycle acceptance:** distinct pre-auth isolation bypass and backup-gate omission with root cause/evidence, positive controls, data/security implications, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 108  
+**Target:** 500  
+**Last verified documentation checkpoint:** abead338658f4c03dddc9e9b83f47c5eddb734b7  
+**Next cycle:** Cycle 168 — audit the Owner bootstrap secret lifecycle/configuration boundary (environment loading, startup validation, exposure in diagnostics, rotation and emergency recovery) without reading the secret value or changing environment configuration.
