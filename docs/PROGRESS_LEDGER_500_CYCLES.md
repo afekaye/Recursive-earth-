@@ -107,6 +107,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 89 | Read-only reconciled live Supabase project and seven migration-history entries against main, six Supabase repair/audit branches, PR #1 and draft PR #32. Main/inspected branches have no migration SQL; PR #32 has one RECOIN migration with version 20261205200000 vs live 20261205200740. Two private RECOIN tables exist, RLS enabled, zero rows. | Provenance gap RE-104 documented; no SQL/schema/data/grant/RLS changes |
 | 90 | Compared draft PR #32 RECOIN migration with live private schema/functions. Confirmed two RLS-enabled empty tables; two SECURITY INVOKER RPCs with empty search_path and postgres/service_role ACL. Identified RE-105: mutation table is an idempotency index, not a full event journal; latest snapshot contains full ledger, but prior cloud snapshot versions are not retained. | Read-only schema/source reconciliation committed; no SQL, grants, rows or cloud sync changed |
 | 91 | Audited current main and draft PR #32 RECOIN cloud adapter. Main has no adapter/gate (local-only); draft uses server-side RPC/service role, explicit env gate and Owner bootstrap. Identified RE-107 status endpoint suppresses RPC-unavailable error; RE-108 competition read can hydrate full private snapshot without RECOIN access check. | Read-only draft findings and remedies committed; PR remains Draft, no cloud calls/writes |
+| 92 | Audited draft RECOIN snapshot completeness and validation. Corrected Cycle 90's erroneous 300-entry ledger-cap claim (persisted ledger is not capped; UI view is bounded). Identified RE-109 partial financial invariant validation, RE-110 missing 8 MiB preflight, RE-111 memory/disk divergence on hydration after primary commit/last-good failure. | Read-only findings and full remedies committed; prior assessment corrected; no cloud/DB operations |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2925,3 +2926,32 @@ Created `docs/RECOIN_CLOUD_ADAPTER_FEATURE_GATE_REVIEW.md`, commit `11188895af02
 
 ### Cycle 90 correction — Cycle 92 source recheck
 The Cycle 90 statement that the current-main RECOIN ledger was capped at 300 entries was incorrect. Current-main store inspection in Cycle 92 found no 300-entry truncation of the persisted recoin_ledger array; the 80-entry slices are display projections only. The RECOIN snapshot builder includes the full ledger. RE-105 is refined to the absence of historical cloud snapshot versions: the mutation table is idempotency metadata, while the latest snapshot contains the complete ledger as of that revision. The Cycle 90 summary and remediation text above have been corrected. No data or schema change resulted.
+
+
+## Cycle 92 — RECOIN cloud snapshot completeness and validation audit
+
+**Objective:** compare the draft snapshot type/builder with the persisted RECOIN state and inspect nested validation, size limits and local hydration behavior.
+
+### Evidence
+- Draft PR #32 `server/recoinSupabaseSync.ts`, blob `600b9d1e4e88e1c88ace865368cb0b107d2186ef`: RecoinCloudSnapshot and validateRecoinCloudSnapshot around lines 17–195.
+- Draft PR #32 `server/store.ts`, blob `5ef78de652829398231e5624bcde0ed568d3d61c`: getRecoinCloudSnapshot around line 6298; applyRecoinCloudSnapshot around line 6318.
+- Draft migration enforces 8 MiB serialized snapshot ceiling.
+- Current-main store scan found no 300-entry truncation of persisted recoin_ledger; 80-entry slices are UI display projections.
+
+### Correction to Cycle 90
+The earlier claim that current-main RECOIN ledger is capped at 300 was incorrect. The persisted ledger is not truncated in the inspected main store; the snapshot includes the full ledger. Cycle 90 summary and document were corrected. RE-105 now concerns lack of historical cloud snapshot versions, not local ledger truncation.
+
+### Findings
+- **RE-109:** snapshot validator partially checks wallet, ledger, policy, relationship and loan fields; negative balances/amounts and missing enums/consent/approval/cross-record constraints can pass. Most top-level arrays have no count caps.
+- **RE-110:** database enforces 8 MiB JSON limit, but adapter has no canonical UTF-8 byte-size preflight; large snapshots are serialized/sent before database rejection.
+- **RE-111:** applyRecoinCloudSnapshot reverts in-memory state when persistToDisk sets lastPersistError, but persistToDisk may already have written primary before .last-good fails. This can leave memory old and primary file new; concrete RE-102 manifestation.
+
+### Deliverable
+Created `docs/RECOIN_SNAPSHOT_VALIDATION_COMPLETENESS_AUDIT.md`, commit `802a0d066f7eae65070bc11192dbff21503b0e5d`. It defines strict versioned financial invariants, database defense in depth, payload preflight, historical snapshot recovery and hydration consistency tests.
+
+### Approval and preservation
+Draft adapter/schema/persistence changes require Owner approval. No cloud RPC, snapshot hydration, SQL, database, financial mutation, permission, secret, backup, canonical root or protected descendant changed. No tests run.
+
+**Cycle acceptance:** three distinct draft implementation issues have complete remediation paths, and a prior inaccurate assessment was corrected transparently.
+
+**Next cycle:** Cycle 93 — build isolated RECOIN snapshot validator fixtures for wallet, ledger, policy, relationship, loan and payload-size invariants; test rejection/round-trip without live data.
