@@ -17,6 +17,12 @@ class OfflineGrant:
     grant_id: str
     subject_id: str
     scopes: tuple[str, ...]
+    mutation_id: str
+    transaction_id: str
+    endpoint: str
+    method: str
+    payload_sha256: str
+    base_revision: int
     issued_at: int
     expires_at: int
     signature: str
@@ -31,6 +37,7 @@ class QueuedMutation:
     endpoint: str
     method: str
     payload: dict[str, Any]
+    base_revision: int
 
 
 @dataclass(frozen=True)
@@ -44,11 +51,21 @@ def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _payload_digest(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical(payload)).hexdigest()
+
+
 def _grant_payload(grant: OfflineGrant) -> dict[str, Any]:
     return {
         "grant_id": grant.grant_id,
         "subject_id": grant.subject_id,
         "scopes": list(grant.scopes),
+        "mutation_id": grant.mutation_id,
+        "transaction_id": grant.transaction_id,
+        "endpoint": grant.endpoint,
+        "method": grant.method,
+        "payload_sha256": grant.payload_sha256,
+        "base_revision": grant.base_revision,
         "issued_at": grant.issued_at,
         "expires_at": grant.expires_at,
     }
@@ -56,14 +73,23 @@ def _grant_payload(grant: OfflineGrant) -> dict[str, Any]:
 
 def issue_grant(
     *, grant_id: str, subject_id: str, scopes: tuple[str, ...],
-    issued_at: int, expires_at: int, signing_key: bytes
+    mutation_id: str, transaction_id: str, endpoint: str, method: str,
+    payload: dict[str, Any], base_revision: int, issued_at: int,
+    expires_at: int, signing_key: bytes
 ) -> OfflineGrant:
-    unsigned = OfflineGrant(grant_id, subject_id, tuple(sorted(set(scopes))),
-                            issued_at, expires_at, "")
+    unsigned = OfflineGrant(
+        grant_id, subject_id, tuple(sorted(set(scopes))), mutation_id,
+        transaction_id, endpoint, method, _payload_digest(payload),
+        base_revision, issued_at, expires_at, "",
+    )
     signature = hmac.new(signing_key, _canonical(_grant_payload(unsigned)),
                          hashlib.sha256).hexdigest()
-    return OfflineGrant(grant_id, subject_id, unsigned.scopes, issued_at,
-                        expires_at, signature)
+    return OfflineGrant(
+        unsigned.grant_id, unsigned.subject_id, unsigned.scopes,
+        unsigned.mutation_id, unsigned.transaction_id, unsigned.endpoint,
+        unsigned.method, unsigned.payload_sha256, unsigned.base_revision,
+        unsigned.issued_at, unsigned.expires_at, signature,
+    )
 
 
 class AccountPartitionedQueue:
@@ -113,6 +139,13 @@ class ReplayAuthority:
         scope = f"{mutation.method}:{mutation.endpoint}"
         if scope not in grant.scopes:
             return "Offline authorization grant does not permit this operation."
+        if (grant.mutation_id != mutation.mutation_id
+                or grant.transaction_id != mutation.transaction_id
+                or grant.endpoint != mutation.endpoint
+                or grant.method != mutation.method
+                or grant.base_revision != mutation.base_revision
+                or grant.payload_sha256 != _payload_digest(mutation.payload)):
+            return "Queued mutation does not match the signed one-use authorization grant."
         if not mutation.transaction_id or not mutation.mutation_id:
             return "Queued mutation identifiers are required."
         return None
@@ -122,8 +155,7 @@ class ReplayAuthority:
         if rejection:
             return ReplayResult("rejected_unauthorized", rejection)
 
-        # Validate the principal-bound grant before idempotency lookup so a
-        # different account cannot probe or clear another account's transaction.
+        # Validate the principal- and mutation-bound grant before idempotency lookup.
         key = (actor_id, mutation.transaction_id)
         if key in self._processed:
             return ReplayResult("already_applied_idempotent",
