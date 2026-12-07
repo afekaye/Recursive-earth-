@@ -12,13 +12,13 @@
 - `src/lib/clientIntegrityGuard.ts`, blob `0ee095b99e225a239b333cdc043e0902899e15d9`: the browser monitor keeps a page-lifetime `reportedSignals` Set, so one signal name is reported at most once per installed page instance. This is a client-side convenience, not a server security boundary; a caller with a valid session can invoke the API directly or create new page instances.
 - `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`, lines 5171–5233: `recordSecurityIncident()` only invokes `anomalyMonitor.recordSuspiciousProbe()` when `trackAnomaly` is true. The telemetry handler explicitly disables this path. Security incident records are capped at 300, but each call also creates an audit entry.
 - `server/store.ts`, lines 4831–4844: `recordAudit()` prepends an audit event, enforces archival retention, synchronously persists state, and starts audit sync. `recordSecurityIncident()` then calls `persistToDisk()` again after `recordAudit()` returns. Thus one accepted telemetry event currently causes two synchronous state persistence passes in addition to the audit-sync attempt.
-- The inspected server setup applies a 10 MB JSON parser globally and does not show a general request-rate middleware in the route path examined. Authentication protects event acceptance, but it does not bound the frequency of valid authenticated submissions.
+- The server has a global per-IP API request ceiling of 240 requests/minute in the security-header middleware; it is enabled by the default `enable_anomaly_rate_limiting: true` policy. The ceiling is per IP, not per authenticated actor or route, and it executes after the global JSON parser. Therefore it does provide a meaningful broad control, but does not provide route-specific/per-actor fairness or prevent body parsing cost before the limiter runs.
 
 ## Finding RE-250 — authenticated telemetry can generate unthrottled persistent audit/write load
 
-**Root cause:** this low-trust client signal endpoint opts out of the existing anomaly rate limiter (`trackAnomaly: false`) and has no separate per-actor ingestion quota. Browser-side deduplication is bypassable and is not authoritative. Every accepted event creates a security incident and audit event; the store persists synchronously twice per event.
+**Root cause:** this low-trust client signal endpoint opts out of the suspicious-probe anomaly limiter (`trackAnomaly: false`) and relies only on the broad 240-requests/minute per-IP API ceiling. It has no separate per-actor or route-specific ingestion quota. Browser-side deduplication is bypassable and is not authoritative. Every accepted event creates a security incident and audit event; the store persists synchronously twice per event.
 
-**Impact:** a compromised or abusive authenticated account can repeatedly submit fabricated low-severity telemetry. This does not, from the inspected code, directly trigger anomaly isolation or privilege changes, but it can generate audit noise, repeated full-state disk writes, storage churn/archive work and CPU/I/O pressure. The incident list's 300-entry cap does not prevent audit-log growth/archival or write amplification. No exploitation or runtime impact measurement was performed.
+**Impact:** a compromised or abusive authenticated account can submit up to the global per-IP ceiling (240/minute while the default rate-limit policy remains enabled), and users sharing an IP also share that ceiling. The endpoint does not trigger suspicious-probe isolation for telemetry events, but each accepted event can generate audit noise, repeated full-state disk writes, storage churn/archive work and CPU/I/O pressure. The incident list's 300-entry cap does not prevent audit-log growth/archival or write amplification. No exploitation or runtime impact measurement was performed.
 
 ## Preferred remediation proposal
 
@@ -58,5 +58,5 @@ If a shared rate-limit store is not available, use a conservative in-process per
 **Implemented/tested/independently verified:** no source change; no runtime test or exploit attempt; not fixed.  
 **Data preservation:** no user data, state, backups, database or protected records changed.
 
-**Exact next action:** prepare the proposed telemetry limiter and single-write recording change for Owner review; meanwhile continue a separate read-only audit of global request parsing, unauthenticated request cost and rate-limit coverage without sending requests.
+**Exact next action:** prepare the proposed telemetry-specific quota and single-write recording change for Owner review; separately audit global request parsing order and unauthenticated request cost. The global per-IP API ceiling is a positive control, but it runs after the JSON parser.
 
