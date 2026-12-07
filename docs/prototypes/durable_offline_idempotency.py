@@ -11,7 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from contextlib import closing
-from typing import Any
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,13 @@ _GRANT_STATES = {
 }
 
 
+class GrantVerifier(Protocol):
+    """Trusted server-side verifier for opaque grant tokens."""
+    def verify(
+        self, token: str | None, principal: str, mutation: dict[str, Any]
+    ) -> GrantValidation | None: ...
+
+
 def canonical_fingerprint(mutation: dict[str, Any]) -> str:
     required = ("mutation_id", "transaction_id", "endpoint", "method",
                 "payload", "base_revision")
@@ -53,8 +60,11 @@ def canonical_fingerprint(mutation: dict[str, Any]) -> str:
 class DurableOfflineLedger:
     """Atomic SQLite ledger; effects and idempotency result share one commit."""
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, grant_verifier: GrantVerifier):
+        if grant_verifier is None or not callable(getattr(grant_verifier, "verify", None)):
+            raise ValueError("a trusted grant verifier is required")
         self.path = str(path)
+        self.grant_verifier = grant_verifier
         with closing(self._connect()) as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
@@ -114,7 +124,7 @@ class DurableOfflineLedger:
         authenticated_principal: str,
         mutation: dict[str, Any],
         *,
-        grant: GrantValidation | None,
+        grant_token: str | None,
     ) -> dict[str, Any]:
         if not authenticated_principal:
             return {"status": "rejected_unauthorized", "reason": "missing authenticated principal"}
@@ -126,6 +136,12 @@ class DurableOfflineLedger:
         if not isinstance(txid, str) or not txid.strip():
             return {"status": "rejected_invalid", "reason": "invalid transaction ID"}
 
+        try:
+            grant = self.grant_verifier.verify(
+                grant_token, authenticated_principal, mutation
+            )
+        except Exception:
+            return {"status": "rejected_unauthorized", "reason": "grant verification failed"}
         denial = self._validate_grant(grant, authenticated_principal, mutation, fingerprint)
         if denial:
             return {"status": "rejected_unauthorized", "reason": denial}
