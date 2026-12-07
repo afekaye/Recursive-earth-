@@ -89,6 +89,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 71 | Audited AFEKAYE/WILL API and session access. Confirmed Owner-only AFEKAYE routes, explicit per-user WILL permission, user-scoped WILL sessions, and manual push-to-talk UI; no standby scheduler/joke queue found. Documented governed standby design and 100-session retention consideration. | Read-only review and architecture requirements committed; standby not enabled; no permissions/data changed |
 | 72 | Audited AFEKAYE/WILL session persistence. Identified RE-077: WILL history truncates at 100 with no archive found; RE-078: AFEKAYE session append path has no visible retention ceiling. Designed separate consent-aware durable standby job queue with leases, fencing, idempotency and privacy controls. | Read-only findings/design committed; standby not enabled; Owner retention policy required |
 | 73 | Audited existing WILL/AFEKAYE consent and privacy model. Identified RE-079: assistant access permission is not separate opt-in for proactive standby; RE-080: no user-controlled session export/pin/clear/expiry workflow found. Defined consent, quiet-hours, context, retention and privacy gates. | Read-only findings/design committed; no standby/data collection enabled; Owner policy approval required |
+| 74 | Audited Owner claim, logout/session revocation and user-governance persistence. Identified RE-081: logout always returns success although durable revocation may fail; RE-082: Owner claim/governance continue when pre-operation backup returns null. Documented remedies. | Read-only security findings and full remediation paths committed; no auth/permission/backup changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2330,3 +2331,42 @@ New user settings, consent records, background activity and retention controls r
 **Cycle acceptance:** two distinct consent/privacy gaps have complete remediation paths and exact next actions; standby remains disabled.
 
 **Next cycle:** Cycle 74 — inspect owner claims, session revocation and authentication persistence failure paths against RE-073.
+
+
+## Cycle 74 — Authentication, session revocation and governance persistence audit
+
+**Objective:** inspect Owner claim, logout, session revocation and governance mutation paths against RE-073 and backup gating requirements.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: claimOwnerPassword around line 2622; revokeSession around 2832; updateUserGovernance around 2902; createPreOperationBackup around 1880; persistToDisk around 2570.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: logout route around line 558; claim-owner route around line 425.
+
+### RE-081 — Logout may report success without durable revocation
+- **Root cause/evidence:** revokeSession returns void after calling failure-swallowing persistToDisk; logout always clears cookie and returns `{ ok: true }`.
+- **Impact:** after a persistence failure and restart, the old signed token may become valid again until expiry because the revocation ID may not be durable.
+- **Solution:** durable, failure-propagating revocation transaction; return success only after verified commit; explicitly report pending/failure and alert if commit fails.
+- **Alternative:** dedicated transactional revocation store, subject to approval.
+- **Dependencies/security/data:** typed persistence, durable revocation index, restart/fault-injection tests; never log bearer tokens.
+- **Verification:** inject write failure, restart, verify old token remains rejected only when revocation is durable; duplicate logout idempotent; unrelated sessions unaffected.
+- **Approval:** auth/persistence source changes require Owner approval.
+- **Next action:** include logout/revocation in Tier 0 migration and isolated restart test.
+
+### RE-082 — Owner claim and governance proceed after pre-operation backup failure
+- **Root cause/evidence:** claimOwnerPassword and updateUserGovernance call createPreOperationBackup but ignore null result; helper catches backup failure and returns null. They proceed to mutate credential/permissions and persist.
+- **Impact:** critical security changes may proceed without the expected recovery point; subsequent persistence may also fail while returning success.
+- **Solution:** require successful verified pre-operation backup before mutation; abort unchanged on backup failure; then use typed durable commit before success.
+- **Alternative:** durable security-change journal with exact prior state and integrity protection, subject to Owner approval.
+- **Dependencies/security/data:** RE-067/068/070 and RE-060/073.
+- **Verification:** inject backup archive/manifest/verification and primary-write failures; prove no mutation or success response; successful change survives restart and prior state is recoverable.
+- **Approval:** auth/governance/backup source changes require explicit Owner approval.
+- **Next action:** add mandatory pre-op backup verification to Tier 0 proposal.
+
+### Positive controls
+Owner claim still requires a configured 32+ character claim secret, timing-safe comparison, original Owner email and unclaimed state. Owner governance route uses requireAuth + requireOwner. Logout requires authentication.
+
+### Deliverable and preservation
+Created `docs/AUTH_SESSION_REVOCATION_PERSISTENCE_AUDIT.md`, commit `318ca73d9fed94d7acb90f58d72aa4756e8ac30e`. Read-only audit; no login/logout/claim/governance/backup operation executed; no tests run; no source, permissions, backup, database, secret, canonical-root or protected-descendant changes.
+
+**Cycle acceptance:** two distinct security-sensitive false-success/backup-gate findings have complete remediation paths.
+
+**Next cycle:** Cycle 75 — inspect session token verification, expiry, signature, revocation lookup and restart behavior using source only and synthetic fixtures.
