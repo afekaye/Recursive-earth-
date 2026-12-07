@@ -81,3 +81,6 @@ The inspected descendant type stores `owner_id` and `owner_name`, and creation a
 **Meaningful-cycle result:** two distinct static authorization findings plus one verified capability gap, each with a credible resolution path and measurable verification criteria.
 
 **Cycle acceptance:** accepted as a read-only audit deliverable. No issue is represented as fixed; no runtime test or independent verification is claimed.
+
+
+> **Cycle 196 reconciliation:** this is a preliminary/supplementary Cycle 196 report. Its RE-310 Owner-lock and RE-311 parent-visibility findings are consolidated in the canonical `docs/DESCENDANT_AUTHORIZATION_AND_UCRE_CONSISTENCY_AUDIT.md` as RE-310 and RE-311. It is not a second numbered cycle and does not add to the accepted tally.
