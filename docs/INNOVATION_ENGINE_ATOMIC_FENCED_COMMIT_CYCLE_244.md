@@ -37,3 +37,13 @@ Cycle 243 authenticated an object identifier, digest, size and retention deadlin
 Prototype/docs only. No production runtime/data, SQL/Supabase, deployment, permissions, credentials, external services, backups, protected roots/descendants or canonical ledger changed. No merge requested. Owner approval required before production integration.
 
 Canonical accepted progress remains **162/500**.
+
+
+## Verification addendum
+- Dedicated prototype security workflow run **3 succeeded**; its Python unittest step passed.
+- The suite now contains **18 test cases**, including missing immutable object version and post-signature version-tampering rejection.
+- Prototype source Git blob SHA: `8f9694b4a6f191d982587d660121adcf3ede7ad0`.
+- Prototype test Git blob SHA: `bd7e0cbfdb2b7d9bc3cbc330e8881184d3056aee`.
+- Application workflow run **615 succeeded with 4/4 jobs**: production build, server TypeScript validation, canonical lint, and persistence/authorization tests.
+- CI results validate the committed test suite and application regression pipeline only. They do not prove provider-level object immutability, physical durability, or production consensus behavior.
+- No independent human review has been submitted.
