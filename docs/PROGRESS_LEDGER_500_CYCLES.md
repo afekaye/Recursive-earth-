@@ -6573,3 +6573,26 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Cycle 249 / PR #74** push run `47899789014` on `1abe3ba57503f1fac3895930039927961b4074f4` remains queued at latest recheck; not verified. Do not mark complete while queued.
 
 **Next action:** audit Cycle 237 filesystem recovery marker-to-snapshot ownership and prove no malformed marker can delete or overwrite any committed/historical snapshot. Keep the remedy isolated and non-destructive; then inspect Cycle 249 queue status again. Do not rebase, retarget, merge, deploy or change production/DB/Supabase/permissions/backup retention without explicit Owner approval.
+
+
+
+## Continuation update — Cycle 253 non-destructive snapshot recovery (supplemental; not a cycle-count acceptance)
+
+**Canonical checkpoint:** accepted count remains **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 remain under sequential review. Cycles 250–253 remain isolated follow-up prototypes and are not canonically counted.
+
+**Cycle 253 — PR #78**
+- Branch: `prototype/cycle-253-nondestructive-snapshot-recovery-2026-12-07`.
+- Draft PR #78: `https://github.com/afekaye/Recursive-earth-/pull/78`; current head `9b2ce9ec455a7eba5343bd9ec86b4370659159eb`; base Cycle 237 head `a083c4b122a429c68c085cdeb6cbdf020ac20d1e`.
+- Finding: Cycle 237 recovery accepted a marker filename based only on basename/prefix and unlinked the named snapshot/temp file whenever the marker differed from CURRENT.json. It also blanket-deleted all matching snapshot temp files and CURRENT.json.tmp. A malformed marker could therefore name a retained historical snapshot for deletion.
+- Remedy: bind marker filename exactly to sequence+SHA-256; validate sequence/digest; only remove an INSTALLING marker that exactly matches the independently verified committed manifest; preserve all noncommitted candidates, snapshot temporary files and CURRENT.json.tmp; quarantine ambiguous/incomplete transactions instead of deleting; block subsequent install while unresolved marker/temp evidence remains.
+- Trade-off: this is deliberately non-destructive. An interrupted pre-commit install may require Owner-supervised review before a new install can proceed. This preserves the previous committed snapshot and all ambiguous evidence rather than guessing ownership.
+- Added four adversarial tests: historical snapshot referenced by marker is preserved; filename/sequence/digest mismatch is rejected; uncommitted candidate and marker remain while previous commit remains readable; stale CURRENT.json.tmp is preserved.
+- Exact PR-head Actions run `47916723188` on code/test head `cb25991f6818ef190d17e6b66949e1612c06e017`: **18/18 tests passed, 0 failures, 0 errors**; strict py_compile passed. Application run `47916723117` on the same head: persistence/authorization tests **88 passed, 0 failed, 2 skipped**; both TypeScript validation jobs and production build passed. Push run `47916670050` also passed 18/18 on workflow commit `6b2e36410e74d9bbe4f952c379922bf78bd93a15`.
+- Current PR head `9b2ce9ec455a7eba5343bd9ec86b4370659159eb` is one documentation-only commit ahead of tested code/test head; GitHub compare confirms only the Cycle 253 report changed (2 additions, 2 deletions). Tested source/tests remain unchanged.
+- Scope: synthetic temporary directories only. No production filesystem, backups, SQL/Supabase, database, credentials, permissions, canonical roots, protected descendants or deployment changed. No snapshot or backup was deleted or overwritten. PR remains Draft/unmerged.
+
+**Cycle 252 / PR #77** exact-head suite passed 19/19; application validation passed with 88 passed, 0 failed, 2 skipped, TypeScript and build green. Current head adds only documentation after tested code/test commit. See previous ledger checkpoint.
+
+**Cycle 249 / PR #74** push run `47899789014` remains queued on `1abe3ba57503f1fac3895930039927961b4074f4` at the last recheck; not verified.
+
+**Next action:** continue with the next independent recovery integrity issue or re-audit Cycle 236/237 prototype interactions for cross-prototype contradictions. Keep all PRs Draft/unmerged; do not merge/rebase/retarget or deploy without Owner authorization.
