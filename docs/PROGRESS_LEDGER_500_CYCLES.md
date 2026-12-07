@@ -79,6 +79,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 61 | Audited backup verification/restore paths. Identified RE-068: verification rewrites the existing manifest sidecar; RE-069: local gzip verification has no explicit decompressed-size ceiling. Documented read-only verification and bounded-decompression remedies. | Read-only findings and solutions documented; no backup, code or production state changed; source changes await Owner review |
 | 62 | Audited startup recovery, last-good integrity and migration backup gating. Identified RE-070: startup migration persists even when pre-migration backup creation fails; RE-071: last-good recovery has no independent content-integrity proof; RE-072: primary state acceptance predicate is weaker than backup structural validation. | Read-only findings and complete remediation paths documented; no startup/restore/migration or data changes |
 | 63 | Consolidated RE-060–RE-072 and prior persistence findings into a dependency-ordered P0/P1 remediation programme covering backup preservation, read-only verification, migration gates, last-good integrity, bounded restore, durable financial commits, idempotency, immutable RECOIN history and LOVE/ULVEES atomicity/status. | Approval-ready roadmap committed; production implementation remains separately approval-gated |
+| 64 | Enumerated 70 current-main persistToDisk call sites across authentication, permissions, sectors, descendants, security, RECOIN, offline sync and other modules. Confirmed only selected paths explicitly check lastPersistError; documented RE-073 for broad false-success risk. | Read-only inventory and full remediation path committed; no source/data changes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2013,3 +2014,34 @@ Architectural direction is approved; production code, data, schema, infrastructu
 **Cycle acceptance:** distinct consolidated roadmap with ordered dependencies, exact acceptance criteria, approval boundaries and next action.
 
 **Next cycle:** Cycle 64 — continue independent read-only audits of persistence and backup behavior, prioritizing the global persistToDisk caller inventory and any remaining paths that can report success after a failed write.
+
+
+## Cycle 64 — Global persistence caller inventory and mutation-success audit
+
+**Objective:** determine the scope of the void persistence contract beyond RECOIN and identify every current-main mutation caller that may report success after a failed write.
+
+### Evidence
+- Current main baseline: `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`.
+- Static source inventory found 70 occurrences of `this.persistToDisk(`, spanning startup recovery, auth/session, user governance, sectors, descendants, connection channels, security, RECOIN, social, game, OS profiles, UCRE, Atomic Earth, reinvestments and restore.
+- `persistToDisk()` around line 2570 returns void and catches errors.
+- Explicit post-write failure checks were found in `reconcileOfflineMutations()` around line 7549 and `confirmEncryptedBackupRestore()` around line 8986. Numerous other mutators return after persistence without checking the failure state.
+
+### RE-073 — Global mutation APIs can report success after persistence failure
+- **Root cause:** void persistence API suppresses write failures; most mutation callers do not receive a durable outcome or restore pre-mutation state.
+- **Evidence:** 70 call sites; sample methods include claimOwnerPassword, createLoveUser, updateUserGovernance, submitLoveContribution and transferRecoin.
+- **Impact:** application can report accepted/saved state that is only in memory and lost on restart; this includes security/session and financial state.
+- **Solution:** typed durable persistence outcome and candidate-state mutation boundary; verify primary commit before publishing state or returning success; separately report committed-but-degraded secondary replication; use post-commit outbox for remote sync.
+- **Alternative:** migrate high-risk call sites incrementally, with a complete caller checklist and no removal of legacy path until all authoritative mutations are converted.
+- **Dependencies/security/data:** candidate-state/snapshot mechanism, failure-propagating writer, commit receipts, fault injection, post-commit outbox and independent review.
+- **Implementation:** define outcome types; add strict persistence API; convert auth/session/Owner governance/RECOIN/backup first; convert all remaining callers; add static guard against ignored persistence outcomes.
+- **Verification:** inject primary/secondary/corruption failures; verify caller results, memory/disk state, restart, session revocation, permissions, RECOIN ledger and all 70 call sites.
+- **Approval:** production code/state changes require explicit Owner approval. No change made.
+- **Exact next action:** prepare typed persistence API and mutation-wrapper design with call-site classification.
+
+### Deliverable and preservation
+Created `docs/GLOBAL_PERSISTENCE_CALLER_AUDIT.md`, commit `45027f398ba0501a83de588515dcec61a0cc2812`. Read-only source audit; no tests run; no code, state, backup, permission, database, SQL/Supabase, secrets, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** distinct 70-call-site inventory and complete remediation path for RE-073.
+
+**Next cycle:** Cycle 65 — classify all 70 persistence call sites by risk and commit semantics; draft staged migration and tests for high-risk paths.
