@@ -89,6 +89,8 @@ class JournaledStore:
             return {"status": "not_committed", "committed": False, "reason": "primary_invalid"}
         old_receipt = current["receipts"].get(operation_id)
         if old_receipt:
+            if old_receipt["payload_hash"] != self._hash(payload):
+                raise ValueError("operation ID reused with different payload")
             redundancy = "healthy" if self._hash(self._read_valid(self.last_good_path) or {}) == self._hash(current) else "degraded"
             return {**old_receipt, "status": "committed" if redundancy == "healthy" else "committed_degraded", "redundancy": redundancy}
         if self.journal_path.exists():
@@ -146,9 +148,12 @@ class JournaledStore:
         return {**receipt, "status": "committed", "redundancy": "healthy"}
 
     def recover(self):
+        journal_exists = self.journal_path.exists()
         journal = self._journal()
         primary = self._read_valid(self.primary_path)
         last_good = self._read_valid(self.last_good_path)
+        if journal_exists and journal is None:
+            return "needs_review"
         if journal is None:
             if primary is None and last_good is not None:
                 self._write_atomic(self.primary_path, last_good, "recover_primary_from_last_good")
@@ -280,13 +285,23 @@ class JournaledCommitTests(unittest.TestCase):
             self.assertEqual(first["operation_id"], second["operation_id"])
             self.assertEqual(store.state()["version"], 1)
 
-    def test_same_operation_id_with_changed_payload_is_not_reapplied(self):
+    def test_same_operation_id_with_changed_payload_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = self.make_store(tmp)
             store.commit("op-10", {"balance": 3})
-            second = store.commit("op-10", {"balance": 4})
+            with self.assertRaises(ValueError):
+                store.commit("op-10", {"balance": 4})
             self.assertEqual(store.state()["version"], 1)
             self.assertEqual(store.state()["payload"]["balance"], 3)
+
+    def test_corrupt_existing_journal_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            store.journal_path.write_text('{"status":"complete","candidate":null}', encoding="utf-8")
+            self.assertEqual(store.recover(), "needs_review")
+            result = store.commit("op-11", {"x": 1})
+            self.assertEqual(result["status"], "not_committed")
+            self.assertEqual(store.state()["version"], 0)
 
 
 if __name__ == "__main__":
