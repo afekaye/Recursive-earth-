@@ -105,6 +105,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 87 | Audited primary/.last-good sequential commit. Identified RE-102: primary can commit while last-good fails, with no typed committed-degraded result; RE-103: persistence failure audit is only in memory/console and may disappear after restart. Documented journaled commit and independent failure log. | Read-only findings and full remedies committed; no writes/fault injection |
 | 88 | Built isolated journaled primary/last-good commit simulator with phase fault injection, restart recovery, degraded commit classification, replay receipts and fail-closed ambiguous journal handling. CI run 47767503535 passed; exact model blob aebf336013ad49653dcd2aa1cd5ea2c92e66c1c5; 13 tests. | Isolated commit/recovery contract verified by CI; production persistence unchanged and approval-gated |
 | 89 | Read-only reconciled live Supabase project and seven migration-history entries against main, six Supabase repair/audit branches, PR #1 and draft PR #32. Main/inspected branches have no migration SQL; PR #32 has one RECOIN migration with version 20261205200000 vs live 20261205200740. Two private RECOIN tables exist, RLS enabled, zero rows. | Provenance gap RE-104 documented; no SQL/schema/data/grant/RLS changes |
+| 90 | Compared draft PR #32 RECOIN migration with live private schema/functions. Confirmed two RLS-enabled empty tables; two SECURITY INVOKER RPCs with empty search_path and postgres/service_role ACL. Identified RE-105: mutation table is an idempotency index, not a full immutable financial event ledger; current-main ledger cap 300 remains a gap. | Read-only schema/source reconciliation committed; no SQL, grants, rows or cloud sync changed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2857,3 +2858,37 @@ Created `docs/SUPABASE_MIGRATION_PROVENANCE_RECONCILIATION.md`, commit `a31894a4
 **Cycle acceptance:** live migration records and repository sources reconciled; RE-104 has full remediation path and exact next action.
 
 **Next cycle:** Cycle 90 — inspect the draft RECOIN migration and live private-schema contract side-by-side (read-only); document inferred versus unverified details and missing tests; do not apply or repair migrations.
+
+
+## Cycle 90 — RECOIN draft migration vs live private-schema contract
+
+**Objective:** compare draft PR #32 migration source with live private schema and RPC catalog, then identify what the cloud-sync schema does and does not guarantee.
+
+### Live evidence
+- Supabase project ACTIVE_HEALTHY, PostgreSQL 17.12.
+- recursive_earth_private.recoin_sync_state and recoin_sync_mutations exist, RLS enabled, zero rows.
+- Live RPCs: public.commit_recursive_earth_recoin_snapshot(bigint, uuid, jsonb, text, text, text) and public.read_recursive_earth_recoin_snapshot().
+- Both observed as SECURITY INVOKER (prosecdef=false), empty search_path, ACL postgres/service_role only.
+- No live RPC calls or direct table grants query were performed.
+
+### Draft source
+- PR #32 file `supabase/migrations/20261205200000_recursive_earth_recoin_transactional_sync.sql`, blob `ffbf96ea45eab80e67892b29b950507c3d8e5e30`.
+- Defines two private tables, RLS, service_role-only intended grants, two restricted RPC functions, revision CAS, row lock, mutation ID/hash idempotency, owner_bootstrap and 8 MiB snapshot cap.
+- Live migration history version remains 20261205200740, so exact applied source provenance is unresolved (RE-104).
+
+### RE-105 — Cloud mutation table is not a full immutable financial event ledger
+- **Root cause/evidence:** recoin_sync_mutations stores mutation ID, actor, action, snapshot hash and committed revision; state table stores only latest snapshot. It does not store individual double-entry postings or prior snapshots. Current-main local RECOIN ledger is bounded to 300 entries (RE-062).
+- **Impact:** cloud sync can provide snapshot CAS/idempotency but cannot reconstruct omitted old transaction details if local ledger truncates. Live tables are empty, so no existing cloud financial rows at risk.
+- **Solution:** retain full local ledger; add approved append-only double-entry event table with stable IDs, actor/provenance, debit/credit postings, reversals, hash-chain/sequence and archive; keep snapshot as projection.
+- **Alternative:** versioned full snapshots per mutation, with higher storage and weaker accounting semantics.
+- **Dependencies/security/data:** RE-060/073, RE-062, RE-061, RE-064, RLS/grants, accounting review and retention.
+- **Verification:** >300 events retained; idempotent retries; double-entry conservation; reversals; event archive reconstructs balances; RLS/grants tests in disposable project.
+- **Approval:** schema/migrations/grants/cloud activation/accounting changes require explicit Owner approval.
+- **Next action:** design append-only RECOIN event ledger; keep cloud gate off.
+
+### Deliverable and preservation
+Created `docs/RECOIN_LIVE_SCHEMA_DRAFT_MIGRATION_RECONCILIATION.md`, commit `60c858c1650118bade230168152e25c3c77c9ff7`. Read-only live catalog/migration/function metadata and draft source inspection. No SQL, DDL, grants, RLS, rows, cloud sync, wallets, roots or protected descendants changed.
+
+**Cycle acceptance:** distinct live-vs-draft schema reconciliation and a full remediation path for RE-105 committed.
+
+**Next cycle:** Cycle 91 — audit the RECOIN application adapter and feature gate against the live RPC contract; verify no direct table access or browser credential exposure; map activation blockers without cloud calls/writes.
