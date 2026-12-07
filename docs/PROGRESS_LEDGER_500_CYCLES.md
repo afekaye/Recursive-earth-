@@ -3232,7 +3232,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct session transport and cross-site archive trigger audit with complete remediation paths. No issue marked fixed.
 
-**Meaningful cycles completed:** 52  
+**Meaningful cycles completed:** 53  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `df5e394879590890d6b07975c76645f5470c56e2`  
 **Next cycle:** Cycle 104 — inspect production-build/runtime security headers, archive inclusion/exclusion and deployment ingress assumptions; verify secret files and runtime state cannot enter project exports. No archive generation or deployment.
+
+
+## Cycle 104 — Project archive runtime-state exclusion and security-header audit
+
+**Objective:** inspect project ZIP inclusion/exclusion, configurable runtime/backup paths, production security headers and deployment ingress evidence without generating an archive.
+
+**Evidence:** `server/projectArchive.ts` blob `f50a2bcab1b9209ab1675ce4a0ce711e556b9266`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `vite.config.ts` blob `db258d0252e548dc7e7c2ef336449207e617a33a`; `package.json` blob `29de41aeaaea5486b4556ac03e3149f699bc618f`; `.env.example` blob `89fa345c153a0069450df26d49ba433364857e0f`.
+
+**Positive controls:** default state filename and `backups` directory are excluded; `.env` and common key/certificate extensions are excluded; symlinks are skipped during traversal; archive has 10,000-file and 128 MiB measured-size ceilings; Vite disables source maps and emits a build-integrity manifest; placeholder `.env.example` contains no observed real secret.
+
+**Findings:** RE-145: custom `RECURSIVE_EARTH_DATA_FILE`/`RECURSIVE_EARTH_BACKUP_ROOT` paths inside the project root are not passed to the ZIP builder and can bypass fixed-name exclusions; RE-146: application code does not set CSP/frame-ancestors/HSTS and no in-repository deployment-header config was found, while external ingress remains unverified; RE-147: traversal checks file type/size before later path-based read, leaving a TOCTOU symlink-replacement and size-growth race under concurrent local filesystem mutation.
+
+**Deliverable:** `docs/PROJECT_ARCHIVE_RUNTIME_STATE_AND_SECURITY_HEADERS_AUDIT.md`, commit `eccf0b635bf2180614d152c81946aaeee9b5051e`. It includes root cause, evidence, solution, alternative, dependencies, security/data implications, tests, approval status and exact next actions for each finding.
+
+**Status:** Inspected; investigated; remediation designed; awaiting Owner approval for archive/security implementation and production ingress changes. No archive generated, no live state/backup/secret read, no deployment/configuration/code/database/permission/protected-record changes. No tests run.
+
+**Cycle acceptance:** distinct archive-exclusion and production security-header audit with complete remediation paths. No issue marked fixed.
+
+**Meaningful cycles completed:** 53  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `794beef30545df4d105266a17bcfa89857554975`  
+**Next cycle:** Cycle 105 — inspect three-layer recovery design/simulator against independent failure domains, shared journals/checkpoints, fencing, reconciliation and safe rejoin; identify unmodeled crash/partition cases. No production failover or infrastructure changes.
