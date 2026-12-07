@@ -15,16 +15,16 @@ D1 = hashlib.sha256(B1).hexdigest()
 D2 = hashlib.sha256(B2).hexdigest()
 TEST_KEY = b"test-only-storage-receipt-key"
 
-def make_receipt(data=B1, *, object_id="object-1", retained_until=5000,
+def make_receipt(data=B1, *, object_id="object-1", object_version="version-0001", retained_until=5000,
                  issuer="test-storage", key=TEST_KEY):
     unsigned = StorageDurabilityReceipt(
-        object_id=object_id, digest=hashlib.sha256(data).hexdigest(),
+        object_id=object_id, object_version=object_version, digest=hashlib.sha256(data).hexdigest(),
         size_bytes=len(data), retained_until=retained_until,
         issuer=issuer, signature="0" * 64,
     )
     signature = hmac.new(key, durability_receipt_payload(unsigned), hashlib.sha256).hexdigest()
     return StorageDurabilityReceipt(
-        object_id=unsigned.object_id, digest=unsigned.digest,
+        object_id=unsigned.object_id, object_version=unsigned.object_version, digest=unsigned.digest,
         size_bytes=unsigned.size_bytes, retained_until=unsigned.retained_until,
         issuer=unsigned.issuer, signature=signature,
     )
@@ -62,7 +62,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
     def test_forged_receipt_signature_is_rejected(self):
         valid = make_receipt()
         forged = StorageDurabilityReceipt(
-            valid.object_id, valid.digest, valid.size_bytes, valid.retained_until,
+            valid.object_id, valid.object_version, valid.digest, valid.size_bytes, valid.retained_until,
             valid.issuer, "f" * 64,
         )
         with self.assertRaisesRegex(CommitRejected, "signature invalid"):
@@ -81,7 +81,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
     def test_receipt_size_mismatch_is_rejected(self):
         valid = make_receipt()
         bad = StorageDurabilityReceipt(
-            valid.object_id, valid.digest, valid.size_bytes + 1,
+            valid.object_id, valid.object_version, valid.digest, valid.size_bytes + 1,
             valid.retained_until, valid.issuer, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "byte length"):
@@ -92,16 +92,30 @@ class AtomicFencedCommitTests(unittest.TestCase):
         with self.assertRaisesRegex(CommitRejected, "object identifier"):
             self.request("missing-object", receipt=receipt)
 
+    def test_immutable_object_version_is_required(self):
+        receipt = make_receipt(object_version="")
+        with self.assertRaisesRegex(CommitRejected, "object version"):
+            self.request("missing-object-version", receipt=receipt)
+
+    def test_object_version_is_covered_by_receipt_signature(self):
+        valid = make_receipt()
+        tampered = StorageDurabilityReceipt(
+            valid.object_id, "version-0002", valid.digest, valid.size_bytes,
+            valid.retained_until, valid.issuer, valid.signature,
+        )
+        with self.assertRaisesRegex(CommitRejected, "signature invalid"):
+            self.request("tampered-version", receipt=tampered)
+
     def test_malformed_receipt_field_types_are_rejected(self):
         valid = make_receipt()
         malformed = StorageDurabilityReceipt(
-            valid.object_id, valid.digest, "11", valid.retained_until,
+            valid.object_id, valid.object_version, valid.digest, "11", valid.retained_until,
             valid.issuer, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "byte length"):
             self.request("malformed-size", receipt=malformed)
         malformed_issuer = StorageDurabilityReceipt(
-            valid.object_id, valid.digest, valid.size_bytes, valid.retained_until,
+            valid.object_id, valid.object_version, valid.digest, valid.size_bytes, valid.retained_until,
             [], valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "issuer"):
