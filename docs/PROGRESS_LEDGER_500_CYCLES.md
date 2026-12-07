@@ -4242,3 +4242,28 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** 4de510d61d051da6b88c803632960d2675049d93  
 **Next cycle:** Cycle 148 — inspect audit archive read-side structural validation and integrity handling for malformed but hash-matching chunks/index metadata; identify any unsafe trust in parsed archive content. No archive mutation.
+
+## Cycle 148 — Audit archive read-side schema and integrity validation audit
+
+**Objective:** inspect the runtime validation boundary for audit-index.json, chunk metadata and archived AuditLogEntry records before Owner-facing results are returned.
+
+**Evidence:** server/backupManager.ts blob 9d104e748da7a49322f725c874537427a22600b8, lines 1476–1493: readAuditArchiveIndex() validates only top-level format and chunks array before casting metadata. Lines 1668–1707: readArchivedAuditEntries() checks safe basename/path equality and SHA-256, parses JSON and pushes entries when entries is an array; it does not validate chunk ID/count, entry schema, timestamps, severity/outcome, duplicate IDs or bounds. RecursiveEarthStore Owner wrapper is role-gated but returns parsed results without adding schema validation.
+
+**Finding RE-235:** archive reader trusts hash-matching JSON without validating index/chunk/entry schemas. Malformed but parseable data can be returned as audit records, produce misleading/incomplete history, duplicate IDs or UI rendering errors. No malformed archive or UI failure was observed.
+
+**Remediation:** treat parsed JSON as unknown; validate versioned index, chunk metadata, strict filename/hash/count/timestamp/aggregate constraints; validate chunk ID and entry_count against actual entries; validate each AuditLogEntry's required fields, enums, bounds and sensitive-field exclusions; reject duplicates; bound file/chunk/query sizes; return complete/partial/invalid typed status; preserve invalid files untouched. Verify external signatures per RE-232 before calling archives tamper-evident. Alternative: disable archive view for invalid chunks and expose only validated bounded chunks, preserving raw files.
+
+**Verification:** malformed root/index/metadata, traversal, invalid filenames/hash/counts/timestamps, wrong chunk ID/count, invalid entries, duplicate IDs, oversized payload, hash mismatch, hash-matching malformed payload, rewritten index/chunk, wrong signature, missing chunk and unindexed orphan. Assert invalid data never reaches Owner UI as complete, no outside path is read, no archive file is changed and limits prevent memory exhaustion.
+
+**Cross-reference:** RE-232 is authenticity; RE-233 is retention; RE-234 is chunk/index commit-retry consistency. RE-235 is read-side schema validation and is distinct.
+
+**Approval/status:** Owner approval required for archive schema/version changes, validation policy, legacy handling, UI behavior and migration/quarantine. Inspected; solution designed; no code/archive mutation; no runtime tests; not independently verified.
+
+**Deliverable:** docs/AUDIT_ARCHIVE_READ_SCHEMA_VALIDATION_AUDIT.md, commit da8f538f346ab4b536d8660d2e7cc5df75c9de0b.
+
+**Cycle acceptance:** distinct read-side trust-boundary issue with root cause/evidence, preferred/alternative remediation, security/data safeguards and measurable verification criteria.
+
+**Meaningful cycles completed:** 90  
+**Target:** 500  
+**Last verified documentation checkpoint:** da8f538f346ab4b536d8660d2e7cc5df75c9de0b  
+**Next cycle:** Cycle 149 — inspect how archived audit records are rendered and exported to Owner clients; verify that invalid/partial archive status and redaction boundaries survive the API/UI layer. Do not export or expose actual audit contents.
