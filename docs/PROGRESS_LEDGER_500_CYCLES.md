@@ -95,6 +95,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 77 | Audited audit-log archival failure and integrity. Verified active audit logs are retained when archive fails; identified RE-088: orphan chunks can duplicate after index failure/retry; RE-089: archive index has structural but no independent integrity anchor; dedupe only scans 25 recent chunks. | Read-only findings and complete remedies committed; no archive files touched |
 | 78 | Verified backend exposes audit archive status/errors and keeps active logs on archive failure, but OwnerAuthorityView does not render archive health or call archived-audit endpoint. Identified RE-090: audit archive degradation is not visible in primary Owner UI. | Read-only UI/API finding and complete remediation path committed; no archive operations |
 | 79 | Audited backup Owner panel and pre-operation backup gates. Identified RE-091: UI shows archive count but not automatic-pruning policy/deletion or capacity warnings; RE-092: pre-op backup failures return null but critical callers ignore and continue. Confirmed RE-068 manifest mutation occurs during Owner verification workflow. | Read-only findings and remedies committed; no backup operation or source changes |
+| 80 | Audited encrypted restore commit/rollback. Verified exact primary/.last-good byte snapshots, independent SHA-256 rollback, pre-restore backup gate and fail-closed rollback. Identified RE-093: failed restore audit is not durably recorded locally after exact-byte rollback and status flags may reset. | Read-only finding and complete remedy committed; no restore or file operation |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2525,3 +2526,36 @@ Source/UI changes require explicit Owner approval. No backup creation, verificat
 **Cycle acceptance:** two distinct Owner observability/pre-operation gate findings documented with full remediation paths; existing issues cross-referenced.
 
 **Next cycle:** Cycle 80 — review encrypted backup restore confirmation and rollback paths for exact-byte preservation and failures after primary restore commit.
+
+
+## Cycle 80 — Encrypted restore commit, rollback and failure-audit review
+
+**Objective:** inspect encrypted restore confirmation and rollback for exact-byte preservation and durable failure evidence.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`, `confirmEncryptedBackupRestore()` around line 8858 onward.
+
+### Positive controls verified
+- Exact primary and .last-good bytes/hashes captured before restore writes.
+- Mandatory pre-restore backup required; method aborts if unavailable.
+- Staged payload hash and structure checked before restore.
+- Primary written and independently verified before last-good promotion.
+- Rollback restores primary and last-good independently and verifies exact SHA-256.
+- Failed rollback blocks persistence; staged plaintext directory is cleaned in finally.
+
+### RE-093 — Failed restore audit is not durable locally after exact-byte rollback
+- **Root cause/evidence:** catch path appends BACKUP_RESTORE_FAILED only to previousState via pushAuditNoPersist; restores exact pre-attempt primary/last-good bytes; does not persist the failure event locally; only starts best-effort Supabase audit sync. If rollback succeeds, prior persistence error/timestamp are restored.
+- **Impact:** immediate API error is returned, but after restart the restore failure may have no local durable audit record and backup status may not show the failed attempt.
+- **Solution:** separate append-only restore-attempt journal with attempt ID, backup ID, pre/post hashes, phase, failure and rollback result; write independently without changing the exact files being rolled back.
+- **Alternative:** signed append-only audit archive record plus a durable staging journal.
+- **Dependencies/security/data:** RE-067/068, RE-088/089, RE-060/073; no passphrases/tokens/decrypted payloads in journal.
+- **Verification:** inject failure at each restore phase; prove exact original bytes restored and failure record survives restart; show degraded state if journal write fails.
+- **Approval:** source/audit format changes require Owner review.
+- **Exact next action:** design restore-attempt journal schema and append protocol.
+
+### Deliverable and preservation
+Created `docs/ENCRYPTED_RESTORE_ROLLBACK_AUDIT.md`, commit `b476871d016f650e84d49b92fce8be8dca8ba510`. Read-only inspection; no backup, manifest, encrypted bundle, passphrase, staged import, primary or last-good file accessed or changed; no tests run; no source/data/database/permission/secret/canonical-root/protected-descendant changes.
+
+**Cycle acceptance:** positive exact-byte rollback controls verified at source level and one new failure-audit gap has a complete remediation path.
+
+**Next cycle:** Cycle 81 — inspect encrypted backup export/import cryptographic envelope, key derivation, authentication and metadata binding without handling live secrets or backup files.
