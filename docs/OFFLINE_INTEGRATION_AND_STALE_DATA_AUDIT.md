@@ -68,3 +68,18 @@ The per-user key mitigates direct cross-account snapshot loading in the current 
 - **Last verified documentation checkpoint:** pending ledger update after this audit commit.
 
 **Cycle acceptance:** a distinct stale-data presentation weakness is documented, and two prior offline findings are corrected with direct call-site evidence. Active versus latent behavior and the absence of direct snapshot server overwrite are explicitly distinguished.
+
+
+## Supplementary findings — Cycle 193 (no additional cycle count)
+
+### RE-310 — offline desktop preference changes are optimistic-only, not durably saved
+
+`handleUpdatePreferences()` updates React state, then returns immediately when `navigator.onLine` is false. It does not write a durable local preference record or enqueue the patch. A reload loses the apparent change. Preferred solution: Owner-approved actor-scoped preference outbox with revision-aware reconciliation; safe alternative: disable offline preference edits and label them unsaved. Verify persistence across reload, storage failure behavior, account isolation and conflict handling. No code or preference data was changed.
+
+### RE-311 — offline status and RECOIN controls do not accurately communicate mutation coverage
+
+The desktop tooltip says “local mutations saved locally”, but the active offline queue is limited to descendant create/evolve operations. Desktop preference updates are not queued, and `RecoinEconomyView` receives no connectivity/cache-age props; contribution, value-registration, transfer and Owner-policy controls remain enabled and fail only after a direct API request. Preferred solution: derive “saved locally” only from a verified durable queue receipt; pass connectivity/cache provenance into RECOIN; label cached balances and mark financial writes online-only until RE-299's approved outbox exists. Safe alternative: disable those writes offline and show a clear explanation. The API-error cached-source indicator issue is already RE-303 and is not recounted. Owner approval required for UI/financial-state changes. No transaction was attempted.
+
+**Evidence:** `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/components/desktop/DesktopEnvironment.tsx` blob `edf0466e844272e5d5706a2acba6a3163c30c905`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `src/components/DescendantForgeView.tsx` blob `643ebae0148ed8e9a3fbdbccd37faa23fd746d85`.
+
+**Status:** statically inspected; solutions and safe alternatives documented; no source/state/queue/financial/cache change; no runtime tests. These supplementary findings do not change the Cycle 193 tally.
