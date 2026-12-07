@@ -4043,3 +4043,35 @@ Re-inspected PR #33 `server/sessionRepository.ts` lines 50–103 and 152–212. 
 The parent-directory ownership/mode and symlink trust gap is already captured as RE-227; `syncDirectory()` and pathname-based writes use the configured parent path, so the same verified-private-directory/handle-relative remediation applies. Session backup/restore and signing-key recovery remain a separate previously tracked gate; this revalidation did not prove a complete backup/restore drill. No additional distinct root cause was established and no meaningful cycle was counted. No file, marker, session, backup or key was read from a live runtime or changed.
 
 **Next task:** Cycle 141 — inspect whether the dedicated session repository file and signing-key rotation/recovery material are included in the existing backup, restore and operator-recovery design. Establish a non-destructive recovery path and acceptance criteria; do not copy, rotate, restore or mutate any live session/key artifact.
+
+## Cycle 141 — Authentication session backup/restore integration verification audit
+
+**Objective:** verify the separation between the dedicated SessionRepository file and application-state backups/restores, and determine whether existing regression tests actually exercise the live Owner-confirmed restore path.
+
+**Evidence:**
+- PR #33 docs/SESSION_SIGNING_KEY_ROTATION.md states that application-state restore leaves the separate session repository unchanged.
+- tests/backupManager.test.ts blob 3efbff033498be76f595d21a0c7ab3692bf405a0, lines 140–181, creates and revokes a session, creates an application-state archive, then calls readVerifiedBackupState(); it asserts unchanged session bytes and persistent revocation.
+- readVerifiedBackupState() in server/backupManager.ts blob be580f01ee954a2a05209dbc21abf296e9124b72, lines 662–675, verifies and reads the archive into memory; it does not perform live application-state replacement.
+- Actual Owner-confirmed restore is RecursiveEarthStore.confirmEncryptedBackupRestore() in server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3, around lines 8870–9050. It stages/validates the encrypted candidate, writes primary and .last-good, verifies and updates the application-state store. It does not import or call SessionRepository; this is a positive separation control.
+- The key-rotation runbook states production backup/restore drills and multi-instance recovery have not been executed.
+
+**Finding RE-228:** the existing regression test's title/runbook description imply full application-state restore isolation, but the test only exercises archive creation/readback. It does not invoke confirmEncryptedBackupRestore(), so end-to-end restore isolation is not proven by this test. No session corruption or resurrection was observed.
+
+**Positive controls:** session file excluded from ordinary application-state archive; .gitignore excludes the session file and temp files; application-state restore path writes primary/last-good state only; safe disaster recovery is fail closed, require reauthentication, create a fresh empty session repository and rotate/invalidate signing keys as required; never restore an older session snapshot without revocation reconciliation or full token invalidation.
+
+**Remediation:** add a true integration test using a temporary RecursiveEarthStore, separate SessionRepository, active and revoked sessions, encrypted backup preview and actual Owner-confirmed restore. Assert exact session-file bytes unchanged after success and injected restore failures, revoked session remains revoked after restart, active session remains governed by the separate repository, and no session records, bearer tokens or signing keys are present in the archive. Correct runbook language so helper-level archive read is not described as a full restore drill.
+
+**Alternative:** immediately rename/correct the helper-level test description and keep end-to-end restore isolation explicitly unverified until the integration test is available. This is an interim documentation correction, not production acceptance.
+
+**Dependencies and verification:** disposable integration fixture, Owner test identity, failure injection around primary write/readback/rollback, archive-content inspection and platform filesystem matrix. Verify actual restore path, unchanged session bytes on success and all failures, revoked session after restart, and controlled session-store-loss/key-rotation behavior.
+
+**Approval/status:** Owner approval required for test/code changes, session backup policy, separate session-store backups, recovery/key changes and production procedure. Inspected; issue and test-scope discrepancy confirmed; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No backup, session, key, database, production state or deployment changed.
+
+**Deliverable:** docs/AUTH_SESSION_BACKUP_RESTORE_INTEGRATION_AUDIT.md, commit 4f9b3abc69465237395b58b194489a04df1c4a20.
+
+**Cycle acceptance:** distinct test-coverage and documentation-accuracy gap with root cause, evidence, preferred/alternative remediation, security/data safeguards, implementation sequence and measurable verification criteria.
+
+**Meaningful cycles completed:** 83
+**Target:** 500
+**Last verified documentation checkpoint:** 4f9b3abc69465237395b58b194489a04df1c4a20
+**Next cycle:** Cycle 142 — inspect the session-store-loss recovery and HMAC key-rotation test/CI coverage; determine whether the documented empty-store/key-invalidation procedure is executable and independently verified in a disposable environment. Do not rotate or access live secrets or session artifacts.
