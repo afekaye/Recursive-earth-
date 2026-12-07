@@ -1,20 +1,15 @@
-import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
-
 from durable_snapshot_filesystem import DurableSnapshotStore, SnapshotError, SnapshotQuarantined
-
 
 class CrashAt:
     def __init__(self, target):
         self.target = target
-
     def __call__(self, point):
         if point == self.target:
             raise RuntimeError("simulated process interruption at " + point)
-
 
 class DurableSnapshotFilesystemTests(unittest.TestCase):
     def setUp(self):
@@ -33,21 +28,19 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         self.assertEqual(current["sequence"], 1)
         self.assertTrue((self.root / old["snapshot"]).exists())
 
-    def test_crash_after_transaction_fsync_keeps_old_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_transaction_fsync"))
+    def _old_commit_survives(self, point):
+        store = DurableSnapshotStore(self.root, CrashAt(point))
         with self.assertRaises(RuntimeError):
             store.install(b"candidate", 1)
         recovered, data = DurableSnapshotStore(self.root).recover()
         self.assertEqual(recovered["sequence"], 0)
         self.assertEqual(data, b"committed-v0")
 
+    def test_crash_after_transaction_fsync_keeps_old_commit(self):
+        self._old_commit_survives("after_transaction_fsync")
+
     def test_crash_after_snapshot_file_fsync_keeps_old_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_snapshot_file_fsync"))
-        with self.assertRaises(RuntimeError):
-            store.install(b"candidate", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
-        self.assertEqual(recovered["sequence"], 0)
-        self.assertEqual(data, b"committed-v0")
+        self._old_commit_survives("after_snapshot_file_fsync")
 
     def test_crash_after_snapshot_replace_keeps_old_commit_and_removes_candidate(self):
         store = DurableSnapshotStore(self.root, CrashAt("after_snapshot_replace"))
@@ -60,45 +53,28 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         self.assertFalse(candidate.exists())
 
     def test_crash_after_snapshot_directory_fsync_keeps_old_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_snapshot_directory_fsync"))
-        with self.assertRaises(RuntimeError):
-            store.install(b"candidate", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
-        self.assertEqual(recovered["sequence"], 0)
-        self.assertEqual(data, b"committed-v0")
+        self._old_commit_survives("after_snapshot_directory_fsync")
 
     def test_crash_after_manifest_file_fsync_keeps_old_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_manifest_file_fsync"))
-        with self.assertRaises(RuntimeError):
-            store.install(b"candidate", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
-        self.assertEqual(recovered["sequence"], 0)
-        self.assertEqual(data, b"committed-v0")
+        self._old_commit_survives("after_manifest_file_fsync")
 
-    def test_crash_after_manifest_replace_recovers_new_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_manifest_replace"))
+    def _new_commit_recovers(self, point):
+        store = DurableSnapshotStore(self.root, CrashAt(point))
         with self.assertRaises(RuntimeError):
             store.install(b"committed-v1", 1)
         recovered, data = DurableSnapshotStore(self.root).recover()
         self.assertEqual(recovered["sequence"], 1)
         self.assertEqual(data, b"committed-v1")
+
+    def test_crash_after_manifest_replace_recovers_new_commit(self):
+        self._new_commit_recovers("after_manifest_replace")
         self.assertFalse((self.root / "INSTALLING.json").exists())
 
     def test_crash_after_manifest_directory_fsync_recovers_new_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_manifest_directory_fsync"))
-        with self.assertRaises(RuntimeError):
-            store.install(b"committed-v1", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
-        self.assertEqual(recovered["sequence"], 1)
-        self.assertEqual(data, b"committed-v1")
+        self._new_commit_recovers("after_manifest_directory_fsync")
 
     def test_crash_after_transaction_cleanup_recovers_new_commit(self):
-        store = DurableSnapshotStore(self.root, CrashAt("after_transaction_cleanup"))
-        with self.assertRaises(RuntimeError):
-            store.install(b"committed-v1", 1)
-        recovered, data = DurableSnapshotStore(self.root).recover()
-        self.assertEqual(recovered["sequence"], 1)
-        self.assertEqual(data, b"committed-v1")
+        self._new_commit_recovers("after_transaction_cleanup")
 
     def test_tampered_snapshot_is_quarantined(self):
         current = json.loads((self.root / "CURRENT.json").read_bytes())
@@ -111,6 +87,13 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         with self.assertRaises(SnapshotQuarantined):
             DurableSnapshotStore(self.root).recover()
 
+    def test_malformed_transaction_marker_is_quarantined_and_preserved(self):
+        marker = self.root / "INSTALLING.json"
+        marker.write_text("{}")
+        with self.assertRaises(SnapshotQuarantined):
+            DurableSnapshotStore(self.root).recover()
+        self.assertTrue(marker.exists())
+
     def test_sequence_rollback_and_concurrent_install_marker_are_blocked(self):
         with self.assertRaises(SnapshotError):
             self.store.install(b"rollback", 0)
@@ -122,7 +105,6 @@ class DurableSnapshotFilesystemTests(unittest.TestCase):
         (self.root / "CURRENT.json").unlink()
         with self.assertRaises(SnapshotQuarantined):
             DurableSnapshotStore(self.root).recover()
-
 
 if __name__ == "__main__":
     unittest.main()
