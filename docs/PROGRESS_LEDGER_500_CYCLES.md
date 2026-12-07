@@ -4844,3 +4844,8 @@ Read-only reinspection of `server.ts` confirms the current code now supports `RE
 **Last verified documentation checkpoint:** `2396628d4d03336e629f6b5eb9c6f24daaa931cc`  
 **Next cycle:** Cycle 167 — audit Owner claim/password bootstrap rate limiting and scrypt resource bounds, ensuring claim-secret verification, account claim state and first-run failure handling are protected before expensive operations. Read-only; do not submit claim attempts or inspect secret values.
 
+
+
+### Non-counted revalidation — RE-092 pre-operation backup gate caller inventory expansion
+
+Current `server/store.ts` full-file inspection confirms RE-092 remains unresolved and expands beyond the original two callers. Of nine call sites, two restore operations correctly check the backup result and abort on null; seven ignore it and proceed: `claimOwnerPassword` (~2671), `updateUserGovernance` (~2967), `updatePolicies` (~3005), `updateSector` (~3093), `hydrateAndSyncSupabase` (~4874), `updateRecoinPolicy` (~6096), and `updateCreationLifecycle` (~7321). The two guarded examples are `restoreEcosystemCheckpoint` (~5905) and `confirmEncryptedBackupRestore` (~8921). This is a revalidation/scope expansion of the same RE-092 root cause, not a new finding and not counted. The original audit `docs/BACKUP_OWNER_VISIBILITY_AND_PREOP_GATES.md` was expanded in commit `5374b67d5520bd9330ba082d4a5a932e68865df9`. **Exact next action:** prepare a typed mandatory backup gate for all seven unguarded callers, using the two guarded restore paths as the reference, with fault-injection tests before source implementation approval. No source/data/backup/database changes or tests were performed.
