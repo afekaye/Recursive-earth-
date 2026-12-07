@@ -113,6 +113,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 95 | Designed additive RECOIN full-history, double-entry, idempotency, genesis/opening-balance and versioned snapshot architecture, with phased read-only inventory, isolated rehearsal and approval-gated rollout. | Design-only artifact committed; no SQL, balances, ledgers, wallets or cloud sync changed |
 | 96 | Built source-defined wallet opening-balance model and audited startup loader. Identified RE-118: startup seeds wallets despite existing ledger history; RE-119: malformed ledger can be replaced with []; RE-120: startup migration persists even if pre-migration backup fails. | Read-only findings and full remediation paths committed; no wallet/backup/data changes |
 | 97 | Mapped all RECOIN reward call sites and auth routes. Identified RE-121 login rewards bypass daily cap; RE-122 canned sandbox earns verified-fix reward; RE-123 challenge reward lacks independent validation; RE-124 BALANCE uses heuristic scores; RE-125 reward falsely sets owner_approved; RE-126 double-credits intelligence pool; RE-127 ULVEES claims Treasury source without debit; RE-128 NEGATIVE/BALANCE routes bypass sector access and expose global challenges. | Read-only critical findings and complete remedies committed; no financial/permission actions |
+| 98 | Audited LOVE contribution, value registry and ULVEES commit flow. Refined RE-125: verified/owner-approved flags are derived from reward outcome; pending/zero-reward contributions can be marked verified and valued. Identified RE-129 split persistence and RE-130 evidence hash omits evidence payload. | State-machine design and remedies committed; no contribution/financial operations |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -3108,3 +3109,28 @@ Reward, accounting, sector access and Owner approval changes require separate Ow
 **Cycle acceptance:** eight distinct reward/provenance/authorization findings have complete remediation paths. RE-125 and RE-128 are critical Owner authority/access issues.
 
 **Next cycle:** Cycle 98 — audit Owner approval/value-registry and ULVEES persistence; design isolated states separating submission, verification, approval and settlement; no financial actions.
+
+
+## Cycle 98 — LOVE approval, value registry and ULVEES settlement audit
+
+**Objective:** inspect contribution lifecycle, Owner approval, evidence provenance and financial settlement persistence.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: submitLoveContribution around lines 7961–8067; awardVerifiedRecoin around 6230; registerValueAsset around 8070.
+- LOVE flow calls awardVerifiedRecoin (which persists wallet/ledger) before creating and persisting value_registry, ulvees_exchanges and love_contributions.
+
+### Findings
+- **RE-125 refinement:** owner_approved becomes true for non-Owner when reward >0; contribution status is verified for every outcome except blocked_anti_gaming, including pending/zero-award cases; zero reward still falls back to positive valuation_units.
+- **RE-129:** reward and contribution/value/ULVEES records are committed in separate persistToDisk calls; crash/failure can leave orphan reward or incomplete records.
+- **RE-130:** provenance hash covers only valId/title/email, not the evidence payload; evidence is truncated to 140 chars in registry. Hash does not prove the supporting evidence.
+- **RE-127 refinement:** ULVEES status is marked settled when reward >0, but source Treasury is not debited and no posting/transaction receipt is linked.
+
+### Deliverable
+Created `docs/RECOIN_LOVE_APPROVAL_ULVEES_STATE_MACHINE.md`, commit `3a5691b06be318cb6cf1e27797ce57fe1b6985ce`. It defines separate submission, screening, evidence, independent review, Owner approval, settlement and reversal states; atomic persistence; evidence hashing and acceptance tests.
+
+### Approval and preservation
+Financial persistence, approval workflow and evidence schema changes require Owner review. No contribution, value registry, ULVEES exchange, wallet, ledger, database, permission, backup, secret, canonical root or protected descendant changed. No tests or financial operations executed.
+
+**Cycle acceptance:** split-commit and provenance issues have full remediation paths and a coherent state-machine design.
+
+**Next cycle:** Cycle 99 — audit RECOIN transfer and treasury/reserve source/destination semantics, then design a read-only accounting reconciliation report; no transfers or balance changes.
