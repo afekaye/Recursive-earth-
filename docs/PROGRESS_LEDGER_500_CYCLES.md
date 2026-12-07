@@ -5765,3 +5765,26 @@ Each finding has root cause, source evidence, preferred and alternative remedies
 **Target:** 500  
 **Last verified documentation checkpoint:** `7fb81dc6c895cd7b81f87076a7f35d52e474da1e` (Cycle 198 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 199 — audit security incident persistence, append-only archive integrity, alerting, retention and owner recovery paths. Read-only; do not generate test incidents or alter security records.
+
+
+## Cycle 200 — encrypted restore rollback, audit and seal consistency audit
+
+**Objective:** inspect encrypted restore failure handling, exact disk rollback, in-memory state, restore-attempt audit durability, descendant seal behavior and post-restore consistency. Read-only; no restore or failure injection.
+
+**Positive controls:** exact primary/.last-good bytes and hashes are snapshotted; primary candidate is read back/hash/structure/count verified before last-good promotion; caught failure restores both files independently and verifies exact hashes; failed rollback blocks persistence; existing injected test checks exact-byte rollback after primary write and before last-good promotion.
+
+**Finding:**
+- **RE-318:** on caught restore failure, the code restores exact original primary/.last-good bytes, resets memory to the previous snapshot, appends `BACKUP_RESTORE_FAILED` only with `pushAuditNoPersist()`, and does not persist that failure receipt. The earlier `BACKUP_RESTORE_APPROVED` entry is also absent from active disk after exact rollback (it may exist in the pre-operation backup, which does not contain the later failure outcome). The running process has the failure event in memory, but restart loses the terminal failure record. Remedy: separate append-only restore-operation journal with durable attempt-start and terminal outcome receipts, independent hashes and Owner-only diagnostics; alternative immutable sidecar receipt. Owner approval required.
+- **Revalidations:** RE-306/307 seal-map clearing/re-sign on rollback/restore remains open; prior last-good read-back and directory-fsync findings remain open. Not duplicated.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; report `docs/ENCRYPTED_RESTORE_ROLLBACK_AUDIT_DURABLE_FAILURE_RECEIPTS.md`, commit `b0c93af29a0fcbff442ad2f7893cff531696d8da`.
+
+**Status:** inspected; RE-318 confirmed statically; preferred/alternative remedies documented; no restore, backup, state, seal, source, database, Supabase or production change; no local runtime/failure-injection test; not independently verified.
+
+**Cycle acceptance:** one distinct recovery-audit durability finding has root cause, evidence, alternatives, dependencies, security/data implications, Owner approval status and measurable verification criteria.
+
+**Meaningful cycles completed:** 146  
+**Target:** 500  
+**Last verified documentation checkpoint:** `b0c93af29a0fcbff442ad2f7893cff531696d8da` (Cycle 200 audit report; ledger update follows).  
+**Next cycle:** Cycle 201 — read-only audit of Owner backup verification/reporting visibility and whether archive, state, index, manifest, quarantine and recovery-journal errors are exposed completely without leaking sensitive paths or payload data. Do not create, verify, export, import or restore backups.
+
