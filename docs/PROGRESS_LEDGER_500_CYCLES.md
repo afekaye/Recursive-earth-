@@ -5420,3 +5420,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `1724ff69966c77701d04e2c0736351eab93590f8` (Cycle 189 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 190 — audit RECOIN offline synchronization and conflict reconciliation for wallet/ledger mutations, including idempotency, ordering, stale snapshots, replay and double-spend prevention. Read-only; do not sync or mutate live economic state.
+
+
+## Cycle 190 — RECOIN offline synchronization and conflict-reconciliation audit
+
+**Objective:** inspect offline wallet/ledger queue, reconnect reconciliation, idempotency, ordering, stale snapshots, replay and double-spend prevention. Read-only; no offline queue operation, sync or transaction.
+
+**Positive controls:** generic IndexedDB queue uses real transactions and distinguishes unavailable storage from empty queue; sorts by creation time/ID; descendant reconcile uses fixed base revision, processed IDs, policy checks and persistence-failure rollback. Supabase cloud sync remains explicitly disabled.
+
+**Finding RE-299:** `apiRequest()` performs direct fetch and throws on network failure; `RecoinEconomyView` posts transfers directly; `/api/sync/reconcile` and `reconcileOfflineMutations()` support only descendant creation/evolution; only descendant sync revision exists. No RECOIN outbox, wallet revision, reservation/hold or conflict resolver exists. Remedy: dedicated offline draft-intent queue with user binding, idempotency key, wallet revision, expiry, server revalidation and atomic commit; alternative is online-only RECOIN actions until approved. Owner approval required.
+
+**Revalidations:** RE-287 transfer idempotency; RE-286 immutable ledger/idempotency index; RE-160 durable persistence before queue acknowledgement. Descendant processed-ID window is not treated as a RECOIN control.
+
+**Evidence:** `src/lib/offlineSync.ts` blob `b?`; `src/lib/api.ts` blob `b?`; `src/components/desktop/RecoinEconomyView.tsx` blob `0f6d16cdcbd5d0da52a48eece3613b4e290c9aa8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/RECOIN_OFFLINE_SYNC_AND_CONFLICT_AUDIT.md`, commit `c015d0038058639f88586b83adaf68bb7e3a1e1b`, verified fetched blob `e132c4b4829d76a2c0b5a2791b53d177b3599d01`.
+
+**Status:** inspected; RE-299 capability absence confirmed statically; design and online-only alternative documented; RE-286/287/160 revalidated; no source/state/sync/database/Supabase changes or runtime tests.
+
+**Cycle acceptance:** missing offline economic capability has evidence, root cause, preferred design, alternative, dependencies, security/data implications, approval status and measurable criteria.
+
+**Meaningful cycles completed:** 131  
+**Target:** 500  
+**Last verified documentation checkpoint:** `c015d0038058639f88586b83adaf68bb7e3a1e1b` (Cycle 190 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 191 — audit local offline queue identity isolation, persistence limits, queue corruption/recovery, payload size and logout/account-switch behavior. Read-only; do not enqueue or clear user queue data.
