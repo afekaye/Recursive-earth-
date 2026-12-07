@@ -543,15 +543,20 @@ test('pending RECOIN approvals fail closed when the requested amount would excee
       verified_source_type: 'test', verified_source_id: 'cap-pending-1',
       dedupeKey: 'cap-pending-1',
     });
-    assert.equal(store.decidePendingRecoinAward(first.entry!.id, 'approve', owner).ok, true);
     const second = store.awardVerifiedRecoin({
       recipient: steward, amount: 15, reason: 'Second pending award exceeds cap',
       verified_source_type: 'test', verified_source_id: 'cap-pending-2',
       dedupeKey: 'cap-pending-2',
     });
+    assert.equal(first.entry?.status, 'pending_owner_approval');
+    assert.equal(second.entry?.status, 'pending_owner_approval',
+      'both requests are pending before either Owner decision is made');
+
     const internal = store as unknown as { state: { recoin_ledger: any[] } };
     const firstEntry = internal.state.recoin_ledger.find(entry => entry.id === first.entry!.id)!;
     firstEntry.created_at = new Date(Date.now() - 86_400_000).toISOString();
+    assert.equal(store.decidePendingRecoinAward(first.entry!.id, 'approve', owner).ok, true);
+
     const before = JSON.stringify(store.getRecoinState(owner).ledger);
     const result = store.decidePendingRecoinAward(second.entry!.id, 'approve', owner);
     assert.equal(result.ok, false);
