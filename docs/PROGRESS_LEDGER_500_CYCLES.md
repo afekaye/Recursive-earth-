@@ -4724,3 +4724,30 @@ A read-only inventory of the remaining server-side Supabase clients confirms RE-
 The central validator must gate getSupabaseAdmin, getSupabaseAnon, verifySupabaseReadWrite and verifySupabaseRlsProtection. Fixing only src/lib/supabaseCheck.ts would leave auth/sync exposed. This is the same RE-249 root cause, not a second finding and not counted. No env values, keys or network calls were used. The Cycle 162 audit document was updated in commit ac0220ae7245af47dd921964813b57883e9ad4fa.
 
 **Next meaningful task:** Cycle 163 — audit the client integrity telemetry endpoint's authentication, rate limiting, input validation and audit persistence; determine whether an untrusted browser can forge/spam security signals or inject unbounded details. No telemetry event will be submitted.
+
+
+## Cycle 163 — Client integrity telemetry abuse and persistence audit
+
+**Objective:** inspect authenticated telemetry ingestion, server-side rate limiting, input bounds, incident/audit persistence and client-side deduplication. Read-only source inspection; no telemetry event or network request was made.
+
+**Finding RE-250:** `POST /api/security/telemetry-event` is authenticated and bounds signal/details to 80/300 characters, but explicitly sets `trackAnomaly: false` and has no separate server-side per-actor quota in the inspected route. Browser `reportedSignals` deduplication is page-local and bypassable by direct API calls or a new page instance. Each accepted event calls `recordSecurityIncident()`, which calls `recordAudit()` (including a synchronous persist) and then calls `persistToDisk()` again. Incident list is capped at 300, but each event still creates audit history and two synchronous state persistence passes. This creates an authenticated audit-noise and disk/CPU I/O amplification path; no direct privilege escalation or isolation was identified, and no runtime exploitation was attempted.
+
+**Positive controls:** route requires authentication; server fixes event category/severity/action; input strings are truncated; browser monitor deduplicates signal names within a page lifecycle; security incident list is bounded to 300.
+
+**Root cause:** client telemetry is treated as low-trust and excluded from the anomaly limiter, but no independent ingestion quota replaces it; persistence is duplicated across nested store methods.
+
+**Preferred solution:** Owner-approved per-actor server-side token bucket/sliding-window quota with 429/Retry-After; do not auto-isolate users for telemetry quota exhaustion; retain strict schema/body bounds; distinguish client-reported observations from server-verified incidents; refactor combined incident/audit persistence to one durable write with explicit failure handling; bounded limiter memory and shared atomic limiter if/when multi-instance deployment exists.
+
+**Alternative:** bounded in-process per-actor token bucket with expiry/eviction as temporary single-process containment, with documented multi-instance limitations and quota-summary aggregation. Preserve auditability; do not silently discard accepted records.
+
+**Dependencies/resources:** Owner-approved quota/window and retention semantics; bounded limiter; persistence seam; disposable auth/store test harness.  
+**Security/data implications:** no Owner permission or authority change; no database/Supabase changes; avoid automatic isolation for low-trust client telemetry; preserve event provenance and audit history.  
+**Verification criteria:** unauthenticated rejection; valid payload handling; type/size validation; quota+1 receives 429; no automatic actor isolation; bounded/expiring limiter map; direct API bypass still throttled; one intended durable write; injected persistence failure not acknowledged as success; full persistence/authorization tests, type checks and isolated load test.  
+**Approval/status:** Owner approval required before production behavior, quota, retention or persistence changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
+**Deliverable:** `docs/CLIENT_INTEGRITY_TELEMETRY_ABUSE_AUDIT.md`, commit `0cd6189b7474b3b199366c0757c46eceb3a74341`.  
+**Cycle acceptance:** distinct authenticated telemetry resource-amplification weakness with evidence, root cause, bounded impact, remediation, alternative, dependencies and measurable verification criteria.  
+**Meaningful cycles completed:** 104  
+**Target:** 500  
+**Last verified documentation checkpoint:** `0cd6189b7474b3b199366c0757c46eceb3a74341`  
+**Next cycle:** Cycle 164 — read-only audit of global request parsing and rate-limit coverage, including unauthenticated JSON parsing cost and consistency between endpoint-specific protections. Do not send live requests or load-test production.
+
