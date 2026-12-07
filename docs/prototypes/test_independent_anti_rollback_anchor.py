@@ -34,6 +34,20 @@ class AntiRollbackAnchorTests(unittest.TestCase):
         with self.assertRaises(AnchorUnavailable):
             self.gate.authorize(7, D0)
 
+    def test_anchor_ahead_after_crash_recovers_only_matching_staged_candidate(self):
+        current = self.gate.authorize(7, D0)
+        self.gate.commit(current, 8, D1)
+        with self.assertRaises(Exception):
+            self.gate.authorize(7, D0)
+        recovered = self.gate.recover_candidate(7, D0, 8, D1)
+        self.assertEqual(recovered.epoch, 8)
+
+    def test_anchor_ahead_without_matching_candidate_requires_quarantine(self):
+        current = self.gate.authorize(7, D0)
+        self.gate.commit(current, 8, D1)
+        with self.assertRaises(Exception):
+            self.gate.recover_candidate(7, D0, 8, D2)
+
     def test_commit_advances_anchor_exactly_one_epoch(self):
         current = self.gate.authorize(7, D0)
         updated = self.gate.commit(current, 8, D1)
