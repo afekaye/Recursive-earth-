@@ -4004,3 +4004,34 @@ Re-inspected the active queue producers and consumers against RE-154. `Descendan
 **Target:** 500  
 **Last verified documentation checkpoint:** `1241b8d6fb069a02ee474734acaef50de171f9ca`  
 **Next cycle:** Cycle 138 — reconcile the authentication session/revocation data-flow across main, PR #33 and PR #36 call sites; establish whether any remaining caller bypasses the dedicated SessionPersistence boundary or whether all remaining gaps are already covered. No code, session or database changes.
+
+## Non-counted revalidation — Cycle 138: session/revocation call-site reconciliation
+
+Traced the PR #33 authentication flow end-to-end. The draft instantiates `LocalSessionPersistence(SessionRepository)`, but signed-token middleware still checks `store.isSessionRevoked(payload.sid)` before calling `sessionPersistence.authorize()`. Logout first persists through `sessionPersistence.revoke()`, then calls `store.revokeSession(req.sessionId)`; the second result is not checked. This confirms the competing revocation-authority issue already captured in Cycle 137's design, rather than establishing a new root cause. The design document was refined with exact call-site evidence and an acceptance requirement that route-level auth/logout use one authoritative repository. No source, session or database changed; no cycle counted.
+
+## Cycle 139 — Authentication lock-path symlink and directory trust audit
+
+**Objective:** inspect the filesystem trust boundary around PR #33's lock directory, owner metadata and configured session-file parent directory; compare lock-path protections with session-file protections and existing tests.
+
+**Evidence:**
+- PR #33 head `10257a9be088905968bbc89062aea0d87f4677ce`; `server/sessionRepository.ts` blob `015583e1d3b528b03bff60d9cd43152acff7006c`, lines 43–47, 107–112 and 120–128: configurable session path; existing parent directory is not independently checked for owner/mode; `statSync(lockPath)` and `readFileSync(ownerPath)` follow path symlinks.
+- The `mkdirSync(parent, { mode: 0o700 })` call does not tighten permissions on an already-existing directory.
+- `tests/sessionRepository.test.ts` blob `e919e9d6fc7bc3c9cd1c453c45cde21b239965b1` tests a symlink at the session data-file path, but not a symlink/reparse point at the lock path, a symlink swap, or an unsafe existing parent directory.
+- PR #33 is still Draft/unmerged; no production exploit or deployment exposure was established.
+
+**Finding RE-227:** lock-path inspection follows symlinks and assumes existing parent-directory protection without verifying ownership/permissions. If an untrusted local actor can write in the configured parent directory, a malicious lock-path symlink or path replacement may interfere with lock acquisition/recovery and cause denial-of-service or lock-ownership confusion. This is a conditional local-filesystem threat, not a demonstrated remote exploit.
+
+**Remediation:** use the OS-handle lock adapter with no-follow/reparse-point-safe acquisition and opened-handle identity verification; require a dedicated service-owned, non-group/world-writable session directory; reject unsupported file types, symlinks and unverified filesystems; never read owner metadata through a symlink or auto-delete suspicious artifacts. Temporary alternative: pre-provision and verify a private directory, disable automatic stale-lock reclamation, and fail startup on any unexpected path until the adapter is ready.
+
+**Verification:** deterministic symlink and path-swap tests; unsafe parent directory and hardlink/FIFO/device tests; Windows reparse-point tests; assert target bytes and metadata remain unchanged; verify the actual opened handle, not only the pathname; rerun lock ownership race, SIGKILL release and recovery-marker tests on every supported platform.
+
+**Approval/status:** Owner approval required for source/dependency changes, native adapter selection, filesystem support policy, deployment directory changes and recovery actions. Inspected; investigated; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No source, lock artifact, session, backup, key, database, permission or deployment changed.
+
+**Deliverable:** `docs/AUTH_SESSION_LOCK_PATH_SYMLINK_AND_DIRECTORY_TRUST_AUDIT.md`, commit `49c3066e0e9828da3a3cc52c90e25a35cb1d28a0`.
+
+**Cycle acceptance:** distinct filesystem trust-boundary weakness with conditional threat model, root cause, exact evidence, preferred and temporary alternative remediation, data-preservation safeguards, dependencies and deterministic verification criteria.
+
+**Meaningful cycles completed:** 82  
+**Target:** 500  
+**Last verified documentation checkpoint:** `49c3066e0e9828da3a3cc52c90e25a35cb1d28a0`  
+**Next cycle:** Cycle 140 — inspect the local session repository's parent-directory, session-file and recovery-marker permission/ownership lifecycle end-to-end; determine whether any additional independent exposure exists beyond RE-227 and the lock race. Do not modify files or session artifacts.
