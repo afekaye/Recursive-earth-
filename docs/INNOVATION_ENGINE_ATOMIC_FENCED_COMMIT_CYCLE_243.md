@@ -21,12 +21,11 @@ The test key is deliberately local/test-only. A production design should use asy
 ## Verification plan
 - Candidate substitution rejected with no state mutation.
 - Forged signature and unknown issuer rejected.
-- Short retention and size mismatch rejected.
-- Missing object identifier rejected.
+- Short retention, size mismatch, missing object identifier and malformed receipt field types rejected.
 - Idempotency replay revalidates the exact bytes and receipt.
 - Existing fencing, stale-state and two-writer race cases retained.
+- A dedicated GitHub Actions workflow runs the Python prototype suite on relevant pull requests with read-only repository contents permission.
 - Exact Git blob hashes must match the files executed locally.
-- CI application jobs are reported separately from the Python prototype test suite.
 
 ## Mandatory outstanding remediation register
 | Finding | Current outcome | Remaining blocker | Acceptance criteria | Next action |
