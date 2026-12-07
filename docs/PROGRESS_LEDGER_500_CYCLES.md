@@ -4501,3 +4501,30 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** 96ecc477791def38d782aa72ccf2f98f549174d9  
 **Next cycle:** Cycle 157 — audit ZIP compression behavior and memory amplification for highly compressible/incompressible content, plus archive response streaming vs whole-buffer delivery. Do not generate a project archive.
+
+## Cycle 154 — Offline mutation account ownership and replay boundary audit
+
+**Objective:** trace offline mutation creation, storage, replay, authenticated actor and idempotency scope without reading or changing queue contents.
+
+**Evidence:**
+- `src/components/DescendantForgeView.tsx` blob 643ebae0148ed8e9a3fbdbccd37faa23fd746d85 has two queue producers (create and evolve); records contain random IDs, revision, endpoint/method/payload/time/label but no originating account/session ID.
+- `src/types/recursiveEarth.ts` blob 63d8080a99b1c85dc54f77008f1e11fa5ac2f216 defines OfflineMutation without account ownership.
+- `src/lib/offlineSync.ts` blob 5c2e9fcdde96cc8904ac60a535406dcec0709e8f uses one IndexedDB mutation store keyed only by mutation ID; list/update/clear are not account-scoped.
+- `src/App.tsx` blob e8768b5032441361b394fa0307e70eda5b26eef1 lists and replays the entire queue using the current in-memory bearer token. Sign-out clears auth state but does not partition or clear the queue.
+- `server.ts` blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b authenticates the current request and passes that current actor to `reconcileOfflineMutations`. `server/store.ts` blob 030aee399229c5a0a5975eac80343fec101173f3 applies create/evolve under that actor. Descendant creation attributes creator/ownership and positive-creation reward to the replay actor.
+- Server idempotency uses a shared state-level `processed_tx_ids` list; it is not bound to actor or payload. This overlaps RE-061 and is not recounted.
+- Existing WS-2.3 tests blob 7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8 test replay/restart with the same Owner actor; no cross-account replay test was found in the inspected suite.
+
+**Finding RE-241:** pending offline mutations are not account-bound; a different user signing in on the same browser can submit the prior user's queue under the new user's authenticated identity. This creates possible misattribution of descendant creation/evolution and associated rewards, plus cross-actor idempotency collision. No incident was reproduced.
+
+**Remediation:** account-scoped queue records and storage; preserve and quarantine legacy untagged entries; only replay matching-account records; server-verify actor binding; bind idempotency receipts to actor + transaction ID + canonical payload hash; consider server-issued scoped offline grants for stronger protection. Alternative: preserve but block untagged legacy replay and disable offline create/evolve until the approved contract exists.
+
+**Status:** read-only inspection only; no queue contents accessed, changed, replayed or cleared; no source/schema/SQL/deployment changes; no runtime tests; awaiting Owner approval for queue schema, offline grants and legacy handling.
+
+**Deliverable:** docs/OFFLINE_MUTATION_ACCOUNT_OWNERSHIP_AND_REPLAY_AUDIT.md.
+
+**Cycle acceptance:** distinct account-ownership/replay boundary with traced producer/storage/replay/server paths, data/security/RECOIN implications, preferred/alternative remedy and measurable tests.
+
+**Meaningful cycles completed:** 96  
+**Target:** 500  
+**Next cycle:** Cycle 155 — inspect whether offline mutation revision baselines and server conflict semantics remain valid across multiple queued operations and account-scoped replay; distinguish stale-revision conflicts from authorization failures and verify that no queue item is cleared on ambiguous or incomplete server responses. Read-only only.
