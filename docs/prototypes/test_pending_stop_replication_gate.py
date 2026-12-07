@@ -207,14 +207,14 @@ class PendingStopReplicationGateTests(unittest.TestCase):
                 self.gate.export_json(), self.approval, self.quorum, self.replication
             )
 
-    def test_restore_rejects_control_event_inserted_while_stop_is_active(self):
+    def test_restore_rejects_duplicate_emergency_stop_before_prior_stop_clears(self):
         self.pending_stop()
-        actor, reason, approval, quorum = self.receipts("PAUSE", "bypass-pause", 11)
+        actor, reason, approval, quorum = self.receipts("EMERGENCY_STOP", "bypass-stop", 11)
         self.journal.append(
-            "PAUSE", actor, reason, "bypass-pause",
+            "EMERGENCY_STOP", actor, reason, "bypass-stop",
             approval, quorum, 11, health_ok=True, quorum_available=True,
         )
-        with self.assertRaisesRegex(ControlError, "bypasses the active emergency-stop latch"):
+        with self.assertRaisesRegex(ControlError, "duplicated before the prior stop cleared"):
             PendingStopReplicationGate.restore_json(
                 self.gate.export_json(), self.approval, self.quorum, self.replication
             )
