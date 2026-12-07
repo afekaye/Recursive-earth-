@@ -458,3 +458,101 @@ test('a verified RECOIN reward never substitutes for explicit Owner approval of 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('pending RECOIN awards preserve requested amounts and require Owner approval or rejection', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-owner-decisions-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    store.updateRecoinPolicy({ enabled: true, require_owner_approval_above: 10 }, owner);
+
+    const pending = store.awardVerifiedRecoin({
+      recipient: steward, amount: 25, reason: 'Verified reward requiring Owner decision',
+      verified_source_type: 'test', verified_source_id: 'pending-approval-1',
+      dedupeKey: 'pending-approval-1',
+    });
+    assert.equal(pending.awardedAmount, 0);
+    assert.equal(pending.entry?.status, 'pending_owner_approval');
+    assert.equal(pending.entry?.amount, 0);
+    assert.equal(pending.entry?.requested_amount, 25);
+    assert.equal(
+      store.getEconomyOverview(owner).wallets.find(wallet => wallet.owner_id === steward.id)?.earned_balance,
+      0,
+      'pending award must not credit the recipient wallet'
+    );
+
+    const denied = store.decidePendingRecoinAward(pending.entry!.id, 'approve', steward);
+    assert.equal(denied.ok, false, 'a non-Owner cannot decide a pending award');
+
+    const approved = store.decidePendingRecoinAward(pending.entry!.id, 'approve', owner, 'Evidence reviewed and approved.');
+    assert.equal(approved.ok, true);
+    assert.equal(approved.status, 'awarded');
+    assert.equal(approved.amount, 25);
+    const approvedEntry = store.getRecoinState(owner).ledger.find(entry => entry.id === pending.entry!.id)!;
+    assert.equal(approvedEntry.amount, 25);
+    assert.equal(approvedEntry.owner_decision?.decision, 'approved');
+    assert.equal(approvedEntry.owner_decision?.decided_by_id, owner.id);
+    assert.equal(store.getEconomyOverview(owner).wallets.find(wallet => wallet.owner_id === steward.id)?.earned_balance, 25);
+    assert.equal(store.decidePendingRecoinAward(pending.entry!.id, 'approve', owner).ok, false,
+      'a decided award cannot be approved twice');
+
+    const rejectedPending = store.awardVerifiedRecoin({
+      recipient: steward, amount: 30, reason: 'Second verified reward requiring rejection',
+      verified_source_type: 'test', verified_source_id: 'pending-rejection-1',
+      dedupeKey: 'pending-rejection-1',
+    });
+    assert.equal(rejectedPending.entry?.status, 'pending_owner_approval');
+    const rejected = store.decidePendingRecoinAward(rejectedPending.entry!.id, 'reject', owner, 'Insufficient evidence.');
+    assert.equal(rejected.ok, true);
+    assert.equal(rejected.status, 'rejected_owner');
+    const rejectedEntry = store.getRecoinState(owner).ledger.find(entry => entry.id === rejectedPending.entry!.id)!;
+    assert.equal(rejectedEntry.amount, 0);
+    assert.equal(rejectedEntry.requested_amount, 30);
+    assert.equal(rejectedEntry.owner_decision?.decision, 'rejected');
+    assert.equal(store.getEconomyOverview(owner).wallets.find(wallet => wallet.owner_id === steward.id)?.earned_balance, 25,
+      'rejected award must not credit the recipient wallet');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('pending RECOIN approvals fail closed when the requested amount would exceed the daily cap', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-owner-cap-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    store.updateRecoinPolicy({
+      enabled: true,
+      require_owner_approval_above: 10,
+      daily_user_cap: 30,
+    }, owner);
+    const first = store.awardVerifiedRecoin({
+      recipient: steward, amount: 20, reason: 'First approved pending award',
+      verified_source_type: 'test', verified_source_id: 'cap-pending-1',
+      dedupeKey: 'cap-pending-1',
+    });
+    assert.equal(store.decidePendingRecoinAward(first.entry!.id, 'approve', owner).ok, true);
+    const second = store.awardVerifiedRecoin({
+      recipient: steward, amount: 15, reason: 'Second pending award exceeds cap',
+      verified_source_type: 'test', verified_source_id: 'cap-pending-2',
+      dedupeKey: 'cap-pending-2',
+    });
+    const before = JSON.stringify(store.getRecoinState(owner).ledger);
+    const result = store.decidePendingRecoinAward(second.entry!.id, 'approve', owner);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /daily RECOIN issuance limit/);
+    assert.equal(JSON.stringify(store.getRecoinState(owner).ledger), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
