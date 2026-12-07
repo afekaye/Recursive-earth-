@@ -174,3 +174,39 @@ Read-only source/caller inventory. No backup creation/verification/pruning/resto
 RE-200–202 each have root cause, evidence, solution, alternative, dependencies, security/data implications, verification criteria, approval status and exact next action. Existing RE-155 and related findings remain unresolved and are not marked fixed.
 
 **Next cycle:** Cycle 119 — inspect persistence commit/rollback semantics for every critical mutator; determine whether persistToDisk failure leaves in-memory changes, disk state and API success responses inconsistent, and design a typed durable commit outcome. No live state mutation or fault injection against production data.
+
+
+## 7. RE-203 — Backup creation automatically deletes older backups (revalidation of RE-164)
+
+**Status:** Confirmed current-main behavior; unresolved and prohibited by the Owner's explicit preservation instruction.
+
+### Root cause and evidence
+
+server/backupManager.ts blob 9d104e748da7a49322f725c874537427a22600b8:
+- createBackupBundle calls pruneBackups(backupDir) immediately after writing the new archive and manifest;
+- pruneBackups sorts manifests newest-first, then removes archive and manifest files for older manual backups beyond MAX_MANUAL_BACKUPS and older pre-operation backups beyond MAX_PREOP_BACKUPS;
+- removeManifest uses fs.unlinkSync on both archive and manifest.
+
+### Impact
+
+Creating a new backup can automatically delete previously existing backup artifacts once retention thresholds are exceeded. This directly conflicts with the Owner's explicit rule never to delete, overwrite or discard existing backups. No backup creation or pruning was run during this audit.
+
+### Solution
+
+Disable automatic deletion. Preserve all existing backup archives and manifests. If storage capacity becomes constrained, stop creating new backups and raise an Owner-visible capacity warning; do not prune. Any future archival tier must copy and independently verify all artifacts before Owner-approved migration, and must preserve the originals until the Owner explicitly authorizes disposal.
+
+### Alternative
+
+Use additive storage expansion or an Owner-approved offline archive copy. If neither is available, fail closed before creating a new backup and explain the storage constraint.
+
+### Dependencies/security/data implications
+
+Requires a code change to remove pruneBackups from the automatic backup path and a repository-wide search for every deletion/retention cleanup call. No existing backup should be modified or removed during remediation.
+
+### Verification
+
+Use a temporary isolated backup directory with synthetic manifests above both thresholds. Run createBackupBundle and assert every prior archive and manifest remains byte-for-byte present, while the new archive is added. Static test must fail if automatic backup code calls fs.unlinkSync, rmSync or prune logic against existing backup artifacts.
+
+**Approval:** disabling the pruning behavior is a safety correction consistent with the explicit Owner preservation rule, but implementation still requires the normal Owner-approved code-change workflow.  
+**Exact next action:** remove automatic pruning from backup creation in a reviewed change, then run isolated preservation tests.
+
