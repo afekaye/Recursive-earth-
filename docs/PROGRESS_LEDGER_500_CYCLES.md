@@ -5024,3 +5024,26 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `5996a2ae7c5bb341ce9d8b3c719f7a26b1ba1bce` (Cycle 172 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 173 — audit session revocation, expiration, role changes and token-to-current-user authorization consistency across local and Supabase-authenticated sessions. Read-only; do not sign in, revoke sessions or change account state.
+
+
+## Cycle 173 — session revocation, expiration and current-identity authorization audit
+
+**Objective:** inspect local HMAC session expiry/revocation, Supabase access-token fallback, logout behavior, current-role lookup and revoked-session storage growth. Read-only; no sign-in/logout/token replay/session mutation or database operation.
+
+**Positive controls:** Recursive Earth HMAC tokens expire after 12 hours and use HMAC-SHA256 with timing-safe comparison. Local token auth checks revocation and resolves the current user/role from state; suspended users are denied. Supabase identity is verified server-side through `auth.getUser(token)`.
+
+**Findings:**
+- **RE-266:** Supabase JWT fallback sets `req.sessionId = sb_<authUserId>` but does not check that identifier against the revocation list. Logout records it, but the next fallback request accepts the still-valid Supabase JWT again. Remedy: derive/check/revoke a stable per-session identifier or restrict raw Supabase JWTs to an approved login-exchange boundary. Owner approval required.
+- **RE-267:** revoked session IDs are stored in an unbounded string array without expiry metadata or compaction. Remedy: migrate to structured revocation tombstones and prune only after verified token expiry plus clock skew, preserving all legacy entries. Owner approval required.
+- **RE-160 revalidation, not a new ID:** logout calls void `persistToDisk()` and returns success without durable commit confirmation. A failed persistence could lose the revocation after restart. No failure was induced.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`. Full report `docs/SESSION_REVOCATION_AND_EXPIRY_AUDIT.md`, commit `a7443a0af4ddd63735d8dc8159a1eafefb53bd2e`, verified fetched blob `17a87d5cbfc29dd71d0eed77a78eac97066b30bb`.
+
+**Status:** inspected; RE-266/RE-267 confirmed statically; RE-160 revalidated; solutions designed; no source/auth/state/database changes or runtime tests; not independently verified. Existing positive controls recorded separately.
+
+**Cycle acceptance:** two distinct session lifecycle findings have root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria; revalidation is not double-counted.
+
+**Meaningful cycles completed:** 114  
+**Target:** 500  
+**Last verified documentation checkpoint:** `a7443a0af4ddd63735d8dc8159a1eafefb53bd2e` (Cycle 173 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 174 — inspect Owner role-change, suspension and permission-revocation flows for session invalidation consistency across all active local and Supabase-authenticated sessions. Read-only; do not modify users, roles or permissions.
