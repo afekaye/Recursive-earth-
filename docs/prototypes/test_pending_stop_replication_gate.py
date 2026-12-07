@@ -207,6 +207,18 @@ class PendingStopReplicationGateTests(unittest.TestCase):
                 self.gate.export_json(), self.approval, self.quorum, self.replication
             )
 
+    def test_restore_rejects_control_event_inserted_while_stop_is_active(self):
+        self.pending_stop()
+        actor, reason, approval, quorum = self.receipts("PAUSE", "bypass-pause", 11)
+        self.journal.append(
+            "PAUSE", actor, reason, "bypass-pause",
+            approval, quorum, 11, health_ok=True, quorum_available=True,
+        )
+        with self.assertRaisesRegex(ControlError, "bypasses the active emergency-stop latch"):
+            PendingStopReplicationGate.restore_json(
+                self.gate.export_json(), self.approval, self.quorum, self.replication
+            )
+
     def test_committed_stop_does_not_need_local_replication_receipt(self):
         self.act("EMERGENCY_STOP", "committed-stop", 10, quorum_available=True)
         self.act("CLEAR_EMERGENCY_STOP", "clear-committed", 11)
