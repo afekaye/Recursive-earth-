@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createBackupBundle, listBackupManifests } from '../server/backupManager.ts';
+import { atomicCreateFile, createBackupBundle, listBackupManifests } from '../server/backupManager.ts';
 import type { BackupTriggerKind } from '../src/types/recursiveEarth.ts';
 
 function fixture() {
@@ -81,6 +81,42 @@ test('pre-operation backups remain intact beyond the former 80-backup pruning th
     assertAllPairsRemain(box.backupDir, manifests);
     assert.deepEqual(fs.readFileSync(firstArchive), archiveDigestBefore);
     assert.deepEqual(fs.readFileSync(firstManifest), manifestDigestBefore);
+  } finally {
+    box.cleanup();
+  }
+});
+
+
+test('atomic backup file creation refuses to overwrite an existing archive or manifest path', () => {
+  const box = fixture();
+  try {
+    const target = path.join(box.backupDir, 'existing-backup.json.gz');
+    fs.mkdirSync(box.backupDir, { recursive: true });
+    fs.writeFileSync(target, 'original-backup-bytes');
+
+    assert.throws(
+      () => atomicCreateFile(target, 'replacement-backup-bytes'),
+      (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST'),
+      'publishing to an existing path must fail with EEXIST',
+    );
+    assert.equal(
+      fs.readFileSync(target, 'utf8'),
+      'original-backup-bytes',
+      'existing backup bytes must remain unchanged after a collision',
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('atomic backup file creation publishes new content without a temporary-file residue', () => {
+  const box = fixture();
+  try {
+    const target = path.join(box.backupDir, 'new-backup.json.gz');
+    atomicCreateFile(target, 'new-backup-bytes');
+
+    assert.equal(fs.readFileSync(target, 'utf8'), 'new-backup-bytes');
+    assert.deepEqual(fs.readdirSync(box.backupDir), ['new-backup.json.gz']);
   } finally {
     box.cleanup();
   }
