@@ -21,7 +21,9 @@ The issue is not hypothetical: the current data model and call path establish th
 - On account switch, queue reads are filtered to the current principal; other account records remain stored and untouched. Unreadable storage remains distinct from an empty queue.
 
 ## Prototype tests
-A standard-library Python reference model and 13 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, tampering, exact scope, per-account idempotency, replay-status privacy and descendant ownership. CI must verify the exact branch head before this cycle can be accepted.
+A standard-library Python reference model and 13 tests cover queue partitioning, A-to-B replay rejection, grant subject mismatch, attribution, expiry, not-yet-valid grants, revocation, tampering, exact scope, per-account idempotency, replay-status privacy and descendant ownership.
+
+**Verified result:** GitHub Actions run `47854207290` completed successfully on exact source/test/workflow head `b922489832b6bb380d4b52c76360464f40ed6b84`: 13 tests, 0 failures, 0 errors. This validates the reference model only, not production IndexedDB or Express integration.
 
 ## Critical trust boundary
 A plain `user_id` stored in IndexedDB is only a UI partition key and is attacker-controlled. It is not an authorization control. Production must not trust a client-supplied account ID. The server-issued signed grant is the security boundary; its signing key must remain server-side, grants must be narrowly scoped and short-lived, revocation must be checked online, and the grant must be bound to the authenticated principal. Offline actions without a valid cached grant must remain queued and require re-authentication/re-authorization rather than being replayed under a different account.
@@ -50,4 +52,4 @@ HMAC is used only as a test stand-in here. Production requires reviewed asymmetr
 - Backup/restore, session revocation, QPU fail-closed and integration findings: open and carried forward.
 
 ## Scope and status
-Prototype and documentation only. No application source, production runtime, database/Supabase, deployment, permissions, credentials, backup, live queue contents, protected roots/descendants, or canonical progress ledger changed. This work is not counted until CI and independent review pass.
+Prototype and documentation only. No application source, production runtime, database/Supabase, deployment, permissions, credentials, backup, live queue contents, protected roots/descendants, or canonical progress ledger changed. This work is not counted until independent security review and Owner acceptance of the remediation approach are complete.
