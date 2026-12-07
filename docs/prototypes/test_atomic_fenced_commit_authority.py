@@ -55,6 +55,13 @@ class AtomicFencedCommitTests(unittest.TestCase):
         with self.assertRaises(CommitRejected):
             self.request("bad-digest", digest="bad")
 
+    def test_non_hex_or_noncanonical_digest_is_rejected(self):
+        for invalid in ("g" * 64, "A" * 64):
+            with self.subTest(digest=invalid[:4]):
+                with self.assertRaises(CommitRejected):
+                    self.request("invalid-digest-" + invalid[0], digest=invalid)
+        self.assertEqual(self.authority.read_state(), CommitState(4, 12, D0, 20))
+
     def test_idempotent_retry_returns_original_receipt(self):
         first = self.request("idempotent")
         second = self.request("idempotent")
