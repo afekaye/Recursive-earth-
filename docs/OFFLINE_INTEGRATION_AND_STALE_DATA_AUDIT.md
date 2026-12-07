@@ -72,11 +72,11 @@ The per-user key mitigates direct cross-account snapshot loading in the current 
 
 ## Supplementary findings — Cycle 193 (no additional cycle count)
 
-### RE-310 — offline desktop preference changes are optimistic-only, not durably saved
+### RE-318 — offline desktop preference changes are optimistic-only, not durably saved
 
 `handleUpdatePreferences()` updates React state, then returns immediately when `navigator.onLine` is false. It does not write a durable local preference record or enqueue the patch. A reload loses the apparent change. Preferred solution: Owner-approved actor-scoped preference outbox with revision-aware reconciliation; safe alternative: disable offline preference edits and label them unsaved. Verify persistence across reload, storage failure behavior, account isolation and conflict handling. No code or preference data was changed.
 
-### RE-311 — offline status and RECOIN controls do not accurately communicate mutation coverage
+### RE-319 — offline status and RECOIN controls do not accurately communicate mutation coverage
 
 The desktop tooltip says “local mutations saved locally”, but the active offline queue is limited to descendant create/evolve operations. Desktop preference updates are not queued, and `RecoinEconomyView` receives no connectivity/cache-age props; contribution, value-registration, transfer and Owner-policy controls remain enabled and fail only after a direct API request. Preferred solution: derive “saved locally” only from a verified durable queue receipt; pass connectivity/cache provenance into RECOIN; label cached balances and mark financial writes online-only until RE-299's approved outbox exists. Safe alternative: disable those writes offline and show a clear explanation. The API-error cached-source indicator issue is already RE-303 and is not recounted. Owner approval required for UI/financial-state changes. No transaction was attempted.
 
