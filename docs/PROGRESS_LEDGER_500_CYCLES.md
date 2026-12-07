@@ -99,6 +99,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 81 | Audited encrypted backup crypto envelope. Verified AES-256-GCM, scrypt, AAD, hashes, size limits and key zeroing; identified RE-094: AAD optional within current schema; RE-095: synchronous scrypt accepts broad attacker-controlled cost range and can block event loop. | Read-only crypto findings and remedies committed; no bundles/secrets used |
 | 82 | Audited encrypted export sanitization. Verified recursive key stripping and runtime-secret value scan, but identified RE-096: narrow exact-key denylist and partial env inventory may miss compound auth/bearer/JWT/cookie/credential fields and encoded values. | Read-only finding and schema-aware export policy documented; no secrets/exports accessed |
 | 83 | Scanned six server source files for persisted credential field names and process.env references without reading values. Identified RE-097: runtime secret scan omits DATABASE_URL, IBM_QUANTUM_TOKEN, IONQ_API_KEY and RECURSIVE_EARTH_OWNER_CLAIM_SECRET. Documented field classifications needed. | Source-only inventory committed; no secrets/values accessed; Owner classification required |
+| 84 | Classified persisted credential fields: password_hash is a salted verifier needed for restore; api_key_secret is an auth-mechanism enum; secret_env_var is metadata; credential_configured is boolean; credentials are request/local handling. Identified RE-098: local gzip snapshots are unencrypted and contain full state, relying on file ACLs/volume encryption. | Read-only classification and full remediation path committed; no backup/hash/secret values accessed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2651,3 +2652,38 @@ Created `docs/PERSISTED_CREDENTIAL_AND_ENV_SECRET_INVENTORY.md`, commit `82981d6
 **Cycle acceptance:** distinct env/field inventory and a full remediation path for RE-097 committed.
 
 **Next cycle:** Cycle 84 — inspect type/assignment paths for password_hash, api_key_secret, secret_env_var and credentials; classify persisted fields versus request-only and required-for-restore versus forbidden.
+
+
+## Cycle 84 — Credential field classification and local backup confidentiality review
+
+**Objective:** determine which credential-related fields are actual secrets, metadata, request-only values or required restore verifiers; inspect local backup confidentiality.
+
+### Evidence
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: user password_hash, connector auth mechanism/secret_env_var/credential_configured, WebAuthn metadata.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`: hashSecret writes salted password verifier; claimOwnerPassword/createLoveUser/updateUserGovernance; connector catalog uses secret_env_var names.
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: createBackupBundle serializes full state and gzip-compresses it; local atomicWriteFile creates files with mode 0600 but no application-level encryption; directory creation uses default umask.
+
+### Field classification
+- `password_hash`: salted credential verifier, required for identity/auth restore; sensitive, not plaintext. Must be protected in backup, not blindly stripped.
+- `api_key_secret`: enum describing auth mechanism, not a secret value.
+- `secret_env_var`: connector environment-variable name metadata, not the value.
+- `credential_configured`: boolean.
+- `credentials`: request/local handling occurrence; no persisted RecursiveEarthState field established in inspected type.
+- `password`, `new_password`, `claim_secret`: request-only inputs; must never persist/log.
+
+### RE-098 — Local gzip snapshots are not encrypted at the backup layer
+- **Root cause/evidence:** createBackupBundle JSON-serializes full state and gzip-compresses it; local snapshots rely on filesystem ACLs/volume encryption. State includes password hashes and private user/session/security/audit data.
+- **Impact:** if copied/exposed from an unencrypted or weakly permissioned host, sensitive verifiers and data may be inspected/cracked offline. No exposed backup observed.
+- **Solution:** application-level encryption using OS keystore/KMS or separate Owner recovery key; strict directory/file ACLs; key never stored beside archive. Keep exported AES-GCM backup path.
+- **Alternative:** verified encrypted volume plus strict ACLs, explicitly marked weaker/platform-dependent.
+- **Dependencies/security/data:** cross-OS key storage, key recovery/rotation, ACL checks, format versioning and restore compatibility.
+- **Verification:** Linux/Windows/macOS permission tests; encrypted bytes do not reveal JSON/verifiers; key separation; isolated restore; keystore loss fails safely; preserve old backups.
+- **Approval:** backup format/key management/ACL changes require Owner approval.
+- **Next action:** decide application-level local encryption vs verified OS volume protection for first release.
+
+### Deliverable and preservation
+Created `docs/CREDENTIAL_FIELD_CLASSIFICATION_LOCAL_BACKUP_CONFIDENTIALITY.md`, commit `633bdedc4145738d692d8eec719b0ee698bb4d1c`. Source-only review; no password hashes, secrets, backups, user data or runtime state accessed; no tests/source/data/backup/permission changes.
+
+**Cycle acceptance:** credential field classification and one new local-backup confidentiality issue have complete remediation path.
+
+**Next cycle:** Cycle 85 — inspect backup path creation, directory permissions, symlink/path traversal defenses and filesystem portability across OSes.
