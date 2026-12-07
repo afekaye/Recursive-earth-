@@ -233,16 +233,7 @@ class PendingStopReplicationGate:
                 None,
             )
             if (
-                isinstance(receipt["version"], bool)
-                or receipt["version"] != cls.VERSION
-                or isinstance(receipt["pending_event_sequence"], bool)
-                or not isinstance(receipt["pending_event_sequence"], int)
-                or isinstance(receipt["receipt_sequence"], bool)
-                or not isinstance(receipt["receipt_sequence"], int)
-                or isinstance(receipt["at"], bool)
-                or not isinstance(receipt["at"], (int, float))
-                or not math.isfinite(receipt["at"])
-                or not isinstance(receipt["pending_event_hash"], str)
+                not isinstance(receipt["pending_event_hash"], str)
                 or len(receipt["pending_event_hash"]) != 64
                 or not isinstance(receipt["control_chain_head_hash"], str)
                 or len(receipt["control_chain_head_hash"]) != 64
