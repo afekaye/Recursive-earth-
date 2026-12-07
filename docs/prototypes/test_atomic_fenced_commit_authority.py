@@ -206,6 +206,25 @@ class AtomicFencedCommitTests(unittest.TestCase):
                 expected_current_epoch=12, expected_current_digest=D0, candidate_epoch=13,
                 candidate_bytes=B1, durability_receipt=receipt)
 
+
+    def test_receipt_issued_exactly_at_key_valid_from_is_accepted(self):
+        receipt = make_receipt(issued_at=KEY_OLD.valid_from)
+        committed = self.request("valid-from-boundary", receipt=receipt)
+        self.assertEqual(committed.state_digest, D1)
+
+    def test_receipt_issued_exactly_at_key_valid_until_is_rejected(self):
+        key = ReceiptSigningKey("boundary-key", "test-storage", TEST_KEY, 0, 2000)
+        authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={key.key_id: key}, minimum_retention_seconds=3600,
+            clock=lambda: 2500)
+        receipt = make_receipt(key_id=key.key_id, issued_at=key.valid_until,
+                               retained_until=7000)
+        with self.assertRaisesRegex(CommitRejected, "issue time"):
+            authority.commit(idempotency_key="valid-until-boundary", lease_epoch=9,
+                lease_token="lease-token-A", expected_generation=4, expected_manifest_version=20,
+                expected_current_epoch=12, expected_current_digest=D0, candidate_epoch=13,
+                candidate_bytes=B1, durability_receipt=receipt)
+
     def test_future_dated_receipt_is_rejected(self):
         receipt = make_receipt(issued_at=NOW + 1)
         with self.assertRaisesRegex(CommitRejected, "issue time"):
