@@ -3221,7 +3221,7 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; warning?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot create descendants.' };
     }
@@ -3375,6 +3375,7 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
 
+    const stateBefore = JSON.stringify(this.state);
     this.state.descendants.push(descendant);
     this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
@@ -3429,7 +3430,7 @@ export class RecursiveEarthStore {
         dedupeKey: `pos-desc:${descendant.id}`,
         issuance_category: 'positive_intelligence',
         intelligence_pool_id: 'wallet-intel-positive',
-      });
+      }, { skipPersist: true });
     }
 
     this.pushAuditNoPersist(this.state, {
@@ -3444,9 +3445,14 @@ export class RecursiveEarthStore {
     });
     if (!options?.skipPersist) {
       this.persistToDisk();
+      if (!this.lastPersistPrimaryCommitted) {
+        this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+        this.descendantSeals.delete(descendant.id);
+        return { ok: false, error: 'Descendant, UCRE record, wallet and associated RECOIN reward were rolled back because the primary state commit failed.' };
+      }
+      void syncDescendantToSupabase(descendant);
     }
-    void syncDescendantToSupabase(descendant);
-    return { ok: true, descendant };
+    return { ok: true, descendant, warning: this.lastPersistError || undefined };
   }
 
   public evolveDescendantVersion(
@@ -3454,7 +3460,7 @@ export class RecursiveEarthStore {
     params: { new_version: string; changelog: string; lock_export?: boolean },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; warning?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3473,6 +3479,7 @@ export class RecursiveEarthStore {
       });
       return { ok: false, error: 'Only the descendant owner or Original Owner can release new versions.' };
     }
+    const stateBefore = JSON.stringify(this.state);
     const now = new Date().toISOString();
     desc.version = params.new_version.trim() || desc.version;
     desc.version_history.unshift({
@@ -3501,9 +3508,17 @@ export class RecursiveEarthStore {
     });
     if (!options?.skipPersist) {
       this.persistToDisk();
+      if (!this.lastPersistPrimaryCommitted) {
+        this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+        this.descendantSeals.clear();
+        for (const restored of this.state.descendants) {
+          this.descendantSeals.set(restored.id, signDescendantManifest(restored));
+        }
+        return { ok: false, error: 'Descendant version and audit changes were rolled back because the primary state commit failed.' };
+      }
+      void syncDescendantToSupabase(desc);
     }
-    void syncDescendantToSupabase(desc);
-    return { ok: true, descendant: desc };
+    return { ok: true, descendant: desc, warning: this.lastPersistError || undefined };
   }
 
   public attemptDescendantExport(
@@ -7579,6 +7594,7 @@ export class RecursiveEarthStore {
       current_revision: number;
     }[];
     current_revision: number;
+    persistence_warning?: string;
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
@@ -7723,7 +7739,7 @@ export class RecursiveEarthStore {
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
           this.persistToDisk();
 
-          if (this.lastPersistError) {
+          if (!this.lastPersistPrimaryCommitted) {
             // Roll back in-memory state if atomic disk write failed so client queue retains mutation safely
             const persistMsg = this.lastPersistError;
             this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
@@ -7740,14 +7756,18 @@ export class RecursiveEarthStore {
             });
           } else {
             processedSet.add(txId);
+            if (out.descendant) void syncDescendantToSupabase(out.descendant);
+            const commitWarning = this.lastPersistError
+              ? ' Primary state committed, but last-good backup promotion failed and requires repair.'
+              : '';
             results.push({
               id: m.id,
               transaction_id: txId,
               status: 'applied',
               message:
                 m.endpoint === '/api/descendants'
-                  ? `Synced "${out.descendant?.name}".`
-                  : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.`,
+                  ? `Synced "${out.descendant?.name}".${commitWarning}`
+                  : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.${commitWarning}`,
               current_revision: this.state.sync_revisions?.descendants || serverRev,
             });
           }
@@ -7772,7 +7792,8 @@ export class RecursiveEarthStore {
     }
 
     const finalRev = this.state.sync_revisions?.descendants || 1;
-    this.recordAudit({
+    const stateBeforeSummaryAudit = JSON.stringify(this.state);
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'OFFLINE_SYNC_RECONCILED',
@@ -7782,10 +7803,20 @@ export class RecursiveEarthStore {
       outcome: 'recorded',
       details: `Reconciled ${results.length} offline queued mutations (rev=${finalRev}).`,
     });
+    this.persistToDisk();
+    let persistenceWarning: string | undefined;
+    if (!this.lastPersistPrimaryCommitted) {
+      persistenceWarning = this.lastPersistError || 'Offline reconciliation summary audit was not committed.';
+      this.state = JSON.parse(stateBeforeSummaryAudit) as RecursiveEarthState;
+    } else {
+      void syncAuditLogToSupabase(audit);
+      persistenceWarning = this.lastPersistError || undefined;
+    }
 
     return {
       results,
       current_revision: finalRev,
+      persistence_warning: persistenceWarning,
     };
   }
 
