@@ -89,7 +89,7 @@ class AtomicCommitAuthorityModel:
         if not isinstance(receipt, StorageDurabilityReceipt):
             raise CommitRejected("storage durability receipt required")
         actual_digest = hashlib.sha256(candidate_bytes).hexdigest()
-        if re.fullmatch(r"[0-9a-f]{64}", receipt.digest or "") is None:
+        if not isinstance(receipt.digest, str) or re.fullmatch(r"[0-9a-f]{64}", receipt.digest) is None:
             raise CommitRejected("receipt digest is not canonical SHA-256 hex")
         if not hmac.compare_digest(actual_digest, receipt.digest):
             raise CommitRejected("candidate bytes do not match receipt digest")
@@ -97,10 +97,16 @@ class AtomicCommitAuthorityModel:
             raise CommitRejected("candidate byte length does not match receipt")
         if not isinstance(receipt.object_id, str) or not receipt.object_id:
             raise CommitRejected("immutable storage object identifier required")
+        if isinstance(receipt.size_bytes, bool) or not isinstance(receipt.size_bytes, int) or receipt.size_bytes < 0:
+            raise CommitRejected("receipt byte length is invalid")
+        if isinstance(receipt.retained_until, bool) or not isinstance(receipt.retained_until, int):
+            raise CommitRejected("receipt retention deadline is invalid")
+        if not isinstance(receipt.issuer, str) or not receipt.issuer:
+            raise CommitRejected("storage receipt issuer is invalid")
         key = self._trusted_receipt_keys.get(receipt.issuer)
         if key is None:
             raise CommitRejected("untrusted storage receipt issuer")
-        if re.fullmatch(r"[0-9a-f]{64}", receipt.signature or "") is None:
+        if not isinstance(receipt.signature, str) or re.fullmatch(r"[0-9a-f]{64}", receipt.signature) is None:
             raise CommitRejected("receipt signature encoding invalid")
         expected_signature = hmac.new(
             key, durability_receipt_payload(receipt), hashlib.sha256
