@@ -561,3 +561,10 @@ test('pending RECOIN approvals fail closed when the requested amount would excee
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('pending RECOIN listing and decision endpoints are Owner-only', () => {
+  const serverSource = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(serverSource, /app\.get\('\/api\/owner\/recoin\/awards\/pending', requireAuth, requireOwner/);
+  assert.match(serverSource, /app\.post\('\/api\/owner\/recoin\/awards\/:id\/decision', requireAuth, requireOwner/);
+});
