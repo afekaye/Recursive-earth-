@@ -1,0 +1,34 @@
+name: Cycle 252 snapshot active-byte commit verification
+
+on:
+  push:
+    branches:
+      - "prototype/cycle-252-snapshot-commit-active-byte-verification-2026-12-07"
+    paths:
+      - "docs/prototypes/crash_safe_snapshot_install.py"
+      - "docs/prototypes/test_crash_safe_snapshot_install.py"
+      - ".github/workflows/cycle252-snapshot-commit.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/crash_safe_snapshot_install.py"
+      - "docs/prototypes/test_crash_safe_snapshot_install.py"
+      - ".github/workflows/cycle252-snapshot-commit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot-commit-verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run snapshot install tests
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m unittest -v test_crash_safe_snapshot_install.py
+      - name: Compile prototype
+        working-directory: docs/prototypes
+        run: python -W error::ResourceWarning -m py_compile crash_safe_snapshot_install.py test_crash_safe_snapshot_install.py
