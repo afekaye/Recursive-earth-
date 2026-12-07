@@ -4629,3 +4629,33 @@ This is a partial solution to RE-239 and must be reused, not duplicated. The PR 
 **Target:** 500  
 **Last verified documentation checkpoint:** cd7214b83dee7771ef590928df38adbec3c43c82  
 **Next cycle:** Cycle 160 — inspect archive cookie token issuance and local/Supabase login/logout lifecycle for token duplication, cookie clearing, rotation and session revocation consistency; map the entire browser-download credential lifecycle without performing sign-in/out.
+
+## Cycle 160 — Owner archive cookie issuance, login/logout and session revocation lifecycle audit
+
+**Objective:** trace local and Supabase login, application token issuance, archive cookie, logout and revocation lifecycle without performing authentication or touching live secrets.
+
+**Positive controls:**
+- Main local login issues a 12-hour HMAC token; Owner receives it in re_archive_session and JSON, non-Owner cookie is cleared.
+- PR #33 local login uses issueApplicationSession() to persist a session fingerprint before returning the token.
+- Supabase login in PR #33 verifies the upstream access token, revokes the temporary upstream session before issuing the local application session, and does not return/persist Supabase access/refresh tokens.
+- src/lib/api.ts stores the bearer token only in module memory, not localStorage/sessionStorage.
+- Cookie is HttpOnly, narrow Path, SameSite=Lax, Max-Age 12h; token lifetime is also 12h.
+
+**Finding RE-247:** setArchiveSessionCookie() adds Secure only when req.secure is true, but main server.ts contains no app.set('trust proxy', ...) configuration and starts via app.listen(PORT, '0.0.0.0'). Behind a TLS-terminating reverse proxy, Express sees HTTP unless a trusted proxy chain is configured; Secure may therefore be omitted. No production topology was tested, so impact is conditional.
+
+**Revalidation of R-005:** PR #33 logout durably revokes through SessionPersistence, then calls legacy store.revokeSession() without checking the result; custom archive route still checks legacy revocation rather than SessionPersistence. This is an existing competing-authority issue, not a new finding. Token duplication (same full application token in JSON and HttpOnly cookie) is recorded as a design consideration; memory-only SPA storage is a positive control. A future scoped one-time archive capability could reduce privilege, but requires approval and must retain CSRF protection.
+
+**Remediation:** establish actual TLS/proxy topology; configure trust proxy only for exact trusted proxy addresses/hops; in production refuse to issue archive cookie unless HTTPS is verified; retain HttpOnly/narrow Path/SameSite/short lifetime; consider a scoped one-time archive capability; apply equivalent Secure handling to clearing. Alternative: terminate TLS directly at Node with approved HTTPS architecture.
+
+**Verification:** local/Supabase login session issuance, upstream session revocation, no refresh/access token leakage, logout/revocation failure behavior, R-005 route rejection, HTTPS direct/trusted proxy/untrusted XFP spoof/plain HTTP development/production cookie tests, cookie attributes, no localStorage/sessionStorage.
+
+**Approval/status:** Owner approval required for trusted proxy config, HTTPS policy, cookie/session model and deployment changes. Inspected; positive controls confirmed; RE-247 conditional config gap identified; R-005 revalidated; no auth/cookie/secret operation, no code change, no runtime tests, not independently verified.
+
+**Deliverable:** docs/OWNER_ARCHIVE_COOKIE_SESSION_LIFECYCLE_AUDIT.md, commit db5d1e57a1a31bc0456f8384972b3fe68f2e7248.
+
+**Cycle acceptance:** distinct deployment-dependent Secure-cookie issue with exact evidence, root cause, preferred/alternative remediation and measurable verification; R-005 correctly not recounted.
+
+**Meaningful cycles completed:** 101  
+**Target:** 500  
+**Last verified documentation checkpoint:** db5d1e57a1a31bc0456f8384972b3fe68f2e7248  
+**Next cycle:** Cycle 161 — inspect Content-Security-Policy and client-side XSS surfaces, especially where the in-memory bearer token is available to JavaScript; identify whether inline scripts, unsafe HTML rendering or untrusted audit/error details can execute script. Do not inject payloads into live UI.
