@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records as of Cycle 210: 153 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209 and 210 add two distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 211: 154 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209–211 add three distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 181 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209 and Cycle 210 reports added (190 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 182 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209–211 reports added (191 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6104,3 +6104,36 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 211 deterministic failure-injection harness design, read-only.
+
+## Cycle 211 — deterministic RECOIN failure-injection harness design
+
+**Objective:** Design a deterministic, isolated test harness for RECOIN award, login reward, transfer, LOVE, pending approval and policy-backup failure boundaries, reusing existing test fixture and persistence-hook patterns.
+
+**Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.
+
+**Source evidence:** `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`.
+
+**Deliverable:** `docs/RECOIN_FAILURE_INJECTION_HARNESS_DESIGN.md`. It maps the existing temporary-store fixture, private persistence-hook pattern, persistence-blocked flag, post-commit exception injection, and private pre-operation backup override to deterministic RECOIN test boundaries. It defines restart checks and failure scenarios for award, login, transfer, LOVE/ULVEES, BALANCE/NEGATIVE/POSITIVE, pending approval and Owner policy.
+
+**Existing findings revalidated:** RE-045, RE-046, RE-049, RE-113, RE-114, RE-125, RE-126, RE-160, RE-210, RE-286, RE-287, RE-289, RE-290, RE-294, RE-295, RE-296, RE-353, RE-354 and RE-355. No new primary finding ID was required; all remain in the remediation register.
+
+**Resolution status:** the harness design specifies safe temporary paths, hook restoration in `finally`, failure-before-write and failure-after-commit cases, reload/restart assertions, and explicit acceptance criteria. No test or source code was changed.
+
+**Tests and operations:** source and test patterns inspected only. No test command was executed, no API route was called, no financial operation was run, and no live state or backup was touched.
+
+**Cycle acceptance:** the distinct failure-injection harness design is complete. It identifies exact injectable boundaries and restart assertions for all Cycle 209 RECOIN mutation families, with explicit safeguards against production paths and test-hook leakage. This is accepted as a read-only design deliverable; no tests are represented as run.
+
+**Accepted cycle records:** 154 / 500.
+
+**Next cycle:** Cycle 212 — read-only review of the Cycle 208 deterministic snapshot contract against current RECOIN state types and persistence functions; define a migration-free local journal/snapshot adapter boundary and ordered implementation dependency graph. No code, database or financial changes.
+
+## Current continuation checkpoint — Cycle 211
+
+- **Canonical accepted-cycle records:** 154/500.
+- **Numbered cycle headings:** 182 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 173, with 173 unique IDs; Cycle 211 adds no new primary finding.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 212 local journal/snapshot adapter boundary and dependency graph, read-only.
