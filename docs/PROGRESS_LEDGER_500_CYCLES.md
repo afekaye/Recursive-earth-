@@ -4813,3 +4813,34 @@ A further read-only inspection of `server.ts` lines 263–285 and `server/ipProt
 **Last verified documentation checkpoint:** `ed46687d50f58c7207d532764056ca4478313f9e`  
 **Next cycle:** Cycle 166 — inspect trusted-proxy hop configuration and IP-derived rate-limit key integrity, including malformed hop values and spoofing resistance. Read-only; do not change runtime configuration or send requests.
 
+
+
+### Non-counted revalidation — RE-247 trusted-proxy configuration
+
+Read-only reinspection of `server.ts` confirms the current code now supports `RECURSIVE_EARTH_TRUST_PROXY_HOPS`: it accepts only integer hop counts 1–3 and otherwise leaves Express proxy trust disabled (0). `getClientIp()` uses Express's resolved `req.ip`, and cookie Secure behavior uses `req.secure`. This is a positive code-level improvement compared with the earlier absence of trust-proxy configuration. However, the repository does not establish the actual production proxy topology, whether the origin is directly reachable, or whether every ingress path has the same fixed hop count. A numeric hop count is safe only when upstream proxy topology is controlled and the application cannot be reached through a shorter untrusted path. This remains the same deployment-dependent RE-247 trust-boundary question, not a new finding and not counted. **Exact next action:** obtain/verify the actual deployment topology and restrict trust to the real proxy network or fixed trusted chain; test direct-origin and spoofed forwarded-header cases in an isolated deployment harness. No environment or deployment configuration was read or changed.
+
+
+
+## Cycle 166 — Authentication failure throttling and synchronous password-hash cost audit
+
+**Objective:** inspect local login, failed-sign-in throttling, password-hash execution order, per-IP anomaly keys and configured Supabase Auth fallback.
+
+**Finding RE-253:** `server/security.ts` verifies local passwords with synchronous `crypto.scryptSync`. `POST /api/auth/login` calls `store.authenticateUser()` before recording the failed attempt and checking the anomaly threshold. Thus 429 is returned only after the expensive synchronous hash (and configured Supabase Auth fallback) has already run. Failed sign-in records use `actor_id: null` and source IP, so the anomaly threshold is per-IP rather than aggregated per target account. The global API limit is 240/minute/IP, but it also permits substantial hash work and can be distributed across IPs. No authentication attempt or load test was performed.
+
+**Positive controls:** timing-safe comparison of derived password hashes; failed sign-in anomaly threshold and temporary isolation; global per-IP API ceiling; no raw password is included in failure audit details.
+
+**Root cause:** expensive password verification precedes throttling; no account-level aggregation or pre-auth admission check is present in the inspected login path.
+
+**Preferred solution:** pre-auth rate admission before local scrypt or Supabase Auth; privacy-preserving HMAC account key plus IP and account+IP counters; progressive delay/step-up rather than permanent account lockout; asynchronous scrypt or bounded worker pool with explicit memory/concurrency budget; reuse bounded-counter remediation from RE-252. **Alternative:** keep the existing hash profile temporarily but place a bounded pre-auth limiter and concurrency semaphore ahead of synchronous verification.
+
+**Dependencies/resources:** Owner-approved authentication policy; bounded limiter; account-key privacy design; async KDF compatibility harness; Supabase Auth mock.  
+**Security/data implications:** improve brute-force and event-loop resilience without account enumeration or hard lockout; preserve existing credential hashes; no credentials, permissions, Owner authority, database/Supabase schema or production configuration changed.  
+**Verification criteria:** prove rejection precedes scrypt and Supabase call; distributed-IP aggregation; progressive delay without permanent Owner lockout; async/bounded KDF load and event-loop tests; existing hash compatibility; proxy/IP spoof tests; full auth/persistence/authorization regression suite; independent diff review.  
+**Approval/status:** Owner approval required before authentication/KDF behavior changes. Inspected; finding confirmed statically; solution and alternative designed; no source changes; no runtime tests; not independently verified.  
+**Deliverable:** `docs/AUTHENTICATION_FAILURE_THROTTLING_AUDIT.md`, commit `2396628d4d03336e629f6b5eb9c6f24daaa931cc`.  
+**Cycle acceptance:** distinct pre-throttle synchronous credential-verification weakness with evidence, root cause, positive controls, remediation, alternative, dependencies and measurable verification criteria.  
+**Meaningful cycles completed:** 107  
+**Target:** 500  
+**Last verified documentation checkpoint:** `2396628d4d03336e629f6b5eb9c6f24daaa931cc`  
+**Next cycle:** Cycle 167 — audit Owner claim/password bootstrap rate limiting and scrypt resource bounds, ensuring claim-secret verification, account claim state and first-run failure handling are protected before expensive operations. Read-only; do not submit claim attempts or inspect secret values.
+
