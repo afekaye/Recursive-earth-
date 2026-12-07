@@ -92,6 +92,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 74 | Audited Owner claim, logout/session revocation and user-governance persistence. Identified RE-081: logout always returns success although durable revocation may fail; RE-082: Owner claim/governance continue when pre-operation backup returns null. Documented remedies. | Read-only security findings and full remediation paths committed; no auth/permission/backup changes |
 | 75 | Inspected custom HMAC and Supabase JWT auth paths. Identified RE-083: Supabase fallback skips local revocation lookup and uses user ID as session ID; RE-084: ephemeral HMAC signing key invalidates custom sessions after restart when SESSION_SECRET is absent. Documented safe fixes and test matrix. | Read-only security findings committed; no tokens/secrets/auth settings changed; approval-gated |
 | 76 | Audited rate-limit and security-incident resilience. Identified RE-085: per-key timestamp Maps have no global key/idle bound; RE-086: rate-limit counters are process-local and reset/diverge across layers; RE-087: security incident/isolation writes inherit void persistence failure. Documented remedies. | Read-only findings and full remediation paths committed; no probes/config changes |
+| 77 | Audited audit-log archival failure and integrity. Verified active audit logs are retained when archive fails; identified RE-088: orphan chunks can duplicate after index failure/retry; RE-089: archive index has structural but no independent integrity anchor; dedupe only scans 25 recent chunks. | Read-only findings and complete remedies committed; no archive files touched |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2436,3 +2437,32 @@ Read-only source review; no rate-limit probes, attack/load tests, authentication
 **Cycle acceptance:** three distinct security resilience findings have complete remediation paths and exact next actions.
 
 **Next cycle:** Cycle 77 — inspect security event/audit archival failure handling and verify that overflow cannot be silently dropped or accepted without a degraded status.
+
+
+## Cycle 77 — Audit archive failure handling and integrity-chain review
+
+**Objective:** verify audit-log retention behavior on archive failure and inspect archive chunk/index consistency and integrity.
+
+### Evidence
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`, `enforceAuditRetentionWithArchival()` around lines 1856–1874.
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`, `archiveOverflowAuditEntries()` around line 1495; `readAuditArchiveIndex()` around 1476; `readArchivedAuditEntries()` around 1668.
+
+### Verified positive control
+When overflow archival returns failure, active audit_logs remain intact and are not replaced by the truncated kept list. The store records lastAuditArchiveError. Preserve this behavior.
+
+### Findings
+- **RE-088:** chunk is written and verified before index write; if index write fails, active logs remain, but the orphan chunk is not indexed. Retry dedupe scans only indexed chunks and may create a duplicate logical archive batch.
+- **RE-089:** index reader validates format/chunks structure but does not verify an independent integrity anchor; chunk hashes are trusted from the same mutable index.
+- Dedupe checks only the last 25 indexed chunks, so it is a bounded hint rather than a permanent event-ID index.
+
+### Remediation
+RE-088: stable content/batch IDs, recoverable two-phase archive journal, orphan reconciliation and permanent event ID index; preserve orphan files.
+RE-089: hash-chained index versions or signed manifest with protected key/independent root checkpoint; sequence-range and completeness checks.
+Both issues include alternatives, dependencies, security/data implications, fault-injection verification, approval status and exact next action in `docs/AUDIT_ARCHIVE_FAILURE_INTEGRITY_AUDIT.md`.
+
+### Deliverable and preservation
+Created `docs/AUDIT_ARCHIVE_FAILURE_INTEGRITY_AUDIT.md`, commit `c6170c88d52e5de58b48f2f3a97543a0e94cc8a9`. Read-only review; no live archive files or backup data accessed or changed; no tests run; no production code, database, permissions, secrets, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** positive retention control verified and two archive integrity/failure-path findings have full remediation paths.
+
+**Next cycle:** Cycle 78 — inspect archive restore/summary consumers and backup status reporting to determine whether archive failures and integrity errors are visible to the Owner and trigger safe degraded mode.
