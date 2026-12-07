@@ -3318,7 +3318,31 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct offline replay atomicity defect and false-success path documented with credible fixes and fault-injection criteria. No issue marked fixed.
 
-**Meaningful cycles completed:** 56  
+**Meaningful cycles completed:** 57  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `9de289a5941cdc7606da6c78520714dd8bbc49c5`  
 **Next cycle:** Cycle 108 — inspect atomic-write and last-good/rollback crash ordering and recovery selection; verify failed candidate state cannot replace the last verified checkpoint. No recovery or file mutation on live data.
+
+
+## Cycle 108 — Atomic persistence, last-good recovery and rollback audit
+
+**Objective:** inspect current-main atomic writes, startup recovery selection, encrypted restore rollback, quarantine failure handling and unmerged Stage 1A-2 branch snapshots.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/supabaseSync.ts` blob `5f69a4d45e490a9fe3b1f8289e4c3bf438cee363`; candidate branch blobs `6ed4f395abcc73e201f010d187a188dffc012b87`, `b212f59acecdf705ec346ec4090e00b868d00c89`, `ac715c8aba7aca43cae218a810207258c179095d`.
+
+**Positive controls verified:** current-main `atomicWriteFile` fsyncs the temporary file, renames atomically and best-effort fsyncs the directory; current-main restore rollback restores exact pre-restore primary and last-good bytes independently and verifies SHA-256; startup prefers valid primary and otherwise quarantines before last-good/archive recovery; unrecoverable corruption blocks writes. PR #34 adds a blocked-corruption rollback regression test.
+
+**CI evidence:** GitHub Actions run `47655917745` (run #554) on test-only PR #34 commit `a7dd09dfeca1713c085ea87e15ad017cd032687f` completed successfully. All four jobs passed: `bun run test`, `bun run build`, `bun run lint`, `bun run typecheck:server`. This was a CI run, not a local test run; PR #34 remains open/unmerged.
+
+**Findings:** RE-161: if corrupt-primary quarantine throws, startup records `lastPersistError` but does not set corruption write block before recovering from last-good; a later successful `persistToDisk(recState)` can overwrite the unquarantined corrupt primary. RE-162: failed restore exact-byte rollback can leave approval/failure audit events only in memory while local disk is restored to pre-attempt bytes; the only external audit attempt is asynchronous and may return false when Supabase/schema is unavailable. RE-163: unmerged intermediate branch snapshots contain rollback via `persistToDisk(previousState, { skipLastGood: true })` without `allowRestoreCommit`; under corruption write block this is rejected and does not restore exact primary bytes. Current main does not contain that legacy rollback pattern.
+
+**Deliverable:** `docs/ATOMIC_PERSISTENCE_LAST_GOOD_ROLLBACK_AUDIT.md`, commit `de1cf2a47ef6e7b0ee491197f4790d212277e64d`. It contains root cause, evidence, solutions, alternatives, dependencies, security/data implications, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; investigated; remediation designed. Current-main rollback pattern is source-verified and the test branch CI passed, but no PR was merged. RE-161/162 remain unresolved; RE-163 remains an integration blocker for the affected intermediate branch chain. No live recovery, backup, state file, quarantine, database, Supabase, permission or deployment operation occurred.
+
+**Cycle acceptance:** distinct recovery failure-path audit with three evidence-backed remediation records. No issue marked fixed solely from a proposal.
+
+**Meaningful cycles completed:** 57  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `2eaa6eff57dd796a96e8d1c012236fc5ed93ce02`  
+**Next cycle:** Cycle 109 — inspect quarantine copy fallback, backup-manifest verification, retention and candidate ordering for any remaining path that can overwrite or discard unverified recovery evidence. No live backup/recovery operation.
