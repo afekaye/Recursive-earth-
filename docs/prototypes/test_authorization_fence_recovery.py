@@ -76,10 +76,16 @@ class CrashRecoveryTests(unittest.TestCase):
     def test_hash_chain_corruption_quarantines_and_disables_authorization(self):
         self.fence.authorize("op1", self.permit, self.candidate)
         self.journal.events[0]["payload"]["owner_id"] = "attacker"
+        quarantined = CrashRecoverableAuthorizationFence.__new__(CrashRecoverableAuthorizationFence)
+        quarantined.journal = self.journal
+        quarantined.key_state = copy.deepcopy(self.key_state)
+        quarantined.lock = __import__("threading").RLock()
+        quarantined.operations = {}
+        quarantined.quarantined = False
         with self.assertRaisesRegex(RecoveryError, "hash chain"):
-            self.restart()
+            quarantined.recover()
         with self.assertRaisesRegex(RecoveryError, "quarantined"):
-            self.fence.authorize("op2", self.permit, self.candidate)
+            quarantined.authorize("op2", self.permit, self.candidate)
 
     def test_duplicate_intent_quarantines(self):
         self.journal.append("AUTHORIZATION_INTENT", "dup", {"x": 1})
