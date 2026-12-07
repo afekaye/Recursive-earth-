@@ -4386,3 +4386,11 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** f7f3aba8163665a3ae30e728f6e6359514344d34  
 **Next cycle:** Cycle 153 — inspect the test and build/deploy configuration for whether Express 4 async errors and the new safe error policy are covered by CI; identify whether an existing branch already has an async wrapper or tests that should be reused rather than duplicated. No deployment.
+
+## Non-counted revalidation — Cycle 153: existing async wrapper in PR #33
+
+Inspected PR #33 current Draft head 10257a9be088905968bbc89062aea0d87f4677ce. It already adds server/asyncHandler.ts (blob 7e509d3f0fba0daff3849b44d9673fedd9ff1675), applies it to requireAuth and all nine async route handlers in server.ts (blob 2a1301ed6ade819c557fed90043b894518b0b861), and includes two wrapper unit tests in tests/expressAsyncHandler.test.ts (blob 5d4d8474865248997c592a4366780342e6c951db). package.json includes the test. GitHub Actions on source/test head 0004c4b71c6f7902df9d005b6d423b2e5a8dbf14 passed main verification run 549, hardening regression run 982, PostgreSQL integration run 81 and GoTrue Auth integration run 55.
+
+This is a partial solution to RE-239 and must be reused, not duplicated. The PR is still Draft/unmerged, so main remains unprotected. The PR still has no final four-argument error middleware; asyncHandler forwards to next(error), leaving Express default response handling in place. Parser errors also lack a safe JSON envelope. This revalidation adds no new root cause and is not counted. The Cycle 152 audit document was refined with the exact candidate implementation and remaining gap. No code or deployment changed.
+
+**Next meaningful task:** Cycle 154 — inspect Owner project ZIP generation and file exclusion/containment rules for symlink traversal, secret/session/backup inclusion, path normalization and size limits. Do not generate or download an archive.
