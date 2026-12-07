@@ -6362,3 +6362,37 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - **Ledger branch head before this checkpoint update:** `7137dd26dfb3d6c33982adcd15220e8b080a540a`.
 - **Next action:** Cycle 218 innovation-engine journal and state-machine design, isolated and non-production.
+
+
+## Cycle 218 — innovation engine durable journal and proposal state machine design
+
+**Objective:** design the durable task/event journal and proposal lifecycle for RE-357, reusing the existing three-layer consistency/fencing architecture rather than creating a competing consensus system.
+
+**Baseline:** application main `b26e12c1ec15377759ac540bac60be9c15c77473`; ledger branch before this update `0f00ac3056eebecb871473764b2e7733a6f65bd0`.
+
+**Deliverable:** `docs/INNOVATION_ENGINE_DURABLE_JOURNAL_AND_PROPOSAL_STATE_MACHINE.md`.
+
+**Design content:** logical task/event/checkpoint/artifact/proposal/Owner-approval receipt contracts; event-sourced task states and guarded transitions; idempotency keys, operation IDs, attempts, leases and fencing epochs; consistency-class mapping to the existing three-layer journal; crash/failover/rejoin behavior; Owner pause/resume and resource controls; sandbox isolation; provenance; independent validation; security boundaries; and a deterministic verification matrix.
+
+**Architecture alignment:** the design reuses the existing three-layer quorum/fencing/state-machine specifications and simulator. It does not invent a second quorum or leader election. It distinguishes discovery, verified evidence, prototype, proposal, Owner approval, implementation, independent verification and measured outcome. It does not change candidate RTO/RPO targets or mark them approved.
+
+**Resolution status:** RE-357's implementation path is now designed. The next step is a dependency-free isolated model; production storage, database schema, infrastructure, recurring cost, external providers, secrets, deployment and live sector integration remain separately Owner-approval-gated.
+
+**Tests and operations:** design/documentation only. No code, tests, scheduler, database, Supabase, permissions, production data, financial operations or deployment changed. No runtime test was run.
+
+**Cycle acceptance:** a distinct architecture deliverable specifies durable task identity, append-only events, checkpoints, proposal state transitions, Owner approvals, lease/fencing and restart/failover acceptance criteria. Accepted as Cycle 218.
+
+**Accepted cycle records:** 161 / 500.
+
+**Next cycle:** Cycle 219 — build a dependency-free isolated model of the innovation task/event journal and proposal state machine, with deterministic tests for idempotency, lease expiry, invalid transitions, pause/resume and restart replay. Use synthetic fixtures only; no production connection.
+
+## Current continuation checkpoint — Cycle 218
+
+- **Canonical accepted-cycle records:** 161/500.
+- **Numbered cycle headings:** 189 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 175, with 175 unique IDs; Cycle 218 advances the remedy for RE-357 and adds no new ID.
+- **Application main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **Ledger branch head before this checkpoint update:** `0f00ac3056eebecb871473764b2e7733a6f65bd0`.
+- **Next action:** Cycle 219 isolated innovation journal/state-machine model and deterministic tests; synthetic data only.
