@@ -106,6 +106,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 88 | Built isolated journaled primary/last-good commit simulator with phase fault injection, restart recovery, degraded commit classification, replay receipts and fail-closed ambiguous journal handling. CI run 47767503535 passed; exact model blob aebf336013ad49653dcd2aa1cd5ea2c92e66c1c5; 13 tests. | Isolated commit/recovery contract verified by CI; production persistence unchanged and approval-gated |
 | 89 | Read-only reconciled live Supabase project and seven migration-history entries against main, six Supabase repair/audit branches, PR #1 and draft PR #32. Main/inspected branches have no migration SQL; PR #32 has one RECOIN migration with version 20261205200000 vs live 20261205200740. Two private RECOIN tables exist, RLS enabled, zero rows. | Provenance gap RE-104 documented; no SQL/schema/data/grant/RLS changes |
 | 90 | Compared draft PR #32 RECOIN migration with live private schema/functions. Confirmed two RLS-enabled empty tables; two SECURITY INVOKER RPCs with empty search_path and postgres/service_role ACL. Identified RE-105: mutation table is an idempotency index, not a full immutable financial event ledger; current-main ledger cap 300 remains a gap. | Read-only schema/source reconciliation committed; no SQL, grants, rows or cloud sync changed |
+| 91 | Audited current main and draft PR #32 RECOIN cloud adapter. Main has no adapter/gate (local-only); draft uses server-side RPC/service role, explicit env gate and Owner bootstrap. Identified RE-107 status endpoint suppresses RPC-unavailable error; RE-108 competition read can hydrate full private snapshot without RECOIN access check. | Read-only draft findings and remedies committed; PR remains Draft, no cloud calls/writes |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2892,3 +2893,31 @@ Created `docs/RECOIN_LIVE_SCHEMA_DRAFT_MIGRATION_RECONCILIATION.md`, commit `60c
 **Cycle acceptance:** distinct live-vs-draft schema reconciliation and a full remediation path for RE-105 committed.
 
 **Next cycle:** Cycle 91 — audit the RECOIN application adapter and feature gate against the live RPC contract; verify no direct table access or browser credential exposure; map activation blockers without cloud calls/writes.
+
+
+## Cycle 91 — RECOIN cloud adapter and feature-gate review
+
+**Objective:** compare current main with draft PR #32 and inspect server-side Supabase RPC use, client boundary, Owner initialization and access controls.
+
+### Evidence
+- Main recursive tree at b26e12c1ec15377759ac540bac60be9c15c77473 has no server/recoinSupabaseSync.ts, cloud gate or sync routes.
+- Draft PR #32 adapter `server/recoinSupabaseSync.ts`, blob `600b9d1e4e88e1c88ace865368cb0b107d2186ef`.
+- Draft PR #32 server.ts blob `364d4eaf5091ce1a8b69e81659d7ea7e484f4bb7`; src/lib/api.ts blob `351f3b9b5e6eff78b2b920bc0240690db89bca6f`.
+- Adapter uses getSupabaseAdmin and RPC only; no direct .from() table access; client calls app API.
+- Owner initialize route requires Owner and confirm:true; RECOIN status checks hasRecoinAccess; explicit env gate RECURSIVE_EARTH_RECOIN_CLOUD_SYNC.
+- Main remains local-only; live private tables are empty; no sync activation.
+
+### Findings
+- **RE-106:** cloud adapter/feature gate exists only in draft PR #32, not main. Main remains local-only. Keep PR Draft until provenance, financial event ledger and approval gates are resolved.
+- **RE-107:** draft refreshRecoinCloudState returns ok:true with an error when RPC unavailable; ordinary /api/recoin/status checks only ok and omits the error/available state.
+- **RE-108:** draft GET /api/competitions uses requireAuth only; when cloud sync enabled it may read/hydrate the full private RECOIN snapshot via service_role without explicit hasRecoinAccess, then returns only competition list. Prefer narrow competition-only RPC or explicit access gate.
+
+### Positive controls
+Server-only service-role adapter, RPC-only access, no browser service-role credential, feature flag false by default, Owner-only initialization with explicit confirm, mutation idempotency key and cloud revision CAS. Draft observations only.
+
+### Deliverable and preservation
+Created `docs/RECOIN_CLOUD_ADAPTER_FEATURE_GATE_REVIEW.md`, commit `11188895af022348306ba85b0170236734ce7dfc`. Read-only inspection; no cloud RPC, hydration, initialization, financial mutation, SQL, database, permission, secret, production code, canonical root or protected descendant changed.
+
+**Cycle acceptance:** three distinct cloud-sync integration/access findings have full remediation paths; current main remains unchanged and cloud sync off.
+
+**Next cycle:** Cycle 92 — inspect PR #32 snapshot validation and completeness against RECOIN state model; identify omitted fields, limits and ledger history risks.
