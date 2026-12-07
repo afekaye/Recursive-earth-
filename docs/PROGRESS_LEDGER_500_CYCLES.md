@@ -68,6 +68,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 50 | Built and tested an isolated three-node failover simulator covering quorum commits, leader crash, minority fencing, two-node outage, idempotent retry, uncommitted append recovery, rotation and rejoin. Fixed two initial model/test defects plus a rotated-leader replication defect. | Exact committed simulator blob matches locally executed source; 7/7 tests passed; explicitly non-production model |
 | 51 | Evaluated consensus/HA options and hardened the isolated quorum-certificate model: acknowledgements must be distinct, members of the fixed voter set, bound to the operation ID, and carry a positive epoch. Added four negative regression cases and a dedicated GitHub Actions workflow. Run 47764481422 completed successfully against exact simulator blob cd06a8cc5f6aba38db21b91a5ad46d7842b77aa6 at commit 8b5152bc9672e20d6d48030e77c3771d34edd835. | Correction and 11-test suite verified by successful GitHub Actions job; production consensus remains unimplemented and approval-gated |
 | 52 | Read-only audit of current-main RECOIN persistence, transfer idempotency and financial-history retention. Identified RE-060–RE-062: swallowed persistence failures can still return success; transfers have no caller-stable idempotency key; financial/idempotency history is bounded. Full remediation paths recorded. | Findings investigated and solutions designed; production fixes require explicit Owner approval; no financial operation or live data changed |
+| 53 | Audited LOVE/ULVEES approval semantics and multi-record settlement. Identified RE-063–RE-065: reward amount can set owner_approved; reward and contribution provenance are persisted in separate writes; contribution may show verified while reward is pending Owner approval. Documented remediation paths. | Read-only findings investigated and solutions designed; production changes require explicit Owner approval; no records or balances changed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -1615,3 +1616,54 @@ This cycle was read-only. No tests were run; no financial operation, live databa
 **Deliverable:** `docs/RECOIN_PERSISTENCE_IDEMPOTENCY_LEDGER_AUDIT.md`, commit `61746669067a904faae0f644abdfa29eecd20938`.
 
 **Next cycle:** Cycle 53 — enumerate all RECOIN history truncation/archive paths and persistence call sites; prepare the smallest safe patch and tests for Owner review. Continue with other safe independent audits if implementation approval is not available.
+
+
+## Cycle 53 — LOVE/ULVEES approval semantics and composite transaction audit
+
+**Objective:** continue the RECOIN integrity review by inspecting Owner approval semantics and the relationship between LOVE contribution, value-registry, ULVEES and reward records.
+
+### Baseline and evidence
+- Current main remains `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- `server/store.ts`, blob `030aee399229c5a0a5975eac80343fec101173f3`, LOVE submission around line 7953, generated registry item around line 8007, transfer/reward methods and persistence path.
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`, UniversalValueRegistryItem includes a distinct `owner_approved: boolean` field around line 1111.
+- Compared LOVE-generated value item with direct registerValueAsset path around line 8100, which sets owner_approved only when actor.role is owner.
+
+### RE-063 — Reward issuance can set the Owner approval flag
+- **Root cause:** LOVE-generated value item sets owner_approved when actor is Owner OR recoinOut.awardedAmount > 0.
+- **Evidence:** server/store.ts around line 8007; direct registerValueAsset path around line 8100 uses actor.role === 'owner'. The reward result is not an Owner approval action.
+- **Impact:** a non-Owner contributor who receives a reward can create a record represented as Owner-approved without an Owner decision. No downstream authorization use of this exact field was established in this audit; the flag's approval semantics are nevertheless incorrect.
+- **Solution:** owner_approved must only become true through an authenticated Owner approval action. Non-Owner submissions remain false/pending review; record approver, timestamp and policy version. Keep reward eligibility independent.
+- **Alternative:** if current field was intended to mean internal validation, rename that concept and introduce a separate Owner approval field; any historical reconciliation requires Owner direction.
+- **Dependencies/security/data:** field consumer inventory, explicit review workflow, audit metadata, backward-compatible type/data migration.
+- **Verification:** non-Owner with positive reward remains unapproved; reward pending/blocked does not affect approval; only Owner action can approve and is audited.
+- **Approval:** production code and historical data correction require explicit Owner approval. No change made.
+- **Next action:** inspect all consumers of owner_approved and design explicit Owner-review transition.
+
+### RE-064 — LOVE contribution and reward do not share one atomic commit
+- **Root cause:** submitLoveContribution calls awardVerifiedRecoin, which persists wallet/pool and reward ledger first; only afterwards does it append the value item, ULVEES exchange and contribution and persist again.
+- **Evidence:** awardVerifiedRecoin around line 6230; submitLoveContribution around line 7953; persistToDisk around line 2570. The first persistence can succeed while a crash or second write failure prevents the complete provenance chain from being saved.
+- **Impact:** orphan reward, incomplete provenance, or memory/disk disagreement.
+- **Solution:** one candidate-state transaction/journal commit for reward posting, wallet/pool changes, contribution, registry item, ULVEES record and idempotency key. Use a non-persisting reward planner inside the composite transaction; return a receipt only after one durable commit.
+- **Alternative:** a transactional database transaction with constraints and a post-commit outbox, subject to separate migration approval.
+- **Dependencies/security/data:** RE-060 persistence contract, RE-061 stable idempotency, cross-record IDs/constraints, crash/failure injection.
+- **Verification:** inject crash/failure at each step; prove all related records/postings commit exactly once or none do; no orphan reward or ULVEES record; reconcile wallet/journal totals.
+- **Approval:** production financial code/data changes require explicit Owner approval. No change made.
+- **Next action:** map complete LOVE transaction record set and stable request key contract.
+
+### RE-065 — Contribution status can be “verified” while reward is pending Owner approval
+- **Root cause:** contribution status is rejected_spam only for blocked_anti_gaming; all other reward outcomes become verified. The reward engine can return pending_owner_approval with awardedAmount zero.
+- **Evidence:** contribution status assignment around line 8007 and pending_owner_approval branch in awardVerifiedRecoin around line 6230.
+- **Impact:** user/reporting can confuse contribution validation with reward authorization/settlement.
+- **Solution:** separate contribution review status from reward settlement status, or explicitly add pending_owner_approval and documented transition rules. UI must show pending separately from awarded/settled.
+- **Alternative:** maintain one enum with precise combined states, though it is less expressive.
+- **Dependencies/security/data:** type/API/UI updates, migration/defaulting, audit and reporting review.
+- **Verification:** cover every reward outcome; UI must not claim awarded/settled without durable receipt.
+- **Approval:** production code/type/data changes require explicit Owner approval. No change made.
+- **Next action:** define status state machine and inspect all consumers.
+
+### Deliverable and verification
+Created `docs/LOVE_ULVEES_APPROVAL_AND_ATOMICITY_AUDIT.md`, commit `9a3d38cee1a8a52fec9a631a778c91ebe8285c93`. Read-only source audit; no tests run; no financial operations, database, SQL/Supabase, production state, permissions, backups, canonical roots or protected descendants changed.
+
+**Cycle acceptance:** three distinct findings have complete remediation paths and exact next actions; none is marked fixed.
+
+**Next cycle:** Cycle 54 — inspect every consumer of `owner_approved`, contribution status, ULVEES status and financial reporting; prepare a field-consumer matrix and migration-safe patch proposal for RE-063–RE-065.
