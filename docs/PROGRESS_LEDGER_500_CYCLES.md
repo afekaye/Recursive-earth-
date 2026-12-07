@@ -4328,3 +4328,32 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** 23f3d240b3412f5d43ece066bf7ce2e5eebd9312  
 **Next cycle:** Cycle 151 — inspect Owner-facing error responses and server logging for consistency with the audit redaction policy; identify any routes that return raw provider/filesystem error messages to clients, and design safe error envelopes. Do not trigger provider or production errors.
+
+## Cycle 151 — Owner-facing error response redaction audit
+
+**Objective:** inspect the server error sanitizer and routes that return provider/filesystem errors to authenticated clients; define safe error envelopes and test requirements.
+
+**Evidence:**
+- server/security.ts blob 56a6032d9ed2dad5121737139d649e19261c70ae, lines 136–142: getSafeErrorMessage() returns err.message after replacing only AIza, sk- and eyJ patterns; no structured allowlist, length bound, path/query redaction or generic code mapping.
+- server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 1237, 1414, 1878, 1946 and 2364: quantum advisor, reverse-engineering analysis, project archive, AFEKAYE and WILL catch blocks return getSafeErrorMessage(err) to clients with HTTP 502/500.
+- Patterns not explicitly covered include opaque Bearer values, sb_secret_/sb_publishable_, AWS/GitHub/Slack credentials, password/passphrase assignments, cookies, URL query values, absolute filesystem paths and arbitrary provider response fragments.
+- No sanitizer sentinel test was found in the inspected main test files. No provider/filesystem error was triggered.
+
+**Finding RE-238:** getSafeErrorMessage uses a narrow prefix regex and returns the remaining raw, unbounded err.message. This creates a conditional disclosure path if a provider/filesystem error contains an unrecognized secret format, URL parameter, path or internal diagnostic. No actual credential disclosure was demonstrated.
+
+**Remediation:** use stable safe error codes, correlation IDs, generic user messages, retryable flags and allowlisted metadata. Keep detailed diagnostics only in a separate restricted server log after central redaction. Apply central redaction before logs/audit/Supabase/UI and replace all five catch responses with a common safe error envelope. Owner-only routes should not echo raw secret material. Alternative: return a constant generic error plus correlation ID until typed errors are ready.
+
+**Verification:** synthetic sentinel errors with all key/token/password/cookie/query/path formats; unit and route-level tests for all five endpoints; assert no sentinel in HTTP, console, audit, Supabase, archive or export; test unknown thrown values, nested provider errors, multiline/Unicode/oversized messages and sanitizer failure. Preserve auth/Owner gating and status codes.
+
+**Cross-reference:** RE-237 covers unredacted free-form audit details at persistence ingress; RE-238 covers raw exception messages at client egress. RE-160 is not recounted.
+
+**Approval/status:** Owner approval required for diagnostic logging policy, API error envelope, restricted diagnostic access and provider error retention. Inspected; weakness confirmed; potential disclosure path documented; no actual leak demonstrated; solution/alternative designed; no code/provider calls; no runtime tests; not independently verified.
+
+**Deliverable:** docs/OWNER_ERROR_RESPONSE_REDACTION_AUDIT.md, commit afcd29faabf41906c2da54f3c289ae1f857df738.
+
+**Cycle acceptance:** distinct client-egress disclosure risk with exact evidence, root cause, preferred/alternative remediation, dependencies and measurable verification.
+
+**Meaningful cycles completed:** 93  
+**Target:** 500  
+**Last verified documentation checkpoint:** afcd29faabf41906c2da54f3c289ae1f857df738  
+**Next cycle:** Cycle 152 — inspect Express async error propagation, default error handling, parser/validation failures and direct out.error responses for any additional raw error disclosure path outside the five getSafeErrorMessage call sites. Do not trigger production errors.
