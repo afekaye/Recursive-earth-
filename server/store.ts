@@ -6286,7 +6286,7 @@ export class RecursiveEarthStore {
         (e) =>
           (e.event_id && e.event_id === params.dedupeKey) ||
           (e.recipient_id === params.recipient.id &&
-            e.created_at.startsWith(dayPrefix) &&
+            recoinEffectiveIssuanceAt(e).startsWith(dayPrefix) &&
             e.reason.toLowerCase() === params.reason.toLowerCase())
       );
     const dailyTotal = ledger
