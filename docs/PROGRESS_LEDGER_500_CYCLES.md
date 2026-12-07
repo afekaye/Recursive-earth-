@@ -4982,3 +4982,25 @@ Two parallel drafts were written while the canonical ledger was being updated. T
 **Target:** 500  
 **Last verified documentation checkpoint:** `5c12d2bdf82c1eb2db11c0b2058a8933d3c5c75f` (Cycle 170 audit deliverable; ledger update follows).  
 **Next cycle:** Cycle 171 — audit request-body parsing, payload size limits, parser error handling and rate-limit ordering (including special backup-import route); read-only source inspection and isolated test design only.
+
+
+## Cycle 171 — request parsing, body limits and pre-auth resource boundary audit
+
+**Objective:** inspect global JSON parser placement, ordinary request body ceiling, special encrypted-backup import parser, authorization ordering, rate-limit placement and parser-error behavior. Read-only; no requests/payloads were sent and no source or data changed.
+
+**Positive control:** encrypted backup import preview bypasses the global 10 MB parser and runs `requireAuth` plus `requireOwner` before its route-specific 64 MB JSON parser. This important Owner-before-large-parser ordering must be preserved.
+
+**Revalidation (not new finding IDs):** ordinary requests still pass through the 10 MB JSON parser before global API rate counting and route-level authentication, expanding the known RE-254/RE-253 pre-auth resource exposure. Standard parser errors can short-circuit before security/no-store headers, revalidating RE-262. The special import parser runs after those headers and has explicit generic 400/413 handling. No duplicate finding IDs assigned.
+
+**Remediation:** introduce pre-parser admission/rate/byte controls, endpoint-specific smaller body limits, authenticate before parsing large bodies where possible, preserve Owner-gated 64 MB import path, and centralize generic parser errors with security/no-store headers. Owner approval required before behavior changes.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; full report `docs/REQUEST_PARSING_AND_BODY_LIMIT_AUDIT.md`, commit `9fa4049026dd10bf90d73ced1c4be950a86cf202`, verified fetched blob `b42cec97273e47076250a55a0ca56ab614073c3b`.
+
+**Status:** inspected; parser ordering and Owner-before-large-import-parser control confirmed statically; RE-254/RE-262 revalidated; remediation path documented; no source changes or runtime tests; not independently verified.
+
+**Cycle acceptance:** distinct request-parsing audit with a verified positive control, evidence-based revalidation, and concrete implementation/verification plan. No repeated issue counted as a new finding.
+
+**Meaningful cycles completed:** 112  
+**Target:** 500  
+**Last verified documentation checkpoint:** `9fa4049026dd10bf90d73ced1c4be950a86cf202` (Cycle 171 audit deliverable; ledger update follows).  
+**Next cycle:** Cycle 172 — inspect Owner project-archive cookie lifecycle and direct-download authorization boundaries, including cookie issuance, expiry, logout/revocation, SameSite/Secure behavior and proxy trust. Read-only; do not generate or download an archive.
