@@ -92,6 +92,21 @@ class AtomicFencedCommitTests(unittest.TestCase):
         with self.assertRaisesRegex(CommitRejected, "object identifier"):
             self.request("missing-object", receipt=receipt)
 
+    def test_malformed_receipt_field_types_are_rejected(self):
+        valid = make_receipt()
+        malformed = StorageDurabilityReceipt(
+            valid.object_id, valid.digest, "11", valid.retained_until,
+            valid.issuer, valid.signature,
+        )
+        with self.assertRaisesRegex(CommitRejected, "byte length"):
+            self.request("malformed-size", receipt=malformed)
+        malformed_issuer = StorageDurabilityReceipt(
+            valid.object_id, valid.digest, valid.size_bytes, valid.retained_until,
+            [], valid.signature,
+        )
+        with self.assertRaisesRegex(CommitRejected, "issuer"):
+            self.request("malformed-issuer", receipt=malformed_issuer)
+
     def test_revoked_or_replaced_lease_denies_old_writer(self):
         self.authority.replace_lease(WriterLease(10, "lease-token-B", True))
         with self.assertRaises(CommitRejected):
