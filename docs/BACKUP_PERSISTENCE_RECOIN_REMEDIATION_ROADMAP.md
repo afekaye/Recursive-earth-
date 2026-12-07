@@ -1,0 +1,113 @@
+# Recursive Earth — Ordered Backup, Persistence and RECOIN Remediation Programme
+
+**Cycle:** 63  
+**Baseline:** main at b26e12c1ec15377759ac540bac60be9c15c77473  
+**Status:** Consolidated implementation proposal only. No production changes authorized or applied by this document.
+
+## 1. Objective and non-negotiable constraints
+
+Resolve the backup, recovery and RECOIN integrity findings in dependency order while preserving all existing state, backups, identities, audit history, canonical roots and protected descendants.
+
+Do not deploy or modify main, SQL/Supabase/database, live financial state, permissions, secrets or external services under this proposal. Production code changes require explicit Owner approval and separate release approval. Stage 1B remains unauthorized.
+
+## 2. Prioritized remediation register
+
+| Priority | Issue(s) | Required outcome | Dependency / gate |
+|---|---|---|---|
+| P0 — preserve recovery artifacts | RE-067 | No automatic deletion of existing backup archives/manifests | Owner approval for source change |
+| P0 — immutable verification | RE-068 | Verification never rewrites backup archive or manifest | Separate append-only verification report |
+| P0 — migration safety | RE-070 | No startup migration commit unless pre-migration backup is created and verified | RE-067, RE-068 |
+| P0 — persistence truthfulness | RE-060; prior directory-fsync finding from Cycle 2 | Financial APIs never report committed unless authoritative primary commit is durable and verified | Typed persistence result, journal/receipt design |
+| P0 — state acceptance | RE-072 | Version-aware strict validation; incomplete states fail closed | Historical schema inventory and fixtures |
+| P1 — recovery-source integrity | RE-071 | Last-good accepted only after independent integrity validation | Versioned integrity envelope and compatibility plan |
+| P1 — bounded recovery resources | RE-069 | Local backup verification has compressed and expanded size bounds | Measured legitimate state sizes |
+| P1 — transfer replay protection | RE-061 | Stable caller idempotency key, actor/payload binding, durable receipt | RE-060 |
+| P1 — immutable financial history | RE-062 | Append-only journal and permanent idempotency index; no 300/500 truncation | Storage/retention design |
+| P1 — composite LOVE settlement | RE-064 | Contribution, registry, ULVEES, reward and wallet postings commit atomically | RE-060, RE-061 |
+| P1 — approval semantics | RE-063 | Only explicit Owner action sets owner_approved | Review workflow |
+| P1 — truthful status reporting | RE-065, RE-066 | Separate contribution review, approval, reward and settlement states shown to users | State machine and API contract |
+
+## 3. Ordered implementation stages
+
+### Stage A — Backup preservation and read-only verification
+1. Inventory existing backup directories/manifests read-only; capture counts, sizes and hashes without changing files.
+2. Apply approved patch removing automatic backup pruning.
+3. Make verification read-only; append verification reports separately.
+4. Add capacity monitoring and Owner alerts; pause noncritical backup creation rather than delete old archives.
+5. Add >50 manual and >80 pre-operation retention tests, plus byte-for-byte verification immutability tests.
+
+**Acceptance:** no automatic path unlinks/overwrites an existing archive or manifest; backup verification leaves artifact bytes unchanged; all prior fixtures remain hash-valid.
+
+### Stage B — Safe startup migration and recovery
+1. Inventory supported historical state schemas and required/optional fields.
+2. Implement strict version-aware validation.
+3. Require verified pre-migration backup before committing any persistent startup backfill.
+4. Add versioned last-good integrity envelope and safe legacy fallback.
+5. Add bounded compressed/decompressed archive verification.
+6. Fault-inject backup creation, manifest write, hash mismatch, last-good tampering, disk full, rename/fsync errors and crash points.
+
+**Acceptance:** no unverified/incomplete state is promoted; failed pre-migration backup leaves original primary bytes unchanged; last-good tampering is rejected; backup artifacts remain immutable; verified restore is reproducible.
+
+### Stage C — Explicit persistence and financial commit boundary
+1. Inventory every mutation caller using persistToDisk().
+2. Design typed persistence outcomes and a candidate-state transaction wrapper.
+3. Establish the authoritative commit boundary: primary durable commit and read-back/hash confirmation before a committed receipt.
+4. Treat secondary last-good failure as committed-but-degraded only if primary commit is proven; otherwise no success receipt.
+5. Resolve in-memory candidate state on failure; prevent failed candidates from remaining authoritative.
+6. Test primary write, rename, fsync, read-back, last-good, corruption-blocked and crash-after-commit-before-response cases.
+
+**Acceptance:** every financial response maps to durable commit state; no false success; no lost acknowledged critical transaction in tested fault cases; clear needs-reconciliation for ambiguous outcomes.
+
+### Stage D — RECOIN journal, idempotency and history
+1. Add stable caller idempotency keys bound to actor and canonical payload.
+2. Store immutable financial events and idempotency index outside bounded UI projections.
+3. Remove truncation of authoritative RECOIN history and login-session replay guards.
+4. Introduce verified archive segments and restore/reconciliation reports.
+5. Reconcile each wallet's balance to the full journal before migration cutover.
+
+**Acceptance:** >300 rewards and >500 login sessions remain fully represented; archive/restore preserves all history and dedupe; retries and concurrent duplicate requests create one financial effect.
+
+### Stage E — LOVE/ULVEES atomicity and status semantics
+1. Refactor reward issuance into a non-persisting planning helper inside a single composite transaction.
+2. Commit reward, wallet/pool postings, contribution, registry item, ULVEES record and idempotency receipt together.
+3. Make Owner approval an explicit audited action, independent of reward amount.
+4. Separate contribution review, Owner approval, reward and settlement statuses.
+5. Show those states in the UI without implying external monetary value.
+
+**Acceptance:** either all related records/postings commit exactly once or none; no orphan rewards; only Owner can approve; UI state is accurate for every status combination.
+
+## 4. Test and independent verification strategy
+
+- Unit tests for validators, status transitions, idempotency, receipt contents and immutable archive hashes.
+- Integration tests using disposable temporary directories and disposable databases only after Owner approval.
+- Fault injection at each filesystem/transaction boundary.
+- Recovery drills on copied fixtures; never use the live canonical data as a destructive test target.
+- Independent source review of diffs and exact CI head SHA.
+- Backup inventory/hash comparison before and after every migration.
+- Balance-to-journal reconciliation before and after every financial migration.
+- Security review for authorization, replay, split-brain, secrets and privacy.
+- Canary and rollback plan before any production release.
+
+A green model test does not prove production correctness. A successful build does not prove backup restore. A code change does not prove financial integrity. Each layer of evidence must be reported separately.
+
+## 5. Approval boundaries
+
+The Owner has approved the architectural direction and the mandatory fix-or-solution operating rule. The following still require explicit approval before production implementation:
+- changes to backup retention and startup migration behavior;
+- changes to persistence/financial commit semantics;
+- RECOIN idempotency/history storage or database schema;
+- LOVE/ULVEES status/API/UI changes;
+- infrastructure, cloud storage/provider, costs and deployment;
+- historical data reconciliation or correction.
+
+No live transfer, reward, reversal, archive deletion, backup rewrite, migration or database write may be used as a test.
+
+## 6. Current status and exact next action
+
+- **Design/analysis:** ordered stages and dependency gates documented.
+- **Implemented in production:** none of the above remediation stages.
+- **Tested:** isolated RECOIN/three-layer models have separate CI evidence; those do not verify production backup or RECOIN code.
+- **Awaiting Owner approval:** source changes listed in section 5.
+- **Blocked:** production implementation until required approval and test fixtures/resources are available.
+
+**Exact next action:** review the minimal non-destructive backup retention and read-only verification patch proposals first (P0), then authorize or decline those source changes. Until then, continue read-only inspections and isolated fixtures without touching main or live data.
