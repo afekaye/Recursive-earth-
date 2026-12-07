@@ -898,3 +898,210 @@ test('BALANCE report and RECOIN reward both roll back when the primary commit fa
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('descendant creation and its positive RECOIN reward commit together', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-atomic-success-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true, positive_reward_amount: 12 }, owner);
+    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+    const result = store.createDescendant({
+      name: 'Atomic descendant',
+      purpose: 'Verify durable descendant and reward transaction.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity', 'PolicyGuard'],
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1);
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.descendants.some((item: any) => item.id === result.descendant!.id));
+    assert.ok(persisted.ucre_records.some((item: any) => item.creation_id === result.descendant!.id));
+    assert.ok(persisted.recoin_wallets.some((item: any) => item.id === `wallet-desc-${result.descendant!.id}`));
+    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === result.descendant!.id && entry.issuance_category === 'positive_intelligence'
+    ));
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.ok(restarted.getDescendantById(result.descendant!.id));
+    assert.ok(restarted.getRecoinState(owner).ledger.some(entry => entry.verified_source_id === result.descendant!.id));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('descendant creation rolls back UCRE, wallet, seal and RECOIN when primary persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-atomic-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true, positive_reward_amount: 12 }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      descendantSeals: Map<string, unknown>;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const sealsBefore = internal.descendantSeals.size;
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary write failure';
+    };
+    const result = store.createDescendant({
+      name: 'Uncommitted descendant',
+      purpose: 'Must not survive failed primary persistence.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(internal.state), before);
+    assert.equal(internal.descendantSeals.size, sealsBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('offline descendant reconciliation treats primary commit as applied despite shadow backup failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-offline-shadow-commit-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true, positive_reward_amount: 12 }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      if (calls === 1) {
+        writeFileSync(dataFile, JSON.stringify(targetState ?? internal.state, null, 2));
+        internal.lastPersistPrimaryCommitted = true;
+        internal.lastPersistError = 'simulated .last-good promotion failure';
+        return;
+      }
+      originalPersist.call(store, targetState);
+    };
+    const mutation = {
+      id: 'offline-descendant-1',
+      transaction_id: 'offline-descendant-tx-1',
+      base_revision: store.getCurrentDescendantSyncRevision(),
+      endpoint: '/api/descendants',
+      method: 'POST' as const,
+      payload: {
+        name: 'Offline committed descendant',
+        purpose: 'Test offline descendant source and reward commit.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        permissions: { allow_fork: false },
+      },
+      created_at: new Date().toISOString(),
+      label: 'Create offline descendant',
+    };
+    const result = store.reconcileOfflineMutations([mutation], owner);
+    internal.persistToDisk = originalPersist;
+    assert.equal(result.results[0].status, 'applied');
+    assert.match(result.results[0].message, /last-good backup promotion failed/);
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    const descendant = persisted.descendants.find((item: any) => item.name === 'Offline committed descendant');
+    assert.ok(descendant);
+    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === descendant.id && entry.issuance_category === 'positive_intelligence'
+    ));
+    assert.ok(persisted.processed_tx_ids.includes('offline-descendant-tx-1'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('offline descendant reconciliation rolls back all staged state when the primary commit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-offline-primary-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    store.updateRecoinPolicy({ enabled: true, positive_reward_amount: 12 }, owner);
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary write failure';
+    };
+    const mutation = {
+      id: 'offline-descendant-failure-1',
+      transaction_id: 'offline-descendant-failure-tx-1',
+      base_revision: store.getCurrentDescendantSyncRevision(),
+      endpoint: '/api/descendants',
+      method: 'POST' as const,
+      payload: {
+        name: 'Uncommitted offline descendant',
+        purpose: 'Must be rolled back after failed primary persistence.',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        permissions: { allow_fork: false },
+      },
+      created_at: new Date().toISOString(),
+      label: 'Create uncommitted offline descendant',
+    };
+    const result = store.reconcileOfflineMutations([mutation], owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(result.results[0].status, 'error');
+    assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
