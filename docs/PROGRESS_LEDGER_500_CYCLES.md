@@ -3751,3 +3751,31 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Last verified documentation checkpoint:** `c8b9eb723352b90ea8d74e0a467bc71543781e2b`  
 **Next cycle:** Cycle 128 — inspect AFEKAYE structured-response validation and persistence failure handling. Determine whether malformed/incomplete provider output can be stored or displayed as a successful analysis; distinguish from request-budget and session-retention findings. No provider calls or session mutations.
+
+
+## Cycle 128 — AFEKAYE structured-response validation and persistence audit
+
+**Objective:** verify whether AFEKAYE provider output is runtime-validated against the required structured-analysis contract before persistence and UI rendering.
+
+**Evidence:**
+- `server/gemini.ts`, blob `49f6844a2bb2b8e225ec49905a7b709f557e7e63`: provider text falls back to `'{}'` when response text is null/undefined; parsed JSON is type-asserted as `AfekayeStructuredAnalysis`; required nested objects and arrays are returned without runtime validation.
+- `server.ts`, blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`: AFEKAYE route stores the returned analysis and returns HTTP 201 without a second validation gate.
+- `src/types/recursiveEarth.ts`, blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`: TypeScript interface defines required fields but does not enforce runtime data.
+- `src/components/AfekayeView.tsx`, blob `88d6491a4dd8f226865158bf1ccafe2f67a1511c`: UI dereferences nested computation recommendation and calls `.map()` on required arrays without validating stored records.
+
+**Finding:** RE-221 — empty/null provider text becomes parseable `{}`, and parseable but incomplete provider JSON passes a TypeScript type assertion. The route can persist the resulting incomplete analysis as a successful session. The UI assumes required nested fields and arrays exist, so opening such a session can break rendering. The provider response schema is an upstream constraint, not a runtime validation boundary. This is distinct from RE-220 input budgeting and RE-078 session retention. No provider response or malformed session was created during the audit.
+
+**Remediation:** remove the silent empty-object fallback; treat provider data as unknown; validate every required field, nested object, array, element and enum with a runtime schema; enforce output-size bounds; revalidate immediately before session persistence; reject invalid output with a safe non-success response and no session write; add defensive read-only handling for malformed legacy sessions; redact diagnostics.
+
+**Dependencies and verification:** select an audited runtime validator/schema contract, define legacy-session compatibility and provide a mocked provider seam. Test null/empty, malformed, primitive, empty object, missing fields, invalid nested types/enums/arrays, valid minimal/full fixtures, collective-answer constraints, zero writes/non-201 on invalid output, and UI resilience for invalid legacy sessions. No provider calls or runtime tests were run.
+
+**Approval/status:** Owner approval required before changing provider behavior, persisted session contract or UI compatibility. Inspected; investigated; solution designed; awaiting approval; not implemented; not runtime-tested; not independently verified. No source/session/database/backup/permission change occurred.
+
+**Deliverable:** `docs/AFEKAYE_STRUCTURED_RESPONSE_VALIDATION_AUDIT.md`, commit `0111248f2b8af8cef96cad6ecac364365ceb986a`.
+
+**Cycle acceptance:** distinct provider-output integrity defect documented with root cause, evidence, alternatives, dependencies, security/data implications, implementation and verification steps, approval status and exact next action.
+
+**Meaningful cycles completed:** 76  
+**Target:** 500  
+**Last verified documentation checkpoint:** `0111248f2b8af8cef96cad6ecac364365ceb986a`  
+**Next cycle:** Cycle 129 — inspect AFEKAYE investigation history access, storage persistence and export/clear controls. Reconcile the existing RE-078/RE-080 retention and user-control findings without counting duplicates; identify any separate authorization, confidentiality or failure-propagation defect. No session deletion or mutation.
