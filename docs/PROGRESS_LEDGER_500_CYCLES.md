@@ -14,9 +14,9 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 
 ## Canonical reconciliation status — 7 December 2026
 
-**Canonical accepted-cycle records as of Cycle 209: 152 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycle 209 adds one distinct accepted read-only route-to-invariant matrix deliverable. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
+**Canonical accepted-cycle records as of Cycle 210: 153 / 500.** The reconciliation checkpoint established 151 accepted records through Cycle 202; Cycles 209 and 210 add two distinct accepted read-only documentation deliverables. This is a ledger-record count; each cycle's evidence and test status remain as stated in its record.
 
-**Canonical structure:** 180 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the new Cycle 209 report added. **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
+**Canonical structure:** 181 numbered cycle headings; 9 supplemental report sections are retained separately and do not count as extra cycles. All 188 historical report sections remain preserved, with the Cycle 209 and Cycle 210 reports added (190 total report sections). **28 historical numbered entries still lack an explicit acceptance block** and are not counted.
 
 **Historical tally 154 is withdrawn as an accepted total.** It remains in the historical records under an explicit unverified label; its stale parallel Cycle 196–198 sequence inflated the reported count. No missing cycle numbers are invented or backfilled. The ledger does not yet prove an uninterrupted sequence from Cycle 1.
 
@@ -6069,3 +6069,38 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
 - **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
 - **Next action:** Cycle 210 test-coverage and fault-injection inventory, read-only.
+
+## Cycle 210 — RECOIN test coverage and failure-injection gap matrix
+
+**Objective:** Inspect current-main package scripts and all test files; map Cycle 209 RECOIN routes and methods to existing tests, missing failure-injection cases, idempotency/replay coverage and acceptance gaps.
+
+**Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.
+
+**Source evidence:** `package.json` blob `29de41aeaaea5486b4556ac03e3149f699bc618f`; `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`; `ws1_ws2_hardening.test.ts` blob `7cf1b90aea6643c3f66468e8c3c8f52ebb370eb8`; supporting test-file SHAs are recorded in the Cycle 210 report.
+
+**Inventory:** the `package.json` `test` script runs 14 files containing 90 `test()` cases. Five cases in `tests/economyAndAtomicAccess.test.ts` directly exercise RECOIN permissions, view isolation, Treasury/transfer restrictions and wallet-history preservation. Generic offline idempotency/persistence tests cover descendant mutations, not RECOIN posting. No tests were executed.
+
+**Finding RE-355:** RECOIN transaction paths lack dedicated atomicity and failure-injection coverage. Root cause: RECOIN tests are embedded in a broad access-control suite; there is no dedicated transaction suite for reward, transfer, pending approval, policy-backup failure, restart replay or partial-commit scenarios. Remedy: after Owner approval, add an isolated temporary-store RECOIN suite covering success, denial, duplicate/replay, restart, balanced journal legs, interrupted multi-record flows, frozen wallets, retention boundaries, pending approval, backup failure and persistence failure. Until then, treat these invariants as unverified; do not infer financial safety from access-control tests. Owner approval is required before adding or changing source/test files.
+
+**Existing findings revalidated:** RE-045, RE-046, RE-049, RE-113, RE-114, RE-125, RE-126, RE-160, RE-210, RE-286, RE-287, RE-289, RE-290, RE-294, RE-295, RE-296, RE-353 and RE-354. No duplicate primary IDs were created.
+
+**Resolution status:** RE-355 has documented evidence, root cause, impact, remedy, safe alternative, dependencies, approval blocker and measurable acceptance criteria. No source or test code was changed.
+
+**Tests and operations:** 14 test files and 90 test declarations inspected; tests not run. No financial operation, API route, database/Supabase operation or production state was touched.
+
+**Cycle acceptance:** the full package/test inventory and route-to-test coverage matrix are complete. Existing coverage is distinguished from partial coverage and missing failure-injection scenarios. RE-355 has an actionable remedy and acceptance criteria. This cycle is accepted as a read-only documentation deliverable.
+
+**Accepted cycle records:** 153 / 500.
+
+**Next cycle:** Cycle 211 — read-only design of a deterministic RECOIN failure-injection harness, reusing the existing isolated-store test fixture and persistence-hook patterns. Identify exact injectable boundaries for award, transfer, LOVE, pending approval and policy backup without changing or executing tests.
+
+## Current continuation checkpoint — Cycle 210
+
+- **Canonical accepted-cycle records:** 153/500.
+- **Numbered cycle headings:** 181 unique.
+- **Supplemental report sections:** 9; preserved and not counted as additional cycles.
+- **Historical unaccepted entries:** 28 remain excluded.
+- **Primary finding declarations:** 173, with 173 unique IDs; RE-355 is the new declaration for this cycle.
+- **Current-main baseline:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- **No source, tests, application state, backups, database/Supabase, permissions or production changes.**
+- **Next action:** Cycle 211 deterministic failure-injection harness design, read-only.
