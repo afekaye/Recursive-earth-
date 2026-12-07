@@ -3,7 +3,7 @@ name: Prototype security tests
 on:
   push:
     branches:
-      - "prototype/cycle-245-receipt-key-lifecycle-2026-12-07"
+      - "prototype/cycle-246-signed-receipt-issuance-time-2026-12-07"
     paths:
       - "docs/prototypes/**"
       - ".github/workflows/prototype-security-tests.yml"

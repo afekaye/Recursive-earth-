@@ -20,17 +20,17 @@ KEY_OLD = ReceiptSigningKey("storage-key-2026-01", "test-storage", TEST_KEY, 0, 
 KEY_NEW = ReceiptSigningKey("storage-key-2026-02", "test-storage", ROTATED_TEST_KEY, 900, 5000)
 
 def make_receipt(data=B1, *, object_id="object-1", object_version="version-0001", retained_until=5000,
-                 issuer="test-storage", key=TEST_KEY, key_id="storage-key-2026-01"):
+                 issuer="test-storage", key=TEST_KEY, key_id="storage-key-2026-01", issued_at=NOW):
     unsigned = StorageDurabilityReceipt(
         object_id=object_id, object_version=object_version, digest=hashlib.sha256(data).hexdigest(),
         size_bytes=len(data), retained_until=retained_until,
-        issuer=issuer, key_id=key_id, signature="0" * 64,
+        issuer=issuer, key_id=key_id, issued_at=issued_at, signature="0" * 64,
     )
     signature = hmac.new(key, durability_receipt_payload(unsigned), hashlib.sha256).hexdigest()
     return StorageDurabilityReceipt(
         object_id=unsigned.object_id, object_version=unsigned.object_version, digest=unsigned.digest,
         size_bytes=unsigned.size_bytes, retained_until=unsigned.retained_until,
-        issuer=unsigned.issuer, key_id=unsigned.key_id, signature=signature,
+        issuer=unsigned.issuer, key_id=unsigned.key_id, issued_at=unsigned.issued_at, signature=signature,
     )
 
 class AtomicFencedCommitTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         forged = StorageDurabilityReceipt(
             valid.object_id, valid.object_version, valid.digest, valid.size_bytes, valid.retained_until,
-            valid.issuer, valid.key_id, "f" * 64,
+            valid.issuer, valid.key_id, valid.issued_at, "f" * 64,
         )
         with self.assertRaisesRegex(CommitRejected, "signature invalid"):
             self.request("forged", receipt=forged)
@@ -86,7 +86,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         bad = StorageDurabilityReceipt(
             valid.object_id, valid.object_version, valid.digest, valid.size_bytes + 1,
-            valid.retained_until, valid.issuer, valid.key_id, valid.signature,
+            valid.retained_until, valid.issuer, valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "byte length"):
             self.request("size-mismatch", receipt=bad)
@@ -105,7 +105,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         tampered = StorageDurabilityReceipt(
             valid.object_id, "version-0002", valid.digest, valid.size_bytes,
-            valid.retained_until, valid.issuer, valid.key_id, valid.signature,
+            valid.retained_until, valid.issuer, valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "signature invalid"):
             self.request("tampered-version", receipt=tampered)
@@ -114,13 +114,13 @@ class AtomicFencedCommitTests(unittest.TestCase):
         valid = make_receipt()
         malformed = StorageDurabilityReceipt(
             valid.object_id, valid.object_version, valid.digest, "11", valid.retained_until,
-            valid.issuer, valid.key_id, valid.signature,
+            valid.issuer, valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "byte length"):
             self.request("malformed-size", receipt=malformed)
         malformed_issuer = StorageDurabilityReceipt(
             valid.object_id, valid.object_version, valid.digest, valid.size_bytes, valid.retained_until,
-            [], valid.key_id, valid.signature,
+            [], valid.key_id, valid.issued_at, valid.signature,
         )
         with self.assertRaisesRegex(CommitRejected, "issuer"):
             self.request("malformed-issuer", receipt=malformed_issuer)
@@ -183,6 +183,66 @@ class AtomicFencedCommitTests(unittest.TestCase):
                 expected_generation=4, expected_manifest_version=20, expected_current_epoch=12,
                 expected_current_digest=D0, candidate_epoch=13, candidate_bytes=B1, durability_receipt=receipt)
 
+    def test_historical_receipt_remains_verifiable_after_key_expiry(self):
+        authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={KEY_OLD.key_id: KEY_OLD}, minimum_retention_seconds=3600,
+            clock=lambda: 2500)
+        receipt = make_receipt(issued_at=1500, retained_until=7000)
+        committed = authority.commit(idempotency_key="historical-receipt", lease_epoch=9,
+            lease_token="lease-token-A", expected_generation=4, expected_manifest_version=20,
+            expected_current_epoch=12, expected_current_digest=D0, candidate_epoch=13,
+            candidate_bytes=B1, durability_receipt=receipt)
+        self.assertEqual(committed.state_digest, D1)
+
+    def test_receipt_issued_after_key_expiry_is_rejected(self):
+        expired = ReceiptSigningKey("expired-key", "test-storage", TEST_KEY, 0, 900)
+        authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={expired.key_id: expired}, minimum_retention_seconds=3600,
+            clock=lambda: NOW)
+        receipt = make_receipt(key_id=expired.key_id, issued_at=950)
+        with self.assertRaisesRegex(CommitRejected, "issue time"):
+            authority.commit(idempotency_key="post-expiry", lease_epoch=9,
+                lease_token="lease-token-A", expected_generation=4, expected_manifest_version=20,
+                expected_current_epoch=12, expected_current_digest=D0, candidate_epoch=13,
+                candidate_bytes=B1, durability_receipt=receipt)
+
+
+    def test_receipt_issued_exactly_at_key_valid_from_is_accepted(self):
+        receipt = make_receipt(issued_at=KEY_OLD.valid_from)
+        committed = self.request("valid-from-boundary", receipt=receipt)
+        self.assertEqual(committed.state_digest, D1)
+
+    def test_receipt_issued_exactly_at_key_valid_until_is_rejected(self):
+        key = ReceiptSigningKey("boundary-key", "test-storage", TEST_KEY, 0, 2000)
+        authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
+            trusted_receipt_keys={key.key_id: key}, minimum_retention_seconds=3600,
+            clock=lambda: 2500)
+        receipt = make_receipt(key_id=key.key_id, issued_at=key.valid_until,
+                               retained_until=7000)
+        with self.assertRaisesRegex(CommitRejected, "issue time"):
+            authority.commit(idempotency_key="valid-until-boundary", lease_epoch=9,
+                lease_token="lease-token-A", expected_generation=4, expected_manifest_version=20,
+                expected_current_epoch=12, expected_current_digest=D0, candidate_epoch=13,
+                candidate_bytes=B1, durability_receipt=receipt)
+
+    def test_future_dated_receipt_is_rejected(self):
+        receipt = make_receipt(issued_at=NOW + 1)
+        with self.assertRaisesRegex(CommitRejected, "issue time"):
+            self.request("future-issued", receipt=receipt)
+
+    def test_boolean_issue_time_is_rejected(self):
+        receipt = make_receipt(issued_at=True)
+        with self.assertRaisesRegex(CommitRejected, "issue time"):
+            self.request("boolean-issued", receipt=receipt)
+
+    def test_issue_time_is_covered_by_receipt_signature(self):
+        valid = make_receipt()
+        tampered = StorageDurabilityReceipt(valid.object_id, valid.object_version, valid.digest,
+            valid.size_bytes, valid.retained_until, valid.issuer, valid.key_id,
+            valid.issued_at - 1, valid.signature)
+        with self.assertRaisesRegex(CommitRejected, "signature invalid"):
+            self.request("tampered-issued-at", receipt=tampered)
+
     def test_revoked_signing_key_is_rejected(self):
         revoked = ReceiptSigningKey("revoked-key", "test-storage", TEST_KEY, 0, 5000, revoked=True)
         authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
@@ -216,7 +276,7 @@ class AtomicFencedCommitTests(unittest.TestCase):
     def test_key_id_is_covered_by_receipt_signature(self):
         valid = make_receipt()
         tampered = StorageDurabilityReceipt(valid.object_id, valid.object_version, valid.digest,
-            valid.size_bytes, valid.retained_until, valid.issuer, KEY_NEW.key_id, valid.signature)
+            valid.size_bytes, valid.retained_until, valid.issuer, KEY_NEW.key_id, valid.issued_at, valid.signature)
         authority = AtomicCommitAuthorityModel(CommitState(4, 12, D0, 20), self.lease,
             trusted_receipt_keys={KEY_OLD.key_id: KEY_OLD, KEY_NEW.key_id: KEY_NEW},
             minimum_retention_seconds=3600, clock=lambda: NOW)

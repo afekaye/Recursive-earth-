@@ -48,6 +48,7 @@ class StorageDurabilityReceipt:
     retained_until: int
     issuer: str
     key_id: str
+    issued_at: int
     signature: str
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ def durability_receipt_payload(receipt: StorageDurabilityReceipt) -> bytes:
     fields = {
         "digest": receipt.digest,
         "issuer": receipt.issuer,
+        "issued_at": receipt.issued_at,
         "key_id": receipt.key_id,
         "object_id": receipt.object_id,
         "object_version": receipt.object_version,
@@ -132,8 +134,11 @@ class AtomicCommitAuthorityModel:
         now = self._clock()
         if key_record.revoked:
             raise CommitRejected("storage receipt signing key is revoked")
-        if now < key_record.valid_from or now >= key_record.valid_until:
-            raise CommitRejected("storage receipt signing key is outside its validity interval")
+        if (isinstance(receipt.issued_at, bool) or not isinstance(receipt.issued_at, int)
+                or receipt.issued_at < key_record.valid_from
+                or receipt.issued_at >= key_record.valid_until
+                or receipt.issued_at > now):
+            raise CommitRejected("receipt issue time is outside the signing-key validity interval")
         if not isinstance(key_record.secret, bytes) or not key_record.secret:
             raise CommitRejected("storage receipt signing key material is invalid")
         if not isinstance(receipt.signature, str) or re.fullmatch(r"[0-9a-f]{64}", receipt.signature) is None:
