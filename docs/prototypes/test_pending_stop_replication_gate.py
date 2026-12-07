@@ -219,6 +219,16 @@ class PendingStopReplicationGateTests(unittest.TestCase):
                 self.gate.export_json(), self.approval, self.quorum, self.replication
             )
 
+    def test_restore_rejects_boolean_sequence_metadata(self):
+        event = self.pending_stop()
+        self.confirm_stop(event)
+        data = json.loads(self.gate.export_json())
+        data["replication_receipts"][0]["pending_event_sequence"] = True
+        with self.assertRaisesRegex(ControlError, "metadata"):
+            PendingStopReplicationGate.restore_json(
+                json.dumps(data), self.approval, self.quorum, self.replication
+            )
+
     def test_committed_stop_does_not_need_local_replication_receipt(self):
         self.act("EMERGENCY_STOP", "committed-stop", 10, quorum_available=True)
         self.act("CLEAR_EMERGENCY_STOP", "clear-committed", 11)
