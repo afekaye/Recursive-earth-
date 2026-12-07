@@ -46,3 +46,7 @@
 **Status:** repository-level same-origin/CORS boundary confirmed statically; positive cache controls confirmed; RE-256 direct endpoint disclosure remains; deployment proxy behavior unverified; no cross-origin request or configuration change; no runtime tests; not independently verified.
 
 **Exact next action:** Owner review of maintaining same-origin-only authentication/bootstrap endpoints. Before any CORS change, add automated browser tests and inspect the actual deployed edge headers in an approved environment.
+
+## Supersession and reconciliation
+
+This document is supplemental parallel review material and is not a separate accepted progress cycle. Parallel Cycle 169 review; not counted, canonical next task is CI/archive export boundary. Use docs/PROGRESS_LEDGER_500_CYCLES.md (latest ledger entry) and the latest canonical progress ledger for authoritative findings, cycle count and next task. Do not increment the accepted cycle tally for this document.
