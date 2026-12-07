@@ -13,7 +13,7 @@
 - The server compares queued `base_revision` to a fixed starting revision for the batch, allowing independent mutations authored against the same batch baseline while returning `conflict_review` for stale/missing revisions.
 - Backend tests cover successful replay, idempotent replay after restart, stale revision conflict, persistence-blocked behavior and queued evolution. These are source-level test assertions; this audit did not execute them.
 
-## Finding RE-306 — permanent rejection and conflict-review items are automatically resubmitted
+## Supplementary revalidation (canonical RE-304) — permanent rejection and conflict-review items are automatically resubmitted
 
 **Root cause:** `handleSyncReconcile()` reads the entire IndexedDB queue and submits every item without filtering by status. The server returns `conflict_review` for stale revisions and `rejected_unauthorized` for permission/policy denials. The client stores `conflict_review` for the former, but on every subsequent reconciliation it submits that same item again. For every other non-success status—including `rejected_unauthorized`—the client increments `retry_count` and sets `retry_required`. The next browser `online` event or manual sync submits it again. The `OfflineMutation.status` type has no terminal rejected/blocked state, retry schedule, or explicit reauthorization state.
 
@@ -37,7 +37,7 @@ The client must send only eligible items, persist every state transition transac
 
 **Approval/status:** replay lifecycle, user-visible conflict/rejection workflow and retry policy require Owner approval before implementation. Inspected; automatic resubmission and permanent-denial misclassification confirmed statically; preferred state machine and safe interim alternative documented; no source/queue/account/permission/state change; no runtime tests; not independently verified.
 
-## Finding RE-307 — descendant evolution has no separately governed capability for Owner revocation
+## Unassigned policy question for Cycle 196 — descendant evolution capability
 
 **Root cause:** `evolveDescendantVersion()` checks that the actor is not restricted/suspended and that the actor is the descendant owner or Original Owner. It does not check a dedicated `can_evolve_descendant` capability, nor does it consult `can_create_descendant` or `allow_new_descendants`. The current `EcosystemUser.permissions` surface exposes `can_create_descendant`, but no separate evolution permission was found. By contrast, new descendant creation rechecks the current `can_create_descendant` permission and global creation policy.
 
@@ -64,8 +64,8 @@ The client must send only eligible items, persist every state transition transac
 
 ## Remediation register and cycle acceptance
 
-- RE-306: inspected; conflict and permanent rejection statuses are resubmitted; explicit terminal/held states, bounded transient retry and safe interim hold designed; Owner approval required.
-- RE-307: inspected; no independent Owner-governed evolution capability exists; policy decision and both implementation alternatives documented; Owner approval required.
+- Canonical RE-304 revalidation: conflict/permanent rejection resubmission is already covered by Cycle 194; no new issue ID.
+- Evolution capability question: no separate ID assigned pending Cycle 196 policy audit; no new cycle claimed.
 - RE-300 and RE-299 revalidated without duplicate IDs.
 - No queue, account, permission, descendant, source, state, database/Supabase or production operation occurred; no runtime tests were run.
 - **Exact next action:** Cycle 195 — audit server reconciliation batch limits, per-item persistence cost, request-size bounds and abuse/resource-exhaustion controls. Read-only; do not send large batches or stress the server.
@@ -75,3 +75,6 @@ The client must send only eligible items, persist every state transition transac
 **Last verified documentation checkpoint:** pending commit and ledger update.
 
 **Cycle acceptance:** two distinct replay-state and authorization-governance weaknesses have root causes, source/test evidence, preferred and alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria. Existing cross-account identity risk is revalidated, not recounted.
+
+
+> **Ledger reconciliation note:** This is an uncounted duplicate supplemental Cycle 194 analysis. The canonical deliverable is `docs/OFFLINE_RECONCILIATION_AUTH_AND_REPLAY_AUDIT.md` (RE-304/RE-305). The repeated retry analysis is revalidation of RE-304. The evolution-capability question is left unnumbered for Cycle 196 review. This file does not add a cycle.
