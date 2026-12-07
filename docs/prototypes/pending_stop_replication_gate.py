@@ -97,15 +97,21 @@ class PendingStopReplicationGate:
     ) -> dict:
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise ControlError("Replication operation ID is required")
+        prior = self.operations.get(operation_id)
+        if prior:
+            receipt = prior["receipt"]
+            if (
+                receipt["pending_event_sequence"] == pending_sequence
+                and receipt["pending_event_hash"] == pending_event_hash
+                and receipt["at"] == now
+                and receipt["certificate"] == certificate
+            ):
+                return receipt
+            raise ControlError("Replication operation ID reused with different context")
         context = self.replication_context(pending_sequence, operation_id, now)
         if context["pending_event_hash"] != pending_event_hash:
             raise ControlError("Replication receipt does not identify the exact pending stop")
         context_hash = self.digest(context)
-        prior = self.operations.get(operation_id)
-        if prior:
-            if prior["context_hash"] != context_hash:
-                raise ControlError("Replication operation ID reused with different context")
-            return prior["receipt"]
         if not self.replication_verifier.verify(certificate, context):
             raise ControlError("Emergency-stop replication receipt failed verification")
         receipt = {
@@ -209,6 +215,11 @@ class PendingStopReplicationGate:
                 or event.get("quorum_status") != "PENDING_REPLICATION"
                 or event.get("event_hash") != receipt["pending_event_hash"]
                 or receipt["control_chain_head_hash"] != event["event_hash"]
+                or isinstance(receipt["receipt_sequence"], bool)
+                or not isinstance(receipt["receipt_sequence"], int)
+                or isinstance(receipt["at"], bool)
+                or not isinstance(receipt["at"], (int, float))
+                or receipt["at"] < event.get("at", 0)
             ):
                 raise ControlError("Replication receipt does not match a pending stop and exact chain head")
             context = {
@@ -242,6 +253,7 @@ class PendingStopReplicationGate:
                     certificate = event.get("quorum_certificate")
                     if (
                         not receipt
+                        or receipt["at"] > event.get("at", 0)
                         or not isinstance(certificate, dict)
                         or certificate.get("pending_event_hash") != active_stop["event_hash"]
                         or certificate.get("replication_receipt_hash") != receipt["receipt_hash"]
