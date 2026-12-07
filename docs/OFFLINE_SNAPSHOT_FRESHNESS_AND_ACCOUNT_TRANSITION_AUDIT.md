@@ -14,7 +14,7 @@
 - Reconnection invokes a fresh authenticated overview request; successful server data is used to refresh the local snapshot.
 - A local snapshot read failure is distinguished from a missing snapshot and is not treated as permission to overwrite or delete stored data.
 
-## Finding RE-302 — account transition does not clear or gate previous user-scoped in-memory state
+## Supplementary finding (canonical ID RE-303) — account transition does not clear or gate previous user-scoped in-memory state
 
 **Root cause:** `handleSignOut()` clears the bearer token, user and policies, but leaves user-scoped state arrays and objects (including RECOIN state/wallets, contributions, audit logs, descendants and other ecosystem data) in memory. The `AuthGate` success callback sets the newly authenticated user and policies without first resetting those data stores or gating the desktop. The `user` effect then starts asynchronous `loadEcosystem()`; until its request completes, the desktop can render using the previous account's state. The request completion path also applies the returned `data.user` and related state without checking that the response still belongs to the currently active session/account, so a late response from an earlier session can race with a subsequent account transition.
 
@@ -39,7 +39,7 @@
 
 **Approval/status:** authentication lifecycle and account-state isolation changes require Owner approval before implementation. Inspected; race and incomplete reset path confirmed statically; preferred and alternative remedies designed; no source/state/cache/account/permission/database/Supabase change; no runtime browser test; not independently verified.
 
-## Finding RE-303 — cached snapshots lack schema/version validation and an explicit stale-age policy
+## Supplementary analysis (canonical ID RE-302) — cached snapshots lack schema/version validation and an explicit stale-age policy
 
 **Root cause:** `OfflineSnapshotRecord` contains only `key`, `data` and `saved_at`. `loadOfflineSnapshot()` validates only that `data` exists and `saved_at` is a string; it does not validate timestamp parseability, snapshot schema version, application compatibility, expected user identity or a maximum cache age. The App applies cached fields directly after a TypeScript cast. The overview includes a descendant sync revision, but the offline fallback does not compare it with a known server revision. The UI shows only `toLocaleTimeString()` for `lastSyncedAt`, without date, age or a stale-data warning.
 
@@ -76,3 +76,6 @@
 **Last verified documentation checkpoint:** pending commit and ledger update.
 
 **Cycle acceptance:** two distinct account-isolation and snapshot-freshness weaknesses have root causes, multi-file evidence, preferred and alternative solutions, dependencies, security/data implications, Owner approval status and measurable verification criteria. No actual disclosure, server rollback or cache corruption is claimed.
+
+
+**Canonical numbering note:** This supplementary report was created while the authoritative Cycle 192 report was being reconciled. Its original internal RE-302/RE-303 labels are superseded: the canonical Cycle 192 register assigns RE-302 to snapshot freshness/version validation and RE-303 to account-transition state isolation. This document does not create or count an additional cycle.
