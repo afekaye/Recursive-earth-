@@ -143,6 +143,8 @@ class PendingStopReplicationGate:
             if active_stop.get("quorum_status") == "PENDING_REPLICATION":
                 if not receipt:
                     raise ControlError("Emergency-stop replication receipt is required before clear")
+                if self.journal.events[-1]["event_hash"] != active_stop["event_hash"]:
+                    raise ControlError("Control journal advanced before replicated emergency stop was cleared")
                 certificate = kwargs.get("quorum_certificate")
                 if not isinstance(certificate, dict):
                     raise ControlError("Clear certificate must bind the replication receipt")
@@ -246,7 +248,11 @@ class PendingStopReplicationGate:
         for event in journal.events:
             action = event.get("action")
             if action == "EMERGENCY_STOP":
+                if active_stop:
+                    raise ControlError("Replayed emergency stop was duplicated before the prior stop cleared")
                 active_stop = event
+            elif active_stop and action != "CLEAR_EMERGENCY_STOP":
+                raise ControlError("Replayed control action bypasses the active emergency-stop latch")
             elif action == "CLEAR_EMERGENCY_STOP":
                 if active_stop and active_stop.get("quorum_status") == "PENDING_REPLICATION":
                     receipt = gate._receipt_for(active_stop["event_hash"])
@@ -254,6 +260,8 @@ class PendingStopReplicationGate:
                     if (
                         not receipt
                         or receipt["at"] > event.get("at", 0)
+                        or event.get("previous_hash") != active_stop["event_hash"]
+                        or receipt["control_chain_head_hash"] != active_stop["event_hash"]
                         or not isinstance(certificate, dict)
                         or certificate.get("pending_event_hash") != active_stop["event_hash"]
                         or certificate.get("replication_receipt_hash") != receipt["receipt_hash"]
