@@ -108,7 +108,7 @@ class DurableSnapshotStore:
         manifest_bytes = _canonical_json(manifest)
         manifest_tmp = self.root / "CURRENT.json.tmp"
         txn_bytes = _canonical_json(unsigned)
-        if self.txn_path.exists() or snapshot_tmp.exists() or manifest_tmp.exists():
+        if self.txn_path.exists() or snapshot_tmp.exists() or manifest_tmp.exists() or any(self.root.glob("snapshot-*.bin.tmp")):
             raise SnapshotError("unfinished transaction exists; recover before installing")
         _write_fsynced(self.txn_path, txn_bytes)
         self._point("after_transaction_fsync")
@@ -132,38 +132,48 @@ class DurableSnapshotStore:
         return manifest
 
     def recover(self) -> tuple[dict, bytes]:
-        # The manifest is the commit point. Never promote a candidate merely because
-        # a transaction marker exists; only a valid durable CURRENT manifest commits it.
-        if self.manifest_path.exists():
-            manifest, data = self._read_committed()
-        else:
+        # CURRENT.json is the sole commit point. Never delete a snapshot file
+        # merely because an INSTALLING marker names it: that path may be retained
+        # historical evidence. Ambiguous/incomplete candidates are quarantined.
+        if not self.manifest_path.exists():
             raise SnapshotQuarantined("no committed manifest exists; manual trusted restore required")
+        manifest, data = self._read_committed()
         if self.txn_path.exists():
             try:
                 txn = json.loads(self.txn_path.read_bytes())
                 if not isinstance(txn, dict) or set(txn) != {"sequence", "snapshot", "sha256"}:
                     raise ValueError("transaction marker schema mismatch")
+                sequence = txn["sequence"]
                 candidate = txn["snapshot"]
-                if type(txn["sequence"]) is not int or txn["sequence"] < 0:
+                digest = txn["sha256"]
+                if type(sequence) is not int or sequence < 0:
                     raise ValueError("invalid transaction sequence")
-                if not isinstance(candidate, str) or Path(candidate).name != candidate or not candidate.startswith("snapshot-"):
-                    raise ValueError("invalid transaction snapshot filename")
-                if not isinstance(txn["sha256"], str) or len(txn["sha256"]) != 64:
+                if (not isinstance(digest, str) or len(digest) != 64
+                        or any(ch not in "0123456789abcdef" for ch in digest)):
                     raise ValueError("invalid transaction digest")
-                expected = {"sequence": manifest["sequence"], "snapshot": manifest["snapshot"], "sha256": manifest["sha256"]}
+                expected_name = f"snapshot-{sequence}-{digest}.bin"
+                if candidate != expected_name:
+                    raise ValueError("transaction filename is not bound to its sequence and digest")
+                expected = {"sequence": manifest["sequence"],
+                            "snapshot": manifest["snapshot"],
+                            "sha256": manifest["sha256"]}
                 if txn == expected:
+                    # Manifest and bytes are already independently verified. This is
+                    # only cleanup of the transaction marker after a committed install.
                     self.txn_path.unlink()
                     _fsync_dir(self.root)
                 else:
-                    if candidate != manifest["snapshot"]:
-                        (self.root / candidate).unlink(missing_ok=True)
-                    (self.root / (candidate + ".tmp")).unlink(missing_ok=True)
-                    self.txn_path.unlink()
-                    _fsync_dir(self.root)
+                    if sequence <= manifest["sequence"]:
+                        raise ValueError("transaction candidate does not advance the committed sequence")
+                    raise SnapshotQuarantined(
+                        "uncommitted candidate preserved; marker and all snapshot/temp files retained for manual review"
+                    )
+            except SnapshotQuarantined:
+                raise
             except Exception as exc:
-                raise SnapshotQuarantined(f"transaction marker is malformed; preserve evidence: {exc}") from exc
-        for path in self.root.glob("snapshot-*.bin.tmp"):
-            path.unlink(missing_ok=True)
-        (self.root / "CURRENT.json.tmp").unlink(missing_ok=True)
-        _fsync_dir(self.root)
+                raise SnapshotQuarantined(
+                    f"transaction marker is invalid; preserve marker and all snapshot evidence: {exc}"
+                ) from exc
+        # Deliberately do not unlink snapshot files, snapshot temp files or
+        # CURRENT.json.tmp during recovery. Unowned/ambiguous files are evidence.
         return manifest, data
