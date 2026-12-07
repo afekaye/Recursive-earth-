@@ -10,7 +10,7 @@
 The existing audit subsystem provides useful operational logging and accidental-corruption checks: active logs are capped at 500 when archival succeeds, archive chunks are read back and hashed, and the index records each chunk hash. It is not a tamper-evident security ledger and must not be reused as the session recovery journal.
 
 Two new gaps and one revalidation of a previously recorded persistence finding were identified:
-- RE-231: recordAudit returns an entry even when durable application-state persistence failed.
+- RE-160 revalidation: recordAudit returns an entry even when durable application-state persistence failed; this is not a new finding ID or a new count.
 - RE-232: audit archive integrity is hash-only and the index/chunks are not externally signed; an actor able to rewrite both can forge a consistent archive.
 - RE-233: archived audit chunks have no enforced retention/pruning policy in the inspected path, so the archive and personal/operational details can grow indefinitely.
 
