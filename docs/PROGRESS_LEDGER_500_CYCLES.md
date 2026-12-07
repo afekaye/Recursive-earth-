@@ -115,7 +115,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 97 | Mapped all RECOIN reward call sites and auth routes. Identified RE-121 login rewards bypass daily cap; RE-122 canned sandbox earns verified-fix reward; RE-123 challenge reward lacks independent validation; RE-124 BALANCE uses heuristic scores; RE-125 reward falsely sets owner_approved; RE-126 double-credits intelligence pool; RE-127 ULVEES claims Treasury source without debit; RE-128 NEGATIVE/BALANCE routes bypass sector access and expose global challenges. | Read-only critical findings and complete remedies committed; no financial/permission actions |
 | 98 | Audited LOVE contribution, value registry and ULVEES commit flow. Refined RE-125: verified/owner-approved flags are derived from reward outcome; pending/zero-reward contributions can be marked verified and valued. Identified RE-129 split persistence and RE-130 evidence hash omits evidence payload. | State-machine design and remedies committed; no contribution/financial operations |
 
-**Meaningful cycles completed:** 47  
+**Meaningful cycles completed:** 49  
 **Target:** 500  
 **Source-code changes by this assistant:** 0  
 **SQL/database changes by this assistant:** 0  
@@ -3134,3 +3134,41 @@ Financial persistence, approval workflow and evidence schema changes require Own
 **Cycle acceptance:** split-commit and provenance issues have full remediation paths and a coherent state-machine design.
 
 **Next cycle:** Cycle 99 — audit RECOIN transfer and treasury/reserve source/destination semantics, then design a read-only accounting reconciliation report; no transfers or balance changes.
+
+
+## Cycle 99 — RECOIN transfer, Treasury/reserve semantics and reconciliation report
+
+**Objective:** independently verify the existing Cycle 99 accounting audit against current-main source and recover its unrecorded checkpoint.
+
+**Evidence:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`.
+
+**Verified findings:** transfer checks RECOIN capability, disallows peer transfers, restricts non-Owner destination to canonical Treasury, checks frozen wallets and earned balance, but does not verify total balance/bucket consistency; it writes one destination-side ledger event with a fresh random ID and no paired postings or stable receipt. `getEconomyOverview` counts intelligence wallets in circulating balance and derives category totals/fraud metrics from retained ledger history. Default Treasury/reserve balances have no corresponding genesis postings. Existing test coverage checks access and destination restrictions but not conservation, idempotent retries or complete ledger reconciliation.
+
+**Existing deliverable independently rechecked:** `docs/RECOIN_TRANSFER_TREASURY_RECONCILIATION_AUDIT.md`, blob `f1590b93da152ee78c37a0ae79ea4e2119e3f3ec`. It documents RE-131–RE-133 and a read-only reconciliation report template. No live balances or transaction records were read.
+
+**Status:** Inspected; source claims independently rechecked; solution design present; Owner approval required for financial mutation/accounting changes. No transfers, balance changes, code changes, SQL/database changes, backup changes or tests executed.
+
+**Cycle acceptance:** distinct source-to-report verification checkpoint recovered and recorded. No finding is marked fixed.
+
+## Cycle 100 — Owner authority and RECOIN policy-change security audit
+
+**Objective:** independently verify the existing Owner policy-change audit against current-main authentication, authorization, backup and audit code.
+
+**Evidence:** `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server/security.ts` blob `56a6032d9ed2dad5121737139d649e19261c70ae`.
+
+**Verified controls:** RECOIN policy PATCH is behind `requireAuth` and `requireOwner`; the middleware resolves the current user and rejects revoked/suspended sessions; local HMAC sessions expire after 12 hours; non-Owner attempts create critical security incidents.
+
+**Verified findings:** RE-134: high-impact policy mutation has no recent-authentication/step-up or payload-bound confirmation; RE-135: `updateRecoinPolicy` ignores nullable `createPreOperationBackup` result and proceeds to mutate/persist policy if backup creation returned null; RE-136: policy audit event records only a small subset of fields and no complete before/after diff, policy version/hash or backup reference. These are source-level gaps, not evidence of an actual unauthorized policy change or failed live backup.
+
+**Existing deliverable independently rechecked:** `docs/OWNER_RECOIN_POLICY_CHANGE_SECURITY_AUDIT.md`, blob `03dd289c3e0008a0f71486ec5187ded91ff30fdf`. It contains evidence, remediation alternatives, dependencies, risks, verification criteria, approval status and exact next actions.
+
+**Status:** Inspected; source claims independently rechecked; solution designed; Owner approval required for step-up, backup-gate and policy/audit changes. No policy changes, Owner login, MFA challenge, financial operation, code/SQL/database/backup/permission change or tests executed.
+
+**Cycle acceptance:** distinct Owner financial-policy control audit recovered and independently rechecked. No finding is marked fixed.
+
+**Meaningful cycles completed:** 49  
+**Target:** 500  
+**Last verified source baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`  
+**Last verified documentation checkpoint:** ledger branch `docs/recursive-earth-500-cycle-ledger-2026-12-06`; latest ledger update commit pending verification.
+
+**Next cycle:** Cycle 101 — inspect Owner passkey/WebAuthn implementation and session lifecycle for cryptographic verification, credential binding, replay protection and recovery; distinguish metadata-only features from enforceable authentication. No credentials or sessions changed.
