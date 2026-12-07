@@ -124,7 +124,7 @@ class ThreeLayerSimulator:
                 "replayed": True,
             }
 
-        recipients = sorted(members)[:2]
+        recipients = [actor] + sorted(members - {actor})[:1]
         certificate = {
             "payload_hash": payload_hash,
             "committed": True,
@@ -227,6 +227,14 @@ class ThreeLayerAcceptanceTests(unittest.TestCase):
         cluster.rejoin("L3")
         self.assertEqual(cluster.nodes["L3"].state, "READY_STANDBY")
         self.assertTrue(cluster.nodes["L3"].log["tx-catchup"]["committed"])
+
+    def test_new_leader_keeps_a_replica_of_its_own_commit(self):
+        cluster = ThreeLayerSimulator()
+        cluster.rotate("L2")
+        cluster.rotate("L3")
+        cluster.commit("tx-leader-l3", "sha-l3")
+        self.assertIn("tx-leader-l3", cluster.nodes["L3"].log)
+        self.assertTrue(cluster.nodes["L3"].log["tx-leader-l3"]["committed"])
 
 
 if __name__ == "__main__":
