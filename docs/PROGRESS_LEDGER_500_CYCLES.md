@@ -6530,3 +6530,24 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - No production finding is marked fixed by these synthetic reference models.
 
 **Next action:** re-fetch PR #74 run `47899789014` and final head; inspect its test job/logs. Then perform the Cycle 228 key-history replay/state-projection verification as the next independent prototype remediation, preserving all historical files and keeping all work isolated. Continue reconciling PRs #70–#75 sequentially; do not merge, retarget or deploy without separate Owner authorization.
+
+
+
+## Continuation update — Cycle 251 key-trust history replay (supplemental; not a cycle-count acceptance)
+
+**Canonical checkpoint:** accepted count remains **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 remain subject to sequential review and reconciliation. Cycle 250 and Cycle 251 are prototype follow-ups and are not added to the canonical accepted tally.
+
+**Cycle 251 work**
+- Branch: `prototype/cycle-251-key-trust-history-state-replay-2026-12-07`.
+- Draft PR #76: `https://github.com/afekaye/Recursive-earth-/pull/76`; current head `e55268aacaa6806362cc26d111474ae17326c478`; base Cycle 228 branch head `7c7f39f73d4352db0222a1393e7a7e2aa789fc63`.
+- Finding: Cycle 228 `verify_history()` validated only the hash chain and sequence; it did not replay key enrollment/rotation/revocation or compare the reconstructed state to mutable `self.keys`. Current owner/version/status/event coordinates could diverge from a hash-valid event chain.
+- Remedy: strict event schema/type/sequence/hash validation; replay of KEY_ENROLLED, KEY_ROTATED and KEY_REVOKED from genesis; legal-transition checks; reconstruction of owner, version, status, latest event sequence and event hash; exact comparison against the live projection.
+- Regression tests added for valid transition replay, current status/owner/version/event-coordinate tampering, and semantic event tampering even when an attacker recomputes the unkeyed event hash.
+- Exact GitHub Actions run `47915188856` on code/test commit `8eb5183ce24e3a789f9a2f584b3a2ff4eba7ba52` succeeded: **19 tests, 0 failures, 0 errors**; strict py_compile succeeded. The current PR head `e55268aacaa6806362cc26d111474ae17326c478` is one documentation-only commit ahead; GitHub compare confirms the only later file is `docs/INNOVATION_ENGINE_KEY_TRUST_HISTORY_REPLAY_CYCLE_251.md` (35 additions, 0 deletions). The tested source and test files are unchanged.
+- PR #76 remains Draft/open/unmerged. The prototype is synthetic and in-memory; unkeyed hash chains do not protect against an attacker who can rewrite and rehash the complete history. Production still requires authenticated signed events, protected key custody, durable storage, independent checkpoint anchoring and a transactional authorization fence.
+- No production source, database, SQL/Supabase, credentials, backups, permissions, canonical roots, protected descendants or deployment changed. No new RE finding ID is assigned; this is remediation evidence for the existing key-trust lifecycle issue.
+
+**Cycle 249 status recheck**
+- PR #74 push run `47899789014` remains queued on commit `1abe3ba57503f1fac3895930039927961b4074f4` at the latest recheck. It is not accepted or verified. Keep the corrected suite and final PR head under review.
+
+**Next action:** inspect Cycle 228–251 branch/PR diffs and resolve the Cycle 249 queued CI blocker without changing protected branch topology; then continue with the next independent unresolved recovery/integrity issue. No merge, rebase, retarget, production integration or deployment without Owner authorization.
