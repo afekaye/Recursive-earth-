@@ -112,7 +112,7 @@ class ReplayAuthority:
                  revoked_grant_ids: set[str] | None = None) -> None:
         self._verification_key = verification_key
         self._revoked = set(revoked_grant_ids or ())
-        self._processed: set[tuple[str, str]] = set()
+        self._processed: dict[tuple[str, str], str] = {}
         self.descendant_owners: dict[str, str] = {}
 
     def revoke_grant(self, grant_id: str) -> None:
@@ -157,12 +157,24 @@ class ReplayAuthority:
 
         # Validate the principal- and mutation-bound grant before idempotency lookup.
         key = (actor_id, mutation.transaction_id)
-        if key in self._processed:
+        fingerprint = hashlib.sha256(_canonical({
+            "mutation_id": mutation.mutation_id,
+            "transaction_id": mutation.transaction_id,
+            "endpoint": mutation.endpoint,
+            "method": mutation.method,
+            "payload_sha256": _payload_digest(mutation.payload),
+            "base_revision": mutation.base_revision,
+        })).hexdigest()
+        previous = self._processed.get(key)
+        if previous is not None:
+            if not hmac.compare_digest(previous, fingerprint):
+                return ReplayResult("rejected_conflicting_replay",
+                                    "Transaction ID was already used for a different mutation.")
             return ReplayResult("already_applied_idempotent",
-                                "This account's transaction was already applied.")
+                                "This account's identical transaction was already applied.")
 
         if mutation.method == "POST" and mutation.endpoint == "/api/descendants":
-            self._processed.add(key)
+            self._processed[key] = fingerprint
             return ReplayResult("applied", "Descendant creation applied to its originating account.",
                                 created_owner_id=actor_id)
 
