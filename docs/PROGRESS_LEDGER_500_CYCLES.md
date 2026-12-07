@@ -97,6 +97,7 @@ Owner authority remains supreme. This ledger does not authorize code changes, SQ
 | 79 | Audited backup Owner panel and pre-operation backup gates. Identified RE-091: UI shows archive count but not automatic-pruning policy/deletion or capacity warnings; RE-092: pre-op backup failures return null but critical callers ignore and continue. Confirmed RE-068 manifest mutation occurs during Owner verification workflow. | Read-only findings and remedies committed; no backup operation or source changes |
 | 80 | Audited encrypted restore commit/rollback. Verified exact primary/.last-good byte snapshots, independent SHA-256 rollback, pre-restore backup gate and fail-closed rollback. Identified RE-093: failed restore audit is not durably recorded locally after exact-byte rollback and status flags may reset. | Read-only finding and complete remedy committed; no restore or file operation |
 | 81 | Audited encrypted backup crypto envelope. Verified AES-256-GCM, scrypt, AAD, hashes, size limits and key zeroing; identified RE-094: AAD optional within current schema; RE-095: synchronous scrypt accepts broad attacker-controlled cost range and can block event loop. | Read-only crypto findings and remedies committed; no bundles/secrets used |
+| 82 | Audited encrypted export sanitization. Verified recursive key stripping and runtime-secret value scan, but identified RE-096: narrow exact-key denylist and partial env inventory may miss compound auth/bearer/JWT/cookie/credential fields and encoded values. | Read-only finding and schema-aware export policy documented; no secrets/exports accessed |
 
 **Meaningful cycles completed:** 47  
 **Target:** 500  
@@ -2587,3 +2588,31 @@ Cryptographic format/import changes require Owner review. No real encrypted back
 **Cycle acceptance:** two distinct crypto/resource findings have full remediation paths; positive controls are documented and must be preserved.
 
 **Next cycle:** Cycle 82 — inspect encrypted backup export sanitization and secret-leak detection for nested/encoded credentials and tokens.
+
+
+## Cycle 82 — Encrypted export sanitization and credential-leak review
+
+**Objective:** inspect secret stripping and runtime credential detection before encrypted backup export.
+
+### Evidence
+- `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`: FORBIDDEN_EXPORT_KEY_REGEX, RUNTIME_ENV_SECRET_NAMES, stripForbiddenExportKeys and sanitizeStateForEncryptedExport around lines 783–836.
+
+### Positive controls
+State structure is validated; forbidden key patterns are recursively removed; selected runtime environment values are scanned in serialized output; export aborts on a detected listed credential; encrypted export uses AES-256-GCM.
+
+### RE-096 — Narrow exact-key denylist and partial runtime-secret inventory
+- **Root cause/evidence:** anchored key regex covers selected names but not all compound auth/bearer/JWT/cookie/authorization/credential variants; runtime scan is a fixed env-name list and only checks currently set values of length >=8; arbitrary string values are not pattern-classified.
+- **Impact:** future/current credential material under unrecognized fields may remain in encrypted export. No actual leaked token found or demonstrated.
+- **Solution:** schema-aware export allowlist/classification; always exclude live reusable credentials; detect JWT/PEM/bearer values and abort with field path only; preserve necessary credential verifiers only under explicit encrypted-backup policy.
+- **Alternative:** normalize/expand recursive key matcher and value scanner; less robust than schema allowlist.
+- **Dependencies/security/data:** field inventory, restore compatibility, credential classification, privacy review and Owner decision on password verifiers/session metadata.
+- **Verification:** synthetic nested fixtures; assert secret/token fields excluded or export aborted, required identity fields retained, false positives documented and no secret values in logs.
+- **Approval:** export format/field policy changes require Owner review.
+- **Next action:** inventory persisted credential-bearing fields and agree allowlist/denylist policy.
+
+### Deliverable and preservation
+Created `docs/ENCRYPTED_EXPORT_SECRET_SANITIZATION_AUDIT.md`, commit `b2bd91a69755a016bd42818faa69fe74e016309b`. Read-only review; no real export, backup, passphrase, runtime secret, token, credential or user data accessed; no tests or source/data changes.
+
+**Cycle acceptance:** distinct sanitizer coverage gap has full remediation path and exact next action.
+
+**Next cycle:** Cycle 83 — inventory persisted credential field names and environment-secret references from source only; build synthetic sanitizer tests without reading runtime values.
