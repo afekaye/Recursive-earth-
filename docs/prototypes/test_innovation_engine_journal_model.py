@@ -1,6 +1,8 @@
 import json
 import unittest
+from unittest.mock import patch
 
+import innovation_engine_journal_model as journal_model
 from innovation_engine_journal_model import ConflictError, InnovationJournal, JournalError
 
 
@@ -208,6 +210,74 @@ class InnovationJournalTests(unittest.TestCase):
         data["checkpoints"][0]["global_seq"] = True
         with self.assertRaisesRegex(JournalError, "Invalid checkpoint sequence"):
             InnovationJournal.restore_json(json.dumps(data))
+
+
+    def test_restore_rejects_input_byte_limit_before_json_parse(self):
+        with patch.object(journal_model, "MAX_JOURNAL_BYTES", 8):
+            with self.assertRaisesRegex(JournalError, "input size limit"):
+                InnovationJournal.restore_json(" " * 9)
+
+    def test_restore_rejects_excessive_json_nesting(self):
+        raw = '{"a":{"b":{"c":{"d":{"e":1}}}}}'
+        with patch.object(journal_model, "MAX_JSON_DEPTH", 4):
+            with self.assertRaisesRegex(JournalError, "nesting limit"):
+                InnovationJournal.restore_json(raw)
+
+    def test_restore_rejects_event_count_limit(self):
+        with patch.object(journal_model, "MAX_EVENTS", 0):
+            with self.assertRaisesRegex(JournalError, "event count limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_restore_rejects_checkpoint_count_limit(self):
+        self.journal.checkpoint()
+        with patch.object(journal_model, "MAX_CHECKPOINTS", 0):
+            with self.assertRaisesRegex(JournalError, "checkpoint count limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_restore_rejects_oversized_event_payload(self):
+        with patch.object(journal_model, "MAX_PAYLOAD_BYTES", 1):
+            with self.assertRaisesRegex(JournalError, "payload size limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_restore_rejects_oversized_event_record(self):
+        with patch.object(journal_model, "MAX_EVENT_BYTES", 1):
+            with self.assertRaisesRegex(JournalError, "event size limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_restore_rejects_oversized_checkpoint(self):
+        self.journal.checkpoint()
+        with patch.object(journal_model, "MAX_CHECKPOINT_BYTES", 1):
+            with self.assertRaisesRegex(JournalError, "checkpoint size limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_restore_rejects_task_count_limit(self):
+        with patch.object(journal_model, "MAX_TASKS", 0):
+            with self.assertRaisesRegex(JournalError, "task count limit"):
+                InnovationJournal.restore_json(self.journal.export_json())
+
+    def test_append_enforces_event_and_checkpoint_limits_without_partial_write(self):
+        before = len(self.journal.events)
+        with patch.object(journal_model, "MAX_EVENTS", before):
+            with self.assertRaisesRegex(JournalError, "event limit"):
+                self.transition("QUEUED", "over-limit")
+        self.assertEqual(len(self.journal.events), before)
+        with patch.object(journal_model, "MAX_CHECKPOINTS", 0):
+            with self.assertRaisesRegex(JournalError, "checkpoint limit"):
+                self.journal.checkpoint()
+        self.assertEqual(len(self.journal.events), before)
+
+    def test_idempotent_retry_still_returns_receipt_at_event_limit(self):
+        self.transition("QUEUED", "queue-at-limit")
+        expected = self.journal.events[-1]
+        with patch.object(journal_model, "MAX_EVENTS", len(self.journal.events)):
+            actual = self.transition("QUEUED", "queue-at-limit")
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(self.journal.events), 2)
+
+    def test_export_enforces_total_journal_size_limit(self):
+        with patch.object(journal_model, "MAX_JOURNAL_BYTES", 1):
+            with self.assertRaisesRegex(JournalError, "export size limit"):
+                self.journal.export_json()
 
     def test_restart_detects_tampered_event(self):
         self.transition("QUEUED", "queue")
