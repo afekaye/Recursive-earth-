@@ -9,6 +9,7 @@ import hashlib
 import json
 import sqlite3
 from pathlib import Path
+from contextlib import closing
 from typing import Any
 
 
@@ -30,7 +31,7 @@ class DurableOfflineLedger:
 
     def __init__(self, path: str | Path):
         self.path = str(path)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
                 PRAGMA synchronous=FULL;
