@@ -1,6 +1,6 @@
-# Security-Incident and Audit-Archive Retention / Overflow Audit
+# Supplemental Audit — Security-Incident and Audit-Archive Retention / Overflow
 
-**Cycle:** 177  
+**Cycle accounting:** supplemental finding set discovered during checkpoint reconciliation; **not counted as a numbered cycle**  
 **Scope:** structured security-incident retention, audit-log overflow, archive growth/failure behavior, and persistence cost during repeated unauthenticated failures.  
 **Baseline:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`; read-only source/test inspection.  
 **Method:** inspected `server/store.ts`, `server/backupManager.ts`, relevant `server.ts` auth routes/middleware, and `ws1_ws2_hardening.test.ts`. No incidents were generated, no requests sent, no state/archive/backup opened or changed, and no source/database/production change made.
@@ -86,7 +86,7 @@ These controls do not establish bounded disk use, bounded active-state growth du
 - **RE-274:** duplicate synchronous persistence per incident confirmed; one-commit transaction and narrower alternative designed; Owner approval required.
 - RE-270/271 and RE-258 remain open from prior cycles; not duplicated or counted again.
 - No incident, request, credential, PII log, backup, database, or production state was generated/read/changed.
-- **Next task:** Cycle 178 — read-only audit of incident/archive integrity validation on startup/restore: malformed index/chunk metadata, missing/corrupt chunks, duplicate IDs, and recovery visibility. Do not alter archives or perform a restore.
+- **Sequencing:** return first to the canonical ledger's next numbered task, Cycle 196 (descendant authorization/lineage invariants). Queue RE-272/273/274 as a separate future audit task after Cycle 196; assign the next available cycle number then.
 - **Cycle result:** three distinct static findings with root causes, evidence, preferred/alternative solutions, dependencies, security/data implications, approval status and measurable verification criteria.
 
-**Cycle acceptance:** accepted as a read-only audit deliverable. No issue is represented as fixed; no runtime test or independent verification is claimed.
+**Supplemental acceptance:** accepted as a read-only audit deliverable, but excluded from the numbered 500-cycle tally to preserve the canonical sequence. No issue is represented as fixed; no runtime test or independent verification is claimed.
