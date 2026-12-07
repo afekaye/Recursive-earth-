@@ -81,7 +81,8 @@ The suite must prove:
 7. Tampered receipts, duplicate receipts and invalid certificates are rejected.
 8. A genuinely quorum-committed stop does not require a local pending-replication receipt.
 9. The default replication verifier denies confirmation.
-10. Existing application tests, type validation and build remain green.
+10. A control event inserted through the base journal while the stop is pending is rejected during replay.
+11. Existing application tests, type validation and build remain green.
 
 Initial status: implementation committed to the isolated branch; repository CI has not yet been observed for this branch. No test is claimed passed until the actual run result is inspected.
 
