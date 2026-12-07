@@ -3651,3 +3651,27 @@ Additional source inspection of `server/backupManager.ts` blob `9d104e748da7a493
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `76294a174a3421c672ff1ad5f041d358e27c2f52`  
 **Next cycle:** Cycle 123 — inspect wallet and ledger validation on startup/import/restore, numeric invariants, schema versioning and reconciliation; determine whether corrupted or malformed RECOIN records can be loaded or silently normalized. No import, restore, database or balance mutation.
+
+
+## Cycle 123 — RECOIN startup, import and restore validation audit
+
+**Objective:** trace RECOIN wallet/ledger validation through primary startup, local backup recovery, encrypted import staging and Owner-confirmed restore.
+
+**Evidence:** `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` (especially `hasValidBackupStructure`, lines 129–198); `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3` (`isValidLoadedState`, lines 826–834; local recovery around 2476/2539; encrypted staging around 8774; final restore around 8951); `tests/economyAndAtomicAccess.test.ts` blob `b3fb9c13159eaddf4f742736a7dcfe7d6f20ae9a`.
+
+**Finding:** RE-216 — local and encrypted backup recovery can accept semantically invalid or incomplete RECOIN state. The generic backup validator only checks that wallet/ledger fields are arrays when present; it does not require them or validate entries. The generic loaded-state predicate does not inspect RECOIN and is reused by local recovery and encrypted import. Owner-confirmed restore repeats these broad checks before persistence. Cryptographic hashes establish byte integrity, not financial-domain validity. This extends the separate startup findings RE-118/119 into the backup/import/restore ingress boundary; prior RE-172 count-field mismatch is related but not recounted.
+
+**Remediation:** one pure, version-aware RECOIN validator across startup, .last-good, local archive, encrypted staging, final restore and cloud hydration; strict nested record/numeric/reference/transaction invariants; explicit legacy schema handling; no defaulting malformed historical fields; preserve exact candidate bytes and fail closed; Owner-reviewed reconciliation only. Alternative: isolate/quarantine RECOIN while other sectors remain read-only only if no unverified financial values can be used or displayed as spendable.
+
+**Approval:** Owner approval required before source, startup, import, restore, backup or financial behavior changes. No source code, database, backup, import, restore, wallet, ledger, balance, permission, canonical root or protected descendant changed.
+
+**Tests:** no runtime tests executed; read-only source inspection only. Existing test covers a later missing-wallet/history guard, not all ingress paths. Independent runtime verification remains outstanding.
+
+**Deliverable:** `docs/RECOIN_STARTUP_IMPORT_RESTORE_VALIDATION_AUDIT.md`, commit `8e89bd75b65824f29488daf307513e617b10b05a`.
+
+**Status:** Inspected; investigated; solution designed; awaiting Owner approval; not implemented; not tested at runtime; not independently runtime-verified.
+
+**Meaningful cycles completed:** 72  
+**Target:** 500  
+**Previous verified documentation checkpoint:** `9186baeb860db09d49b476a93879aa7e3abe32a7`  
+**Next cycle:** Cycle 124 — inspect RECOIN schema evolution and legacy backup compatibility: determine whether state version is explicit, migrations are deterministic/lossless, and old backup candidates are migrated consistently across startup and restore. No live migration or restore.
