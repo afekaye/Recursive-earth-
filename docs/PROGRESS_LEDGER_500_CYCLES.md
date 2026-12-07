@@ -3274,7 +3274,29 @@ Financial persistence, approval workflow and evidence schema changes require Own
 
 **Cycle acceptance:** distinct failure-model and simulator correctness audit with complete remediation paths. No production failover capability claimed.
 
-**Meaningful cycles completed:** 54  
+**Meaningful cycles completed:** 55  
 **Target:** 500  
 **Last verified documentation checkpoint before this entry:** `fc461af3ed02cd57d77aaaeb971363b6b2615475`  
 **Next cycle:** Cycle 106 — inspect offline mutation queue semantics and browser persistence tests against three-layer outbox/replay requirements; identify lost-work, duplicate-replay and conflict-resolution gaps. No live user data or production sync changes.
+
+
+## Cycle 106 — Offline mutation queue isolation, persistence and replay audit
+
+**Objective:** inspect IndexedDB queue behavior, offline mutation creation, account switching, online/offline transitions, server reconciliation and existing tests.
+
+**Evidence:** `src/lib/offlineSync.ts` blob `5c2e9fcdde96cc8904ac60a535406dcec0709e8f`; `src/types/recursiveEarth.ts` blob `63d8080a99b1c85dc54f77008f1e11fa5ac2f216`; `src/App.tsx` blob `e8768b5032441361b394fa0307e70eda5b26eef1`; `src/components/DescendantForgeView.tsx` blob `643ebae0148ed8e9a3fbdbccd37faa23fd746d85`; `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`; `server.ts` blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`; `tests/offlineSyncPersistence.test.ts` blob `8d398eaf53339da1e6b9b3563e7e0835b6cf1dea`.
+
+**Positive controls:** IndexedDB read/write failures are surfaced; queue read failure is not treated as empty; queue ordering is deterministic; server requires authenticated actor and only allows explicit descendant create/evolve replay; persistence failure in the inspected reconcile branch restores the in-memory snapshot and returns an error.
+
+**Findings:** RE-154: global queue is not bound to originating user and is replayed under current account; RE-155: desktop preference updates are optimistic only and not durably queued while offline or on failed online PATCH; RE-156: permanent `rejected_unauthorized` responses become `retry_required` and may retry indefinitely; RE-157: online-to-offline network ambiguity has no stable operation ID shared with offline queue; RE-158: existing tests cover unavailable IndexedDB and ordering only, not real queue persistence/replay/account isolation.
+
+**Deliverable:** `docs/OFFLINE_QUEUE_USER_ISOLATION_REPLAY_AUDIT.md`, commit `365d225879a1629ce76db417dc7389e41a89b7c9`. It includes complete root-cause and remediation records for five findings.
+
+**Status:** Inspected; investigated; solutions designed; Owner review required for queue identity/schema, online/offline transaction and API changes. No live browser storage, user queue, API, production sync, code, database, backups, permissions or protected records changed. No tests run.
+
+**Cycle acceptance:** distinct offline queue/account-isolation and replay audit with complete remediation paths. No offline durability or cross-account safety is claimed as fixed.
+
+**Meaningful cycles completed:** 55  
+**Target:** 500  
+**Last verified documentation checkpoint before this entry:** `7d55220cc677858b949f7932e9ce97d3afbb9826`  
+**Next cycle:** Cycle 107 — inspect server-side offline mutation authorization, descendant creation/evolution invariants and atomic persistence failure paths; ensure batch replay cannot partially commit or report false success. No live mutations.
