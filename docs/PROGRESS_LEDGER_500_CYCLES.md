@@ -4267,3 +4267,34 @@ Inspected the main-branch critical call sites without invoking any route or muta
 **Target:** 500  
 **Last verified documentation checkpoint:** da8f538f346ab4b536d8660d2e7cc5df75c9de0b  
 **Next cycle:** Cycle 149 — inspect how archived audit records are rendered and exported to Owner clients; verify that invalid/partial archive status and redaction boundaries survive the API/UI layer. Do not export or expose actual audit contents.
+
+## Cycle 149 — Owner audit archive API, UI and export boundary audit
+
+**Objective:** trace archived audit records from the Owner-only server route through store accessors and the desktop client; verify access scope, partial-error handling, redaction and export availability.
+
+**Evidence:**
+- server.ts blob 3342b3c8422bfbcc060c236d071ca68e5b3f853b, lines 1738–1748: GET /api/owner/audit-archive is requireAuth + requireOwner, limits query to 1000/default 200, and returns store.listArchivedAuditLogs().
+- server/store.ts blob 030aee399229c5a0a5975eac80343fec101173f3, lines 4731–4763: active logs are Owner 120 or actor-scoped 40; archived logs are Owner-only and include entries/errors/status.
+- src/App.tsx blob e8768b5032441361b394fa0307e70eda5b26eef1 loads active audit_logs from /api/ecosystem/overview and passes them to DesktopEnvironment; no archive endpoint call found.
+- DesktopEnvironment blob edf0466e844272e5d5706a2acba6a3163c30c905, lines 1092–1114, passes only active auditLogs to NotificationsCenterApp.
+- SystemApps blob 32aaae04c4d9a96a57f707891b6e706b8eaae8ac, lines 95–105, renders denied/non-info active alerts, maximum 100; no archive paging, status or export.
+- No archive export route found in inspected server routes. No archive API consumer found in inspected frontend entry points/components.
+
+**Finding RE-236:** archived audit history has no integrated Owner UI or export workflow. Backend access is Owner-only, but once events overflow the active 500-record limit, the desktop notification view does not provide an integrated way to browse archived entries. Direct API access remains possible. This is a governance/usability gap, not public exposure.
+
+**Redaction/partial-result risk:** API returns entries/errors/status and sets ok:true even when archive reader reports errors. Any future client must not infer completeness from ok:true. Archived details are returned raw to Owner; add defense-in-depth redaction for secret-like values/internal paths, and preserve actor-scoped active logs for non-Owners. Do not reuse active-log props to expose archives to non-Owners.
+
+**Remediation:** add a dedicated Owner-only archive viewer with bounded pagination, complete/partial/invalid/unavailable status, explicit errors/chunk IDs, archive status metrics and redacted details. Add Owner-only export only after approval: bounded date range, explicit confirmation, redacted JSON/CSV, signed manifest/hash, export audit event, and exclusion of session records, secrets and recovery journal. Alternative: keep the endpoint Owner-only and document direct API access until UI/export is approved.
+
+**Verification:** non-Owner/unauthenticated 401/403; bounded Owner paging; no archive fetch for non-Owner; partial errors shown as incomplete; pagination no duplicates/missing IDs; secrets and absolute paths redacted; no session/key/recovery data exported; integrity state accurately reflects RE-232; active feed remains actor-scoped; export success only after artifact/manifest verification.
+
+**Approval/status:** Owner approval required for UI scope, redaction, export formats/date range, raw forensic access and new API contract. Inspected; issue investigated; solution and alternative designed; no code, audit content or export changed; no runtime tests; not independently verified.
+
+**Deliverable:** docs/OWNER_AUDIT_ARCHIVE_CLIENT_ACCESS_AUDIT.md, commit 09fa05e299f3f3f6e8557aa400ca230bd266a43e.
+
+**Cycle acceptance:** distinct Owner-facing archive access gap with root cause/evidence, authorization boundaries, partial-result and redaction implications, preferred/alternative remediation and measurable verification.
+
+**Meaningful cycles completed:** 91  
+**Target:** 500  
+**Last verified documentation checkpoint:** 09fa05e299f3f3f6e8557aa400ca230bd266a43e  
+**Next cycle:** Cycle 150 — audit the source and semantics of audit event details for secret/credential leakage; inspect representative high-risk error and security-event call sites, then define centralized redaction and safe event schemas. Do not expose or export real audit contents.
