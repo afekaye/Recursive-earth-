@@ -304,6 +304,7 @@ class AsyncMutex {
 export class RecoinTransferProtocolPoc {
   private current: RecoinTransferSnapshot;
   private readonly mutex = new AsyncMutex();
+  private recoveryRequired = false;
 
   constructor(initialSnapshot: RecoinTransferSnapshot) {
     const validation = verifyRecoinTransferSnapshot(initialSnapshot);
@@ -312,6 +313,9 @@ export class RecoinTransferProtocolPoc {
   }
 
   public snapshot(): RecoinTransferSnapshot {
+    if (this.recoveryRequired) {
+      throw new Error('Transfer state is stale after an ambiguous commit; reload and verify the durable snapshot before reading or mutating it.');
+    }
     return cloneSnapshot(this.current);
   }
 
@@ -323,6 +327,13 @@ export class RecoinTransferProtocolPoc {
     if (requestError) return { ok: false, code: 'invalid_request', message: requestError };
 
     return this.mutex.runExclusive(async () => {
+      if (this.recoveryRequired) {
+        return {
+          ok: false,
+          code: 'commit_ambiguous',
+          message: 'This protocol instance is fenced after an ambiguous commit. Reload and verify durable state before any further operation.',
+        };
+      }
       const currentValidation = verifyRecoinTransferSnapshot(this.current);
       if (!currentValidation.ok) {
         return {
@@ -429,6 +440,7 @@ export class RecoinTransferProtocolPoc {
       try {
         commitResult = await durableCommit(cloneSnapshot(candidate));
       } catch {
+        this.recoveryRequired = true;
         return {
           ok: false,
           code: 'commit_ambiguous',
@@ -439,6 +451,7 @@ export class RecoinTransferProtocolPoc {
         return { ok: false, code: 'commit_failed', message: 'Durable primary commit failed; no in-memory transfer was applied.' };
       }
       if (commitResult !== 'committed') {
+        this.recoveryRequired = true;
         return {
           ok: false,
           code: 'commit_ambiguous',
