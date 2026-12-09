@@ -192,6 +192,9 @@ export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot
   if (entry.status === 'rejected' || entry.status === 'conflict_review') {
     return { ok: false, code: 'invalid_request', message: `Offline queue entry cannot be confirmed from status ${entry.status}.` };
   }
+  if (entry.status !== 'awaiting_server') {
+    return { ok: false, code: 'invalid_request', message: `Offline queue entry must be awaiting server replay before receipt confirmation; current status is ${entry.status}.` };
+  }
   const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!;
   nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = receipt.receiptId;
   if (nextEntry.financialIntent) nextEntry.financialIntent = { ...nextEntry.financialIntent, state: 'settled', confirmedBalanceDelta: 0 };

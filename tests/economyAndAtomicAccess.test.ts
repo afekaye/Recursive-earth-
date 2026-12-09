@@ -2489,17 +2489,32 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
   assert.equal(queued.entry.financialIntent?.state, 'draft_only');
   assert.equal(queued.entry.financialIntent?.confirmedBalanceDelta, 0);
 
-  const replay = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-A');
-  assert.ok(replay.ok);
-  if (!replay.ok || !replay.snapshot) throw new Error('Expected server-pending RECOIN intent.');
-  assert.equal(replay.entry.status, 'awaiting_server');
-  assert.equal(replay.entry.financialIntent?.state, 'draft_only');
-
   const testServerReceiptVerifier = (receipt: { signature: string; ownerUserId: string; transactionId: string; payloadHash: string }, expected: { ownerUserId: string; transactionId: string; payloadHash: string }) =>
     receipt.signature === 'signed-by-test-server-key' &&
     receipt.ownerUserId === expected.ownerUserId &&
     receipt.transactionId === expected.transactionId &&
     receipt.payloadHash === expected.payloadHash;
+
+  const prematureReceipt = applyDurableOfflineServerReceipt(queued.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-premature-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
+  assert.equal(prematureReceipt.ok, false, 'a locally queued draft must not be confirmed before server replay');
+  if (prematureReceipt.ok) throw new Error('Receipt must not settle an entry that has never entered awaiting_server.');
+  assert.equal(prematureReceipt.code, 'invalid_request');
+  assert.equal(queued.snapshot.entries[0].status, 'queued_local');
+  assert.equal(queued.snapshot.entries[0].financialIntent?.state, 'draft_only');
+
+  const replay = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-A');
+  assert.ok(replay.ok);
+  if (!replay.ok || !replay.snapshot) throw new Error('Expected server-pending RECOIN intent.');
+  assert.equal(replay.entry.status, 'awaiting_server');
+  assert.equal(replay.entry.financialIntent?.state, 'draft_only');
 
   const invalidReceipt = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
     receiptId: 'receipt-wrong',
