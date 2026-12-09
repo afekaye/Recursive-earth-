@@ -6189,6 +6189,30 @@ export class RecursiveEarthStore {
   }
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
+    const integerPolicyFields: (keyof RecoinPolicy)[] = [
+      'reward_per_verified_balance_eval',
+      'reward_per_verified_game_module',
+      'reward_per_verified_sandbox_fix',
+      'login_coin_reward',
+      'login_cooldown_minutes',
+      'positive_reward_amount',
+      'negative_challenge_reward',
+      'balance_judgment_reward',
+      'love_contribution_base_reward',
+      'generosity_years_total',
+      'generosity_allocation_per_user',
+      'launch_day_project_valuation_units',
+      'daily_user_cap',
+      'require_owner_approval_above',
+    ];
+    for (const field of integerPolicyFields) {
+      if (!Object.prototype.hasOwnProperty.call(patch, field)) continue;
+      const value = (patch as Record<string, unknown>)[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+        throw new Error(`RECOIN policy field "${field}" must be a finite safe integer; no policy change was applied.`);
+      }
+    }
     this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
     const current = this.getRecoinState().policy;
     const next: RecoinPolicy = {
@@ -6381,7 +6405,24 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
+    if (!Number.isSafeInteger(params.amount) || params.amount <= 0) {
+      return {
+        awardedAmount: 0,
+        entry: null,
+        warning: 'RECOIN award amount must be a positive finite safe integer; no wallet or ledger mutation occurred.',
+      };
+    }
     const policy = this.getRecoinState().policy;
+    if (
+      !Number.isSafeInteger(policy.daily_user_cap) || policy.daily_user_cap < 0 ||
+      !Number.isSafeInteger(policy.require_owner_approval_above) || policy.require_owner_approval_above < 1
+    ) {
+      return {
+        awardedAmount: 0,
+        entry: null,
+        warning: 'RECOIN issuance policy contains an invalid numeric limit; issuance is blocked.',
+      };
+    }
     if (!policy.enabled || params.amount <= 0) {
       return { awardedAmount: 0, entry: null };
     }
@@ -6612,6 +6653,17 @@ export class RecursiveEarthStore {
     }
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
+    const cooldownMinutes = policy.login_cooldown_minutes ?? 15;
+    if (
+      !Number.isSafeInteger(rewardAmount) || rewardAmount <= 0 ||
+      !Number.isSafeInteger(cooldownMinutes) || cooldownMinutes < 0
+    ) {
+      return {
+        awarded: false,
+        amount: 0,
+        reason: 'RECOIN login reward policy contains an invalid numeric value; issuance is blocked.',
+      };
+    }
     if (!policy.enabled || rewardAmount <= 0) {
       return { awarded: false, amount: 0, reason: 'RECOIN login reward disabled by policy.' };
     }
@@ -6630,7 +6682,7 @@ export class RecursiveEarthStore {
       this.state.login_award_timestamps = {};
     }
     const lastIso = this.state.login_award_timestamps[user.id];
-    const cooldownMs = Math.max(0, policy.login_cooldown_minutes ?? 15) * 60 * 1000;
+    const cooldownMs = cooldownMinutes * 60 * 1000;
     if (lastIso && cooldownMs > 0) {
       const elapsed = Date.now() - new Date(lastIso).getTime();
       if (elapsed < cooldownMs) {
@@ -8706,16 +8758,16 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Transfer amount must be a positive whole RECOIN amount.' };
     }
 
-    const stateBefore = JSON.stringify(this.state);
-    const fromWallet = this.ensureWallet(
-      `wallet-user-${actor.id}`,
-      'user',
-      actor.id,
-      `${actor.display_name} (${actor.role})`,
-      this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
-    );
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
     if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
+    const fromWallet = (this.state.recoin_wallets || []).find((w) => w.id === `wallet-user-${actor.id}`);
+    if (!fromWallet) {
+      return {
+        ok: false,
+        error: 'Source wallet is not initialized. Transfer is blocked; no automatic RECOIN seeding is permitted and Owner-authorized genesis is required.',
+      };
+    }
+    const stateBefore = JSON.stringify(this.state);
     if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
     if (toWallet.owner_type === 'user') {
       return {
