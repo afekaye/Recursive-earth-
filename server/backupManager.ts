@@ -49,11 +49,11 @@ export function hashFileSha256Sync(filePath: string): string {
  * capacity, permission and unknown errors propagate to the caller.
  * Returns false only when the host filesystem explicitly lacks this operation.
  */
-export function fsyncDirectoryEntry(dir: string): boolean {
+export function fsyncDirectoryEntry(dir: string, sync: (fd: number) => void = fs.fsyncSync): boolean {
   let fd: number | null = null;
   try {
     fd = fs.openSync(dir, 'r');
-    fs.fsyncSync(fd);
+    sync(fd);
     return true;
   } catch (err) {
     const code = err && typeof err === 'object' && 'code' in err
