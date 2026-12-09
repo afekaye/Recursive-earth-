@@ -232,27 +232,46 @@ test('backup verification rejects symlinked archives and traversal identifiers',
   }
 });
 
-test('verified restore returns the same validated snapshot without reopening backup paths', () => {
+test('verified restore consumes the exact bytes that passed verification (TOCTOU regression)', () => {
   const box = fixture();
-  try {
-    const originalState = restorableState();
-    const manifest = createBackupBundle({
-      state: originalState,
-      trigger: 'manual_owner',
-      actorEmail: 'owner@example.test',
-      backupDir: box.backupDir,
-      reason: 'single verified snapshot regression',
-    });
-    const loaded = readVerifiedBackupState(manifest.id, box.backupDir, isObjectState, originalState);
-    assert.ok(loaded, 'valid backup and exact expected state should be accepted');
-    assert.deepEqual(loaded.state, originalState);
+  const originalState = restorableState();
+  const manifest = createBackupBundle({
+    state: originalState,
+    trigger: 'manual_owner',
+    actorEmail: 'owner@example.test',
+    backupDir: box.backupDir,
+    reason: 'single verified snapshot regression',
+  });
+  const manifestPath = path.join(box.backupDir, `${manifest.id}.manifest.json`);
+  const archivePath = path.join(box.backupDir, manifest.archive_filename);
+  const fsAny = fs as any;
+  const originalReadFileSync = fsAny.readFileSync;
+  let substitutedBetweenVerificationAndReturn = false;
 
-    // Mutating the on-disk names after the call must not alter or replace the
-    // object that was already verified and returned to the restore caller.
-    fs.writeFileSync(path.join(box.backupDir, `${manifest.id}.manifest.json`), '{"id":"substituted"}');
-    fs.writeFileSync(path.join(box.backupDir, manifest.archive_filename), 'substituted archive bytes');
+  try {
+    // The verifier reads the reconstructed temp file after it has already
+    // captured the manifest and archive. Swap both path entries at that exact
+    // point: a verify-then-reopen implementation would consume these bad bytes.
+    fsAny.readFileSync = function (...args: any[]) {
+      const result = originalReadFileSync.apply(fsAny, args);
+      if (
+        !substitutedBetweenVerificationAndReturn &&
+        typeof args[0] === 'string' &&
+        path.basename(args[0]) === 'restored-state.json'
+      ) {
+        substitutedBetweenVerificationAndReturn = true;
+        fs.writeFileSync(manifestPath, '{"id":"substituted"}');
+        fs.writeFileSync(archivePath, 'substituted archive bytes');
+      }
+      return result;
+    };
+
+    const loaded = readVerifiedBackupState(manifest.id, box.backupDir, isObjectState, originalState);
+    assert.equal(substitutedBetweenVerificationAndReturn, true, 'test must replace disk paths after capture');
+    assert.ok(loaded, 'verified in-memory snapshot must remain usable after path substitution');
     assert.deepEqual(loaded.state, originalState);
   } finally {
+    fsAny.readFileSync = originalReadFileSync;
     box.cleanup();
   }
 });
