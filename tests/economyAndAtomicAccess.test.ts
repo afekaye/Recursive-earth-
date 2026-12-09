@@ -1993,6 +1993,59 @@ test('isolated RECOIN transfer protocol serializes concurrent duplicate requests
   assert.equal(durable.wallets.find(wallet => wallet.walletId === 'wallet-a')?.balance, 93);
 });
 
+test('isolated RECOIN transfer protocol uses durable revision compare-and-swap across instances', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    { walletId: 'wallet-c', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:c' },
+  ]);
+  let durable = initial;
+  const commit = async (candidate: typeof initial, expectedRevision: number) => {
+    if (durable.revision !== expectedRevision) return 'conflict' as const;
+    durable = candidate;
+    return 'committed' as const;
+  };
+  const firstInstance = new RecoinTransferProtocolPoc(initial);
+  const secondInstance = new RecoinTransferProtocolPoc(initial);
+  const requestA = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-cas-transfer-0001',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 10,
+    note: 'First independent instance',
+  };
+  const requestB = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-cas-transfer-0002',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-c',
+    amount: 20,
+    note: 'Second independent instance',
+  };
+
+  const [resultA, resultB] = await Promise.all([
+    firstInstance.transfer(requestA, commit),
+    secondInstance.transfer(requestB, commit),
+  ]);
+  assert.equal([resultA, resultB].filter(result => result.ok).length, 1);
+  const conflict = resultA.ok ? resultB : resultA;
+  assert.equal(conflict.ok, false);
+  if (conflict.ok) throw new Error('Expected one stale instance to lose the revision race.');
+  assert.equal(conflict.code, 'commit_conflict');
+  assert.equal(durable.revision, 1);
+  assert.equal(durable.postings.length, 2);
+  assert.throws(() => (resultA.ok ? secondInstance : firstInstance).snapshot(), /reload and verify the durable snapshot/i);
+
+  const refreshed = new RecoinTransferProtocolPoc(durable);
+  const retryRequest = resultA.ok ? requestB : requestA;
+  const retried = await refreshed.transfer(retryRequest, commit);
+  assert.ok(retried.ok);
+  assert.equal(durable.revision, 2);
+  assert.equal(durable.postings.length, 4);
+  assert.equal(verifyRecoinTransferSnapshot(durable).ok, true);
+});
+
 test('isolated RECOIN transfer protocol reconciles an ambiguous commit after restart using the same key', async () => {
   const initial = createRecoinTransferSnapshot([
     { walletId: 'wallet-a', openingBalance: 50, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
