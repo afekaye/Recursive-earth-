@@ -6845,3 +6845,48 @@ The Cycle 271 transfer-protocol task must reuse and reconcile existing deliverab
 - `docs/RECOIN_PERSISTENCE_IDEMPOTENCY_LEDGER_AUDIT.md` (Cycle 52).
 
 Do not repeat these designs. Inspect the existing model/prototype artefacts and determine the next genuinely uncompleted verification step, while retaining the Owner-approval boundary for financial schema, precision, ledger and production changes.
+
+
+## Supplemental report — Cycle 271 RECOIN transfer protocol proof of concept (not canonical cycle acceptance)
+
+- Date: 9 December 2026.
+- Draft PR #96: https://github.com/afekaye/Recursive-earth-/pull/96 (open, draft, unmerged).
+- Branch: `prototype/cycle-271-recoin-transfer-protocol-2026-12-09`.
+- Exact verified head: `a572d61430e798b6a5e28db6611deffd6d1c3728`.
+- Base: Cycle 270 prototype head `3b1f8124a510b57f300a4b1bd33e1877a3162c2c`; this is a stacked prototype branch, not main.
+- Files changed on the prototype branch: `server/recoinTransferProtocol.poc.ts` (isolated new module) and `tests/economyAndAtomicAccess.test.ts`. The live `server/store.ts`, `server.ts`, RECOIN UI, wallet state and database are not modified by PR #96.
+- Exact-head GitHub Actions run `48320897923` completed successfully: **140 passed, 0 failed, 0 skipped**. Persistence/authorization tests, server/test TypeScript validation, canonical application/server validation and production build all passed.
+
+### Revalidated existing finding RE-287 — transfer request idempotency
+
+- Current main and the Cycle 270 prototype still expose `transferRecoin({to_wallet_id, amount, note}, actor)`; the API route does not require a stable caller idempotency key and the UI does not send one.
+- The live transfer path continues to generate a fresh random transfer event ID per invocation. A retry after an ambiguous response can therefore be treated as a second transfer. This is a revalidation of RE-287, not a new primary finding.
+- Existing Owner/peer-transfer policy checks and the Cycle 270 no-auto-wallet-seeding/persistence-failure containment remain distinct controls; they do not provide request idempotency.
+- Related unresolved findings remain RE-286 (bounded/truncated financial history), RE-292 (one-sided transfer journal), RE-293 (central wallet invariants and intelligence-bucket consistency), RE-160 (durable commit result across mutation callers), and RE-354/RE-350 (pre-operation backup/verified receipt chain). No duplicate IDs were created.
+
+### Isolated proof-of-concept deliverable
+
+- The POC defines a stable actor-scoped transfer idempotency-key hash and canonical request-payload hash. Same key plus same payload returns the original receipt; same key plus changed payload is rejected.
+- Each synthetic transfer creates a linked debit and credit posting, a durable receipt, a chained posting hash and a rebuildable balance projection. It validates integer amounts, frozen wallets, sufficient funds, posting integrity and projection reconciliation.
+- It retains idempotency receipts beyond 500 later synthetic transfers.
+- **Prototype defect found and corrected:** after an ambiguous commit, the instance previously retained stale in-memory state. The POC now fences the instance: snapshot reads and subsequent mutations are blocked until a new instance is created from a reloaded, verified durable snapshot. Regression assertions prove no second commit callback is invoked by the stale instance.
+- **Second prototype hardening:** malformed persisted wallet/posting/receipt record shapes now fail closed through the verifier rather than escaping as an exception. Synthetic malformed-record tests cover all three collections.
+- **Cross-instance concurrency contract added:** snapshots carry a monotonic safe-integer revision; the durable adapter receives the expected revision and must compare-and-swap. A stale revision returns a conflict and fences that instance until reload. A synthetic two-instance race test proves one writer commits and the other cannot overwrite it; after reload, the rejected request can be safely retried.
+- Tests also cover concurrent duplicate calls within one instance, ambiguous commit/restart replay, definitive commit failure with no in-memory mutation, payload collision, unsafe amounts, frozen wallets, insufficient funds, hash tampering and balance drift.
+
+### Important verification limits and unresolved integration work
+
+- The durable commit adapter in this POC is a test callback backed by synthetic in-memory state. The passing tests do **not** prove filesystem/database durability, fsync/read-back, process-crash recovery, or real multi-process locking. The compare-and-swap rule is a required adapter contract, not an implemented production persistence adapter.
+- The POC is intentionally not imported by the live store or API. It does not itself enforce Recursive Earth authentication, Owner-granted RECOIN permissions, destination-wallet policy, Verified Loved Ones verification/consent, or Owner authorization. These must remain enforced by the existing server boundary and be independently tested before any integration.
+- It does not resolve the full RECOIN accounting model, opening-balance/genesis provenance, wallet component equations, immutable full-history retention, contribution/reward issuance, or offline queue actor/session binding.
+- The live transfer route and client remain unchanged. No live transfer, reward, balance, wallet, ledger, backup, SQL/Supabase, database, protected root/descendant, permission, deployment or release was modified.
+
+### Resolution status and next action
+
+- RE-287: inspected/revalidated; isolated protocol design and POC implemented; exact-head CI passed; **live issue remains open** pending Owner-approved API/client/persistence contract and integration.
+- POC ambiguous-commit stale-instance flaw: implemented in isolated POC and regression-tested; exact-head CI passed.
+- POC malformed-snapshot exception path: hardened to fail closed and regression-tested; exact-head CI passed.
+- POC multi-instance lost-update risk: expected-revision CAS contract and synthetic two-instance conflict test implemented; exact-head CI passed. Actual durable CAS adapter remains unimplemented.
+- Owner approval: required before changing the live transfer API/client contract, financial transaction schema, wallet/ledger policy, or production persistence. No such approval is inferred from this isolated prototype.
+- **Next independent task — proposed Cycle 272:** build and test an isolated durable compare-and-swap adapter using temporary storage, with exact-byte read-back, revision conflict, process restart, crash/failure injection, and recovery of ambiguous outcomes. Separately trace how a stable transfer key would be persisted and replayed by the offline queue without crossing actor/account boundaries. No live financial operation or production integration.
+- **Canonical acceptance:** this supplemental report does not add a canonical accepted cycle. The accepted total remains **162/500** and last accepted numbered cycle remains **219**, pending the existing historical sequential reconciliation. Cycle 271 is a verified isolated prototype deliverable, not evidence that live RECOIN transfers are fixed.
