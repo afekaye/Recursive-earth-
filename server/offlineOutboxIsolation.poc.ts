@@ -44,7 +44,14 @@ function cloneEntry(entry: OfflineOutboxEntry): OfflineOutboxEntry {
 }
 function isAllowedOfflineOperation(request: OfflineOutboxRequest): boolean {
   if (request.operation === 'descendant_create') return request.endpoint === '/api/descendants' && request.method === 'POST';
-  if (request.operation === 'descendant_evolve') return /^\\/api\\/descendants\\/[a-zA-Z0-9-]+\\/evolve$/.test(request.endpoint) && request.method === 'POST';
+  if (request.operation === 'descendant_evolve') {
+    const prefix = '/api/descendants/';
+    const suffix = '/evolve';
+    const targetId = request.endpoint.startsWith(prefix) && request.endpoint.endsWith(suffix)
+      ? request.endpoint.slice(prefix.length, -suffix.length)
+      : '';
+    return /^[a-zA-Z0-9-]+$/.test(targetId) && request.method === 'POST';
+  }
   if (request.operation === 'recoin_transfer') return request.endpoint === '/api/economy/transfer' && request.method === 'POST';
   return false;
 }
