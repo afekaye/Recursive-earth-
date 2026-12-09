@@ -687,7 +687,9 @@ export interface BalanceComparisonReport {
   conflicts_identified: string[];
   recommendation: string;
   recoin_awarded?: number;
-  neutral_observer_enforced: true;
+  neutral_observer_enforced: boolean;
+  validation_status?: 'pending_review' | 'verified' | 'rejected';
+  validation_note?: string;
   created_by: string;
   created_at: string;
 }
