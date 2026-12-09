@@ -651,8 +651,11 @@ export interface SandboxSimulationRun {
     | 'permission_probe';
   title: string;
   target_model: string;
-  isolated_sandbox: true;
+  isolated_sandbox: boolean;
   production_data_touched: false;
+  execution_status?: 'not_executed' | 'executed';
+  validation_status?: 'pending_review' | 'verified' | 'rejected';
+  recoin_awarded?: number;
   resilience_score: number;
   findings: string[];
   recovery_steps: string[];
@@ -1077,7 +1080,9 @@ export interface NegativeChallengeRecord {
   hidden_weaknesses: string[];
   contradictions: string[];
   alternative_proposal: string;
-  manufactured_risk_check: 'verified_genuine' | 'rejected_manufactured';
+  manufactured_risk_check: 'verified_genuine' | 'rejected_manufactured' | 'pending_review';
+  validation_status?: 'pending_review' | 'verified' | 'rejected';
+  validation_note?: string;
   severity: 'medium' | 'high' | 'critical';
   recoin_awarded: number;
   challenged_by: string;
