@@ -18,7 +18,7 @@ function fsyncDirectoryEntryStrict(directory: string): void {
   }
 }
 
-function atomicWriteFileStrict(targetPath: string, content: string): void {
+function atomicWriteFileStrict(targetPath: string, content: string, syncDirectory: (directory: string) => void): void {
   const directory = path.dirname(targetPath);
   const temporaryPath = path.join(directory, `.${path.basename(targetPath)}.tmp.${process.pid}.${randomUUID()}`);
   let fileFd: number | null = null;
@@ -36,7 +36,7 @@ function atomicWriteFileStrict(targetPath: string, content: string): void {
 
     fs.renameSync(temporaryPath, targetPath);
     renamed = true;
-    fsyncDirectoryEntryStrict(directory);
+    syncDirectory(directory);
   } catch (error) {
     if (fileFd !== null) {
       try {
@@ -71,8 +71,14 @@ function atomicWriteFileStrict(targetPath: string, content: string): void {
  * compare-and-swap guard. The local strict writer fsyncs file and directory entries;
  * read-back validates exact bytes and the snapshot.
  */
+export interface RecoinTransferFileCommitAdapterOptions {
+  /** Test seam for deterministic filesystem-failure injection. */
+  syncDirectory?: (directory: string) => void;
+}
+
 export function createRecoinTransferFileCommitAdapter(
-  statePath: string
+  statePath: string,
+  options: RecoinTransferFileCommitAdapterOptions = {}
 ): (
   candidate: RecoinTransferSnapshot,
   expectedRevision: number
@@ -80,6 +86,7 @@ export function createRecoinTransferFileCommitAdapter(
   const resolvedStatePath = path.resolve(statePath);
   const directory = path.dirname(resolvedStatePath);
   const lockPath = `${resolvedStatePath}.lock`;
+  const syncDirectory = options.syncDirectory ?? fsyncDirectoryEntryStrict;
 
   return async (candidate, expectedRevision) => {
     let lockFd: number | null = null;
@@ -105,7 +112,7 @@ export function createRecoinTransferFileCommitAdapter(
       fs.fsyncSync(lockFd);
       fs.closeSync(lockFd);
       lockFd = null;
-      fsyncDirectoryEntryStrict(directory);
+      syncDirectory(directory);
 
       const currentRaw = fs.readFileSync(resolvedStatePath, 'utf8');
       const current = JSON.parse(currentRaw) as RecoinTransferSnapshot;
@@ -124,7 +131,7 @@ export function createRecoinTransferFileCommitAdapter(
       } else {
         const serializedCandidate = JSON.stringify(candidate, null, 2);
         commitStarted = true;
-        atomicWriteFileStrict(resolvedStatePath, serializedCandidate);
+        atomicWriteFileStrict(resolvedStatePath, serializedCandidate, syncDirectory);
 
         // Do not acknowledge a commit until exact-byte read-back and the
         // complete snapshot validator both confirm the newly published file.
