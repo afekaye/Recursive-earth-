@@ -45,9 +45,8 @@ export function hashFileSha256Sync(filePath: string): string {
 
 /**
  * Flush a directory entry after rename/link/unlink operations.
- * Only well-known "operation unsupported" errors are downgraded; I/O,
- * capacity, permission and unknown errors propagate to the caller.
- * Returns false only when the host filesystem explicitly lacks this operation.
+ * I/O, capacity, permission, unknown, and unsupported-operation errors all
+ * propagate. Unsupported directory fsync is a fail-closed durability blocker.
  */
 export function fsyncDirectoryEntry(dir: string, sync: (fd: number) => void = fs.fsyncSync): void {
   let fd: number | null = null;
