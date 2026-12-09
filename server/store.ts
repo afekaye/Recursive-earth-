@@ -8919,6 +8919,11 @@ export class RecursiveEarthStore {
       // candidate's merged audit history, while retaining pre-write disk bytes.
       previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
 
+      // Capture the exact state createPreOperationBackup serializes. That
+      // helper appends its own BACKUP_PRE_OP_CREATED audit event only after
+      // writing the archive, so this snapshot intentionally excludes that
+      // later event while including the Owner approval event above.
+      const preRestoreSnapshot = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
         owner.email,
@@ -8950,7 +8955,7 @@ export class RecursiveEarthStore {
         preRestoreBackup.id,
         this.localBackupDir,
         isValidLoadedState,
-        previousState
+        preRestoreSnapshot
       );
       if (!verifiedPreRestore) {
         throw new Error(
