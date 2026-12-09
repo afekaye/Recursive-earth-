@@ -6207,7 +6207,7 @@ export class RecursiveEarthStore {
     ];
     for (const field of integerPolicyFields) {
       if (!Object.prototype.hasOwnProperty.call(patch, field)) continue;
-      const value = (patch as Record<string, unknown>)[field];
+      const value = patch[field];
       if (value === undefined) continue;
       if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
         throw new Error(`RECOIN policy field "${field}" must be a finite safe integer; no policy change was applied.`);
