@@ -183,7 +183,8 @@ export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): 
   errors: string[];
 } {
   const errors: string[] = [];
-  if (!snapshot || snapshot.schemaVersion !== 1) return { ok: false, errors: ['Unsupported transfer snapshot schema.'] };
+  try {
+    if (!snapshot || snapshot.schemaVersion !== 1) return { ok: false, errors: ['Unsupported transfer snapshot schema.'] };
   if (!Array.isArray(snapshot.wallets) || !Array.isArray(snapshot.postings) || !Array.isArray(snapshot.receipts)) {
     return { ok: false, errors: ['Snapshot collections must be arrays.'] };
   }
@@ -278,6 +279,9 @@ export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): 
   }
 
   return { ok: errors.length === 0, errors };
+  } catch {
+    return { ok: false, errors: ['Snapshot contains malformed record data and could not be safely validated.'] };
+  }
 }
 
 class AsyncMutex {
