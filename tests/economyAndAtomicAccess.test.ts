@@ -644,15 +644,20 @@ test('LOVE contribution submission rolls back all pending records when the prima
 });
 
 
-test('NEGATIVE sandbox result and verified RECOIN reward commit in one durable write', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-sandbox-atomic-'));
+test('NEGATIVE sandbox scenario requests remain unexecuted and cannot issue RECOIN', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-sandbox-pending-'));
   try {
     const dataFile = join(root, 'state.json');
     const backupRoot = join(root, 'backups');
     const store = new RecursiveEarthStore({ dataFile, backupRoot });
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
     store.updateRecoinPolicy({ enabled: true }, owner);
-    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[] };
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const walletIdsBefore = internal.state.recoin_wallets.map(wallet => wallet.id).sort();
     const originalPersist = internal.persistToDisk;
     let calls = 0;
     internal.persistToDisk = function (targetState) {
@@ -661,27 +666,46 @@ test('NEGATIVE sandbox result and verified RECOIN reward commit in one durable w
     };
     const result = store.runNegativeSandboxSimulation({
       scenario_type: 'failure_cascade',
-      title: 'Atomic negative sandbox',
+      title: 'Pending negative scenario request',
       target_model: 'Synthetic isolated topology',
     }, owner);
     internal.persistToDisk = originalPersist;
+
     assert.equal(result.ok, true);
     assert.equal(calls, 1);
+    assert.equal(result.simulation?.execution_status, 'not_executed');
+    assert.equal(result.simulation?.validation_status, 'pending_review');
+    assert.equal(result.simulation?.isolated_sandbox, false);
+    assert.equal(result.simulation?.production_data_touched, false);
+    assert.equal(result.simulation?.resilience_score, 0);
+    assert.equal(result.simulation?.findings.length, 0);
+    assert.equal(result.simulation?.recovery_steps.length, 0);
+    assert.equal(result.simulation?.rollback_verified, false);
+    assert.equal(result.simulation?.recoin_awarded, 0);
+    assert.equal(internal.state.recoin_ledger.length, ledgerBefore);
+    assert.deepEqual(internal.state.recoin_wallets.map(wallet => wallet.id).sort(), walletIdsBefore);
+
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
-    assert.ok(persisted.sandbox_simulations.some((run: any) => run.id === result.simulation!.id));
-    assert.ok(persisted.recoin_ledger.some((entry: any) =>
-      entry.verified_source_id === result.simulation!.id && entry.issuance_category === 'negative_intelligence'
+    assert.ok(persisted.sandbox_simulations.some((run: any) =>
+      run.id === result.simulation!.id && run.execution_status === 'not_executed' &&
+      run.validation_status === 'pending_review' && run.recoin_awarded === 0
     ));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.recoin_ledger.some((entry: any) => entry.verified_source_id === result.simulation!.id), false);
+
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
-    assert.ok(restarted.getRecoinState(owner).ledger.some(entry =>
-      entry.verified_source_id === result.simulation!.id
-    ));
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    const saved = restarted.getDualEcosystemSnapshot(restartedOwner).sandbox_simulations
+      .find(run => run.id === result.simulation!.id);
+    assert.equal(saved?.execution_status, 'not_executed');
+    assert.equal(saved?.validation_status, 'pending_review');
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('NEGATIVE sandbox result and reward roll back together when primary persistence fails', () => {
+test('NEGATIVE sandbox scenario request rolls back when primary persistence fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-sandbox-failure-'));
   try {
     const store = new RecursiveEarthStore({
@@ -706,7 +730,7 @@ test('NEGATIVE sandbox result and reward roll back together when primary persist
     };
     const result = store.runNegativeSandboxSimulation({
       scenario_type: 'failure_cascade',
-      title: 'Uncommitted negative sandbox',
+      title: 'Uncommitted negative scenario request',
       target_model: 'Synthetic isolated topology',
     }, owner);
     internal.persistToDisk = originalPersist;
@@ -719,45 +743,66 @@ test('NEGATIVE sandbox result and reward roll back together when primary persist
   }
 });
 
-test('NEGATIVE challenge and verified RECOIN reward commit in one durable write', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-challenge-atomic-'));
+test('NEGATIVE challenges remain pending and cannot issue RECOIN without independent validation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-challenge-pending-'));
   try {
     const dataFile = join(root, 'state.json');
     const backupRoot = join(root, 'backups');
     const store = new RecursiveEarthStore({ dataFile, backupRoot });
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
     store.updateRecoinPolicy({ enabled: true }, owner);
-    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
-    const originalPersist = internal.persistToDisk;
-    let calls = 0;
-    internal.persistToDisk = function (targetState) {
-      calls++;
-      originalPersist.call(store, targetState);
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[] };
     };
-    const result = store.executeNegativeChallenge({
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const walletIdsBefore = internal.state.recoin_wallets.map(wallet => wallet.id).sort();
+
+    const first = store.executeNegativeChallenge({
       target_scope: 'Offline recovery boundary',
       target_title: 'Retry amplification',
       challenge_thesis: 'A persistent retry queue can amplify stale mutations after a partial write failure.',
       severity: 'high',
     }, owner);
-    internal.persistToDisk = originalPersist;
-    assert.equal(result.ok, true);
-    assert.equal(calls, 1);
+    const second = store.executeNegativeChallenge({
+      target_scope: 'Offline recovery boundary',
+      target_title: 'Unique title must not bypass evidence review',
+      challenge_thesis: 'A paraphrased queue replay can create a second claim without proof of impact.',
+      severity: 'critical',
+    }, owner);
+
+    for (const result of [first, second]) {
+      assert.equal(result.ok, true);
+      assert.equal(result.challenge?.manufactured_risk_check, 'pending_review');
+      assert.equal(result.challenge?.validation_status, 'pending_review');
+      assert.ok(result.challenge?.validation_note);
+      assert.equal(result.challenge?.recoin_awarded, 0);
+      assert.equal(result.challenge?.hidden_weaknesses.length, 0);
+      assert.equal(result.challenge?.contradictions.length, 0);
+    }
+    assert.equal(internal.state.recoin_ledger.length, ledgerBefore);
+    assert.deepEqual(internal.state.recoin_wallets.map(wallet => wallet.id).sort(), walletIdsBefore);
+
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
-    assert.ok(persisted.negative_challenges.some((challenge: any) => challenge.id === result.challenge!.id));
-    assert.ok(persisted.recoin_ledger.some((entry: any) =>
-      entry.verified_source_id === result.challenge!.id && entry.issuance_category === 'negative_intelligence'
+    assert.equal(persisted.negative_challenges.length, 2);
+    assert.ok(persisted.negative_challenges.every((item: any) =>
+      item.manufactured_risk_check === 'pending_review' &&
+      item.validation_status === 'pending_review' &&
+      item.recoin_awarded === 0 &&
+      item.hidden_weaknesses.length === 0 &&
+      item.contradictions.length === 0
     ));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
-    assert.ok(restarted.getRecoinState(owner).ledger.some(entry =>
-      entry.verified_source_id === result.challenge!.id
-    ));
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    assert.equal(restarted.listNegativeChallenges().filter(item => item.validation_status === 'pending_review').length, 2);
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('NEGATIVE challenge and reward roll back together when primary persistence fails', () => {
+test('NEGATIVE challenge submission rolls back its pending record when primary persistence fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-negative-challenge-failure-'));
   try {
     const store = new RecursiveEarthStore({
@@ -795,7 +840,6 @@ test('NEGATIVE challenge and reward roll back together when primary persistence 
     rmSync(root, { recursive: true, force: true });
   }
 });
-
 
 test('BALANCE report and verified RECOIN reward commit in one durable write', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-atomic-success-'));
