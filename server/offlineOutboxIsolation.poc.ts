@@ -156,6 +156,21 @@ export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: s
 export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt, verifyServerReceipt: DurableOfflineReceiptVerifier): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
   const entry = snapshot.entries.find(item => item.id === entryId);
   if (!entry || entry.ownerUserId !== authenticatedActorId) return { ok: false, code: 'actor_mismatch', message: 'No matching account-owned queue entry exists for this receipt.' };
+  let actualPayloadHash: string;
+  try {
+    actualPayloadHash = payloadHashFor(authenticatedActorId, {
+      transactionId: entry.transactionId,
+      operation: entry.operation,
+      endpoint: entry.endpoint,
+      method: entry.method,
+      payload: entry.payload,
+    });
+  } catch {
+    return { ok: false, code: 'payload_tampered', message: 'Offline queue payload failed canonical validation before receipt application.' };
+  }
+  if (actualPayloadHash !== entry.payloadHash) {
+    return { ok: false, code: 'payload_tampered', message: 'Offline queue payload hash does not match its stored receipt before settlement.' };
+  }
   const receiptMatches = receipt?.durable === true && receipt.status === 'committed' && receipt.ownerUserId === authenticatedActorId && receipt.transactionId === entry.transactionId && receipt.payloadHash === entry.payloadHash && typeof receipt.receiptId === 'string' && Boolean(receipt.receiptId.trim()) && typeof receipt.signature === 'string' && Boolean(receipt.signature.trim());
   let trustedSignatureVerified = false;
   if (receiptMatches && typeof verifyServerReceipt === 'function') {
@@ -167,6 +182,15 @@ export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot
   }
   if (!receiptMatches || !trustedSignatureVerified) {
     return { ok: false, code: 'receipt_invalid', message: 'Server receipt is not trusted or does not match the account, transaction and payload.' };
+  }
+  if (entry.status === 'confirmed') {
+    if (entry.serverReceiptId === receipt.receiptId) {
+      return { ok: true, entry: cloneEntry(entry), replay: true, snapshot: cloneSnapshot(snapshot) };
+    }
+    return { ok: false, code: 'idempotency_conflict', message: 'A different server receipt is already bound to this confirmed transaction.' };
+  }
+  if (entry.status === 'rejected' || entry.status === 'conflict_review') {
+    return { ok: false, code: 'invalid_request', message: `Offline queue entry cannot be confirmed from status ${entry.status}.` };
   }
   const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!;
   nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = receipt.receiptId;
