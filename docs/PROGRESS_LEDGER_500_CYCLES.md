@@ -6825,3 +6825,23 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Main remains `b26e12c1ec15377759ac540bac60be9c15c77473` at this check.
 - Global RE-284/RE-117 wallet bootstrap issue remains open.
 - No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
+
+
+## Correction — Cycle 270 RECOIN numeric issue classification
+
+A repository-wide review of existing Cycle 125, Cycle 187 and Cycle 94 RECOIN audits found that the numeric defects addressed by the Cycle 270 prototype were already recorded as **RE-219, RE-295 and RE-113**. The Cycle 270 branch's initial proposed label **RE-359 is withdrawn as a duplicate and must not be counted or reused**.
+
+Cycle 270 remains a valid isolated implementation prototype and its exact-head CI result remains valid. Its work is classified as a prototype remediation of existing findings RE-219/RE-295/RE-113, plus the method-level RE-197 guard, partial RE-354 containment and local RE-284 transfer-path containment. No new primary finding ID was created.
+
+The earlier Cycle 270 statement that the unique primary finding count had risen to 176 is withdrawn. The correct declared total remains **175 unique primary finding IDs** after RE-358. This correction supersedes the earlier count sentence; no existing findings were deleted or merged.
+
+The Cycle 271 transfer-protocol task must reuse and reconcile existing deliverables before creating anything new, especially:
+- `docs/RECOIN_FULL_HISTORY_GENESIS_IDEMPOTENCY_DESIGN.md` (Cycle 95);
+- `docs/RECOIN_DETERMINISTIC_ACCOUNTING_SNAPSHOT_CONTRACT.md` (Cycle 208);
+- `docs/RECOIN_LEDGER_IDEMPOTENCY_AND_RECONCILIATION_AUDIT.md` (Cycle 185);
+- `docs/RECOIN_NUMERIC_BOUNDARY_UNIT_INTEGRITY_AUDIT.md` (Cycle 125);
+- `docs/RECOIN_WALLET_INVARIANTS_FREEZE_AND_PRECISION_AUDIT.md` (Cycle 187);
+- `docs/RECOIN_MUTATION_ROUTE_TO_INVARIANT_MATRIX.md` (Cycle 209);
+- `docs/RECOIN_PERSISTENCE_IDEMPOTENCY_LEDGER_AUDIT.md` (Cycle 52).
+
+Do not repeat these designs. Inspect the existing model/prototype artefacts and determine the next genuinely uncompleted verification step, while retaining the Owner-approval boundary for financial schema, precision, ledger and production changes.
