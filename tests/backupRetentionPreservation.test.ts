@@ -279,7 +279,10 @@ test('verified restore consumes the exact bytes that passed verification (TOCTOU
 test('pre-operation backup matches the state captured before its post-write audit event', () => {
   const box = fixture();
   try {
-    const stateAtBackupTime = restorableState();
+    const stateAtBackupTime = {
+      ...restorableState(),
+      audit_logs: [] as Array<{ id: string; created_at: string; event_type: string }>,
+    };
     const manifest = createBackupBundle({
       state: stateAtBackupTime,
       trigger: 'pre_encrypted_import_restore',
