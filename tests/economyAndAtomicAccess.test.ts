@@ -2385,6 +2385,10 @@ test('isolated offline outbox prevents cross-account replay and preserves the or
   if (!queued.ok || !queued.snapshot) throw new Error('Expected User A queue entry.');
   assert.equal(listOfflineOutboxForActor(queued.snapshot, 'user-B').length, 0);
   assert.equal(listOfflineOutboxForActor(queued.snapshot, 'user-A').length, 1);
+  queued.entry.payload.name = 'mutated returned copy';
+  const listedCopy = listOfflineOutboxForActor(queued.snapshot, 'user-A');
+  listedCopy[0].payload.name = 'mutated list copy';
+  assert.equal(queued.snapshot.entries[0].payload.name, 'A-owned offline draft');
 
   const blocked = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-B');
   assert.equal(blocked.ok, false);
@@ -2444,6 +2448,14 @@ test('isolated offline outbox binds idempotency to actor and payload', () => {
   assert.ok(otherActor.ok);
   if (!otherActor.ok) throw new Error('Different actor has a distinct scoped idempotency namespace.');
   assert.notEqual(otherActor.entry.idempotencyKeyHash, first.entry.idempotencyKeyHash);
+
+  const disallowed = enqueueForAuthenticatedActor(first.snapshot, 'user-A', {
+    ...request,
+    operation: 'recoin_transfer',
+    endpoint: '/api/descendants',
+    method: 'POST',
+  });
+  assert.equal(disallowed.ok, false);
 });
 
 test('isolated RECOIN offline intent remains a draft until a matching durable server receipt arrives', () => {
