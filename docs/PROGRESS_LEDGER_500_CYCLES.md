@@ -6664,3 +6664,42 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential review; prototype verification is not automatically canonical acceptance.
 - Cycle 249 / PR #74 run 47899789014 remains queued with no jobs at latest recheck; exact-head verification is still blocked.
 - PRs #74–#89 remain Draft/unmerged. No branch retargeting, merge, rebase, production deployment, SQL/Supabase or permissions changes authorized.
+
+
+## Continuation update — Cycles 265–266 verified containment prototypes (supplemental; not a cycle-count acceptance)
+
+**Cycle 265 — PR #90: NEGATIVE evidence/execution validation gate**
+- Branch: prototype/cycle-265-negative-evidence-validation-gate-2026-12-09.
+- Exact head: ddf927fe4feeaaad80fee861ef44c508a3c7ebed.
+- Revalidated existing RE-208 / RE-211; no new issue IDs.
+- Root cause: sandbox outputs were hardcoded templates, yet code assigned scores/findings/recovery, set rollback_verified=true and issued RECOIN without an executable runner. Negative challenges were labelled verified_genuine and rewarded based on thesis length plus a small blacklist/exact duplicate heuristic.
+- Correction: sandbox submissions are not_executed/pending_review with zero score, no findings/recovery/rollback claim and no reward. Challenges are pending_review; heuristic flags are review notes only, no verified weaknesses/contradictions and no reward. UI explicitly identifies no runner/no execution/no verified rollback/no automatic reward, including legacy records without new validation fields.
+- Files: server/store.ts, src/types/recursiveEarth.ts, tests/economyAndAtomicAccess.test.ts, src/components/desktop/DualEcosystemApps.tsx.
+- Exact-head Actions run 48280136874 succeeded: **120 passed, 0 failed, 0 skipped**; both TypeScript validations and production build passed.
+- PR #90 remains Draft/open/unmerged. This is containment only; a real isolated runner, immutable evidence attestation, validator identity, policy version and explicit Owner approval are required before verified status or RECOIN issuance.
+
+**Cycle 266 — PR #91: descendant creation validation and wallet bootstrap containment**
+- Branch: prototype/cycle-266-descendant-validation-before-reward-2026-12-09.
+- Final exact head: 2df28123642aabcfb769b3bd320d8bac75c489d2.
+- Revalidated RE-209 and RE-284 / RE-117; no duplicate issue IDs.
+- Root cause: createDescendant() issued positive RECOIN and created UCRE records as tested despite no tests being executed. Its ensureWallet() call could also bootstrap Treasury, Reserve and all user wallets with default generosity allocations when the wallet array was empty.
+- Correction: new UCRE records are designed/untested; descendant creation does not issue positive RECOIN. A dedicated zero-balance-only wallet helper creates only the descendant wallet and does not bootstrap unrelated accounts. If wallet state is absent/empty while ledger history exists, creation fails closed before any descendant/UCRE/seal/audit mutation. Offline reconciliation inherits the no-reward behavior while preserving actor-bound receipts.
+- First CI run 48280574342 exposed the 100,000 generosity bootstrap (1 failing test). This was investigated, not accepted as expected. The local zero-balance-only helper and explicit missing-wallet-with-history regression test were added.
+- Exact final-head Actions run 48280984121 succeeded: **121 passed, 0 failed, 0 skipped**; both TypeScript validations and production build passed.
+- PR #91 remains Draft/open/unmerged. This corrects only the descendant-creation trigger; startup loadFromDisk(), createDefaultWallets() and other ensureWallet() call sites still require global RE-284/RE-117 remediation. No broad wallet bootstrap change was made.
+- Remaining descendant reward workflow: execute declared tests in an isolated environment, bind immutable results to exact descendant version/hash, record validator and policy version, then obtain explicit Owner approval before any later award.
+
+**Next independent task — proposed Cycle 267: BALANCE report reward/evidence gate**
+- Revalidate RE-211 and related RECOIN reward-provenance issues before assigning any new ID.
+- Evidence: createBalanceComparison() calculates reliability/security metrics from fixed constants, record counts and unverified legacy sandbox scores (including a default 90 when no sandbox exists), sets neutral_observer_enforced=true, and calls awardVerifiedRecoin() with a caller-generated report ID. No independent validator or immutable evidence receipt is checked.
+- Safe solution: create a pending/draft BALANCE report with no verified score, no neutral-observer claim and no RECOIN reward until reproducible inputs, evidence provenance, validator identity, policy version and explicit Owner approval exist. Display legacy reports without validation receipts as unverified. Keep raw count/policy snapshots distinguishable from validated findings.
+- Alternative: implement a reproducible deterministic comparison engine with input snapshot hash and independently verifiable output; if unavailable, preserve the report as pending review and withhold rewards.
+- Acceptance: repeated unique topics/titles cannot mint RECOIN; no wallet/ledger mutation on report generation; pending status survives restart; legacy scores are not treated as evidence; only a validated Owner-approved receipt can authorize a later idempotent reward. Exact-head CI, both TypeScript validations, production build and independent review required.
+- Approval: isolated prototype is permitted. Production reward policy changes, external validator integration or live financial actions require explicit Owner approval.
+
+**Current continuation checkpoint**
+- PRs #74–#91 remain Draft/open/unmerged; no PR has been merged in this continuation.
+- Main branch remains b26e12c1ec15377759ac540bac60be9c15c77473; no production changes.
+- Canonical accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototype cycles 263–266 have verified isolated deliverables but are not counted as canonical accepted cycles.
+- Cycle 249 / PR #74 workflow run 47899789014 remains queued with no jobs at latest verified check; root cause is not established. Exact-head verification remains blocked.
+- No SQL/Supabase, production database, backups, canonical roots, protected descendants, permissions, deployment or release changed.
