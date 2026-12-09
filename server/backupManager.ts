@@ -460,10 +460,10 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
   return manifests.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-export function verifyBackupRestorability(
+function verifyBackupSnapshot(
   backupId: string,
   backupDir: string
-): BackupVerificationReport {
+): { report: BackupVerificationReport; state: unknown | null } {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
   const errors: string[] = [];
@@ -483,6 +483,7 @@ export function verifyBackupRestorability(
   if (!SAFE_BACKUP_ID_REGEX.test(backupId)) {
     errors.push('Invalid backup ID format.');
     return {
+      report: {
       backup_id: backupId,
       verified_at: verifiedAt,
       valid_and_recoverable: false,
@@ -498,6 +499,8 @@ export function verifyBackupRestorability(
       reconstructed_counts: null,
       checks: [{ name: 'backup_id', passed: false, detail: 'Rejected unsafe backup identifier.' }],
       errors,
+      },
+      state: null,
     };
   }
 
@@ -734,7 +737,14 @@ export function verifyBackupRestorability(
   // they must not rewrite or replace the original manifest bytes. A separate
   // append-only receipt can be introduced without changing backup identity.
 
-  return report;
+  return { report, state: validAndRecoverable ? parsedState : null };
+}
+
+export function verifyBackupRestorability(
+  backupId: string,
+  backupDir: string
+): BackupVerificationReport {
+  return verifyBackupSnapshot(backupId, backupDir).report;
 }
 
 export function readVerifiedBackupState<T>(
@@ -742,14 +752,10 @@ export function readVerifiedBackupState<T>(
   backupDir: string,
   validateState: (obj: unknown) => obj is T
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir);
-  if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  const snapshot = verifyBackupSnapshot(backupId, backupDir);
+  if (!snapshot.report.valid_and_recoverable || snapshot.state === null) return null;
+  if (!validateState(snapshot.state)) return null;
+  return { state: snapshot.state, report: snapshot.report };
 }
 
 export function recoverStateFromBackups<T>(params: {
