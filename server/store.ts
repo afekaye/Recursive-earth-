@@ -5969,6 +5969,14 @@ export class RecursiveEarthStore {
         error: 'Checkpoint restore aborted because mandatory pre-operation safety backup failed.',
       };
     }
+    if (!this.lastPersistPrimaryCommitted) {
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: 'Checkpoint restore aborted because the pre-operation backup audit did not commit to primary state.',
+      };
+    }
 
     let displacedArchiveMeta: DisplacedCheckpointArchiveMeta | undefined;
     if (conflicts.length > 0 && options?.force) {
