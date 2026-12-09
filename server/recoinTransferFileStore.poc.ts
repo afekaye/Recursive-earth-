@@ -164,7 +164,7 @@ export function createRecoinTransferFileCommitAdapter(
       if (ownsLock) {
         try {
           fs.unlinkSync(lockPath);
-          fsyncDirectoryEntryStrict(directory);
+          syncDirectory(directory);
         } catch {
           cleanupFailed = true;
         }
