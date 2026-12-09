@@ -547,19 +547,25 @@ export function verifyBackupRestorability(
         detail: `Archive ${safeArchiveName} present on disk.`,
       });
 
-      gzBuf = readBackupFileNoFollow(backupDir, safeArchiveName);
-      const actualArchiveSha = sha256Hex(gzBuf);
-      if (actualArchiveSha === manifest.archive_sha256) {
-        archiveChecksumOk = true;
-        checks.push({
-          name: 'archive_sha256',
-          passed: true,
-          detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
-        });
-      } else {
-        const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
+      try {
+        gzBuf = readBackupFileNoFollow(backupDir, safeArchiveName);
+        const actualArchiveSha = sha256Hex(gzBuf);
+        if (actualArchiveSha === manifest.archive_sha256) {
+          archiveChecksumOk = true;
+          checks.push({
+            name: 'archive_sha256',
+            passed: true,
+            detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
+          });
+        } else {
+          const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
+          errors.push(msg);
+          checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to safely open backup archive.';
         errors.push(msg);
-        checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+        checks.push({ name: 'archive_read', passed: false, detail: msg });
       }
     }
   }
