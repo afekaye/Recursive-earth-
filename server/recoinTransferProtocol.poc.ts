@@ -157,7 +157,7 @@ export function createRecoinTransferSnapshot(
   fixtures: RecoinTransferWalletFixture[]
 ): RecoinTransferSnapshot {
   const wallets = fixtures.map(fixture => {
-    if (!fixture.walletId || !fixture.walletId.trim()) throw new Error('Wallet ID is required.');
+    if (!fixture.walletId || !fixture.walletId.trim() || fixture.walletId.trim() !== fixture.walletId) throw new Error('A canonical wallet ID is required.');
     if (!Number.isSafeInteger(fixture.openingBalance) || fixture.openingBalance < 0) {
       throw new Error('Synthetic opening balance must be a non-negative safe integer.');
     }
@@ -438,11 +438,11 @@ export class RecoinTransferProtocolPoc {
       if (commitResult === 'failed') {
         return { ok: false, code: 'commit_failed', message: 'Durable primary commit failed; no in-memory transfer was applied.' };
       }
-      if (commitResult === 'ambiguous') {
+      if (commitResult !== 'committed') {
         return {
           ok: false,
           code: 'commit_ambiguous',
-          message: 'Commit outcome is ambiguous. Reload durable state and retry the same idempotency key; do not submit a new key.',
+          message: 'Commit outcome is not confirmed. Reload durable state and retry the same idempotency key; do not submit a new key.',
         };
       }
 
