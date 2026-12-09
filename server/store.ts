@@ -3415,6 +3415,21 @@ export class RecursiveEarthStore {
     };
 
     const stateBefore = JSON.stringify(this.state);
+    try {
+      this.ensureZeroBalanceWallet(
+        `wallet-desc-${descendant.id}`,
+        'descendant',
+        descendant.id,
+        descendant.name
+      );
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error
+          ? error.message
+          : 'Descendant creation was blocked because RECOIN wallet state could not be verified.',
+      };
+    }
     this.state.descendants.push(descendant);
     this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
@@ -3456,7 +3471,6 @@ export class RecursiveEarthStore {
       created_at: now,
       updated_at: now,
     });
-    this.ensureWallet(`wallet-desc-${descendant.id}`, 'descendant', descendant.id, descendant.name, 0);
 
     this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
@@ -6235,6 +6249,46 @@ export class RecursiveEarthStore {
       this.state.recoin_wallets.push(w);
     }
     return w;
+  }
+
+  private ensureZeroBalanceWallet(
+    walletId: string,
+    ownerType: RecoinWallet['owner_type'],
+    ownerId: string,
+    ownerLabel: string
+  ): RecoinWallet {
+    if (!Array.isArray(this.state.recoin_wallets) || this.state.recoin_wallets.length === 0) {
+      const ledgerHasHistory =
+        Array.isArray(this.state.recoin_ledger) && this.state.recoin_ledger.length > 0;
+      if (ledgerHasHistory) {
+        throw new Error(
+          'RECOIN wallet records are missing while ledger history exists; automatic wallet reinitialization is blocked to protect balances.'
+        );
+      }
+      // A descendant creation may add only its own zero-balance shell. It must
+      // never bootstrap Treasury, Reserve, or unrelated user generosity balances.
+      this.state.recoin_wallets = [];
+    }
+    let wallet = this.state.recoin_wallets.find(item => item.id === walletId);
+    if (!wallet) {
+      const now = new Date().toISOString();
+      wallet = {
+        id: walletId,
+        owner_type: ownerType,
+        owner_id: ownerId,
+        owner_label: ownerLabel,
+        balance: 0,
+        generosity_balance: 0,
+        earned_balance: 0,
+        login_rewards_balance: 0,
+        intelligence_balance: 0,
+        frozen: false,
+        created_at: now,
+        updated_at: now,
+      };
+      this.state.recoin_wallets.push(wallet);
+    }
+    return wallet;
   }
 
   public awardVerifiedRecoin(params: {
