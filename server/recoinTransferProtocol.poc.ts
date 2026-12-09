@@ -46,6 +46,7 @@ export type RecoinTransferReceipt = {
 
 export type RecoinTransferSnapshot = {
   schemaVersion: 1;
+  revision: number;
   wallets: RecoinTransferWalletProjection[];
   postings: RecoinTransferPosting[];
   receipts: RecoinTransferReceipt[];
@@ -60,7 +61,7 @@ export type RecoinTransferRequest = {
   note: string;
 };
 
-export type RecoinTransferCommitResult = 'committed' | 'failed' | 'ambiguous';
+export type RecoinTransferCommitResult = 'committed' | 'failed' | 'ambiguous' | 'conflict';
 
 export type RecoinTransferResult =
   | { ok: true; replay: boolean; receipt: RecoinTransferReceipt }
@@ -73,6 +74,7 @@ export type RecoinTransferResult =
         | 'insufficient_funds'
         | 'idempotency_conflict'
         | 'commit_failed'
+        | 'commit_conflict'
         | 'commit_ambiguous'
         | 'integrity_failure';
       message: string;
@@ -88,6 +90,7 @@ function sha256(value: string): string {
 function cloneSnapshot(snapshot: RecoinTransferSnapshot): RecoinTransferSnapshot {
   return {
     schemaVersion: snapshot.schemaVersion,
+    revision: snapshot.revision,
     wallets: snapshot.wallets.map(wallet => ({ ...wallet })),
     postings: snapshot.postings.map(posting => ({ ...posting })),
     receipts: snapshot.receipts.map(receipt => ({ ...receipt })),
@@ -175,7 +178,7 @@ export function createRecoinTransferSnapshot(
   if (new Set(wallets.map(wallet => wallet.walletId)).size !== wallets.length) {
     throw new Error('Wallet IDs must be unique.');
   }
-  return { schemaVersion: 1, wallets, postings: [], receipts: [] };
+  return { schemaVersion: 1, revision: 0, wallets, postings: [], receipts: [] };
 }
 
 export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): {
@@ -185,6 +188,7 @@ export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): 
   const errors: string[] = [];
   try {
     if (!snapshot || snapshot.schemaVersion !== 1) return { ok: false, errors: ['Unsupported transfer snapshot schema.'] };
+    if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) errors.push('Snapshot revision must be a non-negative safe integer.');
   if (!Array.isArray(snapshot.wallets) || !Array.isArray(snapshot.postings) || !Array.isArray(snapshot.receipts)) {
     return { ok: false, errors: ['Snapshot collections must be arrays.'] };
   }
@@ -302,8 +306,9 @@ class AsyncMutex {
 
 /**
  * Isolated domain proof-of-concept. It is deliberately not imported by the live store.
- * The caller must provide a durable commit adapter; an ambiguous commit is reconciled
- * by loading the durable snapshot and retrying the same idempotency key.
+ * The caller must provide a durable compare-and-swap commit adapter that commits only
+ * when the persisted revision equals expectedRevision. Conflicts and ambiguous outcomes
+ * fence this instance until the latest durable snapshot is reloaded and verified.
  */
 export class RecoinTransferProtocolPoc {
   private current: RecoinTransferSnapshot;
@@ -325,7 +330,7 @@ export class RecoinTransferProtocolPoc {
 
   public async transfer(
     request: RecoinTransferRequest,
-    durableCommit: (candidate: RecoinTransferSnapshot) => Promise<RecoinTransferCommitResult>
+    durableCommit: (candidate: RecoinTransferSnapshot, expectedRevision: number) => Promise<RecoinTransferCommitResult>
   ): Promise<RecoinTransferResult> {
     const requestError = validateRequest(request);
     if (requestError) return { ok: false, code: 'invalid_request', message: requestError };
@@ -368,6 +373,10 @@ export class RecoinTransferProtocolPoc {
       if (source.balance < request.amount) return { ok: false, code: 'insufficient_funds', message: 'Source wallet has insufficient available balance.' };
 
       const candidate = cloneSnapshot(this.current);
+      candidate.revision = this.current.revision + 1;
+      if (!Number.isSafeInteger(candidate.revision)) {
+        return { ok: false, code: 'integrity_failure', message: 'Transfer revision exhausted the safe integer range.' };
+      }
       const candidateSource = candidate.wallets.find(wallet => wallet.walletId === request.sourceWalletId)!;
       const candidateDestination = candidate.wallets.find(wallet => wallet.walletId === request.destinationWalletId)!;
       candidateSource.balance -= request.amount;
@@ -442,7 +451,7 @@ export class RecoinTransferProtocolPoc {
 
       let commitResult: RecoinTransferCommitResult;
       try {
-        commitResult = await durableCommit(cloneSnapshot(candidate));
+        commitResult = await durableCommit(cloneSnapshot(candidate), this.current.revision);
       } catch {
         this.recoveryRequired = true;
         return {
@@ -453,6 +462,10 @@ export class RecoinTransferProtocolPoc {
       }
       if (commitResult === 'failed') {
         return { ok: false, code: 'commit_failed', message: 'Durable primary commit failed; no in-memory transfer was applied.' };
+      }
+      if (commitResult === 'conflict') {
+        this.recoveryRequired = true;
+        return { ok: false, code: 'commit_conflict', message: 'Durable state revision changed before commit. Reload and verify the latest durable snapshot before retrying.' };
       }
       if (commitResult !== 'committed') {
         this.recoveryRequired = true;
