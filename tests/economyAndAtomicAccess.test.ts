@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
 import { RecoinTransferProtocolPoc, createRecoinTransferSnapshot, verifyRecoinTransferSnapshot } from '../server/recoinTransferProtocol.poc';
 import { createRecoinTransferFileCommitAdapter } from '../server/recoinTransferFileStore.poc';
+import { applyDurableOfflineServerReceipt, createOfflineOutboxSnapshot, enqueueForAuthenticatedActor, listOfflineOutboxForActor, prepareOfflineReplay, quarantineLegacyOfflineEntries } from '../server/offlineOutboxIsolation.poc';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
 function atomicInput(title: string) {
@@ -2369,4 +2370,138 @@ test('isolated RECOIN file CAS adapter fails closed when a lock already exists',
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('isolated offline outbox prevents cross-account replay and preserves the originating account queue', () => {
+  const empty = createOfflineOutboxSnapshot();
+  const queued = enqueueForAuthenticatedActor(empty, 'user-A', {
+    transactionId: 'offline-descendant-create-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'A-owned offline draft', purpose: 'synthetic test' },
+  });
+  assert.ok(queued.ok);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected User A queue entry.');
+  assert.equal(listOfflineOutboxForActor(queued.snapshot, 'user-B').length, 0);
+  assert.equal(listOfflineOutboxForActor(queued.snapshot, 'user-A').length, 1);
+  queued.entry.payload.name = 'mutated returned copy';
+  const listedCopy = listOfflineOutboxForActor(queued.snapshot, 'user-A');
+  listedCopy[0].payload.name = 'mutated list copy';
+  assert.equal(queued.snapshot.entries[0].payload.name, 'A-owned offline draft');
+
+  const blocked = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-B');
+  assert.equal(blocked.ok, false);
+  if (blocked.ok) throw new Error('User B must not replay User A queue entry.');
+  assert.equal(blocked.code, 'actor_mismatch');
+  assert.equal(queued.snapshot.entries[0].status, 'queued_local');
+
+  const ownerReplay = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-A');
+  assert.ok(ownerReplay.ok);
+  if (!ownerReplay.ok) throw new Error('Originating user should retain access to their queue entry.');
+  assert.equal(ownerReplay.entry.status, 'awaiting_server');
+});
+
+test('isolated offline outbox quarantines legacy unbound rows without assigning an account', () => {
+  const snapshot = createOfflineOutboxSnapshot();
+  const legacy = [
+    { id: 'legacy-A', endpoint: '/api/descendants', payload: { name: 'legacy A' } },
+    { id: 'legacy-B', endpoint: '/api/descendants', payload: { name: 'legacy B' } },
+  ];
+  const migrated = quarantineLegacyOfflineEntries(snapshot, legacy, '2026-12-09T00:00:00.000Z');
+  assert.equal(migrated.entries.length, 0);
+  assert.equal(migrated.quarantinedLegacy.length, 2);
+  assert.deepEqual(migrated.quarantinedLegacy.map(item => item.raw), legacy);
+  assert.equal(listOfflineOutboxForActor(migrated, 'user-A').length, 0);
+  assert.equal(listOfflineOutboxForActor(migrated, 'user-B').length, 0);
+});
+
+test('isolated offline outbox binds idempotency to actor and payload', () => {
+  const empty = createOfflineOutboxSnapshot();
+  const request = {
+    transactionId: 'shared-transaction-id-001',
+    operation: 'descendant_create' as const,
+    endpoint: '/api/descendants',
+    method: 'POST' as const,
+    payload: { name: 'same', nested: { b: 2, a: 1 } },
+  };
+  const first = enqueueForAuthenticatedActor(empty, 'user-A', request);
+  assert.ok(first.ok);
+  if (!first.ok || !first.snapshot) throw new Error('Expected first queue record.');
+  const replay = enqueueForAuthenticatedActor(first.snapshot, 'user-A', {
+    ...request,
+    payload: { nested: { a: 1, b: 2 }, name: 'same' },
+  });
+  assert.ok(replay.ok);
+  if (!replay.ok) throw new Error('Canonical key ordering should produce the same payload hash.');
+  assert.equal(replay.replay, true);
+
+  const collision = enqueueForAuthenticatedActor(first.snapshot, 'user-A', {
+    ...request,
+    payload: { name: 'changed', nested: { a: 1, b: 2 } },
+  });
+  assert.equal(collision.ok, false);
+  if (collision.ok) throw new Error('Changed payload must conflict.');
+  assert.equal(collision.code, 'idempotency_conflict');
+
+  const otherActor = enqueueForAuthenticatedActor(first.snapshot, 'user-B', request);
+  assert.ok(otherActor.ok);
+  if (!otherActor.ok) throw new Error('Different actor has a distinct scoped idempotency namespace.');
+  assert.notEqual(otherActor.entry.idempotencyKeyHash, first.entry.idempotencyKeyHash);
+
+  const disallowed = enqueueForAuthenticatedActor(first.snapshot, 'user-A', {
+    ...request,
+    operation: 'recoin_transfer',
+    endpoint: '/api/descendants',
+    method: 'POST',
+  });
+  assert.equal(disallowed.ok, false);
+});
+
+test('isolated RECOIN offline intent remains a draft until a matching durable server receipt arrives', () => {
+  const empty = createOfflineOutboxSnapshot();
+  const queued = enqueueForAuthenticatedActor(empty, 'user-A', {
+    transactionId: 'recoin-offline-transfer-001',
+    operation: 'recoin_transfer',
+    endpoint: '/api/economy/transfer',
+    method: 'POST',
+    payload: { to_wallet_id: 'wallet-treasury', amount: 25, note: 'offline draft' },
+  });
+  assert.ok(queued.ok);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected a queued RECOIN draft.');
+  assert.equal(queued.entry.status, 'queued_local');
+  assert.equal(queued.entry.financialIntent?.state, 'draft_only');
+  assert.equal(queued.entry.financialIntent?.confirmedBalanceDelta, 0);
+
+  const replay = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'user-A');
+  assert.ok(replay.ok);
+  if (!replay.ok || !replay.snapshot) throw new Error('Expected server-pending RECOIN intent.');
+  assert.equal(replay.entry.status, 'awaiting_server');
+  assert.equal(replay.entry.financialIntent?.state, 'draft_only');
+
+  const invalidReceipt = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-wrong',
+    ownerUserId: 'user-B',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+  });
+  assert.equal(invalidReceipt.ok, false);
+  if (invalidReceipt.ok) throw new Error('Mismatched actor receipt must not settle the draft.');
+  assert.equal(invalidReceipt.code, 'receipt_invalid');
+
+  const settled = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-valid-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+  });
+  assert.ok(settled.ok);
+  if (!settled.ok) throw new Error('Expected matching durable receipt to confirm intent.');
+  assert.equal(settled.entry.status, 'confirmed');
+  assert.equal(settled.entry.financialIntent?.state, 'settled');
+  assert.equal(settled.entry.financialIntent?.confirmedBalanceDelta, 0);
 });
