@@ -902,7 +902,7 @@ test('BALANCE snapshots remain provisional and cannot issue RECOIN before indepe
 
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
     const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
-    const restartedState = restarted as unknown as { state: { balance_reports: Array<BalanceComparisonReport> } };
+    const restartedState = restarted as unknown as { state: { balance_reports: any[] } };
     const saved = restartedState.state.balance_reports.find(item => item.id === report.id);
     assert.equal(saved?.validation_status, 'pending_review');
     assert.equal(saved?.neutral_observer_enforced, false);
