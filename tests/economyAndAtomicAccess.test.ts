@@ -163,6 +163,7 @@ test('RECOIN and Atomic Earth HTTP routes enforce the server access predicates',
   assert.match(source, /app\.get\('\/api\/recoin\/status'[\s\S]*?hasRecoinAccess\(user\)/);
   assert.match(source, /app\.get\('\/api\/economy\/overview'[\s\S]*?hasRecoinAccess\(user\)/);
   assert.match(source, /app\.post\('\/api\/economy\/transfer'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\.patch\('\/api\/owner\/recoin\/policy'[\s\S]*?requireOwner[\s\S]*?store\.updateRecoinPolicy[\s\S]*?catch[\s\S]*?res\.status\(status\)/);
   assert.match(source, /app\.get\('\/api\/atomic-earth\/overview'[\s\S]*?hasAtomicEarthAccess\(user\)/);
   assert.match(source, /app\.post\('\/api\/atomic-earth\/projects'[\s\S]*?hasAtomicEarthAccess\(user\)/);
   assert.match(source, /atomic_overview:\s*store\.getAtomicEarthOverview\(user\)/);
@@ -1681,6 +1682,210 @@ test('checkpoint restore rolls back state and seals when the restore primary com
     const currentCheckpoint = (internal.state as any).ecosystem_checkpoints.find((item: any) => item.id === checkpoint.id);
     assert.equal(currentCheckpoint?.verification_status, 'hash_recorded_unverified');
     assert.equal(currentCheckpoint?.restore_status, 'not_restored');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN policy and issuance reject fractional or non-finite values before any mutation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-safe-integer-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    const permitted = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as {
+      state: { recoin_policy: any; recoin_wallets: any[]; recoin_ledger: any[] };
+    };
+    const beforeUnauthorizedPolicyChange = JSON.stringify(internal.state);
+    assert.throws(
+      () => store.updateRecoinPolicy({ enabled: false }, steward),
+      /Only the authenticated Owner/i
+    );
+    assert.equal(JSON.stringify(internal.state), beforeUnauthorizedPolicyChange,
+      'non-Owner policy updates must be rejected before backup or state mutation');
+
+    for (const patch of [
+      { login_coin_reward: 1.5 },
+      { daily_user_cap: Number.NaN },
+      { require_owner_approval_above: Number.POSITIVE_INFINITY },
+      { positive_reward_amount: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      const before = JSON.stringify(internal.state);
+      assert.throws(
+        () => store.updateRecoinPolicy(patch, owner),
+        /finite safe integer/i
+      );
+      assert.equal(JSON.stringify(internal.state), before,
+        'invalid policy values must be rejected before backup, audit or policy mutation');
+    }
+
+    for (const amount of [1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, 0, -1]) {
+      const before = JSON.stringify(internal.state);
+      const result = store.awardVerifiedRecoin({
+        recipient: permitted,
+        amount,
+        reason: 'Invalid numeric reward test',
+        verified_source_type: 'test',
+        verified_source_id: 'invalid-numeric-award',
+        dedupeKey: `invalid-numeric-${String(amount)}`,
+      });
+      assert.equal(result.awardedAmount, 0);
+      assert.equal(result.entry, null);
+      assert.equal(JSON.stringify(internal.state), before,
+        'invalid reward amounts must not create wallets, ledger entries or balances');
+    }
+
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [];
+    internal.state.recoin_policy.login_coin_reward = Number.NaN;
+    const beforeLogin = JSON.stringify(internal.state);
+    const login = store.awardLoginCoin(permitted, 'invalid-login-policy-session');
+    assert.equal(login.awarded, false);
+    assert.match(login.reason, /invalid numeric value/i);
+    assert.equal(JSON.stringify(internal.state), beforeLogin,
+      'invalid stored login reward policy must fail closed without wallet seeding');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfer does not seed wallets or mutate state when destination or source wallet is missing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-transfer-no-seed-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const steward = users.find(user => user.role === 'steward')!;
+    const permitted = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const internal = store as unknown as {
+      state: { recoin_wallets: any[]; recoin_ledger: any[] };
+    };
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [];
+
+    const beforeMissingDestination = JSON.stringify(internal.state);
+    const missingDestination = store.transferRecoin({
+      to_wallet_id: 'wallet-does-not-exist',
+      amount: 1,
+      note: 'must not initialize wallets',
+    }, permitted);
+    assert.equal(missingDestination.ok, false);
+    assert.match(missingDestination.error || '', /Destination wallet not found/);
+    assert.equal(JSON.stringify(internal.state), beforeMissingDestination,
+      'missing destination must not trigger default wallet seeding');
+
+    internal.state.recoin_wallets.push({
+      id: 'wallet-treasury',
+      owner_type: 'treasury',
+      owner_id: 'treasury',
+      owner_label: 'Ecosystem Treasury',
+      balance: 0,
+      generosity_balance: 0,
+      earned_balance: 0,
+      login_rewards_balance: 0,
+      intelligence_balance: 0,
+      frozen: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    const beforeMissingSource = JSON.stringify(internal.state);
+    const missingSource = store.transferRecoin({
+      to_wallet_id: 'wallet-treasury',
+      amount: 1,
+      note: 'source wallet absent',
+    }, permitted);
+    assert.equal(missingSource.ok, false);
+    assert.match(missingSource.error || '', /Source wallet is not initialized/i);
+    assert.equal(JSON.stringify(internal.state), beforeMissingSource,
+      'missing source must not create a funded or zero-balance user wallet');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN policy update rolls back when the single policy commit fails after its pre-operation backup', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-policy-commit-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    let postBackupState = '';
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      if (calls === 1) {
+        originalPersist.call(store, targetState);
+        postBackupState = JSON.stringify(internal.state);
+      } else {
+        internal.lastPersistPrimaryCommitted = false;
+        internal.lastPersistError = 'injected RECOIN policy primary commit failure';
+      }
+    };
+
+    assert.throws(
+      () => store.updateRecoinPolicy({ login_coin_reward: 9 }, owner),
+      /primary state commit failed/i
+    );
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+
+    assert.equal(calls, 2, 'pre-operation backup audit and policy state+audit must be separate single commits');
+    assert.equal(JSON.stringify(internal.state), postBackupState,
+      'failed policy commit must retain the durable pre-operation backup audit but roll back policy and policy-audit changes');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('RECOIN policy update refuses to mutate when the mandatory pre-operation backup is unavailable', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-policy-no-backup-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: unknown;
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    const before = JSON.stringify(internal.state);
+    const original = internal.createPreOperationBackup;
+    internal.createPreOperationBackup = () => null;
+
+    assert.throws(
+      () => store.updateRecoinPolicy({ enabled: true }, owner),
+      /pre-operation backup/i
+    );
+    internal.createPreOperationBackup = original;
+    assert.equal(JSON.stringify(internal.state), before,
+      'policy state and audit must remain unchanged when the pre-operation backup is unavailable');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
