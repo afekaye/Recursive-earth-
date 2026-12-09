@@ -65,14 +65,39 @@ export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
 /** Legacy browser-global queue rows have no verifiable origin grant. Preserve every row in quarantine. */
 export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, legacyRows: unknown[], now = new Date().toISOString()): OfflineOutboxSnapshot {
   const next = cloneSnapshot(snapshot);
-  const existingIds = new Set(next.quarantinedLegacy.map(item => item.id));
+  const occurrenceByBaseId = new Map<string, number>();
   for (let index = 0; index < legacyRows.length; index++) {
     const raw = legacyRows[index];
     const candidate = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-    const id = typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id : `legacy-unidentified-${index}`;
-    if (existingIds.has(id)) continue;
-    next.quarantinedLegacy.push({ id, reason: 'legacy_origin_unverifiable', raw: JSON.parse(JSON.stringify(raw ?? null)), quarantinedAt: now });
-    existingIds.add(id);
+    const baseId = typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id : `legacy-unidentified-${index}`;
+    const occurrence = (occurrenceByBaseId.get(baseId) || 0) + 1;
+    occurrenceByBaseId.set(baseId, occurrence);
+    const preferredId = occurrence === 1 ? baseId : `${baseId}#duplicate-${occurrence}`;
+    const rawCopy = JSON.parse(JSON.stringify(raw ?? null));
+    const rawFingerprint = JSON.stringify(rawCopy);
+
+    let id = preferredId;
+    const existingPreferred = next.quarantinedLegacy.find(item => item.id === preferredId);
+    if (existingPreferred) {
+      if (JSON.stringify(existingPreferred.raw) === rawFingerprint) continue;
+      let collision = 2;
+      while (true) {
+        const candidateId = `${preferredId}#collision-${collision++}`;
+        const existingCollision = next.quarantinedLegacy.find(item => item.id === candidateId);
+        if (!existingCollision) {
+          id = candidateId;
+          break;
+        }
+        if (JSON.stringify(existingCollision.raw) === rawFingerprint) {
+          id = candidateId;
+          break;
+        }
+      }
+      const existingExact = next.quarantinedLegacy.find(item => item.id === id);
+      if (existingExact && JSON.stringify(existingExact.raw) === rawFingerprint) continue;
+    }
+
+    next.quarantinedLegacy.push({ id, reason: 'legacy_origin_unverifiable', raw: rawCopy, quarantinedAt: now });
   }
   return next;
 }
