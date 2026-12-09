@@ -2495,6 +2495,12 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
   assert.equal(replay.entry.status, 'awaiting_server');
   assert.equal(replay.entry.financialIntent?.state, 'draft_only');
 
+  const testServerReceiptVerifier = (receipt: { signature: string; ownerUserId: string; transactionId: string; payloadHash: string }, expected: { ownerUserId: string; transactionId: string; payloadHash: string }) =>
+    receipt.signature === 'signed-by-test-server-key' &&
+    receipt.ownerUserId === expected.ownerUserId &&
+    receipt.transactionId === expected.transactionId &&
+    receipt.payloadHash === expected.payloadHash;
+
   const invalidReceipt = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
     receiptId: 'receipt-wrong',
     ownerUserId: 'user-B',
@@ -2502,10 +2508,22 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
     payloadHash: queued.entry.payloadHash,
     status: 'committed',
     durable: true,
-  });
+    signature: 'forged-signature',
+  }, testServerReceiptVerifier);
   assert.equal(invalidReceipt.ok, false);
   if (invalidReceipt.ok) throw new Error('Mismatched actor receipt must not settle the draft.');
   assert.equal(invalidReceipt.code, 'receipt_invalid');
+
+  const forgedMatchingFields = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-forged-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'attacker-controlled-signature',
+  }, testServerReceiptVerifier);
+  assert.equal(forgedMatchingFields.ok, false, 'matching caller-controlled fields and durable=true must not replace trusted server verification');
 
   const settled = applyDurableOfflineServerReceipt(replay.snapshot, queued.entry.id, 'user-A', {
     receiptId: 'receipt-valid-001',
@@ -2514,7 +2532,8 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
     payloadHash: queued.entry.payloadHash,
     status: 'committed',
     durable: true,
-  });
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
   assert.ok(settled.ok);
   if (!settled.ok) throw new Error('Expected matching durable receipt to confirm intent.');
   assert.equal(settled.entry.status, 'confirmed');
