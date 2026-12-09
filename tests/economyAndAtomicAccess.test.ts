@@ -163,6 +163,7 @@ test('RECOIN and Atomic Earth HTTP routes enforce the server access predicates',
   assert.match(source, /app\.get\('\/api\/recoin\/status'[\s\S]*?hasRecoinAccess\(user\)/);
   assert.match(source, /app\.get\('\/api\/economy\/overview'[\s\S]*?hasRecoinAccess\(user\)/);
   assert.match(source, /app\.post\('\/api\/economy\/transfer'[\s\S]*?hasRecoinAccess\(user\)/);
+  assert.match(source, /app\\.patch\\('\\/api\\/owner\\/recoin\\/policy'[\\s\\S]*?requireOwner[\\s\\S]*?store\\.updateRecoinPolicy[\\s\\S]*?catch[\\s\\S]*?res\\.status\\(status\\)/);
   assert.match(source, /app\.get\('\/api\/atomic-earth\/overview'[\s\S]*?hasAtomicEarthAccess\(user\)/);
   assert.match(source, /app\.post\('\/api\/atomic-earth\/projects'[\s\S]*?hasAtomicEarthAccess\(user\)/);
   assert.match(source, /atomic_overview:\s*store\.getAtomicEarthOverview\(user\)/);
