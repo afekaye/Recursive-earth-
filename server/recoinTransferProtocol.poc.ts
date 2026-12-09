@@ -134,15 +134,15 @@ function payloadHashFor(request: RecoinTransferRequest): string {
 
 function validateRequest(request: RecoinTransferRequest): string | null {
   if (!request || typeof request !== 'object') return 'A transfer request is required.';
-  if (typeof request.actorId !== 'string' || !request.actorId.trim()) return 'A valid actor ID is required.';
+  if (typeof request.actorId !== 'string' || !request.actorId.trim() || request.actorId.trim() !== request.actorId) return 'A valid canonical actor ID is required.';
   if (
     typeof request.idempotencyKey !== 'string' ||
     request.idempotencyKey.length < 16 ||
     request.idempotencyKey.length > 128 ||
     request.idempotencyKey.trim() !== request.idempotencyKey
   ) return 'A stable idempotency key between 16 and 128 characters is required.';
-  if (typeof request.sourceWalletId !== 'string' || !request.sourceWalletId.trim()) return 'A source wallet ID is required.';
-  if (typeof request.destinationWalletId !== 'string' || !request.destinationWalletId.trim()) return 'A destination wallet ID is required.';
+  if (typeof request.sourceWalletId !== 'string' || !request.sourceWalletId.trim() || request.sourceWalletId.trim() !== request.sourceWalletId) return 'A canonical source wallet ID is required.';
+  if (typeof request.destinationWalletId !== 'string' || !request.destinationWalletId.trim() || request.destinationWalletId.trim() !== request.destinationWalletId) return 'A canonical destination wallet ID is required.';
   if (request.sourceWalletId === request.destinationWalletId) return 'Source and destination wallets must differ.';
   if (typeof request.amount !== 'number' || !Number.isSafeInteger(request.amount) || request.amount <= 0) {
     return 'Transfer amount must be a positive finite safe integer in the canonical smallest unit.';
@@ -192,9 +192,11 @@ export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): 
   for (const wallet of snapshot.wallets) {
     if (!wallet.walletId || walletMap.has(wallet.walletId)) errors.push('Wallet IDs must be present and unique.');
     if (
+      typeof wallet.walletId !== 'string' || !wallet.walletId.trim() ||
       !Number.isSafeInteger(wallet.openingBalance) || wallet.openingBalance < 0 ||
       !Number.isSafeInteger(wallet.balance) || wallet.balance < 0 ||
-      !wallet.openingBalanceApprovalRef
+      typeof wallet.openingBalanceApprovalRef !== 'string' || !wallet.openingBalanceApprovalRef.trim() ||
+      typeof wallet.frozen !== 'boolean'
     ) errors.push(`Wallet ${wallet.walletId || '(unknown)'} has invalid opening-balance or projection data.`);
     walletMap.set(wallet.walletId, wallet);
   }
@@ -230,8 +232,12 @@ export function verifyRecoinTransferSnapshot(snapshot: RecoinTransferSnapshot): 
     if (receiptTransactions.has(receipt.transactionId)) errors.push('Transaction receipts must be unique.');
     receiptKeys.add(receipt.idempotencyKeyHash);
     receiptTransactions.add(receipt.transactionId);
-    if (!HEX_256.test(receipt.idempotencyKeyHash) || !HEX_256.test(receipt.payloadHash)) {
-      errors.push(`Receipt ${receipt.transactionId} has an invalid hash.`);
+    if (
+      typeof receipt.actorId !== 'string' || !receipt.actorId.trim() ||
+      receipt.operation !== 'transfer' || receipt.status !== 'committed' ||
+      !HEX_256.test(receipt.idempotencyKeyHash) || !HEX_256.test(receipt.payloadHash)
+    ) {
+      errors.push(`Receipt ${receipt.transactionId} has invalid identity, status or hash data.`);
     }
     if (receipt.transactionId !== `recoin-transfer-${receipt.idempotencyKeyHash}`) {
       errors.push(`Receipt ${receipt.transactionId} is not bound to its idempotency key.`);
@@ -317,6 +323,15 @@ export class RecoinTransferProtocolPoc {
     if (requestError) return { ok: false, code: 'invalid_request', message: requestError };
 
     return this.mutex.runExclusive(async () => {
+      const currentValidation = verifyRecoinTransferSnapshot(this.current);
+      if (!currentValidation.ok) {
+        return {
+          ok: false,
+          code: 'integrity_failure',
+          message: `Current transfer state failed integrity validation: ${currentValidation.errors.join('; ')}`,
+        };
+      }
+
       const idempotencyKeyHash = keyHashFor(request);
       const payloadHash = payloadHashFor(request);
       const existing = this.current.receipts.find(receipt => receipt.idempotencyKeyHash === idempotencyKeyHash);
@@ -329,15 +344,6 @@ export class RecoinTransferProtocolPoc {
           };
         }
         return { ok: true, replay: true, receipt: { ...existing } };
-      }
-
-      const currentValidation = verifyRecoinTransferSnapshot(this.current);
-      if (!currentValidation.ok) {
-        return {
-          ok: false,
-          code: 'integrity_failure',
-          message: `Current transfer state failed integrity validation: ${currentValidation.errors.join('; ')}`,
-        };
       }
 
       const source = this.current.wallets.find(wallet => wallet.walletId === request.sourceWalletId);
