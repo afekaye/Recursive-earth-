@@ -5722,7 +5722,7 @@ export class RecursiveEarthStore {
       excluded_components: [
         'quantum_experiments',
         'connection_channels',
-        'recoin_wallets',
+        'recoin_balances_and_ledger_history',
         'ucre_records',
         'backup_archives',
       ],
@@ -5754,7 +5754,7 @@ export class RecursiveEarthStore {
       resource_type: 'ecosystem_checkpoint',
       resource_id: cp.id,
       outcome: 'recorded',
-      details: `Owner created descendants-only snapshot "${cp.label}" (hash recorded; restore not yet verified; ${cp.snapshot_summary.descendants_count} descendants). Quantum experiments, channels, RECOIN wallets, UCRE records and backups are excluded.`,
+      details: `Owner created descendants-only snapshot "${cp.label}" (hash recorded; restore not yet verified; ${cp.snapshot_summary.descendants_count} descendants). Quantum experiments, channels, RECOIN balances and ledger history, UCRE records and backups are excluded.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
@@ -6098,7 +6098,7 @@ export class RecursiveEarthStore {
       resource_type: 'ecosystem_checkpoint',
       resource_id: cp.id,
       outcome: 'allowed',
-      details: `Owner restored descendants from hash-verified snapshot "${cp.label}" (face=${cp.ecosystem_face}, rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}). Quantum experiments, channels, RECOIN wallets, UCRE records and backups are not restored by this descendants-only snapshot.`,
+      details: `Owner restored descendants from hash-verified snapshot "${cp.label}" (face=${cp.ecosystem_face}, rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}). Quantum experiments, channels, RECOIN balances and ledger history, UCRE records and backups are not restored by this descendants-only snapshot.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
