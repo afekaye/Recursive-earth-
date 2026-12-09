@@ -123,7 +123,7 @@ test('atomic backup file creation publishes new content without a temporary-file
 });
 
 
-test('directory fsync treats only explicit unsupported-operation errors as optional', () => {
+test('directory fsync fails closed on unsupported operations and propagates real durability errors', () => {
   const box = fixture();
   try {
     assert.throws(
