@@ -5501,7 +5501,7 @@ export class RecursiveEarthStore {
     actor: EcosystemUser
   ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string; warning?: string } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
-      return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
+      return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE sandbox scenarios.' };
     }
     const negConfig = this.getEcosystemConfigs().negative;
     if (negConfig.status !== 'active' && actor.role !== 'owner') {
@@ -5513,85 +5513,29 @@ export class RecursiveEarthStore {
     if (!negConfig.allow_destructive_sandbox && actor.role !== 'owner') {
       return {
         ok: false,
-        error: 'NEGATIVE destructive stress sandboxes are paused by Owner policy.',
+        error: 'NEGATIVE sandbox scenario submissions are paused by Owner policy.',
       };
     }
 
-    const scenarios: Record<
-      SandboxSimulationRun['scenario_type'],
-      { score: number; findings: string[]; recovery: string[] }
-    > = {
-      failure_cascade: {
-        score: 88,
-        findings: [
-          'Simulated 3-node state desync inside ephemeral sandbox memory without touching POSITIVE data.',
-          'Identified retry amplification window under stale Merkle cache.',
-        ],
-        recovery: [
-          'Automatic circuit breaker tripped within 14ms.',
-          'Ephemeral sandbox state rolled back cleanly to signed baseline.',
-        ],
-      },
-      resource_exhaustion: {
-        score: 84,
-        findings: [
-          'Simulated burst memory pressure up to NEGATIVE quota ceiling.',
-          'Verified POSITIVE workspace heap and quotas remained 100% isolated.',
-        ],
-        recovery: [
-          'Dropped low-priority queue frames before OOM threshold.',
-          'Reclaimed sandbox heap allocations deterministically.',
-        ],
-      },
-      corruption_recovery: {
-        score: 94,
-        findings: [
-          'Injected synthetic bit-flip into cloned sandbox manifest copy.',
-          'HMAC-SHA256 verifier detected tamper signature mismatch immediately.',
-        ],
-        recovery: [
-          'Quarantined mutated sandbox artifact copy.',
-          'Verified signed production manifest checksum unchanged.',
-        ],
-      },
-      adversarial_stress: {
-        score: 91,
-        findings: [
-          'Tested adversarial prompt extraction & enumeration bursts inside sandbox.',
-          'Proportionate 429 throttle and anti-IP scrubber neutralized 100% of probes.',
-        ],
-        recovery: [
-          'Security incident logged to immutable audit trail.',
-          'Zero leakage across POSITIVE ↔ NEGATIVE channel.',
-        ],
-      },
-      permission_probe: {
-        score: 96,
-        findings: [
-          'Simulated privilege escalation from restricted role inside NEGATIVE harness.',
-          'Server-side RBAC + RLS invariants denied every cross-face write.',
-        ],
-        recovery: [
-          'Session boundary remained intact.',
-          'Rollback verification confirmed zero residual mutations.',
-        ],
-      },
-    };
-
+    // This endpoint currently has no executable isolated runner. Record a request
+    // honestly as not executed; do not fabricate findings, scores, rollback proof,
+    // or RECOIN value from a static scenario template.
     const stateBefore = JSON.stringify(this.state);
-    const spec = scenarios[input.scenario_type] || scenarios.failure_cascade;
     const run: SandboxSimulationRun = {
       id: crypto.randomUUID(),
       ecosystem_face: 'negative',
       scenario_type: input.scenario_type,
-      title: input.title.trim() || `NEGATIVE ${input.scenario_type.replace('_', ' ')} Stress Probe`,
-      target_model: input.target_model.trim() || 'Synthetic Clone Topology',
-      isolated_sandbox: true,
+      title: input.title.trim() || `NEGATIVE ${input.scenario_type.replace('_', ' ')} Scenario Request`,
+      target_model: input.target_model.trim() || 'Synthetic Target Model (not executed)',
+      isolated_sandbox: false,
       production_data_touched: false,
-      resilience_score: spec.score,
-      findings: spec.findings,
-      recovery_steps: spec.recovery,
-      rollback_verified: true,
+      resilience_score: 0,
+      findings: [],
+      recovery_steps: [],
+      rollback_verified: false,
+      execution_status: 'not_executed',
+      validation_status: 'pending_review',
+      recoin_awarded: 0,
       created_by: actor.email,
       created_at: new Date().toISOString(),
     };
@@ -5604,31 +5548,20 @@ export class RecursiveEarthStore {
       this.state.sandbox_simulations = this.state.sandbox_simulations.slice(0, 60);
     }
 
-    this.awardVerifiedRecoin({
-      recipient: actor,
-      amount: this.getRecoinState().policy.reward_per_verified_sandbox_fix,
-      reason: `NEGATIVE sandbox stress verification: ${run.title}`,
-      verified_source_type: 'negative_sandbox',
-      verified_source_id: run.id,
-      dedupeKey: `neg-sb:${run.id}`,
-      issuance_category: 'negative_intelligence',
-      intelligence_pool_id: 'wallet-intel-negative',
-    }, { skipPersist: true });
-
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: 'NEGATIVE_SANDBOX_EXECUTED',
+      event_type: 'NEGATIVE_SANDBOX_QUEUED_FOR_EXECUTION',
       severity: 'info',
       resource_type: 'negative_sandbox',
       resource_id: run.id,
-      outcome: 'allowed',
-      details: `Executed isolated NEGATIVE sandbox "${run.title}" (resilience=${run.resilience_score}%, production_data_touched=false).`,
+      outcome: 'recorded',
+      details: `Recorded NEGATIVE scenario request "${run.title}". No runner executed, no findings or rollback were verified, and no RECOIN was issued.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
-      return { ok: false, error: 'NEGATIVE sandbox result and its RECOIN reward were rolled back because the primary state commit failed.' };
+      return { ok: false, error: 'NEGATIVE sandbox scenario request was rolled back because the primary state commit failed.' };
     }
     void syncAuditLogToSupabase(audit);
     return { ok: true, simulation: run, warning: this.lastPersistError || undefined };
@@ -8035,13 +7968,12 @@ export class RecursiveEarthStore {
     if (thesis.length < 15) {
       return {
         ok: false,
-        error: 'Substantive challenge thesis (min 15 chars) is required to prevent manufactured disputes.',
+        error: 'Substantive challenge thesis (min 15 chars) is required for review.',
       };
     }
 
     const dayPrefix = new Date().toISOString().slice(0, 10);
-    const isManufactured =
-      /(fake conflict|test dispute|spam|manufacture|dummy challenge)/i.test(thesis) ||
+    const heuristicFlag = /(fake conflict|test dispute|spam|manufacture|dummy challenge)/i.test(thesis) ||
       (this.state.negative_challenges || []).some(
         (c) =>
           c.created_at.startsWith(dayPrefix) &&
@@ -8050,45 +7982,22 @@ export class RecursiveEarthStore {
       );
 
     const stateBefore = JSON.stringify(this.state);
-    const id = crypto.randomUUID();
-    let recoinAwarded = 0;
-    if (!isManufactured) {
-      const rewardOut = this.awardVerifiedRecoin({
-        recipient: actor,
-        amount: this.getRecoinState().policy.negative_challenge_reward ?? 15,
-        reason: `NEGATIVE Rebellious Challenge verified: ${input.target_title.trim() || input.target_scope}`,
-        verified_source_type: 'negative_challenge',
-        verified_source_id: id,
-        dedupeKey: `neg-chal:${id}`,
-        issuance_category: 'negative_intelligence',
-        intelligence_pool_id: 'wallet-intel-negative',
-      }, { skipPersist: true });
-      recoinAwarded = rewardOut.awardedAmount;
-    }
-
     const challenge: NegativeChallengeRecord = {
-      id,
+      id: crypto.randomUUID(),
       target_scope: input.target_scope.trim() || 'POSITIVE Assumption',
       target_title: input.target_title.trim() || 'System Architecture Assumption',
       challenge_thesis: thesis,
-      hidden_weaknesses: isManufactured
-        ? ['Rejected: Manufactured or duplicate dispute signature detected']
-        : [
-            `Single-point optimism bias identified in "${input.target_title.trim() || input.target_scope}"`,
-            'Edge degradation scenario under concurrent quota contention and partial connectivity',
-          ],
-      contradictions: isManufactured
-        ? ['Zero genuine architectural contradiction validated']
-        : [
-            'Assumed continuous steady-state throughput contradicts burst adversarial stress baselines',
-            'Rollback dependency requires verified pre-mutation checkpoint isolation',
-          ],
-      alternative_proposal: isManufactured
-        ? 'No reward issued; submit genuine evidence-backed technical critique.'
-        : 'Enforce dual-path fail-closed validation + isolated BALANCE comparison before promotion.',
-      manufactured_risk_check: isManufactured ? 'rejected_manufactured' : 'verified_genuine',
+      // Submitted assertions are not promoted to findings until independently reviewed.
+      hidden_weaknesses: [],
+      contradictions: [],
+      alternative_proposal: 'Awaiting independent evidence validation and explicit Owner review; no RECOIN award issued.',
+      manufactured_risk_check: 'pending_review',
+      validation_status: 'pending_review',
+      validation_note: heuristicFlag
+        ? 'Automated duplicate/spam indicators were detected; this is a review flag, not a verified rejection.'
+        : 'No independent evidence validation has occurred.',
       severity: input.severity || 'high',
-      recoin_awarded: recoinAwarded,
+      recoin_awarded: 0,
       challenged_by: actor.email,
       created_at: new Date().toISOString(),
     };
@@ -8102,17 +8011,17 @@ export class RecursiveEarthStore {
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: isManufactured ? 'NEGATIVE_CHALLENGE_REJECTED' : 'NEGATIVE_CHALLENGE_RECORDED',
-      severity: isManufactured ? 'warning' : 'info',
+      event_type: 'NEGATIVE_CHALLENGE_SUBMITTED_FOR_VALIDATION',
+      severity: heuristicFlag ? 'warning' : 'info',
       resource_type: 'negative_challenge',
       resource_id: challenge.id,
-      outcome: isManufactured ? 'denied' : 'allowed',
-      details: `NEGATIVE Rebellious Challenger evaluated "${challenge.target_title}" (status=${challenge.manufactured_risk_check}, recoin=${recoinAwarded}).`,
+      outcome: 'recorded',
+      details: `NEGATIVE challenge "${challenge.target_title}" was recorded for independent validation; heuristic flags are not a final finding and no RECOIN was issued.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
-      return { ok: false, error: 'NEGATIVE challenge and its RECOIN reward were rolled back because the primary state commit failed.' };
+      return { ok: false, error: 'NEGATIVE challenge submission was rolled back because the primary state commit failed.' };
     }
     void syncAuditLogToSupabase(audit);
     return { ok: true, challenge, warning: this.lastPersistError || undefined };
