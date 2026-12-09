@@ -5590,17 +5590,12 @@ export class RecursiveEarthStore {
       (q) => q.ecosystem_face === 'negative'
     );
     const sandboxes = this.state.sandbox_simulations || [];
+    const verifiedSandboxes = sandboxes.filter(
+      run => run.execution_status === 'executed' &&
+        run.validation_status === 'verified' &&
+        run.rollback_verified
+    );
     const configs = this.getEcosystemConfigs();
-
-    const avgResilience =
-      sandboxes.length > 0
-        ? Math.round(sandboxes.reduce((acc, s) => acc + s.resilience_score, 0) / sandboxes.length)
-        : 90;
-
-    const posReliability = Math.min(99, 86 + posExperiments.length * 2);
-    const negReliability = Math.min(99, avgResilience);
-    const posSecurity = this.getAntiRePolicy().require_signed_descendants ? 95 : 78;
-    const negSecurity = 94;
 
     const conflicts: string[] = [];
     if (configs.positive.cpu_quota_pct + configs.negative.cpu_quota_pct > 100) {
@@ -5616,56 +5611,46 @@ export class RecursiveEarthStore {
       conflicts.push(`${pendingCross} cross-ecosystem channel(s) awaiting Owner authorization.`);
     }
     if (conflicts.length === 0) {
-      conflicts.push('No unresolved resource or policy conflict between POSITIVE and NEGATIVE.');
+      conflicts.push('No quota/channel conflict detected in this snapshot; other conflicts have not been assessed.');
     }
 
     const stateBefore = JSON.stringify(this.state);
     const reportId = crypto.randomUUID();
-    const recoinOut = this.awardVerifiedRecoin({
-      recipient: actor,
-      amount: this.getRecoinState().policy.reward_per_verified_balance_eval,
-      reason: `Verified BALANCE (${scope}) evaluation: ${input.title.trim() || 'Architecture Review'}`,
-      verified_source_type: 'balance_report',
-      verified_source_id: reportId,
-      dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
-      issuance_category: 'balance_intelligence',
-      intelligence_pool_id: 'wallet-intel-balance',
-    }, { skipPersist: true });
-
     const report: BalanceComparisonReport & { persistence_warning?: string } = {
       id: reportId,
-      title: input.title.trim() || 'Cross-Ecosystem Resilience & Architecture Evaluation',
-      topic: input.topic.trim() || 'POSITIVE Constructive Outputs vs. NEGATIVE Stress Findings',
+      title: input.title.trim() || 'Cross-Ecosystem Provisional Snapshot',
+      topic: input.topic.trim() || 'POSITIVE and NEGATIVE snapshot comparison',
       evaluation_scope: scope,
       target_ref: targetRef,
       positive_evidence: [
-        `Scope: ${scope.toUpperCase()} (${targetRef})`,
-        `${posDescendants.length} constructive descendant app(s) active under lineage verification.`,
-        `${posExperiments.length} quantum/classical computation manifest(s) recorded.`,
-        `CPU quota allocated: ${configs.positive.cpu_quota_pct}% (${configs.positive.status}).`,
+        `Snapshot scope: ${scope.toUpperCase()} (${targetRef})`,
+        `${posDescendants.length} POSITIVE descendant record(s) present; testing and validation were not assessed.`,
+        `${posExperiments.length} POSITIVE quantum/classical manifest(s) recorded; outcomes were not independently validated.`,
+        `Configured CPU quota: ${configs.positive.cpu_quota_pct}% (${configs.positive.status}).`,
       ],
       negative_evidence: [
-        `${negDescendants.length} adversarial research descendant(s) active in NEGATIVE workspace.`,
-        `${sandboxes.length} isolated destructive/recovery sandbox run(s) & ${negExperiments.length} NEGATIVE compute run(s).`,
-        `CPU quota allocated: ${configs.negative.cpu_quota_pct}% (${configs.negative.status}).`,
+        `${negDescendants.length} NEGATIVE descendant record(s) present; execution and validation were not assessed.`,
+        `${sandboxes.length} scenario request(s) recorded; ${verifiedSandboxes.length} execution(s) have a verified runner receipt; ${negExperiments.length} NEGATIVE compute manifest(s) recorded.`,
+        `Configured CPU quota: ${configs.negative.cpu_quota_pct}% (${configs.negative.status}).`,
       ],
+      // Zero means unmeasured, not a measured zero score. The UI must label
+      // these metrics as unvalidated until an independent report is approved.
       positive_metrics: {
-        reliability_score: posReliability,
-        security_score: posSecurity,
+        reliability_score: 0,
+        security_score: 0,
         resource_cost: configs.positive.cpu_quota_pct,
       },
       negative_metrics: {
-        reliability_score: negReliability,
-        security_score: negSecurity,
+        reliability_score: 0,
+        security_score: 0,
         resource_cost: configs.negative.cpu_quota_pct,
       },
       conflicts_identified: conflicts,
-      recommendation:
-        posReliability >= negReliability
-          ? 'Maintain dual-face balance: incorporate NEGATIVE rollback verifiers into POSITIVE release pipelines under Owner sign-off.'
-          : 'Schedule POSITIVE resilience hardening checkpoint guided by NEGATIVE fault-cascade findings before next descendant evolution.',
-      recoin_awarded: recoinOut.awardedAmount,
-      neutral_observer_enforced: true,
+      recommendation: 'Provisional snapshot only. Await independent evidence validation and explicit Owner review; no recommendation or score is verified.',
+      recoin_awarded: 0,
+      neutral_observer_enforced: false,
+      validation_status: 'pending_review',
+      validation_note: 'This report contains internal snapshot facts and heuristic indicators only. No independent neutral observer or evidence validator has reviewed it.',
       created_by: actor.email,
       created_at: new Date().toISOString(),
     };
@@ -5681,17 +5666,17 @@ export class RecursiveEarthStore {
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: 'BALANCE_EVALUATION_CREATED',
+      event_type: 'BALANCE_PROVISIONAL_SNAPSHOT_CREATED',
       severity: 'info',
       resource_type: 'balance_layer',
       resource_id: report.id,
-      outcome: 'allowed',
-      details: `BALANCE (${scope}) neutral observer generated "${report.title}" (recoin=${recoinOut.awardedAmount}).`,
+      outcome: 'recorded',
+      details: `BALANCE (${scope}) provisional snapshot "${report.title}" recorded; independent validation is pending and no RECOIN was issued.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
-      throw new Error('BALANCE report and its RECOIN reward were rolled back because the primary state commit failed.');
+      throw new Error('BALANCE provisional snapshot was rolled back because the primary state commit failed.');
     }
     void syncAuditLogToSupabase(audit);
     report.persistence_warning = this.lastPersistError || undefined;
