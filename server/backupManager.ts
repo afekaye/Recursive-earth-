@@ -43,6 +43,31 @@ export function hashFileSha256Sync(filePath: string): string {
   }
 }
 
+/**
+ * Flush a directory entry after rename/link/unlink operations.
+ * Only well-known "operation unsupported" errors are downgraded; I/O,
+ * capacity, permission and unknown errors propagate to the caller.
+ * Returns false only when the host filesystem explicitly lacks this operation.
+ */
+export function fsyncDirectoryEntry(dir: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(dir, 'r');
+    fs.fsyncSync(fd);
+    return true;
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err
+      ? String((err as NodeJS.ErrnoException).code)
+      : '';
+    if (['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(code)) {
+      return false;
+    }
+    throw err;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 export function atomicWriteFile(targetPath: string, content: string | Buffer): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
@@ -66,17 +91,8 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
 
     fs.renameSync(tmpPath, targetPath);
 
-    // Best-effort directory entry flush where supported by host OS/filesystem
-    try {
-      const dirFd = fs.openSync(dir, 'r');
-      try {
-        fs.fsyncSync(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
-      }
-    } catch {
-      // Directory fsync is unsupported on some platforms/containers
-    }
+    // A real directory durability failure is not safe to silently ignore.
+    fsyncDirectoryEntry(dir);
   } catch (err) {
     if (fd !== null) {
       try {
@@ -129,24 +145,14 @@ export function atomicCreateFile(targetPath: string, content: string | Buffer): 
     fs.linkSync(tmpPath, targetPath);
     published = true;
 
-    // Remove only this function's temporary name. If cleanup is unsupported,
-    // the committed target remains intact and the extra temp link is harmless.
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // Keep the published target; a leftover temp link can be reconciled later.
-    }
+    // Persist the newly published directory entry before removing the
+    // temporary hard-link name. On a real fsync failure, leave both names in
+    // place so recovery can inspect the content; never delete the published file.
+    fsyncDirectoryEntry(dir);
 
-    try {
-      const dirFd = fs.openSync(dir, 'r');
-      try {
-        fs.fsyncSync(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
-      }
-    } catch {
-      // Directory fsync is unsupported on some platforms/containers.
-    }
+    // Remove only this function's temporary name.
+    fs.unlinkSync(tmpPath);
+    fsyncDirectoryEntry(dir);
   } catch (err) {
     if (fd !== null) {
       try {
