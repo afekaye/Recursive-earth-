@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { atomicCreateFile, createBackupBundle, fsyncDirectoryEntry, listBackupManifests } from '../server/backupManager.ts';
+import { atomicCreateFile, createBackupBundle, fsyncDirectoryEntry, listBackupManifests, verifyBackupRestorability } from '../server/backupManager.ts';
 import type { BackupTriggerKind } from '../src/types/recursiveEarth.ts';
 
 function fixture() {
@@ -156,6 +156,63 @@ test('directory fsync succeeds on the active filesystem when supported', () => {
   const box = fixture();
   try {
     assert.doesNotThrow(() => fsyncDirectoryEntry(box.root));
+  } finally {
+    box.cleanup();
+  }
+});
+
+
+test('backup verification never mutates the original manifest bytes', () => {
+  const box = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: state(), trigger: 'manual_owner', actorEmail: 'owner@example.test',
+      backupDir: box.backupDir, reason: 'immutable manifest regression',
+    });
+    const manifestPath = path.join(box.backupDir, `${manifest.id}.manifest.json`);
+    const before = fs.readFileSync(manifestPath);
+    verifyBackupRestorability(manifest.id, box.backupDir);
+    const after = fs.readFileSync(manifestPath);
+    assert.deepEqual(after, before, 'verification must not rewrite the manifest');
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('manifest listing and verification reject symlinked manifest files', () => {
+  const box = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: state(), trigger: 'manual_owner', actorEmail: 'owner@example.test',
+      backupDir: box.backupDir, reason: 'manifest symlink regression',
+    });
+    const manifestPath = path.join(box.backupDir, `${manifest.id}.manifest.json`);
+    const external = path.join(box.root, 'external.manifest.json');
+    fs.writeFileSync(external, fs.readFileSync(manifestPath));
+    fs.unlinkSync(manifestPath);
+    fs.symlinkSync(external, manifestPath);
+    assert.equal(listBackupManifests(box.backupDir).some(item => item.id === manifest.id), false);
+    const report = verifyBackupRestorability(manifest.id, box.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('backup verification rejects symlinked archives and traversal identifiers', () => {
+  const box = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: state(), trigger: 'manual_owner', actorEmail: 'owner@example.test',
+      backupDir: box.backupDir, reason: 'archive symlink regression',
+    });
+    const archivePath = path.join(box.backupDir, manifest.archive_filename);
+    const external = path.join(box.root, 'external.archive.gz');
+    fs.writeFileSync(external, fs.readFileSync(archivePath));
+    fs.unlinkSync(archivePath);
+    fs.symlinkSync(external, archivePath);
+    assert.equal(verifyBackupRestorability(manifest.id, box.backupDir).valid_and_recoverable, false);
+    assert.equal(verifyBackupRestorability('../outside', box.backupDir).valid_and_recoverable, false);
   } finally {
     box.cleanup();
   }
