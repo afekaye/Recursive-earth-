@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
+import { RecoinTransferProtocolPoc, createRecoinTransferSnapshot, verifyRecoinTransferSnapshot } from '../server/recoinTransferProtocol.poc';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
 function atomicInput(title: string) {
@@ -1889,4 +1890,266 @@ test('RECOIN policy update refuses to mutate when the mandatory pre-operation ba
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('isolated RECOIN transfer protocol creates balanced postings and returns the same receipt on retry', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 20, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let durable = initial;
+  let commits = 0;
+  const request = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0001',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 25,
+    note: 'Invoice 42',
+  };
+  const commit = async (candidate: typeof initial) => {
+    commits++;
+    durable = candidate;
+    return 'committed' as const;
+  };
+
+  const first = await model.transfer(request, commit);
+  const retry = await model.transfer(request, commit);
+  assert.ok(first.ok);
+  assert.ok(retry.ok);
+  if (!first.ok || !retry.ok) throw new Error('Expected committed transfer receipts.');
+  assert.equal(first.replay, false);
+  assert.equal(retry.replay, true);
+  assert.equal(retry.receipt.transactionId, first.receipt.transactionId);
+  assert.equal(commits, 1);
+
+  const snapshot = model.snapshot();
+  assert.equal(snapshot.wallets.find(wallet => wallet.walletId === 'wallet-a')?.balance, 75);
+  assert.equal(snapshot.wallets.find(wallet => wallet.walletId === 'wallet-b')?.balance, 45);
+  assert.equal(snapshot.postings.length, 2);
+  assert.equal(snapshot.postings[0].direction, 'debit');
+  assert.equal(snapshot.postings[1].direction, 'credit');
+  assert.equal(snapshot.postings.reduce((sum, posting) => sum + posting.signedUnits, 0), 0);
+  assert.equal(verifyRecoinTransferSnapshot(snapshot).ok, true);
+  assert.equal(verifyRecoinTransferSnapshot(durable).ok, true);
+});
+
+test('isolated RECOIN transfer protocol rejects idempotency-key payload collisions', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 20, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    { walletId: 'wallet-c', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:c' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let commits = 0;
+  const commit = async () => { commits++; return 'committed' as const; };
+  const request = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0002',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 10,
+    note: 'Same request',
+  };
+  const first = await model.transfer(request, commit);
+  assert.ok(first.ok);
+  const conflict = await model.transfer({ ...request, destinationWalletId: 'wallet-c' }, commit);
+  assert.equal(conflict.ok, false);
+  if (conflict.ok) throw new Error('Expected an idempotency conflict.');
+  assert.equal(conflict.code, 'idempotency_conflict');
+  assert.equal(commits, 1);
+  assert.equal(model.snapshot().postings.length, 2);
+});
+
+test('isolated RECOIN transfer protocol serializes concurrent duplicate requests', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let durable = initial;
+  let commits = 0;
+  const request = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0003',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 7,
+    note: 'Concurrent retry',
+  };
+  const commit = async (candidate: typeof initial) => {
+    commits++;
+    await Promise.resolve();
+    durable = candidate;
+    return 'committed' as const;
+  };
+  const results = await Promise.all(Array.from({ length: 12 }, () => model.transfer(request, commit)));
+  assert.equal(results.filter(result => result.ok && !result.replay).length, 1);
+  assert.equal(results.filter(result => result.ok && result.replay).length, 11);
+  assert.equal(commits, 1);
+  assert.equal(model.snapshot().postings.length, 2);
+  assert.equal(durable.wallets.find(wallet => wallet.walletId === 'wallet-a')?.balance, 93);
+});
+
+test('isolated RECOIN transfer protocol reconciles an ambiguous commit after restart using the same key', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 50, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let durable = initial;
+  const request = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0004',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 9,
+    note: 'Lost acknowledgement',
+  };
+  const ambiguous = await model.transfer(request, async candidate => {
+    durable = candidate;
+    throw new Error('simulated response loss after durable commit');
+  });
+  assert.equal(ambiguous.ok, false);
+  if (ambiguous.ok) throw new Error('Expected an ambiguous commit result.');
+  assert.equal(ambiguous.code, 'commit_ambiguous');
+  assert.equal(model.snapshot().postings.length, 0);
+
+  const restarted = new RecoinTransferProtocolPoc(durable);
+  let retryCommits = 0;
+  const replay = await restarted.transfer(request, async () => {
+    retryCommits++;
+    return 'committed' as const;
+  });
+  assert.ok(replay.ok);
+  if (!replay.ok) throw new Error('Expected original durable receipt after restart.');
+  assert.equal(replay.replay, true);
+  assert.equal(retryCommits, 0);
+  assert.equal(durable.postings.length, 2);
+  assert.equal(durable.receipts.length, 1);
+});
+
+test('isolated RECOIN transfer protocol leaves state unchanged on definitive commit failure', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 50, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  const before = JSON.stringify(model.snapshot());
+  const result = await model.transfer({
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0005',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 5,
+    note: 'Definitive failure',
+  }, async () => 'failed');
+  assert.equal(result.ok, false);
+  if (result.ok) throw new Error('Expected a failed commit.');
+  assert.equal(result.code, 'commit_failed');
+  assert.equal(JSON.stringify(model.snapshot()), before);
+});
+
+test('isolated RECOIN transfer protocol rejects unsafe amounts, frozen wallets and insufficient funds', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 10, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    { walletId: 'wallet-frozen', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:frozen', frozen: true },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let commits = 0;
+  const commit = async () => { commits++; return 'committed' as const; };
+  const base = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0006',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 1,
+    note: 'Validation',
+  };
+
+  for (const amount of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = await model.transfer({ ...base, idempotencyKey: `invalid-key-${String(amount).padEnd(16, 'x')}`, amount }, commit);
+    assert.equal(invalid.ok, false);
+    if (invalid.ok) throw new Error('Expected invalid amount rejection.');
+    assert.equal(invalid.code, 'invalid_request');
+  }
+
+  const frozen = await model.transfer({ ...base, idempotencyKey: 'request-key-transfer-0007', destinationWalletId: 'wallet-frozen' }, commit);
+  assert.equal(frozen.ok, false);
+  if (frozen.ok) throw new Error('Expected frozen wallet rejection.');
+  assert.equal(frozen.code, 'frozen');
+
+  const insufficient = await model.transfer({ ...base, idempotencyKey: 'request-key-transfer-0008', amount: 11 }, commit);
+  assert.equal(insufficient.ok, false);
+  if (insufficient.ok) throw new Error('Expected insufficient funds rejection.');
+  assert.equal(insufficient.code, 'insufficient_funds');
+  assert.equal(commits, 0);
+  assert.equal(model.snapshot().postings.length, 0);
+});
+
+test('isolated RECOIN transfer protocol detects journal tampering and wallet projection drift', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  const request = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-0009',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 4,
+    note: 'Integrity fixture',
+  };
+  await model.transfer(request, async () => 'committed' as const);
+
+  const tamperedPosting = model.snapshot();
+  tamperedPosting.postings[0].amount = 5;
+  assert.equal(verifyRecoinTransferSnapshot(tamperedPosting).ok, false);
+
+  const tamperedProjection = model.snapshot();
+  tamperedProjection.wallets[0].balance -= 1;
+  assert.equal(verifyRecoinTransferSnapshot(tamperedProjection).ok, false);
+});
+
+test('isolated RECOIN transfer protocol keeps old idempotency receipts beyond 500 later transfers', async () => {
+  const initial = createRecoinTransferSnapshot([
+    { walletId: 'wallet-a', openingBalance: 1000, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+    { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+  ]);
+  const model = new RecoinTransferProtocolPoc(initial);
+  let commits = 0;
+  const commit = async () => { commits++; return 'committed' as const; };
+  const firstRequest = {
+    actorId: 'owner-1',
+    idempotencyKey: 'request-key-transfer-old',
+    sourceWalletId: 'wallet-a',
+    destinationWalletId: 'wallet-b',
+    amount: 1,
+    note: 'First request',
+  };
+  const first = await model.transfer(firstRequest, commit);
+  assert.ok(first.ok);
+  for (let index = 0; index < 500; index++) {
+    const result = await model.transfer({
+      actorId: 'owner-1',
+      idempotencyKey: `request-key-transfer-${String(index).padStart(4, '0')}`,
+      sourceWalletId: 'wallet-a',
+      destinationWalletId: 'wallet-b',
+      amount: 1,
+      note: `Transfer ${index}`,
+    }, commit);
+    assert.ok(result.ok);
+  }
+  const replay = await model.transfer(firstRequest, commit);
+  assert.ok(replay.ok);
+  if (!replay.ok) throw new Error('Expected retained idempotency receipt.');
+  assert.equal(replay.replay, true);
+  assert.equal(commits, 501);
+  assert.equal(model.snapshot().receipts.length, 501);
+  assert.equal(model.snapshot().postings.length, 1002);
+  assert.equal(verifyRecoinTransferSnapshot(model.snapshot()).ok, true);
 });
