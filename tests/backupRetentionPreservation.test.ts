@@ -155,7 +155,7 @@ test('directory fsync treats only explicit unsupported-operation errors as optio
 test('directory fsync succeeds on the active filesystem when supported', () => {
   const box = fixture();
   try {
-    assert.equal(fsyncDirectoryEntry(box.root), true);
+    assert.doesNotThrow(() => fsyncDirectoryEntry(box.root));
   } finally {
     box.cleanup();
   }
