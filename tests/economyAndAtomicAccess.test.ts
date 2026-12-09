@@ -1860,3 +1860,32 @@ test('RECOIN policy update rolls back when the single policy commit fails after 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN policy update refuses to mutate when the mandatory pre-operation backup is unavailable', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-policy-no-backup-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: unknown;
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    const before = JSON.stringify(internal.state);
+    const original = internal.createPreOperationBackup;
+    internal.createPreOperationBackup = () => null;
+
+    assert.throws(
+      () => store.updateRecoinPolicy({ enabled: true }, owner),
+      /pre-operation backup/i
+    );
+    internal.createPreOperationBackup = original;
+    assert.equal(JSON.stringify(internal.state), before,
+      'policy state and audit must remain unchanged when the pre-operation backup is unavailable');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
