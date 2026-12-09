@@ -1705,6 +1705,13 @@ test('RECOIN policy and issuance reject fractional or non-finite values before a
     const internal = store as unknown as {
       state: { recoin_policy: any; recoin_wallets: any[]; recoin_ledger: any[] };
     };
+    const beforeUnauthorizedPolicyChange = JSON.stringify(internal.state);
+    assert.throws(
+      () => store.updateRecoinPolicy({ enabled: false }, steward),
+      /Only the authenticated Owner/i
+    );
+    assert.equal(JSON.stringify(internal.state), beforeUnauthorizedPolicyChange,
+      'non-Owner policy updates must be rejected before backup or state mutation');
 
     for (const patch of [
       { login_coin_reward: 1.5 },
