@@ -2416,6 +2416,22 @@ test('isolated offline outbox quarantines legacy unbound rows without assigning 
   assert.equal(listOfflineOutboxForActor(migrated, 'user-B').length, 0);
 });
 
+test('isolated offline outbox preserves duplicate legacy IDs losslessly and idempotently', () => {
+  const legacy = [
+    { id: 'legacy-duplicate', payload: { row: 1 } },
+    { id: 'legacy-duplicate', payload: { row: 2 } },
+    { id: 'legacy-duplicate', payload: { row: 3 } },
+  ];
+  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), legacy, '2026-12-09T00:00:00.000Z');
+  assert.equal(migrated.quarantinedLegacy.length, 3);
+  assert.deepEqual(migrated.quarantinedLegacy.map(item => item.raw), legacy);
+  assert.equal(new Set(migrated.quarantinedLegacy.map(item => item.id)).size, 3);
+
+  const repeated = quarantineLegacyOfflineEntries(migrated, legacy, '2026-12-09T00:00:00.000Z');
+  assert.equal(repeated.quarantinedLegacy.length, 3, 'repeating migration must not duplicate preserved rows');
+  assert.deepEqual(repeated.quarantinedLegacy.map(item => item.raw), legacy);
+});
+
 test('isolated offline outbox binds idempotency to actor and payload', () => {
   const empty = createOfflineOutboxSnapshot();
   const request = {
