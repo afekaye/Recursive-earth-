@@ -6189,6 +6189,9 @@ export class RecursiveEarthStore {
   }
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
+    if (owner.role !== 'owner') {
+      throw new Error('Only the authenticated Owner may update RECOIN policy.');
+    }
     const integerPolicyFields: (keyof RecoinPolicy)[] = [
       'reward_per_verified_balance_eval',
       'reward_per_verified_game_module',
