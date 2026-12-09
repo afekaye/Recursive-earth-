@@ -1,12 +1,62 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { atomicWriteFile, fsyncDirectoryEntry } from './backupManager.ts';
 import {
   verifyRecoinTransferSnapshot,
   type RecoinTransferCommitResult,
   type RecoinTransferSnapshot,
 } from './recoinTransferProtocol.poc';
+
+function fsyncDirectoryEntryStrict(directory: string): void {
+  const directoryFd = fs.openSync(directory, 'r');
+  try {
+    // Unsupported directory fsync is a hard failure for this POC; never
+    // silently downgrade the commit durability contract.
+    fs.fsyncSync(directoryFd);
+  } finally {
+    fs.closeSync(directoryFd);
+  }
+}
+
+function atomicWriteFileStrict(targetPath: string, content: string): void {
+  const directory = path.dirname(targetPath);
+  const temporaryPath = path.join(directory, `.${path.basename(targetPath)}.tmp.${process.pid}.${randomUUID()}`);
+  let fileFd: number | null = null;
+  let renamed = false;
+  try {
+    fileFd = fs.openSync(temporaryPath, 'wx', 0o600);
+    const buffer = Buffer.from(content, 'utf8');
+    let offset = 0;
+    while (offset < buffer.length) {
+      offset += fs.writeSync(fileFd, buffer, offset, buffer.length - offset);
+    }
+    fs.fsyncSync(fileFd);
+    fs.closeSync(fileFd);
+    fileFd = null;
+
+    fs.renameSync(temporaryPath, targetPath);
+    renamed = true;
+    fsyncDirectoryEntryStrict(directory);
+  } catch (error) {
+    if (fileFd !== null) {
+      try {
+        fs.closeSync(fileFd);
+      } catch {
+        // Preserve the original write error.
+      }
+    }
+    // Once rename succeeds, preserve the published target even if directory
+    // fsync fails; the caller must treat that outcome as ambiguous.
+    if (!renamed) {
+      try {
+        if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+      } catch {
+        // Preserve the original write error.
+      }
+    }
+    throw error;
+  }
+}
 
 /**
  * Isolated file-backed CAS adapter for the RECOIN transfer POC.
@@ -55,7 +105,7 @@ export function createRecoinTransferFileCommitAdapter(
       fs.fsyncSync(lockFd);
       fs.closeSync(lockFd);
       lockFd = null;
-      fsyncDirectoryEntry(directory);
+      fsyncDirectoryEntryStrict(directory);
 
       const currentRaw = fs.readFileSync(resolvedStatePath, 'utf8');
       const current = JSON.parse(currentRaw) as RecoinTransferSnapshot;
@@ -74,7 +124,7 @@ export function createRecoinTransferFileCommitAdapter(
       } else {
         const serializedCandidate = JSON.stringify(candidate, null, 2);
         commitStarted = true;
-        atomicWriteFile(resolvedStatePath, serializedCandidate);
+        atomicWriteFileStrict(resolvedStatePath, serializedCandidate);
 
         // Do not acknowledge a commit until exact-byte read-back and the
         // complete snapshot validator both confirm the newly published file.
