@@ -7742,14 +7742,15 @@ export class RecursiveEarthStore {
         continue;
       }
       // Legacy receipts contain only a global transaction ID and cannot prove
-      // actor or payload identity. Honor them only when no structured receipt
-      // exists for this transaction ID.
+      // actor or payload identity. Never report them as successful for a new actor:
+      // doing so can silently discard an offline mutation. Preserve the legacy
+      // marker and require Owner review instead of guessing.
       if (existingReceipts.length === 0 && legacyProcessedSet.has(txId)) {
         results.push({
           id: m.id,
           transaction_id: txId,
-          status: 'already_applied_idempotent',
-          message: 'Legacy transaction receipt found; replay prevented, but original payload fingerprint is unavailable.',
+          status: 'conflict_review',
+          message: 'Legacy transaction receipt has no actor or payload proof. Mutation was not applied; preserve it for Owner review or reconcile from independently verified history.',
           current_revision: serverRev,
         });
         continue;
