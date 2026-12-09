@@ -39,6 +39,15 @@ function payloadHashFor(ownerUserId: string, request: OfflineOutboxRequest): str
 function idempotencyHashFor(ownerUserId: string, transactionId: string): string {
   return sha256(canonicalJson({ ownerUserId, operation: 'offline_mutation', transactionId }));
 }
+function cloneEntry(entry: OfflineOutboxEntry): OfflineOutboxEntry {
+  return JSON.parse(JSON.stringify(entry)) as OfflineOutboxEntry;
+}
+function isAllowedOfflineOperation(request: OfflineOutboxRequest): boolean {
+  if (request.operation === 'descendant_create') return request.endpoint === '/api/descendants' && request.method === 'POST';
+  if (request.operation === 'descendant_evolve') return /^\\/api\\/descendants\\/[a-zA-Z0-9-]+\\/evolve$/.test(request.endpoint) && request.method === 'POST';
+  if (request.operation === 'recoin_transfer') return request.endpoint === '/api/economy/transfer' && request.method === 'POST';
+  return false;
+}
 function cloneSnapshot(snapshot: OfflineOutboxSnapshot): OfflineOutboxSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as OfflineOutboxSnapshot;
 }
@@ -65,7 +74,7 @@ export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, au
   if (
     typeof authenticatedActorId !== 'string' || !authenticatedActorId.trim() ||
     typeof request?.transactionId !== 'string' || !request.transactionId.trim() ||
-    typeof request.endpoint !== 'string' || !request.endpoint.startsWith('/api/') ||
+    typeof request.endpoint !== 'string' || !request.endpoint.startsWith('/api/') || !isAllowedOfflineOperation(request) ||
     (request.method !== 'POST' && request.method !== 'PATCH') ||
     !request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload)
   ) return { ok: false, code: 'invalid_request', message: 'Authenticated actor and a valid offline operation are required.' };
@@ -76,7 +85,7 @@ export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, au
   const existing = snapshot.entries.find(entry => entry.ownerUserId === authenticatedActorId && entry.idempotencyKeyHash === idempotencyKeyHash);
   if (existing) {
     if (existing.payloadHash !== payloadHash) return { ok: false, code: 'idempotency_conflict', message: 'This actor-scoped transaction ID was reused with a different payload.' };
-    return { ok: true, entry: { ...existing }, replay: true, snapshot: cloneSnapshot(snapshot) };
+    return { ok: true, entry: cloneEntry(existing), replay: true, snapshot: cloneSnapshot(snapshot) };
   }
   const financialIntent = request.operation === 'recoin_transfer'
     ? { unit: 'RECOIN' as const, amount: Number(request.payload.amount), destinationWalletId: String(request.payload.to_wallet_id || ''), state: 'draft_only' as const, confirmedBalanceDelta: 0 as const }
@@ -91,11 +100,11 @@ export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, au
     status: 'queued_local', createdAt: now, ...(financialIntent ? { financialIntent } : {}),
   };
   const next = cloneSnapshot(snapshot); next.entries.push(entry);
-  return { ok: true, entry: { ...entry }, replay: false, snapshot: next };
+  return { ok: true, entry: cloneEntry(entry), replay: false, snapshot: next };
 }
 
 export function listOfflineOutboxForActor(snapshot: OfflineOutboxSnapshot, authenticatedActorId: string): OfflineOutboxEntry[] {
-  return snapshot.entries.filter(entry => entry.ownerUserId === authenticatedActorId).map(entry => ({ ...entry, payload: { ...entry.payload } }));
+  return snapshot.entries.filter(entry => entry.ownerUserId === authenticatedActorId).map(cloneEntry);
 }
 
 export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
@@ -108,7 +117,7 @@ export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: s
   if (actualHash !== entry.payloadHash) return { ok: false, code: 'payload_tampered', message: 'Offline queue payload hash does not match its stored receipt.' };
   if (entry.status === 'confirmed' || entry.status === 'rejected' || entry.status === 'conflict_review') return { ok: false, code: 'invalid_request', message: `Offline queue entry is not replayable in status ${entry.status}.` };
   const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!; nextEntry.status = 'awaiting_server';
-  return { ok: true, entry: { ...nextEntry }, replay: false, snapshot: next };
+  return { ok: true, entry: cloneEntry(nextEntry), replay: false, snapshot: next };
 }
 
 export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
