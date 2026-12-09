@@ -397,6 +397,39 @@ export function createBackupBundle(params: {
   return manifest;
 }
 
+/**
+ * Read a backup file without following a symlink and only from the resolved
+ * backup directory. The opened inode must match the lstat result.
+ */
+function readBackupFileNoFollow(backupDir: string, filename: string): Buffer {
+  if (!filename || filename !== path.basename(filename) || filename.includes('\\\\') || filename.includes('..')) {
+    throw new Error('Rejected unsafe backup filename.');
+  }
+  const realDir = fs.realpathSync(backupDir);
+  const dirStat = fs.statSync(realDir);
+  if (!dirStat.isDirectory()) throw new Error('Backup path is not a directory.');
+  const target = path.resolve(realDir, filename);
+  const relative = path.relative(realDir, target);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Backup file escaped the backup directory.');
+  }
+  const before = fs.lstatSync(target);
+  if (!before.isFile() || before.isSymbolicLink()) {
+    throw new Error('Backup entry is not a regular non-symlink file.');
+  }
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const fd = fs.openSync(target, fs.constants.O_RDONLY | noFollow);
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error('Backup file changed while it was being opened.');
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function listBackupManifests(backupDir: string): BackupManifest[] {
   if (!fs.existsSync(backupDir)) return [];
   const entries = fs.readdirSync(backupDir);
@@ -405,10 +438,18 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
   for (const name of entries) {
     if (!name.endsWith('.manifest.json')) continue;
     try {
-      const parsed = JSON.parse(
-        fs.readFileSync(path.join(backupDir, name), 'utf-8')
-      ) as BackupManifest;
-      if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
+      const id = name.slice(0, -'.manifest.json'.length);
+      if (!SAFE_BACKUP_ID_REGEX.test(id) || name !== `${id}.manifest.json`) continue;
+      const parsed = JSON.parse(readBackupFileNoFollow(backupDir, name).toString('utf-8')) as BackupManifest;
+      if (
+        parsed &&
+        parsed.id === id &&
+        parsed.archive_filename === `${id}.json.gz` &&
+        typeof parsed.archive_sha256 === 'string' &&
+        /^[a-f0-9]{64}$/i.test(parsed.archive_sha256) &&
+        typeof parsed.state_sha256 === 'string' &&
+        /^[a-f0-9]{64}$/i.test(parsed.state_sha256)
+      ) {
         manifests.push(parsed);
       }
     } catch {
@@ -465,15 +506,17 @@ export function verifyBackupRestorability(
     if (!fs.existsSync(manifestPath)) {
       throw new Error('Manifest sidecar file does not exist.');
     }
-    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    const parsedManifest = JSON.parse(readBackupFileNoFollow(backupDir, `${backupId}.manifest.json`).toString('utf-8')) as BackupManifest;
     if (
       !parsedManifest ||
       parsedManifest.id !== backupId ||
-      !parsedManifest.archive_filename ||
-      !parsedManifest.archive_sha256 ||
-      !parsedManifest.state_sha256
+      parsedManifest.archive_filename !== `${backupId}.json.gz` ||
+      typeof parsedManifest.archive_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(parsedManifest.archive_sha256) ||
+      typeof parsedManifest.state_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(parsedManifest.state_sha256)
     ) {
-      throw new Error('Manifest sidecar is missing required checksum or archive fields.');
+      throw new Error('Manifest sidecar failed strict identity or checksum validation.');
     }
     manifest = parsedManifest;
     manifestOk = true;
@@ -490,9 +533,9 @@ export function verifyBackupRestorability(
 
   let gzBuf: Buffer | null = null;
   if (manifest) {
-    const safeArchiveName = path.basename(manifest.archive_filename);
+    const safeArchiveName = `${backupId}.json.gz`;
     const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
+    if (manifest.archive_filename !== safeArchiveName || !fs.existsSync(archivePath)) {
       const msg = `Archive file ${manifest.archive_filename} not found.`;
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
@@ -504,7 +547,7 @@ export function verifyBackupRestorability(
         detail: `Archive ${safeArchiveName} present on disk.`,
       });
 
-      gzBuf = fs.readFileSync(archivePath);
+      gzBuf = readBackupFileNoFollow(backupDir, safeArchiveName);
       const actualArchiveSha = sha256Hex(gzBuf);
       if (actualArchiveSha === manifest.archive_sha256) {
         archiveChecksumOk = true;
@@ -681,18 +724,9 @@ export function verifyBackupRestorability(
     errors,
   };
 
-  if (manifest && fs.existsSync(manifestPath)) {
-    try {
-      const updatedManifest: BackupManifest = {
-        ...manifest,
-        last_verified_at: verifiedAt,
-        last_verification: report,
-      };
-      atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
-    } catch {
-      // Do not fail report return if manifest metadata update cannot persist
-    }
-  }
+  // Manifests are immutable. Verification outcomes are returned to the caller;
+  // they must not rewrite or replace the original manifest bytes. A separate
+  // append-only receipt can be introduced without changing backup identity.
 
   return report;
 }
