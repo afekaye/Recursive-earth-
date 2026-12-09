@@ -1685,3 +1685,127 @@ test('checkpoint restore rolls back state and seals when the restore primary com
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN policy and issuance reject fractional or non-finite values before any mutation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-safe-integer-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    const permitted = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true }, owner);
+    const internal = store as unknown as {
+      state: { recoin_policy: any; recoin_wallets: any[]; recoin_ledger: any[] };
+    };
+
+    for (const patch of [
+      { login_coin_reward: 1.5 },
+      { daily_user_cap: Number.NaN },
+      { require_owner_approval_above: Number.POSITIVE_INFINITY },
+      { positive_reward_amount: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      const before = JSON.stringify(internal.state);
+      assert.throws(
+        () => store.updateRecoinPolicy(patch, owner),
+        /finite safe integer/i
+      );
+      assert.equal(JSON.stringify(internal.state), before,
+        'invalid policy values must be rejected before backup, audit or policy mutation');
+    }
+
+    for (const amount of [1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, 0, -1]) {
+      const before = JSON.stringify(internal.state);
+      const result = store.awardVerifiedRecoin({
+        recipient: permitted,
+        amount,
+        reason: 'Invalid numeric reward test',
+        verified_source_type: 'test',
+        verified_source_id: 'invalid-numeric-award',
+        dedupeKey: `invalid-numeric-${String(amount)}`,
+      });
+      assert.equal(result.awardedAmount, 0);
+      assert.equal(result.entry, null);
+      assert.equal(JSON.stringify(internal.state), before,
+        'invalid reward amounts must not create wallets, ledger entries or balances');
+    }
+
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [];
+    internal.state.recoin_policy.login_coin_reward = Number.NaN;
+    const beforeLogin = JSON.stringify(internal.state);
+    const login = store.awardLoginCoin(permitted, 'invalid-login-policy-session');
+    assert.equal(login.awarded, false);
+    assert.match(login.reason, /invalid numeric value/i);
+    assert.equal(JSON.stringify(internal.state), beforeLogin,
+      'invalid stored login reward policy must fail closed without wallet seeding');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RECOIN transfer does not seed wallets or mutate state when destination or source wallet is missing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-transfer-no-seed-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const steward = users.find(user => user.role === 'steward')!;
+    const permitted = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    const internal = store as unknown as {
+      state: { recoin_wallets: any[]; recoin_ledger: any[] };
+    };
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger = [];
+
+    const beforeMissingDestination = JSON.stringify(internal.state);
+    const missingDestination = store.transferRecoin({
+      to_wallet_id: 'wallet-does-not-exist',
+      amount: 1,
+      note: 'must not initialize wallets',
+    }, permitted);
+    assert.equal(missingDestination.ok, false);
+    assert.match(missingDestination.error || '', /Destination wallet not found/);
+    assert.equal(JSON.stringify(internal.state), beforeMissingDestination,
+      'missing destination must not trigger default wallet seeding');
+
+    internal.state.recoin_wallets.push({
+      id: 'wallet-treasury',
+      owner_type: 'treasury',
+      owner_id: 'treasury',
+      owner_label: 'Ecosystem Treasury',
+      balance: 0,
+      generosity_balance: 0,
+      earned_balance: 0,
+      login_rewards_balance: 0,
+      intelligence_balance: 0,
+      frozen: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    const beforeMissingSource = JSON.stringify(internal.state);
+    const missingSource = store.transferRecoin({
+      to_wallet_id: 'wallet-treasury',
+      amount: 1,
+      note: 'source wallet absent',
+    }, permitted);
+    assert.equal(missingSource.ok, false);
+    assert.match(missingSource.error || '', /Source wallet is not initialized/i);
+    assert.equal(JSON.stringify(internal.state), beforeMissingSource,
+      'missing source must not create a funded or zero-balance user wallet');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
