@@ -16,6 +16,7 @@ export type OfflineQueueResult =
   | { ok: true; entry: OfflineOutboxEntry; replay: boolean }
   | { ok: false; code: 'invalid_request' | 'idempotency_conflict' | 'actor_mismatch' | 'payload_tampered' | 'receipt_invalid'; message: string };
 export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: string; transactionId: string; payloadHash: string; status: 'committed'; durable: true };
+export type DurableOfflineReceiptVerifier = (receipt: DurableOfflineServerReceipt, expected: { ownerUserId: string; transactionId: string; payloadHash: string }) => boolean;
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
@@ -152,11 +153,20 @@ export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: s
   return { ok: true, entry: cloneEntry(nextEntry), replay: false, snapshot: next };
 }
 
-export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
+export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt, verifyServerReceipt: DurableOfflineReceiptVerifier): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
   const entry = snapshot.entries.find(item => item.id === entryId);
   if (!entry || entry.ownerUserId !== authenticatedActorId) return { ok: false, code: 'actor_mismatch', message: 'No matching account-owned queue entry exists for this receipt.' };
-  if (receipt?.durable !== true || receipt.status !== 'committed' || receipt.ownerUserId !== authenticatedActorId || receipt.transactionId !== entry.transactionId || receipt.payloadHash !== entry.payloadHash || typeof receipt.receiptId !== 'string' || !receipt.receiptId.trim()) {
-    return { ok: false, code: 'receipt_invalid', message: 'Server receipt is not durable or does not match the account, transaction and payload.' };
+  const receiptMatches = receipt?.durable === true && receipt.status === 'committed' && receipt.ownerUserId === authenticatedActorId && receipt.transactionId === entry.transactionId && receipt.payloadHash === entry.payloadHash && typeof receipt.receiptId === 'string' && Boolean(receipt.receiptId.trim()) && typeof receipt.signature === 'string' && Boolean(receipt.signature.trim());
+  let trustedSignatureVerified = false;
+  if (receiptMatches && typeof verifyServerReceipt === 'function') {
+    try {
+      trustedSignatureVerified = verifyServerReceipt(receipt, { ownerUserId: authenticatedActorId, transactionId: entry.transactionId, payloadHash: entry.payloadHash }) === true;
+    } catch {
+      trustedSignatureVerified = false;
+    }
+  }
+  if (!receiptMatches || !trustedSignatureVerified) {
+    return { ok: false, code: 'receipt_invalid', message: 'Server receipt is not trusted or does not match the account, transaction and payload.' };
   }
   const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!;
   nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = receipt.receiptId;
