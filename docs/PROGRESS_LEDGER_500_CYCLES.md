@@ -6744,3 +6744,28 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Main branch remains b26e12c1ec15377759ac540bac60be9c15c77473 at the last recorded check.
 - Global RE-284/RE-117 wallet bootstrap issue remains open outside the local descendant-creation/restore containment; startup and other ensureWallet() paths still need a separate Owner-reviewed remediation.
 - No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
+
+
+## Cycle 269 — read-only backup manager and restore-path revalidation (supplemental; not canonical cycle acceptance)
+
+- Report: `docs/CYCLE_269_BACKUP_MANAGER_REVALIDATION.md`.
+- Draft PR #94: https://github.com/afekaye/Recursive-earth-/pull/94 (open, unmerged, documentation only).
+- Current main commit rechecked: `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- `server/backupManager.ts` blob `9d104e748da7a49322f725c874537427a22600b8` is identical on main and Cycle 268 branch. The inspected encrypted preview/confirm restore methods in `server/store.ts` are unchanged between main and Cycle 268 branch.
+- Revalidated RE-261/067 automatic pruning, RE-356/160 directory-fsync durability, RE-099 verify/re-read TOCTOU and symlink exposure, RE-069/023 unbounded local gzip decompression, RE-068 manifest mutation during verification, RE-329/331 incomplete orphan/malformed inventory, RE-100 directory ACL/mode, RE-326/327 and RE-272/273 incomplete state diff/security-domain replacement, RE-328 non-durable failed-restore receipt, RE-349 AAD downgrade/declared-length binding, RE-350/354 unverified pre-operation backup receipt, and RE-340 last-good read-back gap.
+- **New RE-358:** both local and encrypted-import `countsMatchManifest` comparisons omit `quantum_experiments` and `afekaye_sessions`, even though `computeStateRecordCounts()` includes them. Remedy: one typed, versioned count comparator covering every declared count field and regression tests for mismatches.
+- **Evidence correction:** exact salt, IV and authentication-tag hexadecimal lengths are already validated in current code, and existing hardening tests cover malformed values. The earlier statement that these exact-length checks were absent is withdrawn. RE-349 remains open for AAD downgrade and declared-length binding.
+- Existing root test `ws1_ws2_hardening.test.ts` covers encrypted export/preview/confirmation, malformed KDF/nonce values, success and injected last-good promotion failure. The audit found no evidence that local pruning, symlink/TOCTOU, local gzip bombs, manifest immutability, complete state-domain diff, pre-operation backup verification or durable failed-restore receipts are covered.
+- **Resolution status:** static findings and detailed remedies documented; no source changes, runtime tests, backup creation/pruning, restore/import/export, quarantine, cleanup, database or production action. Backup-manager source changes remain blocked pending separate Owner approval.
+- Safe interim path: preserve existing backup files untouched; do not use the current automatic pruning/restore path as the sole safety copy or for production restore until the approved no-prune, verified-receipt and durability controls are implemented.
+
+**Primary finding count correction:** the previous ledger checkpoint recorded 174 unique primary IDs. RE-358 adds one distinct finding, bringing the current declared total to **175 unique primary IDs**. No duplicate IDs were created for the revalidated findings above.
+
+**Next independent task — proposed Cycle 270:** read-only audit of RECOIN transaction integrity and offline replay: atomic debit/credit, immutable journal, stable idempotency keys, replay protection, lending/borrowing/repayment transitions, actor/consent binding, reconciliation and crash recovery. Revalidate existing issue IDs before assigning any new one; use synthetic isolated tests only and require Owner approval for live financial policy changes.
+
+**Canonical progress checkpoint after Cycle 269**
+- Accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototype cycles 263–268 and the Cycle 269 audit report are verified/documented deliverables but are not automatically counted as canonical accepted cycles.
+- PRs #74–#94 remain Draft/open/unmerged; no production branch merge or deployment authorized.
+- Main remains `b26e12c1ec15377759ac540bac60be9c15c77473` at this check.
+- Global RE-284/RE-117 wallet bootstrap issue remains open outside the local descendant-creation/restore containment.
+- No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
