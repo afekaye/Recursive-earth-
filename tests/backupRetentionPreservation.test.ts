@@ -276,6 +276,47 @@ test('verified restore consumes the exact bytes that passed verification (TOCTOU
   }
 });
 
+test('pre-operation backup matches the state captured before its post-write audit event', () => {
+  const box = fixture();
+  try {
+    const stateAtBackupTime = restorableState();
+    const manifest = createBackupBundle({
+      state: stateAtBackupTime,
+      trigger: 'pre_encrypted_import_restore',
+      actorEmail: 'owner@example.test',
+      backupDir: box.backupDir,
+      reason: 'pre-restore audit ordering regression',
+    });
+
+    // createPreOperationBackup appends BACKUP_PRE_OP_CREATED only after the
+    // archive is published. The backup must match the pre-write snapshot,
+    // not the live object after that subsequent audit mutation.
+    stateAtBackupTime.audit_logs.push({
+      id: 'backup-created-audit',
+      created_at: new Date().toISOString(),
+      event_type: 'BACKUP_PRE_OP_CREATED',
+    });
+
+    const verified = readVerifiedBackupState(
+      manifest.id,
+      box.backupDir,
+      isObjectState,
+      restorableState()
+    );
+    assert.ok(verified, 'the exact state serialized before the audit append must verify');
+    assert.deepEqual(verified.state, restorableState());
+
+    const postAuditState = stateAtBackupTime;
+    assert.equal(
+      readVerifiedBackupState(manifest.id, box.backupDir, isObjectState, postAuditState),
+      null,
+      'the later audit-mutated live state must not be mistaken for the bytes in the backup'
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
 test('verified restore rejects a pre-restore snapshot that differs from the expected live state', () => {
   const box = fixture();
   try {
