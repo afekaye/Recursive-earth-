@@ -120,6 +120,7 @@ import {
   readArchivedAuditEntries,
   readAuditArchiveSummary,
   recoverStateFromBackups,
+  readVerifiedBackupState,
   sha256Hex,
   verifyBackupRestorability,
 } from './backupManager.ts';
@@ -8938,6 +8939,23 @@ export class RecursiveEarthStore {
           ok: false,
           error: 'Aborted restoration because mandatory pre-restore local backup failed.',
         };
+      }
+
+      // Independently reopen the newly created pre-restore backup through the
+      // single-snapshot verifier. It must validate its manifest, archive digest,
+      // gzip payload, state digest, reconstructed JSON, structure and counts.
+      // The reconstructed state must exactly match the in-memory state captured
+      // immediately before backup creation; otherwise no restore may proceed.
+      const verifiedPreRestore = readVerifiedBackupState<RecursiveEarthState>(
+        preRestoreBackup.id,
+        this.localBackupDir,
+        isValidLoadedState,
+        previousState
+      );
+      if (!verifiedPreRestore) {
+        throw new Error(
+          'Mandatory pre-restore backup failed independent verification or did not match the exact pre-restore state snapshot.'
+        );
       }
 
       if (!fs.existsSync(staged.stagedFilePath)) {
