@@ -1460,7 +1460,7 @@ test('Owner checkpoint creation records a hashed descendants-only snapshot in on
     const checkpoint = result.checkpoint!;
     assert.equal(checkpoint.snapshot_scope, 'descendants_only');
     assert.deepEqual(checkpoint.included_components, ['descendants']);
-    assert.ok(checkpoint.excluded_components?.includes('recoin_wallets'));
+    assert.ok(checkpoint.excluded_components?.includes('recoin_balances_and_ledger_history'));
     assert.ok(checkpoint.excluded_components?.includes('quantum_experiments'));
     assert.match(checkpoint.snapshot_hash || '', /^[a-f0-9]{64}$/);
     assert.equal(checkpoint.verification_status, 'hash_recorded_unverified');
