@@ -1432,3 +1432,184 @@ test('LOVE submissions remain pending and create no RECOIN award or confirmed va
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner checkpoint creation records a hashed descendants-only snapshot in one atomic commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-snapshot-create-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: { ecosystem_checkpoints: any[] };
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      originalPersist.call(store, targetState);
+    };
+
+    const result = store.createEcosystemCheckpoint('positive', 'Owner descendant snapshot', owner);
+    internal.persistToDisk = originalPersist;
+
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1, 'snapshot and audit must share one primary persistence operation');
+    const checkpoint = result.checkpoint!;
+    assert.equal(checkpoint.snapshot_scope, 'descendants_only');
+    assert.deepEqual(checkpoint.included_components, ['descendants']);
+    assert.ok(checkpoint.excluded_components?.includes('recoin_wallets'));
+    assert.ok(checkpoint.excluded_components?.includes('quantum_experiments'));
+    assert.match(checkpoint.snapshot_hash || '', /^[a-f0-9]{64}$/);
+    assert.equal(checkpoint.verification_status, 'hash_recorded_unverified');
+    assert.equal(checkpoint.restore_status, 'not_restored');
+
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.ok(persisted.ecosystem_checkpoints.some((item: any) =>
+      item.id === checkpoint.id &&
+      item.snapshot_scope === 'descendants_only' &&
+      item.snapshot_hash === checkpoint.snapshot_hash &&
+      item.verification_status === 'hash_recorded_unverified'
+    ));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Owner checkpoint creation rolls back snapshot and audit when the primary commit fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-snapshot-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: () => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const before = JSON.stringify(internal.state);
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    internal.persistToDisk = () => {
+      calls++;
+      internal.lastPersistPrimaryCommitted = false;
+      internal.lastPersistError = 'injected primary write failure';
+    };
+    const result = store.createEcosystemCheckpoint('positive', 'Uncommitted descendant snapshot', owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+    assert.equal(calls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(JSON.stringify(internal.state), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('checkpoint restore verifies the descendants-only hash and refuses tampered or legacy snapshots before mutation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-snapshot-integrity-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const created = store.createDescendant({
+      name: 'Snapshot integrity descendant',
+      purpose: 'Test descendant snapshot integrity and restore guards.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+    assert.equal(created.ok, true);
+    const checkpoint = store.createEcosystemCheckpoint('positive', 'Integrity test snapshot', owner).checkpoint!;
+    const internal = store as unknown as { state: { ecosystem_checkpoints: any[] } };
+    const saved = internal.state.ecosystem_checkpoints.find(item => item.id === checkpoint.id)!;
+
+    saved.descendant_snapshots[0].name = 'Tampered snapshot content';
+    const beforeTamperedRestore = JSON.stringify(internal.state);
+    const tamperedResult = store.restoreEcosystemCheckpoint(checkpoint.id, owner);
+    assert.equal(tamperedResult.ok, false);
+    assert.equal(tamperedResult.status_code, 409);
+    assert.match(tamperedResult.error || '', /integrity could not be verified/i);
+    assert.equal(JSON.stringify(internal.state), beforeTamperedRestore,
+      'hash mismatch must block before backup, audit, wallet or descendant mutation');
+
+    saved.descendant_snapshots[0].name = 'Snapshot integrity descendant';
+    saved.snapshot_hash = undefined;
+    const beforeLegacyRestore = JSON.stringify(internal.state);
+    const legacyResult = store.restoreEcosystemCheckpoint(checkpoint.id, owner);
+    assert.equal(legacyResult.ok, false);
+    assert.equal(legacyResult.status_code, 409);
+    assert.match(legacyResult.error || '', /missing, legacy or mismatched snapshot hashes/i);
+    assert.equal(JSON.stringify(internal.state), beforeLegacyRestore,
+      'legacy snapshots without a hash must not be silently restored');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('valid descendant snapshot restore verifies the hash, preserves untested UCRE state and commits once after pre-operation backup', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-snapshot-restore-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const created = store.createDescendant({
+      name: 'Restorable descendant snapshot',
+      purpose: 'Test hash-verified descendant-only restore behavior.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+    assert.equal(created.ok, true);
+    const checkpoint = store.createEcosystemCheckpoint('positive', 'Valid restore snapshot', owner).checkpoint!;
+    const internal = store as unknown as {
+      state: { ucre_records: any[]; ecosystem_checkpoints: any[] };
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const originalPersist = internal.persistToDisk;
+    let restorePersistCalls = 0;
+    internal.persistToDisk = function (targetState) {
+      restorePersistCalls++;
+      originalPersist.call(store, targetState);
+    };
+
+    const result = store.restoreEcosystemCheckpoint(checkpoint.id, owner);
+    internal.persistToDisk = originalPersist;
+
+    assert.equal(result.ok, true);
+    assert.equal(restorePersistCalls, 1, 'restore state and restore audit must share one primary commit after the separate pre-operation backup');
+    assert.equal(result.checkpoint?.verification_status, 'integrity_verified_at_restore');
+    assert.equal(result.checkpoint?.restore_status, 'restored');
+    assert.ok(result.checkpoint?.last_integrity_verified_at);
+    const ucre = internal.state.ucre_records.find(item => item.creation_id === created.descendant!.id);
+    assert.equal(ucre?.lifecycle_stage, 'designed');
+    assert.equal(ucre?.testing_status, 'untested');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
