@@ -937,7 +937,7 @@ export const BalanceEvaluationApp: React.FC<{
         ))}
       </div>
 
-      {/* Owner Verified Checkpoints & Recovery */}
+      {/* Owner-Created Descendant Snapshots & Restore */}
       {user.role === 'owner' && (
         <div className="bg-[#0D111A] border border-amber-500/35 rounded-xl p-5 space-y-4 text-xs">
           <div className="flex items-center justify-between gap-2">
@@ -1000,6 +1000,9 @@ export const BalanceEvaluationApp: React.FC<{
                         : cp.verification_status === 'hash_recorded_unverified'
                           ? 'Hash recorded · restore not yet verified'
                           : 'Legacy snapshot · integrity not verified'}
+                    </p>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      SHA-256: {cp.snapshot_hash ? cp.snapshot_hash.slice(0, 16) : 'missing'}
                     </p>
                     <p className="mt-1 text-[10px] text-slate-500">
                       Excluded: {(cp.excluded_components || ['not recorded']).join(', ')}
