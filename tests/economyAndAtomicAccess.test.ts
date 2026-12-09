@@ -987,6 +987,50 @@ test('descendant creation records an untested blueprint and issues no RECOIN bef
   }
 });
 
+test('descendant creation blocks missing wallet state when ledger history exists without partial mutation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-wallet-integrity-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: { recoin_wallets: any[]; recoin_ledger: any[] };
+      descendantSeals: Map<string, unknown>;
+    };
+    internal.state.recoin_wallets = [];
+    internal.state.recoin_ledger.push({ id: 'synthetic-existing-ledger-history' });
+    const before = JSON.stringify(internal.state);
+    const sealsBefore = internal.descendantSeals.size;
+
+    const result = store.createDescendant({
+      name: 'Blocked wallet-integrity descendant',
+      purpose: 'Must not trigger automatic RECOIN wallet bootstrap when financial history exists.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /wallet records are missing while ledger history exists/i);
+    assert.equal(JSON.stringify(internal.state), before,
+      'wallet-integrity block must not leave a descendant, UCRE record, wallet or audit mutation');
+    assert.equal(internal.descendantSeals.size, sealsBefore,
+      'wallet-integrity block must not leave a descendant seal');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('descendant creation rolls back UCRE, zero-balance wallet and seal when primary persistence fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-atomic-failure-'));
   try {
