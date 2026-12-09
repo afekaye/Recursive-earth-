@@ -5683,14 +5683,27 @@ export class RecursiveEarthStore {
     return report;
   }
 
+  private computeCheckpointSnapshotHash(
+    checkpoint: Pick<EcosystemCheckpoint, 'ecosystem_face' | 'sync_revision' | 'descendant_snapshots'>
+  ): string {
+    const payload = {
+      snapshot_scope: 'descendants_only',
+      ecosystem_face: checkpoint.ecosystem_face,
+      sync_revision: checkpoint.sync_revision || 1,
+      descendant_snapshots: checkpoint.descendant_snapshots,
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  }
+
   public createEcosystemCheckpoint(
     face: PrimaryEcosystemId,
     label: string,
     owner: EcosystemUser
-  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string } {
+  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string; warning?: string } {
     if (owner.role !== 'owner') {
-      return { ok: false, error: 'Only Verified Original Owner may create ecosystem checkpoints.' };
+      return { ok: false, error: 'Only the authenticated Owner may create descendant snapshots.' };
     }
+    const stateBefore = JSON.stringify(this.state);
     const faceDescendants = this.state.descendants
       .filter((d) => (d.ecosystem_face || 'positive') === face)
       .map((d) => JSON.parse(JSON.stringify(d)) as DescendantApp);
@@ -5700,17 +5713,31 @@ export class RecursiveEarthStore {
     const cp: EcosystemCheckpoint = {
       id: crypto.randomUUID(),
       ecosystem_face: face,
-      label: label.trim() || `${face.toUpperCase()} Checkpoint (${new Date().toLocaleTimeString()})`,
+      label: label.trim() || `${face.toUpperCase()} Descendant Snapshot (${new Date().toLocaleTimeString()})`,
       created_by: owner.email,
       created_at: new Date().toISOString(),
       sync_revision: this.state.sync_revisions?.descendants || 1,
+      snapshot_scope: 'descendants_only',
+      included_components: ['descendants'],
+      excluded_components: [
+        'quantum_experiments',
+        'connection_channels',
+        'recoin_wallets',
+        'ucre_records',
+        'backup_archives',
+      ],
       snapshot_summary: {
         descendants_count: faceDescendants.length,
+        // Context counts only; these components are not included in this snapshot.
         experiments_count: faceExperiments.length,
         channels_count: (this.state.connection_channels || []).length,
       },
       descendant_snapshots: faceDescendants,
+      snapshot_hash: '',
+      verification_status: 'hash_recorded_unverified',
+      restore_status: 'not_restored',
     };
+    cp.snapshot_hash = this.computeCheckpointSnapshotHash(cp);
 
     if (!Array.isArray(this.state.ecosystem_checkpoints)) {
       this.state.ecosystem_checkpoints = [];
@@ -5719,18 +5746,23 @@ export class RecursiveEarthStore {
     if (this.state.ecosystem_checkpoints.length > 30) {
       this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
     }
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
-      event_type: 'ECOSYSTEM_CHECKPOINT_CREATED',
+      event_type: 'DESCENDANT_SNAPSHOT_CREATED',
       severity: 'info',
       resource_type: 'ecosystem_checkpoint',
       resource_id: cp.id,
-      outcome: 'allowed',
-      details: `Owner created verified checkpoint "${cp.label}" for ${face.toUpperCase()} (rev=${cp.sync_revision}, ${cp.snapshot_summary.descendants_count} descendants).`,
+      outcome: 'recorded',
+      details: `Owner created descendants-only snapshot "${cp.label}" (hash recorded; restore not yet verified; ${cp.snapshot_summary.descendants_count} descendants). Quantum experiments, channels, RECOIN wallets, UCRE records and backups are excluded.`,
     });
     this.persistToDisk();
-    return { ok: true, checkpoint: cp };
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Descendant snapshot and audit were rolled back because the primary state commit failed.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, checkpoint: cp, warning: this.lastPersistError || undefined };
   }
 
   public restoreEcosystemCheckpoint(
