@@ -49,18 +49,21 @@ export function hashFileSha256Sync(filePath: string): string {
  * capacity, permission and unknown errors propagate to the caller.
  * Returns false only when the host filesystem explicitly lacks this operation.
  */
-export function fsyncDirectoryEntry(dir: string, sync: (fd: number) => void = fs.fsyncSync): boolean {
+export function fsyncDirectoryEntry(dir: string, sync: (fd: number) => void = fs.fsyncSync): void {
   let fd: number | null = null;
   try {
     fd = fs.openSync(dir, 'r');
     sync(fd);
-    return true;
+    return;
   } catch (err) {
     const code = err && typeof err === 'object' && 'code' in err
       ? String((err as NodeJS.ErrnoException).code)
       : '';
     if (['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(code)) {
-      return false;
+      const unsupported = new Error('Directory fsync is unsupported; backup durability cannot be confirmed.') as NodeJS.ErrnoException;
+      unsupported.code = 'DIR_FSYNC_UNSUPPORTED';
+      (unsupported as NodeJS.ErrnoException & { cause?: unknown }).cause = err;
+      throw unsupported;
     }
     throw err;
   } finally {
