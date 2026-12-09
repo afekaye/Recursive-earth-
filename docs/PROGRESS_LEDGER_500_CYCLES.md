@@ -6890,3 +6890,64 @@ Do not repeat these designs. Inspect the existing model/prototype artefacts and 
 - Owner approval: required before changing the live transfer API/client contract, financial transaction schema, wallet/ledger policy, or production persistence. No such approval is inferred from this isolated prototype.
 - **Next independent task — proposed Cycle 272:** build and test an isolated durable compare-and-swap adapter using temporary storage, with exact-byte read-back, revision conflict, process restart, crash/failure injection, and recovery of ambiguous outcomes. Separately trace how a stable transfer key would be persisted and replayed by the offline queue without crossing actor/account boundaries. No live financial operation or production integration.
 - **Canonical acceptance:** this supplemental report does not add a canonical accepted cycle. The accepted total remains **162/500** and last accepted numbered cycle remains **219**, pending the existing historical sequential reconciliation. Cycle 271 is a verified isolated prototype deliverable, not evidence that live RECOIN transfers are fixed.
+
+
+## Supplemental report — Cycle 272 RECOIN file-backed compare-and-swap adapter (not canonical cycle acceptance)
+
+- Date: 9 December 2026.
+- Draft PR #97: https://github.com/afekaye/Recursive-earth-/pull/97 (open, draft, unmerged).
+- Branch: `prototype/cycle-272-recoin-durable-cas-adapter-2026-12-09`.
+- Exact verified head: `396ec32b9d5cbd349ebb7a312e7347da45df2bc0`.
+- Base: Cycle 271 PR #96 head `a572d61430e798b6a5e28db6611deffd6d1c3728`; this remains a stacked prototype branch, not main.
+- Changed files: new isolated `server/recoinTransferFileStore.poc.ts` and tests in `tests/economyAndAtomicAccess.test.ts`. No live store/API/UI, wallet, ledger, database or production file is changed by PR #97.
+- Exact-head Actions run `48324202884` completed successfully: **143 passed, 0 failed, 0 skipped**. Persistence/authorization tests, server/test TypeScript validation, canonical application/server validation and production build passed.
+
+### Implemented isolated file-backed CAS adapter
+
+- Uses an exclusive-create `wx` lock file to serialize cooperating writers. Lock contents include process ID and a random token; the lock file is fsynced and its directory entry is flushed before proceeding.
+- Reads and validates the current snapshot under the lock; requires persisted revision to equal `expectedRevision` and candidate revision to be exactly one greater.
+- Rejects stale revisions and pre-existing locks without changing persisted state.
+- Writes a unique same-directory temporary file, fully writes and fsyncs it, atomically renames it over the state path, strictly fsyncs the directory, then performs exact-byte read-back and full snapshot verification before returning `committed`.
+- Directory fsync errors are not swallowed. If an error occurs after rename, the published target is preserved and the outcome is `ambiguous`; the Cycle 271 protocol fences the in-memory instance until durable state is reloaded and verified.
+- Lock cleanup also flushes the directory entry. A lock left behind by process death is not automatically removed; the adapter fails closed until an operator verifies the owner is no longer active and performs explicit recovery.
+- The adapter refuses a missing state file and does not initialize a genesis state.
+
+### Regression and failure-injection evidence
+
+- Temporary-directory commit test verifies exact serialized bytes, revision increment and snapshot integrity.
+- Stale-instance test proves a stale expected revision returns conflict and leaves state bytes unchanged.
+- Existing-lock test proves lock contention returns conflict and does not remove or overwrite a lock it did not create.
+- Injected directory-fsync failure after atomic rename returns `commit_ambiguous`, fences the original instance, preserves the committed snapshot, and after reload the same idempotency key returns the existing receipt without a second commit.
+- CI failure history was addressed, not hidden:
+  - Run `48322555118`: initial adapter imported `fsyncDirectoryEntry` from a Cycle 270 base file that did not export it. The separate PR #37 branch has a different helper implementation; the stacked PR could not assume that dependency.
+  - Run `48322964926`: one remaining stale helper reference in the lock-cleanup path caused TypeScript validation to fail. All call sites were changed to the local strict helper.
+  - Run `48324028984`: the new fsync-injection test expected three injected sync calls, but the lock-cleanup path still called the hard-coded helper. It was corrected to use the same injected strict sync function.
+  - Final exact-head run `48324202884` passed all four jobs and all 143 tests.
+- The Cycle 270 base `server/backupManager.ts` still contains best-effort directory-fsync handling; PR #97 deliberately does not rely on it. This is a branch dependency distinction, not a claim that the Cycle 270 helper was upgraded or that RE-356 is closed.
+
+### Offline queue and RECOIN revalidation — no duplicate issue IDs
+
+Read-only source revalidation against main `b26e12c1ec15377759ac540bac60be9c15c77473` confirmed existing issues remain open:
+
+- **RE-241 — offline mutation account ownership/replay:** `OfflineMutation` has no originating actor field; IndexedDB stores one browser-global queue; `App.tsx` submits the entire queue using the currently active bearer token; sign-out does not partition or quarantine pending entries; `reconcileOfflineMutations(mutations, actor)` applies them as the currently authenticated actor. This revalidates the existing finding, not a new one. No actual cross-account replay was executed.
+- **RE-299 — no RECOIN offline transaction outbox:** RECOIN transfers are direct online API calls; generic reconciliation only accepts descendant create/evolve operations. No offline financial intent was queued or executed.
+- **RE-287 — no live transfer idempotency key:** live transfer API/UI still do not pass a stable request key. The isolated POC does not change this.
+- **RE-286, RE-292, RE-293, RE-160 and RE-354/RE-350** remain separate prerequisites for immutable full history, balanced journal legs, central wallet invariants, durable commit results and verified pre-operation backup receipts. No new primary issue ID is assigned here.
+- The global `processed_tx_ids` list remains bounded to 2,000 and is not an adequate financial idempotency index; this is already tracked and is not recounted.
+
+### Limitations, approval and safety
+
+- The file adapter is exercised only with synthetic temporary-directory state on Ubuntu CI. No Windows, macOS, Android/Termux, network filesystem, production directory ACL, or real multi-process crash-recovery compatibility is claimed.
+- The lock uses an exclusive-create filesystem primitive and revision CAS, but a lock left by process death requires manual recovery. No automatic stale-lock deletion is implemented.
+- This POC is not imported by `RecursiveEarthStore`, the transfer route, the RECOIN UI or offline queue. It does not itself enforce live Owner-granted permissions, destination policy, Verified Loved Ones verification/consent, or account-bound offline replay.
+- Owner approval remains required before live RECOIN transaction schema, transfer API/client, wallet/ledger policy, financial persistence, or offline outbox changes.
+- No live transaction/reward, wallet/ledger, user queue, backup, SQL/Supabase, database, protected root/descendant, permission, production branch, deployment or release was modified.
+
+### Resolution status and next action
+
+- Isolated file-backed CAS adapter: implemented and exact-head CI verified on Ubuntu; cross-platform and production integration remain open.
+- Ambiguous post-rename durability: tested through injected directory-fsync failure; original instance fences, durable state is reloaded, and the same key replays the existing receipt.
+- Lock contention: tested; existing lock is preserved and operation fails closed.
+- RE-241 and RE-299: revalidated; prior account-bound queue and offline-financial-outbox solutions remain the required paths. Owner approval is required for live changes.
+- **Next independent task — proposed Cycle 273:** build an isolated account-bound offline outbox/quarantine model. Test User A enqueue → sign-out → User B sign-in/reconnect, legacy unbound entries, actor/payload-bound receipts, queue retention, and the RECOIN draft-versus-confirmed boundary. Do not replay or clear actual user queues; do not integrate financial endpoints or alter live queue schema without Owner approval.
+- **Canonical acceptance:** this supplemental prototype report does not add a canonical accepted cycle. Accepted total remains **162/500**; last accepted numbered cycle remains **219**, pending the existing historical sequential reconciliation.
