@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { atomicCreateFile, createBackupBundle, listBackupManifests } from '../server/backupManager.ts';
+import { atomicCreateFile, createBackupBundle, fsyncDirectoryEntry, listBackupManifests } from '../server/backupManager.ts';
 import type { BackupTriggerKind } from '../src/types/recursiveEarth.ts';
 
 function fixture() {
@@ -117,6 +117,45 @@ test('atomic backup file creation publishes new content without a temporary-file
 
     assert.equal(fs.readFileSync(target, 'utf8'), 'new-backup-bytes');
     assert.deepEqual(fs.readdirSync(box.backupDir), ['new-backup.json.gz']);
+  } finally {
+    box.cleanup();
+  }
+});
+
+
+test('directory fsync treats only explicit unsupported-operation errors as optional', () => {
+  const box = fixture();
+  try {
+    assert.equal(
+      fsyncDirectoryEntry(box.root, () => {
+        throw Object.assign(new Error('directory fsync unsupported'), { code: 'EINVAL' });
+      }),
+      false,
+      'known unsupported directory fsync must be reported as unsupported',
+    );
+    assert.throws(
+      () => fsyncDirectoryEntry(box.root, () => {
+        throw Object.assign(new Error('disk I/O failure'), { code: 'EIO' });
+      }),
+      (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'EIO'),
+      'real I/O errors must propagate',
+    );
+    assert.throws(
+      () => fsyncDirectoryEntry(box.root, () => {
+        throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+      }),
+      (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'ENOSPC'),
+      'capacity errors must propagate',
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('directory fsync succeeds on the active filesystem when supported', () => {
+  const box = fixture();
+  try {
+    assert.equal(fsyncDirectoryEntry(box.root), true);
   } finally {
     box.cleanup();
   }
