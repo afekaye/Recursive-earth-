@@ -966,6 +966,12 @@ test('descendant creation records an untested blueprint and issues no RECOIN bef
     assert.ok(persisted.recoin_wallets.some((item: any) =>
       item.id === `wallet-desc-${result.descendant!.id}` && item.balance === 0
     ));
+    assert.ok(persisted.recoin_wallets.every((wallet: any) =>
+      wallet.balance === 0 && wallet.generosity_balance === 0 &&
+      wallet.earned_balance === 0 && wallet.login_rewards_balance === 0
+    ), 'descendant wallet creation must not bootstrap unrelated funded wallets');
+    assert.equal(persisted.recoin_wallets.some((wallet: any) => wallet.owner_type === 'user'), false,
+      'descendant creation must not silently create unrelated user generosity wallets');
     assert.equal(persisted.recoin_ledger.length, ledgerBefore);
     assert.equal(persisted.recoin_ledger.some((entry: any) =>
       entry.verified_source_id === result.descendant!.id && entry.issuance_category === 'positive_intelligence'
