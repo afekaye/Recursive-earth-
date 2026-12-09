@@ -841,44 +841,78 @@ test('NEGATIVE challenge submission rolls back its pending record when primary p
   }
 });
 
-test('BALANCE report and verified RECOIN reward commit in one durable write', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-atomic-success-'));
+test('BALANCE snapshots remain provisional and cannot issue RECOIN before independent validation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-pending-'));
   try {
     const dataFile = join(root, 'state.json');
     const backupRoot = join(root, 'backups');
     const store = new RecursiveEarthStore({ dataFile, backupRoot });
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
     store.updateRecoinPolicy({ enabled: true }, owner);
-    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[]; sandbox_simulations: any[] };
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const walletIdsBefore = internal.state.recoin_wallets.map(wallet => wallet.id).sort();
+    // Legacy template scores must not be treated as verified sandbox evidence.
+    internal.state.sandbox_simulations.push({
+      id: 'legacy-unverified-sandbox-score',
+      resilience_score: 99,
+      rollback_verified: true,
+      created_at: new Date().toISOString(),
+    } as any);
     const originalPersist = internal.persistToDisk;
     let calls = 0;
     internal.persistToDisk = function (targetState) {
       calls++;
       originalPersist.call(store, targetState);
     };
+
     const report = store.createBalanceComparison({
-      title: 'Atomic BALANCE report',
-      topic: 'Persistence boundary verification',
+      title: 'Provisional BALANCE report',
+      topic: 'No independent validation receipt',
       evaluation_scope: 'ecosystem',
     }, owner);
     internal.persistToDisk = originalPersist;
+
     assert.equal(calls, 1);
-    assert.equal(report.recoin_awarded, 10);
+    assert.equal(report.validation_status, 'pending_review');
+    assert.equal(report.neutral_observer_enforced, false);
+    assert.ok(report.validation_note);
+    assert.equal(report.recoin_awarded, 0);
+    assert.equal(report.positive_metrics.reliability_score, 0);
+    assert.equal(report.positive_metrics.security_score, 0);
+    assert.equal(report.negative_metrics.reliability_score, 0);
+    assert.equal(report.negative_metrics.security_score, 0);
+    assert.ok(report.negative_evidence.some(line => line.includes('0 execution(s) have a verified runner receipt')));
+    assert.match(report.recommendation, /provisional snapshot only/i);
+    assert.equal(internal.state.recoin_ledger.length, ledgerBefore);
+    assert.deepEqual(internal.state.recoin_wallets.map(wallet => wallet.id).sort(), walletIdsBefore);
+
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
-    assert.ok(persisted.balance_reports.some((item: any) => item.id === report.id));
-    assert.ok(persisted.recoin_ledger.some((entry: any) =>
-      entry.verified_source_id === report.id && entry.issuance_category === 'balance_intelligence'
+    assert.ok(persisted.balance_reports.some((item: any) =>
+      item.id === report.id && item.validation_status === 'pending_review' &&
+      item.neutral_observer_enforced === false && item.recoin_awarded === 0
     ));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === report.id && entry.issuance_category === 'balance_intelligence'
+    ), false);
+
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
-    const restartedState = restarted as unknown as { state: { balance_reports: Array<{ id: string }> } };
-    assert.ok(restartedState.state.balance_reports.some(item => item.id === report.id));
-    assert.ok(restarted.getRecoinState(owner).ledger.some(entry => entry.verified_source_id === report.id));
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    const restartedState = restarted as unknown as { state: { balance_reports: any[] } };
+    const saved = restartedState.state.balance_reports.find(item => item.id === report.id);
+    assert.equal(saved?.validation_status, 'pending_review');
+    assert.equal(saved?.neutral_observer_enforced, false);
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('BALANCE report and RECOIN reward both roll back when the primary commit fails', () => {
+test('BALANCE provisional snapshot rolls back when the primary commit fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-balance-atomic-failure-'));
   try {
     const store = new RecursiveEarthStore({

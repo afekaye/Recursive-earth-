@@ -601,9 +601,7 @@ export const BalanceEvaluationApp: React.FC<{
         },
       });
       setMsg(
-        `BALANCE (${evaluationScope}) report generated: "${res.report.title}" · RECOIN awarded: ${
-          res.report.recoin_awarded || 0
-        }`
+        `BALANCE snapshot "${res.report.title}" recorded as provisional; validation pending; no RECOIN issued.`
       );
       setTitle('Cross-Ecosystem Architecture & Resilience Comparison');
       setTopic('Constructive Release Readiness vs. Failure Stress Margins');
@@ -611,7 +609,7 @@ export const BalanceEvaluationApp: React.FC<{
       setTargetRef('ALL-ECOSYSTEM');
       await onRefresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Unable to generate Balance evaluation.');
+      setErr(error instanceof Error ? error.message : 'Unable to record provisional BALANCE snapshot.');
     } finally {
       setBusy(false);
     }
@@ -680,11 +678,11 @@ export const BalanceEvaluationApp: React.FC<{
         <div className="flex items-center gap-2">
           <Scale className="w-4 h-4 text-violet-400" />
           <h2 className="font-display text-lg font-semibold text-slate-100">
-            BALANCE · Independent Evaluation &amp; Cross-Ecosystem Coordination
+            BALANCE · Provisional Comparison &amp; Cross-Ecosystem Coordination
           </h2>
         </div>
         <span className="text-xs font-mono text-slate-400">
-          Neutral Observer · Does Not Control POSITIVE or NEGATIVE
+          Internal snapshot only · Independent validation pending
         </span>
       </div>
 
@@ -789,7 +787,7 @@ export const BalanceEvaluationApp: React.FC<{
         })}
       </div>
 
-      {/* Neutral Balance Evaluation Generator + RECOIN Intelligence */}
+      {/* Provisional Snapshot Generator · No Automatic RECOIN */}
       <form
         onSubmit={handleRunBalanceEval}
         className="bg-[#0D111A] border border-slate-800 rounded-xl p-5 space-y-3 text-xs"
@@ -797,7 +795,7 @@ export const BalanceEvaluationApp: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-slate-200 flex items-center gap-1.5">
             <Activity className="w-4 h-4 text-violet-400" />
-            <span>Synthesize 3-Level Neutral Comparative Report</span>
+            <span>Record 3-Level Provisional Snapshot</span>
           </span>
           <span className="font-mono text-amber-300">
             RECOIN Balance: {userRecoinBalance} · Cap:{' '}
@@ -850,7 +848,7 @@ export const BalanceEvaluationApp: React.FC<{
           disabled={busy}
           className="px-4 py-2 bg-violet-500 hover:bg-violet-400 disabled:opacity-50 text-slate-950 font-semibold rounded-lg"
         >
-          {busy ? 'Evaluating Both Ecosystems…' : 'Generate Neutral Balance Evaluation'}
+          {busy ? 'Recording Snapshot…' : 'Record Provisional BALANCE Snapshot'}
         </button>
       </form>
 
@@ -873,19 +871,34 @@ export const BalanceEvaluationApp: React.FC<{
               </div>
               <div className="text-right font-mono">
                 <div className="text-violet-300">{new Date(rep.created_at).toLocaleString()}</div>
-                <div className="text-[11px] text-amber-300">
-                  RECOIN Awarded: {rep.recoin_awarded ?? 0}
+                <div className="text-[11px] font-semibold text-amber-300">
+                  {rep.validation_status === 'verified' && rep.neutral_observer_enforced
+                    ? 'Independently validated'
+                    : rep.validation_status === 'rejected'
+                      ? 'Rejected after review'
+                      : rep.validation_status === 'pending_review'
+                        ? 'Pending validation'
+                        : 'Legacy / unverified'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {rep.validation_status === 'verified'
+                    ? `RECOIN issued: ${rep.recoin_awarded ?? 0}`
+                    : `RECOIN recorded: ${rep.recoin_awarded ?? 0} (not independently validated)`}
                 </div>
               </div>
             </div>
 
+            {rep.validation_note && (
+              <p className="text-[11px] text-amber-300">{rep.validation_note}</p>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="p-3 rounded-lg bg-slate-900/70 border border-cyan-500/25 space-y-1.5">
                 <div className="flex justify-between font-mono text-cyan-300 font-semibold">
-                  <span>POSITIVE Evidence</span>
+                  <span>POSITIVE Snapshot Facts</span>
                   <span>
-                    Rel {rep.positive_metrics.reliability_score}% · Sec{' '}
-                    {rep.positive_metrics.security_score}%
+                    {rep.validation_status === 'verified' && rep.neutral_observer_enforced
+                      ? `Rel ${rep.positive_metrics.reliability_score}% · Sec ${rep.positive_metrics.security_score}%`
+                      : 'Scores not validated'}
                   </span>
                 </div>
                 {rep.positive_evidence.map((line) => (
@@ -897,10 +910,11 @@ export const BalanceEvaluationApp: React.FC<{
 
               <div className="p-3 rounded-lg bg-slate-900/70 border border-rose-500/25 space-y-1.5">
                 <div className="flex justify-between font-mono text-rose-300 font-semibold">
-                  <span>NEGATIVE Evidence</span>
+                  <span>NEGATIVE Snapshot Facts</span>
                   <span>
-                    Rel {rep.negative_metrics.reliability_score}% · Sec{' '}
-                    {rep.negative_metrics.security_score}%
+                    {rep.validation_status === 'verified' && rep.neutral_observer_enforced
+                      ? `Rel ${rep.negative_metrics.reliability_score}% · Sec ${rep.negative_metrics.security_score}%`
+                      : 'Scores not validated'}
                   </span>
                 </div>
                 {rep.negative_evidence.map((line) => (
@@ -913,10 +927,10 @@ export const BalanceEvaluationApp: React.FC<{
 
             <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
               <p className="text-amber-300 font-medium">
-                Conflicts: {rep.conflicts_identified.join(' | ')}
+                Potential conflicts (pending validation): {rep.conflicts_identified.join(' | ')}
               </p>
               <p className="text-slate-200">
-                Neutral Recommendation: {rep.recommendation}
+                Provisional recommendation (not validated): {rep.recommendation}
               </p>
             </div>
           </div>
