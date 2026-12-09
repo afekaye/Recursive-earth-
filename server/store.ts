@@ -6213,7 +6213,17 @@ export class RecursiveEarthStore {
         throw new Error(`RECOIN policy field "${field}" must be a finite safe integer; no policy change was applied.`);
       }
     }
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    const stateBeforeBackup = JSON.stringify(this.state);
+    const preOperationBackup = this.createPreOperationBackup(
+      'pre_recoin_policy',
+      owner.email,
+      'updateRecoinPolicy'
+    );
+    if (!preOperationBackup || !this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBeforeBackup) as RecursiveEarthState;
+      throw new Error('RECOIN policy update blocked because the pre-operation backup or its primary audit commit was not confirmed.');
+    }
+    const stateBeforePolicyCommit = JSON.stringify(this.state);
     const current = this.getRecoinState().policy;
     const next: RecoinPolicy = {
       ...current,
@@ -6289,7 +6299,7 @@ export class RecursiveEarthStore {
       updated_at: new Date().toISOString(),
     };
     this.state.recoin_policy = next;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'RECOIN_POLICY_UPDATED',
@@ -6300,6 +6310,11 @@ export class RecursiveEarthStore {
       details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
     });
     this.persistToDisk();
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBeforePolicyCommit) as RecursiveEarthState;
+      throw new Error('RECOIN policy update rolled back because the primary state commit failed.');
+    }
+    void syncAuditLogToSupabase(audit);
     return next;
   }
 
@@ -6570,6 +6585,9 @@ export class RecursiveEarthStore {
     if (decision === 'approve') {
       const policy = this.getRecoinState().policy;
       if (!policy.enabled) return { ok: false, error: 'RECOIN issuance is disabled by Owner policy.' };
+      if (!Number.isSafeInteger(policy.daily_user_cap) || policy.daily_user_cap < 0) {
+        return { ok: false, error: 'RECOIN daily issuance policy is invalid; Owner approval is blocked.' };
+      }
       const recipientRecord = this.state.users.find((user) => user.id === entry.recipient_id);
       if (!recipientRecord) return { ok: false, error: 'RECOIN recipient no longer exists; approval blocked.' };
       const recipient = this.sanitizeUser(recipientRecord);
