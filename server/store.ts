@@ -5683,14 +5683,27 @@ export class RecursiveEarthStore {
     return report;
   }
 
+  private computeCheckpointSnapshotHash(
+    checkpoint: Pick<EcosystemCheckpoint, 'ecosystem_face' | 'sync_revision' | 'descendant_snapshots'>
+  ): string {
+    const payload = {
+      snapshot_scope: 'descendants_only',
+      ecosystem_face: checkpoint.ecosystem_face,
+      sync_revision: checkpoint.sync_revision || 1,
+      descendant_snapshots: checkpoint.descendant_snapshots,
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  }
+
   public createEcosystemCheckpoint(
     face: PrimaryEcosystemId,
     label: string,
     owner: EcosystemUser
-  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string } {
+  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string; warning?: string } {
     if (owner.role !== 'owner') {
-      return { ok: false, error: 'Only Verified Original Owner may create ecosystem checkpoints.' };
+      return { ok: false, error: 'Only the authenticated Owner may create descendant snapshots.' };
     }
+    const stateBefore = JSON.stringify(this.state);
     const faceDescendants = this.state.descendants
       .filter((d) => (d.ecosystem_face || 'positive') === face)
       .map((d) => JSON.parse(JSON.stringify(d)) as DescendantApp);
@@ -5700,17 +5713,31 @@ export class RecursiveEarthStore {
     const cp: EcosystemCheckpoint = {
       id: crypto.randomUUID(),
       ecosystem_face: face,
-      label: label.trim() || `${face.toUpperCase()} Checkpoint (${new Date().toLocaleTimeString()})`,
+      label: label.trim() || `${face.toUpperCase()} Descendant Snapshot (${new Date().toLocaleTimeString()})`,
       created_by: owner.email,
       created_at: new Date().toISOString(),
       sync_revision: this.state.sync_revisions?.descendants || 1,
+      snapshot_scope: 'descendants_only',
+      included_components: ['descendants'],
+      excluded_components: [
+        'quantum_experiments',
+        'connection_channels',
+        'recoin_balances_and_ledger_history',
+        'ucre_records',
+        'backup_archives',
+      ],
       snapshot_summary: {
         descendants_count: faceDescendants.length,
+        // Context counts only; these components are not included in this snapshot.
         experiments_count: faceExperiments.length,
         channels_count: (this.state.connection_channels || []).length,
       },
       descendant_snapshots: faceDescendants,
+      snapshot_hash: '',
+      verification_status: 'hash_recorded_unverified',
+      restore_status: 'not_restored',
     };
+    cp.snapshot_hash = this.computeCheckpointSnapshotHash(cp);
 
     if (!Array.isArray(this.state.ecosystem_checkpoints)) {
       this.state.ecosystem_checkpoints = [];
@@ -5719,18 +5746,23 @@ export class RecursiveEarthStore {
     if (this.state.ecosystem_checkpoints.length > 30) {
       this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
     }
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
-      event_type: 'ECOSYSTEM_CHECKPOINT_CREATED',
+      event_type: 'DESCENDANT_SNAPSHOT_CREATED',
       severity: 'info',
       resource_type: 'ecosystem_checkpoint',
       resource_id: cp.id,
-      outcome: 'allowed',
-      details: `Owner created verified checkpoint "${cp.label}" for ${face.toUpperCase()} (rev=${cp.sync_revision}, ${cp.snapshot_summary.descendants_count} descendants).`,
+      outcome: 'recorded',
+      details: `Owner created descendants-only snapshot "${cp.label}" (hash recorded; restore not yet verified; ${cp.snapshot_summary.descendants_count} descendants). Quantum experiments, channels, RECOIN balances and ledger history, UCRE records and backups are excluded.`,
     });
     this.persistToDisk();
-    return { ok: true, checkpoint: cp };
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBefore) as RecursiveEarthState;
+      return { ok: false, error: 'Descendant snapshot and audit were rolled back because the primary state commit failed.' };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, checkpoint: cp, warning: this.lastPersistError || undefined };
   }
 
   public restoreEcosystemCheckpoint(
@@ -5744,17 +5776,30 @@ export class RecursiveEarthStore {
     displaced_archive?: DisplacedCheckpointArchiveMeta;
     status_code?: 400 | 403 | 404 | 409;
     error?: string;
+    warning?: string;
   } {
     if (owner.role !== 'owner') {
       return {
         ok: false,
         status_code: 403,
-        error: 'Only Verified Original Owner may restore checkpoints.',
+        error: 'Only the authenticated Owner may restore descendant snapshots.',
       };
     }
     const cp = (this.state.ecosystem_checkpoints || []).find((c) => c.id === checkpointId);
     if (!cp) {
       return { ok: false, status_code: 404, error: 'Checkpoint not found.' };
+    }
+    if (
+      cp.snapshot_scope !== 'descendants_only' ||
+      !cp.snapshot_hash ||
+      !Array.isArray(cp.descendant_snapshots) ||
+      cp.snapshot_hash !== this.computeCheckpointSnapshotHash(cp)
+    ) {
+      return {
+        ok: false,
+        status_code: 409,
+        error: 'Checkpoint integrity could not be verified. Missing, legacy or mismatched snapshot hashes are not restorable through this path; create a new hashed descendant snapshot or use a separately verified backup.',
+      };
     }
 
     const liveFaceDescendants = this.state.descendants.filter(
@@ -5924,6 +5969,14 @@ export class RecursiveEarthStore {
         error: 'Checkpoint restore aborted because mandatory pre-operation safety backup failed.',
       };
     }
+    if (!this.lastPersistPrimaryCommitted) {
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: 'Checkpoint restore aborted because the pre-operation backup audit did not commit to primary state.',
+      };
+    }
 
     let displacedArchiveMeta: DisplacedCheckpointArchiveMeta | undefined;
     if (conflicts.length > 0 && options?.force) {
@@ -5974,6 +6027,25 @@ export class RecursiveEarthStore {
     const restoredFaceDescendants = cp.descendant_snapshots.map(
       (d) => JSON.parse(JSON.stringify(d)) as DescendantApp
     );
+    // Preserve the post-backup/archive state so a failed primary restore can
+    // return to it without losing the pre-operation backup or displaced archive.
+    const stateBeforeRestore = JSON.stringify(this.state);
+    const sealsBeforeRestore = new Map(this.descendantSeals);
+    try {
+      for (const d of restoredFaceDescendants) {
+        this.ensureZeroBalanceWallet(`wallet-desc-${d.id}`, 'descendant', d.id, d.name);
+      }
+    } catch (error) {
+      this.state = JSON.parse(stateBeforeRestore) as RecursiveEarthState;
+      this.descendantSeals.clear();
+      for (const [id, seal] of sealsBeforeRestore) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: error instanceof Error ? error.message : 'Restore blocked because RECOIN wallet state could not be verified.',
+      };
+    }
     this.state.descendants = [...otherDescendants, ...restoredFaceDescendants];
 
     if (!Array.isArray(this.state.ucre_records)) this.state.ucre_records = [];
@@ -5981,7 +6053,6 @@ export class RecursiveEarthStore {
     const nowIso = new Date().toISOString();
     for (const d of restoredFaceDescendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
-      this.ensureWallet(`wallet-desc-${d.id}`, 'descendant', d.id, d.name, 0);
       const existingUcre = ucreByCreationId.get(d.id);
       if (!existingUcre) {
         this.state.ucre_records.unshift({
@@ -6007,13 +6078,13 @@ export class RecursiveEarthStore {
           lineage_path: d.lineage_path,
           version: d.version,
           permissions_summary: `policy=${d.access_policy}, export_locked=${d.export_locked}`,
-          lifecycle_stage: 'validated',
+          lifecycle_stage: 'designed',
           provenance_hash: crypto
             .createHash('sha256')
             .update(`${d.id}:${d.name}:${d.version}`)
             .digest('hex')
             .slice(0, 16),
-          testing_status: 'validated',
+          testing_status: 'untested',
           physical_validation_required: false,
           created_at: d.created_at || nowIso,
           updated_at: d.updated_at || nowIso,
@@ -6024,22 +6095,38 @@ export class RecursiveEarthStore {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     this.state.sync_revisions.descendants = (this.state.sync_revisions.descendants || 1) + 1;
 
-    this.recordAudit({
+    cp.verification_status = 'integrity_verified_at_restore';
+    cp.restore_status = 'restored';
+    cp.last_integrity_verified_at = nowIso;
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
-      event_type: 'ECOSYSTEM_CHECKPOINT_RESTORED',
+      event_type: 'DESCENDANT_SNAPSHOT_RESTORED',
       severity: 'critical',
       resource_type: 'ecosystem_checkpoint',
       resource_id: cp.id,
       outcome: 'allowed',
-      details: `Owner restored ${cp.ecosystem_face.toUpperCase()} ecosystem from checkpoint "${cp.label}" (rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}) while preserving UCRE, overrides, wallets, and sibling ecosystem.`,
+      details: `Owner restored descendants from hash-verified snapshot "${cp.label}" (face=${cp.ecosystem_face}, rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}). Quantum experiments, channels, RECOIN balances and ledger history, UCRE records and backups are not restored by this descendants-only snapshot.`,
     });
     this.persistToDisk();
+    if (!this.lastPersistPrimaryCommitted) {
+      this.state = JSON.parse(stateBeforeRestore) as RecursiveEarthState;
+      this.descendantSeals.clear();
+      for (const [id, seal] of sealsBeforeRestore) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: 'Descendant restore was rolled back because the primary state commit failed. The pre-operation backup and any displaced archive remain preserved.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return {
       ok: true,
       checkpoint: cp,
       conflict_report: conflictReport,
       displaced_archive: displacedArchiveMeta,
+      warning: this.lastPersistError || undefined,
     };
   }
 

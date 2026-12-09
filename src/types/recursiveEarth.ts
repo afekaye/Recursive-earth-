@@ -701,6 +701,13 @@ export interface EcosystemCheckpoint {
   created_by: string;
   created_at: string;
   sync_revision?: number;
+  snapshot_scope?: 'descendants_only';
+  included_components?: string[];
+  excluded_components?: string[];
+  snapshot_hash?: string;
+  verification_status?: 'hash_recorded_unverified' | 'integrity_verified_at_restore' | 'integrity_mismatch' | 'legacy_unverified';
+  restore_status?: 'not_restored' | 'restored';
+  last_integrity_verified_at?: string;
   snapshot_summary: {
     descendants_count: number;
     experiments_count: number;
