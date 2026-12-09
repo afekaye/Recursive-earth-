@@ -1232,3 +1232,71 @@ test('legacy global offline receipts without actor and payload provenance requir
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('LOVE submissions remain pending and create no RECOIN award or confirmed valuation before independent validation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-validation-gate-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true, love_contribution_base_reward: 18 }, owner);
+
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[] };
+    };
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const walletIdsBefore = internal.state.recoin_wallets.map(wallet => wallet.id).sort();
+
+    const stewardResult = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Pending steward contribution',
+      description: 'A submitted idea is not independently verified evidence.',
+    }, permittedSteward);
+    const ownerResult = store.submitLoveContribution({
+      love_category: 'solution',
+      title: 'Pending Owner contribution',
+      description: 'Owner authorship is not a separate approval decision.',
+    }, owner);
+
+    for (const result of [stewardResult, ownerResult]) {
+      assert.equal(result.ok, true);
+      assert.equal(result.contribution?.status, 'pending_review');
+      assert.equal(result.contribution?.verified_value_score, 0);
+      assert.equal(result.contribution?.recoin_awarded, 0);
+      assert.equal(result.value_item?.valuation_units, 0);
+      assert.equal(result.value_item?.owner_approved, false,
+        'submission by the Owner is not itself a separate approval decision');
+      assert.equal(result.value_item?.evidence.length, 0,
+        'unvalidated submission text must not be represented as verified evidence');
+      assert.equal(result.ulvees_record?.status, 'pending_review');
+      assert.equal(result.ulvees_record?.recoin_amount, 0);
+    }
+
+    assert.equal(internal.state.recoin_ledger.length, ledgerBefore,
+      'submitting contributions must not issue RECOIN before independent validation');
+    assert.deepEqual(internal.state.recoin_wallets.map(wallet => wallet.id).sort(), walletIdsBefore,
+      'pending submissions must not create or fund wallets');
+
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.love_contributions.length, 2);
+    assert.ok(persisted.love_contributions.every((item: any) => item.status === 'pending_review' && item.recoin_awarded === 0));
+    assert.ok(persisted.value_registry.every((item: any) => item.valuation_units === 0 && item.owner_approved === false));
+    assert.ok(persisted.ulvees_exchanges.every((item: any) => item.status === 'pending_review' && item.recoin_amount === 0));
+
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    assert.equal(restarted.getEconomyOverview(restartedOwner).love_contributions.length, 2);
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
