@@ -2015,7 +2015,24 @@ test('isolated RECOIN transfer protocol reconciles an ambiguous commit after res
   assert.equal(ambiguous.ok, false);
   if (ambiguous.ok) throw new Error('Expected an ambiguous commit result.');
   assert.equal(ambiguous.code, 'commit_ambiguous');
-  assert.equal(model.snapshot().postings.length, 0);
+  assert.throws(() => model.snapshot(), /reload and verify the durable snapshot/i);
+
+  let staleInstanceCommitAttempts = 0;
+  const staleInstanceRetry = await model.transfer({
+    ...request,
+    idempotencyKey: 'request-key-transfer-after-ambiguous',
+    destinationWalletId: 'wallet-b',
+    amount: 1,
+  }, async () => {
+    staleInstanceCommitAttempts++;
+    return 'committed' as const;
+  });
+  assert.equal(staleInstanceRetry.ok, false);
+  if (staleInstanceRetry.ok) throw new Error('Expected stale instance to remain fenced.');
+  assert.equal(staleInstanceRetry.code, 'commit_ambiguous');
+  assert.equal(staleInstanceCommitAttempts, 0);
+  assert.equal(durable.postings.length, 2);
+  assert.equal(durable.receipts.length, 1);
 
   const restarted = new RecoinTransferProtocolPoc(durable);
   let retryCommits = 0;
