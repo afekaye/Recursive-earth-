@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { atomicCreateFile, createBackupBundle, fsyncDirectoryEntry, listBackupManifests, verifyBackupRestorability } from '../server/backupManager.ts';
+import { atomicCreateFile, createBackupBundle, fsyncDirectoryEntry, listBackupManifests, readVerifiedBackupState, verifyBackupRestorability } from '../server/backupManager.ts';
 import type { BackupTriggerKind } from '../src/types/recursiveEarth.ts';
 
 function fixture() {
@@ -22,6 +22,20 @@ function state() {
     descendants: [],
     audit_logs: [],
   };
+}
+
+function restorableState() {
+  return {
+    users: [{ id: 'owner-1', role: 'owner', email: 'owner@example.test' }],
+    policies: {},
+    sectors: [{ id: 'sector-1' }],
+    descendants: [],
+    audit_logs: [],
+  };
+}
+
+function isObjectState(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 async function createMany(backupDir: string, trigger: BackupTriggerKind, count: number) {
@@ -213,6 +227,73 @@ test('backup verification rejects symlinked archives and traversal identifiers',
     fs.symlinkSync(external, archivePath);
     assert.equal(verifyBackupRestorability(manifest.id, box.backupDir).valid_and_recoverable, false);
     assert.equal(verifyBackupRestorability('../outside', box.backupDir).valid_and_recoverable, false);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('verified restore returns the same validated snapshot without reopening backup paths', () => {
+  const box = fixture();
+  try {
+    const originalState = restorableState();
+    const manifest = createBackupBundle({
+      state: originalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.test',
+      backupDir: box.backupDir,
+      reason: 'single verified snapshot regression',
+    });
+    const loaded = readVerifiedBackupState(manifest.id, box.backupDir, isObjectState, originalState);
+    assert.ok(loaded, 'valid backup and exact expected state should be accepted');
+    assert.deepEqual(loaded.state, originalState);
+
+    // Mutating the on-disk names after the call must not alter or replace the
+    // object that was already verified and returned to the restore caller.
+    fs.writeFileSync(path.join(box.backupDir, `${manifest.id}.manifest.json`), '{"id":"substituted"}');
+    fs.writeFileSync(path.join(box.backupDir, manifest.archive_filename), 'substituted archive bytes');
+    assert.deepEqual(loaded.state, originalState);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('verified restore rejects a pre-restore snapshot that differs from the expected live state', () => {
+  const box = fixture();
+  try {
+    const originalState = restorableState();
+    const manifest = createBackupBundle({
+      state: originalState,
+      trigger: 'pre_encrypted_import_restore',
+      actorEmail: 'owner@example.test',
+      backupDir: box.backupDir,
+      reason: 'pre-restore exact-state regression',
+    });
+    const changedExpectedState = { ...originalState, owner_email: 'different@example.test' };
+    const loaded = readVerifiedBackupState(
+      manifest.id,
+      box.backupDir,
+      isObjectState,
+      changedExpectedState
+    );
+    assert.equal(loaded, null, 'pre-restore backup must match the exact expected live-state snapshot');
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('verified restore refuses a corrupted archive rather than returning unverified state', () => {
+  const box = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: restorableState(),
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.test',
+      backupDir: box.backupDir,
+      reason: 'corrupt archive snapshot regression',
+    });
+    fs.writeFileSync(path.join(box.backupDir, manifest.archive_filename), 'corrupted archive bytes');
+    const loaded = readVerifiedBackupState(manifest.id, box.backupDir, isObjectState);
+    assert.equal(loaded, null);
   } finally {
     box.cleanup();
   }
