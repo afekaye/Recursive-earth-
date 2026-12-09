@@ -1182,3 +1182,53 @@ test('offline transaction receipts bind actor and canonical payload across resta
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('legacy global offline receipts without actor and payload provenance require Owner review', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-legacy-offline-receipt-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const internal = store as unknown as {
+      state: { processed_tx_ids: string[]; processed_tx_receipts: any[] };
+      persistToDisk: () => void;
+    };
+    const legacyTransactionId = 'legacy-global-unknown-transaction';
+    internal.state.processed_tx_ids.push(legacyTransactionId);
+    internal.persistToDisk();
+
+    // Simulate a restart from a pre-structured-receipt state file.
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    const beforeDescendants = restarted.listDescendantsForUser(owner).length;
+    const mutation = {
+      id: 'legacy-replay-1',
+      transaction_id: legacyTransactionId,
+      base_revision: restarted.getCurrentDescendantSyncRevision(),
+      endpoint: '/api/descendants',
+      method: 'POST' as const,
+      payload: {
+        name: 'Legacy receipt must not discard this mutation',
+        purpose: 'Actor and original payload cannot be reconstructed from the legacy global ID.',
+      },
+      created_at: new Date().toISOString(),
+      label: 'Legacy receipt provenance test',
+    };
+
+    const result = restarted.reconcileOfflineMutations([mutation], owner);
+    assert.equal(result.results[0].status, 'conflict_review');
+    assert.match(result.results[0].message, /no actor or payload proof/i);
+    assert.equal(restarted.listDescendantsForUser(owner).length, beforeDescendants,
+      'ambiguous legacy receipt must not claim success or apply the queued mutation');
+    const after = restarted as unknown as {
+      state: { processed_tx_ids: string[]; processed_tx_receipts: any[] };
+    };
+    assert.ok(after.state.processed_tx_ids.includes(legacyTransactionId),
+      'preserve the historical global receipt without rewriting it');
+    assert.equal(after.state.processed_tx_receipts.length, 0,
+      'do not manufacture missing actor or payload provenance');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
