@@ -6596,3 +6596,35 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Cycle 249 / PR #74** push run `47899789014` remains queued on `1abe3ba57503f1fac3895930039927961b4074f4` at the last recheck; not verified.
 
 **Next action:** continue with the next independent recovery integrity issue or re-audit Cycle 236/237 prototype interactions for cross-prototype contradictions. Keep all PRs Draft/unmerged; do not merge/rebase/retarget or deploy without Owner authorization.
+
+
+## Continuation update — Cycle 263 legacy offline receipt provenance (supplemental; not a cycle-count acceptance)
+
+**Checkpoint revalidation — 9 December 2026**
+- Canonical accepted tally remains **162/500**; last accepted numbered cycle remains **219**. The canonical ledger still ends its numbered accepted sequence at Cycle 219. Cycles 220–249 remain subject to sequential review and reconciliation; later prototype branches do not become accepted cycles solely because CI passed.
+- No main, production, database/Supabase, protected-root, descendant, backup, permission or deployment change was made in this continuation.
+- Existing daily Africa/Lagos continuation automation was found enabled and triggered once for immediate continuation. No duplicate automation was created.
+
+**Revalidation of existing prototype evidence**
+- Cycle 249 / PR #74: corrected source commit 1abe3ba57503f1fac3895930039927961b4074f4 still has push workflow run 47899789014 in **queued** state; the workflow-jobs endpoint returned no jobs. The final PR head remains unverified. Root cause of the queue stall is not established from available evidence. Remedy: retain the exact source/test ref; inspect Actions service/runner availability and rerun the focused workflow when supported, or execute the exact deterministic Python suite in an isolated environment and preserve command/output. Acceptance requires a completed run on the final source/test content, all tests passing, strict compilation passing and no test skipped as a pass. No branch topology change or repeated no-op commits.
+- Cycle 255 / PR #80: branch head 65c4151014ad7d78da7332c1cd9d1a7fb544cfb4; exact pull-request workflow run 47927110555 succeeded. Persistence/authorization suite log: **101 passed, 0 failed, 0 skipped**; canonical application/server TypeScript validation, server/test TypeScript validation and production build all succeeded. New tests confirmed RECOIN transfer rollback on primary-write failure and committed-but-degraded handling when .last-good promotion fails. Draft/unmerged; prototype only.
+- Cycle 262 / PR #87: branch head 61558981bf1b941c3e6cd077e3449cc87386ed16; exact pull-request workflow run 47933179446 succeeded. Persistence/authorization suite log: **119 passed, 0 failed, 0 skipped**; both TypeScript validations and production build succeeded. Structured actor-bound receipts and canonical request fingerprints are tested across restart and beyond 2,000 receipts. Draft/unmerged; prototype only.
+- Revalidated dependency: server/backupManager.ts atomicWriteFile() still treats directory fsync as best-effort and suppresses its failure. Therefore Cycle 255's successful return from the primary atomic-write helper does not independently prove power-loss durability of the directory entry on every target filesystem. This is a revalidation of the existing durable-write/fsync finding (RE-356), not a new finding or closure. Production transaction guarantees remain gated on explicit durability semantics and platform-specific crash/power-loss qualification.
+
+**Cycle 263 — PR #88: quarantine legacy global offline receipts without provenance**
+- Root cause: Cycle 262 retained a compatibility fallback that returned already_applied_idempotent for a global legacy transaction ID even though that ID carries neither authenticated actor nor original request fingerprint. A colliding/new actor could receive false success and silently lose a queued mutation.
+- Isolated correction: when no structured receipt exists and only the legacy global ID matches, return conflict_review; do not apply the mutation, do not fabricate provenance, and preserve the legacy marker. Normal idempotent success remains bound to a structured receipt matching actor and canonical request fingerprint.
+- Branch: prototype/cycle-263-legacy-offline-receipt-quarantine-2026-12-09; PR #88 (Draft/open/unmerged), head c95e83f577d8f683dcfdacb4e936f71ee1d99c0a, based on Cycle 262 head 61558981bf1b941c3e6cd077e3449cc87386ed16.
+- Files changed: server/store.ts blob c91d72b0ba0c0565367c56c835c3c2ca4d6fb7c4; tests/economyAndAtomicAccess.test.ts blob 4bfc873e807b6e42a21ac3d2bfa0be6e9d41369e.
+- Regression test simulates restart from a legacy-only state and confirms conflict_review, no descendant mutation, preservation of the historical ID and no fabricated structured receipt.
+- Exact-head Actions run 48278213893 completed successfully. Persistence/authorization job log: **120 passed, 0 failed, 0 skipped**, including the new legacy-provenance test. Server/test TypeScript validation, canonical application/server TypeScript validation and production build all succeeded.
+- Independent review of the exact PR diff and Actions logs completed in this continuation. This establishes isolated prototype verification only; PR #88 remains Draft/unmerged and no production integration is authorized by this record.
+- Security/data implications: fail-closed conflict handling may require manual Owner review for legacy queue entries, but avoids falsely acknowledging or silently dropping an action whose actor and payload cannot be proven. A migration is only appropriate where an immutable authoritative record can reconstruct both fields; otherwise preserve the legacy marker and route to Owner review.
+- Acceptance status: isolated correction implemented and exact-head CI verified; independent review performed; canonical cycle acceptance remains **not counted** pending sequential review of Cycles 220–249 and ledger reconciliation.
+
+**Next actions**
+1. Continue sequential review of the existing Cycle 220–262 prototype queue; do not duplicate cycle numbers or promote draft PRs.
+2. Resolve Cycle 249's queued/no-jobs CI blocker using a supported exact-head test execution.
+3. Continue RECOIN compound transaction review and verify all source-plus-reward workflows, transfer idempotency and cross-process serialization.
+4. Resolve RE-356 durability semantics with platform-specific fsync capability reporting, explicit commit receipts and crash/power-loss tests before production integration.
+5. Keep PRs #74–#88 Draft/unmerged; no production, SQL/Supabase, deployment, permissions, backup-retention, canonical-root or protected-descendant changes.
