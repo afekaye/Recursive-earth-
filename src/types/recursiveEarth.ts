@@ -1151,7 +1151,7 @@ export interface UlveesExchangeRecord {
   to_wallet_id: string;
   recoin_amount: number;
   multiplier_note: string;
-  status: 'settled' | 'blocked_policy';
+  status: 'settled' | 'blocked_policy' | 'pending_review';
   created_at: string;
 }
 

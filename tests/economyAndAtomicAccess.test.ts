@@ -423,42 +423,6 @@ test('RECOIN verified rewards, login rewards and transfers roll back completely 
 });
 
 
-test('a verified RECOIN reward never substitutes for explicit Owner approval of a LOVE value item', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-owner-approval-'));
-  try {
-    const store = new RecursiveEarthStore({
-      dataFile: join(root, 'state.json'),
-      backupRoot: join(root, 'backups'),
-    });
-    const users = store.listUsersForOwner();
-    const owner = users.find(user => user.role === 'owner')!;
-    const steward = users.find(user => user.role === 'steward')!;
-    store.updateRecoinPolicy({ enabled: true }, owner);
-
-    const stewardResult = store.submitLoveContribution({
-      love_category: 'idea',
-      title: 'Steward verified idea',
-      description: 'This verified contribution must not imply Owner authorization.',
-    }, steward);
-    assert.equal(stewardResult.ok, true);
-    assert.ok((stewardResult.value_item?.valuation_units ?? 0) > 0);
-    assert.equal(stewardResult.value_item?.owner_approved, false,
-      'a successful RECOIN award is not an Owner approval');
-    assert.equal(stewardResult.value_item?.external_market_claim, false);
-    assert.equal(stewardResult.value_item?.legal_review_status, 'internal_unit_only');
-
-    const ownerResult = store.submitLoveContribution({
-      love_category: 'idea',
-      title: 'Owner approved idea',
-      description: 'Owner-originated contribution is explicitly Owner-authorized.',
-    }, owner);
-    assert.equal(ownerResult.ok, true);
-    assert.equal(ownerResult.value_item?.owner_approved, true);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('pending RECOIN awards preserve requested amounts and require Owner approval or rejection', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-owner-decisions-'));
   try {
@@ -575,8 +539,8 @@ test('pending RECOIN listing and decision endpoints are Owner-only', () => {
 });
 
 
-test('LOVE contribution and its RECOIN award commit together in one durable write', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-atomic-success-'));
+test('LOVE contribution submission and pending records commit together in one durable write without RECOIN issuance', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-pending-atomic-'));
   try {
     const dataFile = join(root, 'state.json');
     const backupRoot = join(root, 'backups');
@@ -584,11 +548,17 @@ test('LOVE contribution and its RECOIN award commit together in one durable writ
     const users = store.listUsersForOwner();
     const owner = users.find(user => user.role === 'owner')!;
     const steward = users.find(user => user.role === 'steward')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
     store.updateRecoinPolicy({ enabled: true, love_contribution_base_reward: 18 }, owner);
 
     const internal = store as unknown as {
+      state: { recoin_ledger: any[] };
       persistToDisk: (targetState?: unknown) => void;
     };
+    const ledgerBefore = internal.state.recoin_ledger.length;
     const originalPersist = internal.persistToDisk;
     let calls = 0;
     internal.persistToDisk = function (targetState) {
@@ -598,37 +568,39 @@ test('LOVE contribution and its RECOIN award commit together in one durable writ
 
     const result = store.submitLoveContribution({
       love_category: 'idea',
-      title: 'Atomic LOVE contribution',
-      description: 'The value record and reward must share one primary commit.',
-    }, steward);
+      title: 'Atomic pending LOVE contribution',
+      description: 'The contribution is pending until evidence and Owner approval are verified.',
+    }, permittedSteward);
 
     internal.persistToDisk = originalPersist;
     assert.equal(result.ok, true);
-    assert.equal(calls, 1, 'award, contribution, ULVEES record and audit must share one persistence attempt');
-    assert.equal(result.contribution?.recoin_awarded, 18);
+    assert.equal(calls, 1, 'submission, pending value record, ULVEES record and audit share one persistence attempt');
+    assert.equal(result.contribution?.status, 'pending_review');
+    assert.equal(result.contribution?.recoin_awarded, 0);
+    assert.equal(result.value_item?.valuation_units, 0);
     assert.equal(result.value_item?.owner_approved, false);
+    assert.equal(result.ulvees_record?.status, 'pending_review');
+    assert.equal(result.ulvees_record?.recoin_amount, 0);
 
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
     assert.ok(persisted.love_contributions.some((item: any) => item.id === result.contribution!.id));
     assert.ok(persisted.value_registry.some((item: any) => item.id === result.value_item!.id));
     assert.ok(persisted.ulvees_exchanges.some((item: any) => item.id === result.ulvees_record!.id));
-    assert.ok(persisted.recoin_ledger.some((item: any) =>
-      item.verified_source_id === result.contribution!.id && item.amount === 18 && item.status === 'awarded'
-    ));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.recoin_ledger.some((item: any) => item.verified_source_id === result.contribution!.id), false);
 
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
-    const ownerView = restarted.getEconomyOverview(owner);
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    const ownerView = restarted.getEconomyOverview(restartedOwner);
     assert.ok(ownerView.love_contributions.some(item => item.id === result.contribution!.id));
     assert.ok(ownerView.value_registry.some(item => item.id === result.value_item!.id));
-    assert.ok(restarted.getRecoinState(owner).ledger.some(item =>
-      item.verified_source_id === result.contribution!.id && item.amount === 18
-    ));
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('LOVE contribution rolls back its reward and all related records when the primary commit fails', () => {
+test('LOVE contribution submission rolls back all pending records when the primary commit fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-atomic-failure-'));
   try {
     const store = new RecursiveEarthStore({
@@ -665,7 +637,7 @@ test('LOVE contribution rolls back its reward and all related records when the p
     assert.equal(calls, 1);
     assert.equal(result.ok, false);
     assert.equal(JSON.stringify(internal.state), before,
-      'failed primary commit must roll back the reward, ledger, contribution, value item, ULVEES and audit together');
+      'failed primary commit must roll back the contribution, pending value item, ULVEES record and audit together');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1228,6 +1200,80 @@ test('legacy global offline receipts without actor and payload provenance requir
       'preserve the historical global receipt without rewriting it');
     assert.equal(after.state.processed_tx_receipts.length, 0,
       'do not manufacture missing actor or payload provenance');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('LOVE submissions remain pending and create no RECOIN award or confirmed valuation before independent validation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-love-validation-gate-'));
+  try {
+    const dataFile = join(root, 'state.json');
+    const backupRoot = join(root, 'backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const users = store.listUsersForOwner();
+    const owner = users.find(user => user.role === 'owner')!;
+    const steward = users.find(user => user.role === 'steward')!;
+    const permittedSteward = {
+      ...steward,
+      permissions: { ...steward.permissions, can_access_recoin: true },
+    } as EcosystemUser;
+    store.updateRecoinPolicy({ enabled: true, love_contribution_base_reward: 18 }, owner);
+
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[] };
+    };
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const walletIdsBefore = internal.state.recoin_wallets.map(wallet => wallet.id).sort();
+
+    const stewardResult = store.submitLoveContribution({
+      love_category: 'idea',
+      title: 'Pending steward contribution',
+      description: 'A submitted idea is not independently verified evidence.',
+    }, permittedSteward);
+    const ownerResult = store.submitLoveContribution({
+      love_category: 'solution',
+      title: 'Pending Owner contribution',
+      description: 'Owner authorship is not a separate approval decision.',
+    }, owner);
+
+    for (const result of [stewardResult, ownerResult]) {
+      assert.equal(result.ok, true);
+      assert.equal(result.contribution?.status, 'pending_review');
+      assert.equal(result.contribution?.verified_value_score, 0);
+      assert.equal(result.contribution?.recoin_awarded, 0);
+      assert.equal(result.value_item?.valuation_units, 0);
+      assert.equal(result.value_item?.owner_approved, false,
+        'submission by the Owner is not itself a separate approval decision');
+      assert.equal(result.value_item?.evidence.length, 0,
+        'unvalidated submission text must not be represented as verified evidence');
+      assert.equal(result.ulvees_record?.status, 'pending_review');
+      assert.equal(result.ulvees_record?.recoin_amount, 0);
+    }
+
+    assert.equal(internal.state.recoin_ledger.length, ledgerBefore,
+      'submitting contributions must not issue RECOIN before independent validation');
+    assert.deepEqual(internal.state.recoin_wallets.map(wallet => wallet.id).sort(), walletIdsBefore,
+      'pending submissions must not create or fund wallets');
+
+    const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.love_contributions.length, 2);
+    const contributionIds = [stewardResult.contribution!.id, ownerResult.contribution!.id];
+    const valueItemIds = [stewardResult.value_item!.id, ownerResult.value_item!.id];
+    const ulveesIds = [stewardResult.ulvees_record!.id, ownerResult.ulvees_record!.id];
+    assert.ok(persisted.love_contributions.filter((item: any) => contributionIds.includes(item.id))
+      .every((item: any) => item.status === 'pending_review' && item.recoin_awarded === 0));
+    assert.ok(persisted.value_registry.filter((item: any) => valueItemIds.includes(item.id))
+      .every((item: any) => item.valuation_units === 0 && item.owner_approved === false));
+    assert.ok(persisted.ulvees_exchanges.filter((item: any) => ulveesIds.includes(item.id))
+      .every((item: any) => item.status === 'pending_review' && item.recoin_amount === 0));
+
+    const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
+    assert.equal(restarted.getEconomyOverview(restartedOwner).love_contributions.length, 2);
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

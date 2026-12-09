@@ -8549,52 +8549,34 @@ export class RecursiveEarthStore {
       };
     }
 
+    // Submission is not independent validation, valuation, or Owner approval.
+    // Until a verified evidence/approval workflow exists, record the contribution
+    // for review but do not create spendable RECOIN or confirmed value.
     const stateBefore = JSON.stringify(this.state);
     const now = new Date().toISOString();
     const contribId = crypto.randomUUID();
     const valId = crypto.randomUUID();
     const ulveesId = crypto.randomUUID();
-    const policy = this.getRecoinState().policy;
-    const baseReward = policy.love_contribution_base_reward ?? 18;
-
-    const valueScore = Math.min(100, 65 + Math.round(description.length / 10));
-    const recoinOut = this.awardVerifiedRecoin({
-      recipient: actor,
-      amount: baseReward,
-      reason: `LOVE ${input.love_category} valued via ULVEES: ${title}`,
-      verified_source_type: 'love_contribution',
-      verified_source_id: contribId,
-      dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
-      issuance_category: 'love_contribution',
-    }, { skipPersist: true });
 
     const valueItem: UniversalValueRegistryItem = {
       id: valId,
       title: `LOVE (${input.love_category}): ${title}`,
       asset_kind: 'love_input',
       ucre_id: null,
-      valuation_units: recoinOut.awardedAmount * 10 || baseReward * 5,
-      valuation_method: 'ULVEES Verified Contribution Heuristic',
-      evidence: [description.slice(0, 140)],
+      valuation_units: 0,
+      valuation_method: 'Pending independent evidence validation and explicit Owner approval; no valuation issued.',
+      evidence: [],
       attribution: actor.email,
       provenance_hash: crypto
         .createHash('sha256')
-        .update(`${valId}:${title}:${actor.email}`)
+        .update(`${valId}:${title}:${actor.email}:${description}`)
         .digest('hex')
         .slice(0, 16),
-      owner_approved: actor.role === 'owner',
+      owner_approved: false,
       external_market_claim: false,
       legal_review_status: 'internal_unit_only',
       created_at: now,
     };
-
-    const userWallet = this.ensureWallet(
-      `wallet-user-${actor.id}`,
-      'user',
-      actor.id,
-      `${actor.display_name} (${actor.role})`,
-      policy.generosity_allocation_per_user ?? 100000
-    );
 
     const ulveesRecord: UlveesExchangeRecord = {
       id: ulveesId,
@@ -8603,10 +8585,10 @@ export class RecursiveEarthStore {
       love_input_id: contribId,
       value_registry_id: valId,
       from_wallet_id: 'wallet-treasury',
-      to_wallet_id: userWallet.id,
-      recoin_amount: recoinOut.awardedAmount,
-      multiplier_note: `LOVE(${input.love_category}) · score=${valueScore}/100`,
-      status: recoinOut.awardedAmount > 0 ? 'settled' : 'blocked_policy',
+      to_wallet_id: `wallet-user-${actor.id}`,
+      recoin_amount: 0,
+      multiplier_note: 'Awaiting independent evidence validation and explicit Owner approval; no RECOIN settlement.',
+      status: 'pending_review',
       created_at: now,
     };
 
@@ -8617,10 +8599,10 @@ export class RecursiveEarthStore {
       love_category: input.love_category,
       title,
       description,
-      verified_value_score: valueScore,
-      recoin_awarded: recoinOut.awardedAmount,
+      verified_value_score: 0,
+      recoin_awarded: 0,
       ulvees_record_id: ulveesId,
-      status: recoinOut.entry?.status === 'blocked_anti_gaming' ? 'rejected_spam' : 'verified',
+      status: 'pending_review',
       created_at: now,
     };
 
@@ -8634,17 +8616,17 @@ export class RecursiveEarthStore {
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
-      event_type: 'ULVEES_LOVE_VALUATION',
+      event_type: 'ULVEES_LOVE_SUBMITTED_FOR_VALIDATION',
       severity: 'info',
       resource_type: 'ulvees',
       resource_id: ulveesId,
-      outcome: recoinOut.awardedAmount > 0 ? 'allowed' : 'recorded',
-      details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
+      outcome: 'recorded',
+      details: `Submitted LOVE (${input.love_category}) "${title}" for independent validation; no RECOIN award or valuation was issued.`,
     });
     this.persistToDisk();
     if (!this.lastPersistPrimaryCommitted) {
       this.state = JSON.parse(stateBefore) as RecursiveEarthState;
-      return { ok: false, error: 'LOVE contribution and associated RECOIN award were rolled back because the primary state commit failed.' };
+      return { ok: false, error: 'LOVE contribution submission was rolled back because the primary state commit failed.' };
     }
     void syncAuditLogToSupabase(audit);
     return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord, warning: this.lastPersistError || undefined };
