@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
 import { RecoinTransferProtocolPoc, createRecoinTransferSnapshot, verifyRecoinTransferSnapshot } from '../server/recoinTransferProtocol.poc';
+import { createRecoinTransferFileCommitAdapter } from '../server/recoinTransferFileStore.poc';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
 function atomicInput(title: string) {
@@ -2235,4 +2236,81 @@ test('isolated RECOIN transfer protocol keeps old idempotency receipts beyond 50
   assert.equal(model.snapshot().receipts.length, 501);
   assert.equal(model.snapshot().postings.length, 1002);
   assert.equal(verifyRecoinTransferSnapshot(model.snapshot()).ok, true);
+});
+
+test('isolated RECOIN file CAS adapter commits atomically, reads back exact bytes and rejects stale revisions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-cas-'));
+  try {
+    const statePath = join(root, 'transfer-state.json');
+    const initial = createRecoinTransferSnapshot([
+      { walletId: 'wallet-a', openingBalance: 100, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+      { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    ]);
+    writeFileSync(statePath, JSON.stringify(initial, null, 2), 'utf8');
+    const adapter = createRecoinTransferFileCommitAdapter(statePath);
+    const request = {
+      actorId: 'owner-1',
+      idempotencyKey: 'file-cas-request-key-0001',
+      sourceWalletId: 'wallet-a',
+      destinationWalletId: 'wallet-b',
+      amount: 12,
+      note: 'File-backed CAS test',
+    };
+
+    const firstInstance = new RecoinTransferProtocolPoc(initial);
+    const committed = await firstInstance.transfer(request, adapter);
+    assert.ok(committed);
+    if (!committed.ok) throw new Error('Expected file-backed CAS commit.');
+    const exactReadBack = readFileSync(statePath, 'utf8');
+    assert.equal(exactReadBack, JSON.stringify(firstInstance.snapshot(), null, 2));
+    const persisted = JSON.parse(exactReadBack);
+    assert.equal(persisted.revision, 1);
+    assert.equal(verifyRecoinTransferSnapshot(persisted).ok, true);
+
+    const staleInstance = new RecoinTransferProtocolPoc(initial);
+    const beforeStaleAttempt = readFileSync(statePath, 'utf8');
+    const stale = await staleInstance.transfer({
+      ...request,
+      idempotencyKey: 'file-cas-request-key-0002',
+      amount: 5,
+      note: 'Stale revision must not overwrite',
+    }, adapter);
+    assert.equal(stale.ok, false);
+    if (stale.ok) throw new Error('Expected stale revision conflict.');
+    assert.equal(stale.code, 'commit_conflict');
+    assert.equal(readFileSync(statePath, 'utf8'), beforeStaleAttempt);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('isolated RECOIN file CAS adapter fails closed when a lock already exists', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-lock-'));
+  try {
+    const statePath = join(root, 'transfer-state.json');
+    const lockPath = `${statePath}.lock`;
+    const initial = createRecoinTransferSnapshot([
+      { walletId: 'wallet-a', openingBalance: 40, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+      { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    ]);
+    writeFileSync(statePath, JSON.stringify(initial, null, 2), 'utf8');
+    writeFileSync(lockPath, 'synthetic lock holder', 'utf8');
+    const before = readFileSync(statePath, 'utf8');
+    const model = new RecoinTransferProtocolPoc(initial);
+    const result = await model.transfer({
+      actorId: 'owner-1',
+      idempotencyKey: 'file-lock-request-key-0001',
+      sourceWalletId: 'wallet-a',
+      destinationWalletId: 'wallet-b',
+      amount: 4,
+      note: 'Lock contention test',
+    }, createRecoinTransferFileCommitAdapter(statePath));
+    assert.equal(result.ok, false);
+    if (result.ok) throw new Error('Expected existing lock rejection.');
+    assert.equal(result.code, 'commit_conflict');
+    assert.equal(readFileSync(statePath, 'utf8'), before);
+    assert.equal(readFileSync(lockPath, 'utf8'), 'synthetic lock holder');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
