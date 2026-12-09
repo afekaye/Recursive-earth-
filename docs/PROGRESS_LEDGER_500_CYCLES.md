@@ -6700,6 +6700,47 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 **Current continuation checkpoint**
 - PRs #74–#91 remain Draft/open/unmerged; no PR has been merged in this continuation.
 - Main branch remains b26e12c1ec15377759ac540bac60be9c15c77473; no production changes.
-- Canonical accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototype cycles 263–266 have verified isolated deliverables but are not counted as canonical accepted cycles.
+- Canonical accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototype cycles 263–268 have verified isolated deliverables but are not counted as canonical accepted cycles.
 - Cycle 249 / PR #74 workflow run 47899789014 remains queued with no jobs at latest verified check; root cause is not established. Exact-head verification remains blocked.
 - No SQL/Supabase, production database, backups, canonical roots, protected descendants, permissions, deployment or release changed.
+
+
+## Continuation update — Cycles 267–268 exact-head verification (supplemental; not canonical cycle acceptance)
+
+**Cycle 267 — PR #92: BALANCE provisional report/evidence gate**
+- Branch: prototype/cycle-267-balance-evidence-validation-gate-2026-12-09.
+- Exact head: fc04bed2b92324be0b9e833e8157bf3cfc0fe499.
+- Revalidated RE-211 and related reward provenance; no new issue ID.
+- Root cause: createBalanceComparison() used fixed constants, record counts and unverified legacy sandbox scores; defaulted resilience to 90 with no sandbox; claimed neutral_observer_enforced=true; and issued RECOIN merely for generating a report.
+- Correction: report status pending_review; no RECOIN or wallet/ledger mutation; no neutral-observer claim; unmeasured reliability/security scores are zero and UI labels them unvalidated; only sandbox runs with executed + verified + rollback_verified evidence count as verified runner receipts; snapshot facts/conflicts/recommendations are provisional.
+- Files: server/store.ts; src/types/recursiveEarth.ts; tests/economyAndAtomicAccess.test.ts; src/components/desktop/DualEcosystemApps.tsx.
+- Exact-head Actions run 48281615303 succeeded: **121 passed, 0 failed, 0 skipped**; both TypeScript validations and production build passed.
+- PR #92 remains Draft/open/unmerged. Future rewards require an independent neutral-observer workflow, immutable snapshot/evidence hash, evaluator identity, method, policy version and explicit Owner approval.
+
+**Cycle 268 — PR #93: descendant checkpoint scope, integrity and restore safety**
+- Branch: prototype/cycle-268-checkpoint-integrity-scope-2026-12-09.
+- Exact final head: 7e6f93ffcec17a7b0e39e6e12e9412e9c8101efd.
+- Root cause: the prior “ecosystem checkpoint” captured descendants only, had no integrity hash, could restore altered snapshot content, used ensureWallet() during restore, recreated missing UCRE records as validated without tests, and used multiple persistence writes for state/audit.
+- Correction: explicitly descendants_only scope; records included/excluded components; SHA-256 content digest covers scope, face, sync revision and descendant payload; restore blocks missing/legacy/mismatched hashes before backup or mutation; successful restore records integrity_verified_at_restore; restore uses zero-balance-only wallet helper; newly recreated UCRE is designed/untested; checkpoint creation is one primary state+audit commit; restore uses a separate pre-operation backup followed by one primary state+restore-audit commit, with rollback on primary commit failure.
+- UI explicitly states excluded quantum experiments, connection channels, RECOIN balances/ledger history, UCRE records and backup archives. A safe zero-balance descendant wallet shell may be created. The SHA-256 content digest is not a signed/authenticated backup and is not a separate restore drill.
+- Legacy checkpoints without new hash/scope metadata are blocked; use a new hashed snapshot or a separately verified backup. No silent hash inference/migration.
+- Files: server/store.ts; src/types/recursiveEarth.ts; src/components/desktop/DualEcosystemApps.tsx; tests/economyAndAtomicAccess.test.ts.
+- Exact-head Actions run 48282966072 succeeded: **126 passed, 0 failed, 0 skipped**; both TypeScript validations and production build passed.
+- Tests cover atomic checkpoint creation, hash mismatch and legacy-hash refusal before mutation, valid restore, UCRE untested preservation and rollback after a failed restore commit.
+- PR #93 remains Draft/open/unmerged. No production restore or protected data changed.
+
+**Next independent task — proposed Cycle 269: backup manager and restore-path security audit**
+- Inspect actual server/backupManager.ts, store backup import/export/restore methods, path construction, archive extraction, manifest validation, symlink handling, size limits, checksum coverage, atomic write/rename, directory fsync and failure rollback.
+- Revalidate RE-356 and any related backup findings before assigning new IDs.
+- Safe scope: read-only inspection first; isolated tests/prototype only. No production restore, backup deletion/overwrite, database change or deployment.
+- Required solution: reject path traversal and symlink escapes; verify manifest-to-payload completeness and hashes before any write; stage restore in an isolated temporary location; validate schema/limits; create and verify a pre-operation backup; atomically promote only after all checks; preserve the prior primary and last-good state on failure; report directory-fsync limitations honestly.
+- Acceptance: tampered, truncated, oversized, path-traversal, symlink and interrupted-write fixtures all fail closed; valid backup round-trip succeeds in a temporary directory; prior state remains byte-for-byte intact after rejected restore; exact-head CI, both TypeScript validations, production build and independent review pass.
+- Owner approval: any production restore or replacement remains Owner-only and is not authorized by this prototype request.
+
+**Canonical progress status**
+- Accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototype cycles 263–268 have verified isolated deliverables but are not automatically counted as canonical accepted cycles.
+- PRs #74–#93 remain Draft/open/unmerged. No production branch merge or deployment authorized.
+- Cycle 249 / PR #74 workflow run 47899789014 was last observed queued with no jobs; recheck before claiming current status.
+- Main branch remains b26e12c1ec15377759ac540bac60be9c15c77473 at the last recorded check.
+- Global RE-284/RE-117 wallet bootstrap issue remains open outside the local descendant-creation/restore containment; startup and other ensureWallet() paths still need a separate Owner-reviewed remediation.
+- No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
