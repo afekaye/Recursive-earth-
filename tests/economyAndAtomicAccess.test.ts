@@ -1619,3 +1619,69 @@ test('valid descendant snapshot restore verifies the hash, preserves untested UC
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('checkpoint restore rolls back state and seals when the restore primary commit fails after pre-operation backup', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-snapshot-restore-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const created = store.createDescendant({
+      name: 'Restore failure descendant',
+      purpose: 'Test atomic rollback after a failed checkpoint restore commit.',
+      sector_id: '20000000-0000-4000-8000-000000000004',
+      ecosystem_face: 'positive',
+      parent_descendant_id: null,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: false, allow_export: false, allow_reverse_engineering: false,
+        allow_commercialization: false, allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'Test runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+    assert.equal(created.ok, true);
+    const checkpoint = store.createEcosystemCheckpoint('positive', 'Restore failure snapshot', owner).checkpoint!;
+    const internal = store as unknown as {
+      state: unknown;
+      descendantSeals: Map<string, unknown>;
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    let postBackupState = '';
+    const sealsBefore = internal.descendantSeals.size;
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      if (calls === 1) {
+        originalPersist.call(store, targetState);
+        postBackupState = JSON.stringify(internal.state);
+      } else {
+        internal.lastPersistPrimaryCommitted = false;
+        internal.lastPersistError = 'injected restore primary write failure';
+      }
+    };
+
+    const result = store.restoreEcosystemCheckpoint(checkpoint.id, owner);
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+
+    assert.equal(calls, 2);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /primary state commit failed/i);
+    assert.equal(JSON.stringify(internal.state), postBackupState,
+      'failed restore must roll back to the state after the durable pre-operation backup audit');
+    assert.equal(internal.descendantSeals.size, sealsBefore);
+    const currentCheckpoint = (internal.state as any).ecosystem_checkpoints.find((item: any) => item.id === checkpoint.id);
+    assert.equal(currentCheckpoint?.verification_status, 'hash_recorded_unverified');
+    assert.equal(currentCheckpoint?.restore_status, 'not_restored');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
