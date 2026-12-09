@@ -2132,6 +2132,19 @@ test('isolated RECOIN transfer protocol detects journal tampering and wallet pro
   assert.equal(verifyRecoinTransferSnapshot(tamperedProjection).ok, false);
 });
 
+test('isolated RECOIN transfer protocol rejects malformed persisted snapshot record shapes without throwing', () => {
+  const malformedSnapshots = [
+    { schemaVersion: 1, wallets: [null], postings: [], receipts: [] },
+    { schemaVersion: 1, wallets: [], postings: [null], receipts: [] },
+    { schemaVersion: 1, wallets: [], postings: [], receipts: [null] },
+  ];
+  for (const malformed of malformedSnapshots) {
+    const result = verifyRecoinTransferSnapshot(malformed as unknown as ReturnType<typeof createRecoinTransferSnapshot>);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.length > 0);
+  }
+});
+
 test('isolated RECOIN transfer protocol keeps old idempotency receipts beyond 500 later transfers', async () => {
   const initial = createRecoinTransferSnapshot([
     { walletId: 'wallet-a', openingBalance: 1000, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
