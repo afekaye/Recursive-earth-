@@ -15,7 +15,7 @@ export type OfflineOutboxRequest = { transactionId: string; operation: OfflineOu
 export type OfflineQueueResult =
   | { ok: true; entry: OfflineOutboxEntry; replay: boolean }
   | { ok: false; code: 'invalid_request' | 'idempotency_conflict' | 'actor_mismatch' | 'payload_tampered' | 'receipt_invalid'; message: string };
-export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: string; transactionId: string; payloadHash: string; status: 'committed'; durable: true };
+export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: string; transactionId: string; payloadHash: string; status: 'committed'; durable: true; signature: string };
 export type DurableOfflineReceiptVerifier = (receipt: DurableOfflineServerReceipt, expected: { ownerUserId: string; transactionId: string; payloadHash: string }) => boolean;
 
 function canonicalJson(value: unknown): string {
