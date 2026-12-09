@@ -564,7 +564,7 @@ export const BalanceEvaluationApp: React.FC<{
   const [evaluationScope, setEvaluationScope] = useState<BalanceEvaluationScope>('ecosystem');
   const [targetRef, setTargetRef] = useState('ALL-ECOSYSTEM');
   const [busy, setBusy] = useState(false);
-  const [checkpointLabel, setCheckpointLabel] = useState('Pre-Evolution Verified Baseline');
+  const [checkpointLabel, setCheckpointLabel] = useState('Pre-Evolution Descendant Snapshot');
   const [checkpointFace, setCheckpointFace] = useState<PrimaryEcosystemId>('positive');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -573,7 +573,7 @@ export const BalanceEvaluationApp: React.FC<{
       topic !== 'Constructive Release Readiness vs. Failure Stress Margins' ||
       evaluationScope !== 'ecosystem' ||
       targetRef !== 'ALL-ECOSYSTEM' ||
-      checkpointLabel !== 'Pre-Evolution Verified Baseline' ||
+      checkpointLabel !== 'Pre-Evolution Descendant Snapshot' ||
       checkpointFace !== 'positive',
     onDirtyChange
   );
@@ -645,9 +645,9 @@ export const BalanceEvaluationApp: React.FC<{
         }
       );
       setMsg(
-        `Created checkpoint "${res.checkpoint.label}" (${res.checkpoint.snapshot_summary.descendants_count} descendants).`
+        `Created descendants-only snapshot "${res.checkpoint.label}" (${res.checkpoint.snapshot_summary.descendants_count} descendants). Hash recorded; restore not yet verified.`
       );
-      setCheckpointLabel('Pre-Evolution Verified Baseline');
+      setCheckpointLabel('Pre-Evolution Descendant Snapshot');
       setCheckpointFace('positive');
       await onRefresh();
     } catch (error) {
@@ -664,7 +664,7 @@ export const BalanceEvaluationApp: React.FC<{
         { method: 'POST' }
       );
       setMsg(
-        `Restored ${res.checkpoint.ecosystem_face.toUpperCase()} face cleanly from "${res.checkpoint.label}".`
+        `Restored descendants from hash-verified snapshot "${res.checkpoint.label}". Excluded ecosystem components were not restored.`
       );
       await onRefresh();
     } catch (error) {
@@ -943,10 +943,15 @@ export const BalanceEvaluationApp: React.FC<{
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-amber-200 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-amber-400" />
-              <span>Owner-Verified Ecosystem Checkpoints &amp; Rollback Recovery</span>
+              <span>Owner-Created Descendant Snapshots &amp; Restore</span>
             </span>
             <span className="font-mono text-slate-400">{checkpoints.length} Saved</span>
           </div>
+          <p className="text-[10px] leading-relaxed text-slate-400">
+            This snapshot contains descendant records only. Quantum experiments, connection channels,
+            RECOIN wallets, UCRE records and backup archives are excluded; it is not a full ecosystem backup.
+            A recorded hash is not a restore test.
+          </p>
 
           <div className="flex flex-wrap gap-2.5">
             <select
@@ -961,7 +966,7 @@ export const BalanceEvaluationApp: React.FC<{
               type="text"
               value={checkpointLabel}
               onChange={(e) => setCheckpointLabel(e.target.value)}
-              placeholder="Checkpoint label"
+              placeholder="Descendant snapshot label"
               className="flex-1 min-w-[200px] px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100"
             />
             <button
@@ -970,7 +975,7 @@ export const BalanceEvaluationApp: React.FC<{
               className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-lg flex items-center gap-1.5"
             >
               <ArchiveRestore className="w-3.5 h-3.5" />
-              <span>Create Signed Checkpoint</span>
+              <span>Create Descendant Snapshot</span>
             </button>
           </div>
 
@@ -986,8 +991,18 @@ export const BalanceEvaluationApp: React.FC<{
                       [{cp.ecosystem_face.toUpperCase()}] {cp.label}
                     </p>
                     <p className="font-mono text-slate-500">
-                      {cp.snapshot_summary.descendants_count} descendants ·{' '}
+                      Descendants only · {cp.snapshot_summary.descendants_count} descendants ·{' '}
                       {new Date(cp.created_at).toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[10px] text-amber-300">
+                      {cp.verification_status === 'integrity_verified_at_restore'
+                        ? 'Snapshot integrity verified during restore'
+                        : cp.verification_status === 'hash_recorded_unverified'
+                          ? 'Hash recorded · restore not yet verified'
+                          : 'Legacy snapshot · integrity not verified'}
+                    </p>
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Excluded: {(cp.excluded_components || ['not recorded']).join(', ')}
                     </p>
                   </div>
                   <button
@@ -996,7 +1011,7 @@ export const BalanceEvaluationApp: React.FC<{
                     className="px-3 py-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 flex items-center gap-1"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Restore {cp.ecosystem_face.toUpperCase()}</span>
+                    <span>Restore Descendant Snapshot</span>
                   </button>
                 </div>
               ))}
