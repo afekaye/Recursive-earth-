@@ -120,6 +120,7 @@ import {
   readArchivedAuditEntries,
   readAuditArchiveSummary,
   recoverStateFromBackups,
+  readVerifiedBackupState,
   sha256Hex,
   verifyBackupRestorability,
 } from './backupManager.ts';
@@ -8918,6 +8919,11 @@ export class RecursiveEarthStore {
       // candidate's merged audit history, while retaining pre-write disk bytes.
       previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
 
+      // Capture the exact state createPreOperationBackup serializes. That
+      // helper appends its own BACKUP_PRE_OP_CREATED audit event only after
+      // writing the archive, so this snapshot intentionally excludes that
+      // later event while including the Owner approval event above.
+      const preRestoreSnapshot = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
         owner.email,
@@ -8938,6 +8944,23 @@ export class RecursiveEarthStore {
           ok: false,
           error: 'Aborted restoration because mandatory pre-restore local backup failed.',
         };
+      }
+
+      // Independently reopen the newly created pre-restore backup through the
+      // single-snapshot verifier. It must validate its manifest, archive digest,
+      // gzip payload, state digest, reconstructed JSON, structure and counts.
+      // The reconstructed state must exactly match the in-memory state captured
+      // immediately before backup creation; otherwise no restore may proceed.
+      const verifiedPreRestore = readVerifiedBackupState<RecursiveEarthState>(
+        preRestoreBackup.id,
+        this.localBackupDir,
+        isValidLoadedState,
+        preRestoreSnapshot
+      );
+      if (!verifiedPreRestore) {
+        throw new Error(
+          'Mandatory pre-restore backup failed independent verification or did not match the exact pre-restore state snapshot.'
+        );
       }
 
       if (!fs.existsSync(staged.stagedFilePath)) {

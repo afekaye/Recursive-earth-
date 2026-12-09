@@ -23,8 +23,6 @@ import type {
 } from '../src/types/recursiveEarth.ts';
 
 const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
-const MAX_MANUAL_BACKUPS = 50;
-const MAX_PREOP_BACKUPS = 80;
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -42,6 +40,33 @@ export function hashFileSha256Sync(filePath: string): string {
     return hash.digest('hex');
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/**
+ * Flush a directory entry after rename/link/unlink operations.
+ * I/O, capacity, permission, unknown, and unsupported-operation errors all
+ * propagate. Unsupported directory fsync is a fail-closed durability blocker.
+ */
+export function fsyncDirectoryEntry(dir: string, sync: (fd: number) => void = fs.fsyncSync): void {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(dir, 'r');
+    sync(fd);
+    return;
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err
+      ? String((err as NodeJS.ErrnoException).code)
+      : '';
+    if (['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(code)) {
+      const unsupported = new Error('Directory fsync is unsupported; backup durability cannot be confirmed.') as NodeJS.ErrnoException;
+      unsupported.code = 'DIR_FSYNC_UNSUPPORTED';
+      (unsupported as NodeJS.ErrnoException & { cause?: unknown }).cause = err;
+      throw unsupported;
+    }
+    throw err;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
@@ -68,17 +93,8 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
 
     fs.renameSync(tmpPath, targetPath);
 
-    // Best-effort directory entry flush where supported by host OS/filesystem
-    try {
-      const dirFd = fs.openSync(dir, 'r');
-      try {
-        fs.fsyncSync(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
-      }
-    } catch {
-      // Directory fsync is unsupported on some platforms/containers
-    }
+    // A real directory durability failure is not safe to silently ignore.
+    fsyncDirectoryEntry(dir);
   } catch (err) {
     if (fd !== null) {
       try {
@@ -97,6 +113,67 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
     throw err;
   }
 }
+
+/**
+ * Atomically publishes a new file without replacing any existing path.
+ * The temporary file is fully written and fsynced before a same-directory
+ * hard link creates the final name. Filesystems without hard-link support
+ * fail closed rather than falling back to an overwrite-capable rename.
+ */
+export function atomicCreateFile(targetPath: string, content: string | Buffer): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(
+    dir,
+    `${base}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(8).toString('hex')}`
+  );
+  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+
+  let fd: number | null = null;
+  let published = false;
+  try {
+    fd = fs.openSync(tmpPath, 'wx', 0o600);
+    let offset = 0;
+    while (offset < buf.length) {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+
+    // linkSync is an atomic create-if-absent operation; EEXIST never replaces
+    // an existing backup or manifest.
+    fs.linkSync(tmpPath, targetPath);
+    published = true;
+
+    // Persist the newly published directory entry before removing the
+    // temporary hard-link name. On a real fsync failure, leave both names in
+    // place so recovery can inspect the content; never delete the published file.
+    fsyncDirectoryEntry(dir);
+
+    // Remove only this function's temporary name.
+    fs.unlinkSync(tmpPath);
+    fsyncDirectoryEntry(dir);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Preserve the original error.
+      }
+    }
+    if (!published) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Preserve the original error and never touch the final target.
+      }
+    }
+    throw err;
+  }
+}
+
 
 export function computeStateRecordCounts(state: unknown): BackupRecordCounts {
   const s = (state && typeof state === 'object' ? state : {}) as Record<string, unknown>;
@@ -271,33 +348,6 @@ export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo
   return results.sort((a, b) => (a.quarantined_at < b.quarantined_at ? 1 : -1));
 }
 
-function pruneBackups(backupDir: string): void {
-  const manifests = listBackupManifests(backupDir);
-  const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
-  const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
-
-  const removeManifest = (m: BackupManifest) => {
-    try {
-      const archivePath = path.join(backupDir, m.archive_filename);
-      const manifestPath = path.join(backupDir, `${m.id}.manifest.json`);
-      if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
-      if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
-    } catch {
-      // Retention cleanup is best-effort
-    }
-  };
-
-  if (manuals.length > MAX_MANUAL_BACKUPS) {
-    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) {
-      removeManifest(stale);
-    }
-  }
-  if (preOps.length > MAX_PREOP_BACKUPS) {
-    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) {
-      removeManifest(stale);
-    }
-  }
-}
 
 export function createBackupBundle(params: {
   state: unknown;
@@ -313,7 +363,7 @@ export function createBackupBundle(params: {
 
   const now = new Date().toISOString();
   const safeTs = now.replace(/[:.]/g, '-');
-  const rand = crypto.randomBytes(3).toString('hex');
+  const rand = crypto.randomBytes(16).toString('hex');
   const id = `bk_${safeTs}_${trigger}_${rand}`;
   const archiveFilename = `${id}.json.gz`;
 
@@ -339,10 +389,45 @@ export function createBackupBundle(params: {
     last_verification: null,
   };
 
-  atomicWriteFile(path.join(backupDir, archiveFilename), gzBuf);
-  atomicWriteFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
-  pruneBackups(backupDir);
+  atomicCreateFile(path.join(backupDir, archiveFilename), gzBuf);
+  atomicCreateFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
+  // Owner preservation policy: backups are append-only. Never prune or unlink older
+  // backup archives/manifests automatically. Capacity management must pause new
+  // backup creation or request Owner-approved storage expansion, not delete history.
   return manifest;
+}
+
+/**
+ * Read a backup file without following a symlink and only from the resolved
+ * backup directory. The opened inode must match the lstat result.
+ */
+function readBackupFileNoFollow(backupDir: string, filename: string): Buffer {
+  if (!filename || filename !== path.basename(filename) || filename.includes('\\\\') || filename.includes('..')) {
+    throw new Error('Rejected unsafe backup filename.');
+  }
+  const realDir = fs.realpathSync(backupDir);
+  const dirStat = fs.statSync(realDir);
+  if (!dirStat.isDirectory()) throw new Error('Backup path is not a directory.');
+  const target = path.resolve(realDir, filename);
+  const relative = path.relative(realDir, target);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Backup file escaped the backup directory.');
+  }
+  const before = fs.lstatSync(target);
+  if (!before.isFile() || before.isSymbolicLink()) {
+    throw new Error('Backup entry is not a regular non-symlink file.');
+  }
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const fd = fs.openSync(target, fs.constants.O_RDONLY | noFollow);
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error('Backup file changed while it was being opened.');
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export function listBackupManifests(backupDir: string): BackupManifest[] {
@@ -353,10 +438,18 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
   for (const name of entries) {
     if (!name.endsWith('.manifest.json')) continue;
     try {
-      const parsed = JSON.parse(
-        fs.readFileSync(path.join(backupDir, name), 'utf-8')
-      ) as BackupManifest;
-      if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
+      const id = name.slice(0, -'.manifest.json'.length);
+      if (!SAFE_BACKUP_ID_REGEX.test(id) || name !== `${id}.manifest.json`) continue;
+      const parsed = JSON.parse(readBackupFileNoFollow(backupDir, name).toString('utf-8')) as BackupManifest;
+      if (
+        parsed &&
+        parsed.id === id &&
+        parsed.archive_filename === `${id}.json.gz` &&
+        typeof parsed.archive_sha256 === 'string' &&
+        /^[a-f0-9]{64}$/i.test(parsed.archive_sha256) &&
+        typeof parsed.state_sha256 === 'string' &&
+        /^[a-f0-9]{64}$/i.test(parsed.state_sha256)
+      ) {
         manifests.push(parsed);
       }
     } catch {
@@ -367,10 +460,10 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
   return manifests.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-export function verifyBackupRestorability(
+function verifyBackupSnapshot(
   backupId: string,
   backupDir: string
-): BackupVerificationReport {
+): { report: BackupVerificationReport; state: unknown | null } {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
   const errors: string[] = [];
@@ -390,6 +483,7 @@ export function verifyBackupRestorability(
   if (!SAFE_BACKUP_ID_REGEX.test(backupId)) {
     errors.push('Invalid backup ID format.');
     return {
+      report: {
       backup_id: backupId,
       verified_at: verifiedAt,
       valid_and_recoverable: false,
@@ -405,6 +499,8 @@ export function verifyBackupRestorability(
       reconstructed_counts: null,
       checks: [{ name: 'backup_id', passed: false, detail: 'Rejected unsafe backup identifier.' }],
       errors,
+      },
+      state: null,
     };
   }
 
@@ -413,15 +509,17 @@ export function verifyBackupRestorability(
     if (!fs.existsSync(manifestPath)) {
       throw new Error('Manifest sidecar file does not exist.');
     }
-    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    const parsedManifest = JSON.parse(readBackupFileNoFollow(backupDir, `${backupId}.manifest.json`).toString('utf-8')) as BackupManifest;
     if (
       !parsedManifest ||
       parsedManifest.id !== backupId ||
-      !parsedManifest.archive_filename ||
-      !parsedManifest.archive_sha256 ||
-      !parsedManifest.state_sha256
+      parsedManifest.archive_filename !== `${backupId}.json.gz` ||
+      typeof parsedManifest.archive_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(parsedManifest.archive_sha256) ||
+      typeof parsedManifest.state_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(parsedManifest.state_sha256)
     ) {
-      throw new Error('Manifest sidecar is missing required checksum or archive fields.');
+      throw new Error('Manifest sidecar failed strict identity or checksum validation.');
     }
     manifest = parsedManifest;
     manifestOk = true;
@@ -438,9 +536,9 @@ export function verifyBackupRestorability(
 
   let gzBuf: Buffer | null = null;
   if (manifest) {
-    const safeArchiveName = path.basename(manifest.archive_filename);
+    const safeArchiveName = `${backupId}.json.gz`;
     const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
+    if (manifest.archive_filename !== safeArchiveName || !fs.existsSync(archivePath)) {
       const msg = `Archive file ${manifest.archive_filename} not found.`;
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
@@ -452,19 +550,25 @@ export function verifyBackupRestorability(
         detail: `Archive ${safeArchiveName} present on disk.`,
       });
 
-      gzBuf = fs.readFileSync(archivePath);
-      const actualArchiveSha = sha256Hex(gzBuf);
-      if (actualArchiveSha === manifest.archive_sha256) {
-        archiveChecksumOk = true;
-        checks.push({
-          name: 'archive_sha256',
-          passed: true,
-          detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
-        });
-      } else {
-        const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
+      try {
+        gzBuf = readBackupFileNoFollow(backupDir, safeArchiveName);
+        const actualArchiveSha = sha256Hex(gzBuf);
+        if (actualArchiveSha === manifest.archive_sha256) {
+          archiveChecksumOk = true;
+          checks.push({
+            name: 'archive_sha256',
+            passed: true,
+            detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
+          });
+        } else {
+          const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
+          errors.push(msg);
+          checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to safely open backup archive.';
         errors.push(msg);
-        checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+        checks.push({ name: 'archive_read', passed: false, detail: msg });
       }
     }
   }
@@ -629,35 +733,34 @@ export function verifyBackupRestorability(
     errors,
   };
 
-  if (manifest && fs.existsSync(manifestPath)) {
-    try {
-      const updatedManifest: BackupManifest = {
-        ...manifest,
-        last_verified_at: verifiedAt,
-        last_verification: report,
-      };
-      atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
-    } catch {
-      // Do not fail report return if manifest metadata update cannot persist
-    }
-  }
+  // Manifests are immutable. Verification outcomes are returned to the caller;
+  // they must not rewrite or replace the original manifest bytes. A separate
+  // append-only receipt can be introduced without changing backup identity.
 
-  return report;
+  return { report, state: validAndRecoverable ? parsedState : null };
+}
+
+export function verifyBackupRestorability(
+  backupId: string,
+  backupDir: string
+): BackupVerificationReport {
+  return verifyBackupSnapshot(backupId, backupDir).report;
 }
 
 export function readVerifiedBackupState<T>(
   backupId: string,
   backupDir: string,
-  validateState: (obj: unknown) => obj is T
+  validateState: (obj: unknown) => obj is T,
+  expectedState?: unknown
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir);
-  if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  const snapshot = verifyBackupSnapshot(backupId, backupDir);
+  if (!snapshot.report.valid_and_recoverable || snapshot.state === null) return null;
+  if (!validateState(snapshot.state)) return null;
+  if (
+    expectedState !== undefined &&
+    sha256Hex(JSON.stringify(snapshot.state, null, 2)) !== sha256Hex(JSON.stringify(expectedState, null, 2))
+  ) return null;
+  return { state: snapshot.state, report: snapshot.report };
 }
 
 export function recoverStateFromBackups<T>(params: {
