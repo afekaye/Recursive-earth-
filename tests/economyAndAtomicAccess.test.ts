@@ -1588,13 +1588,15 @@ test('valid descendant snapshot restore verifies the hash, preserves untested UC
     assert.equal(created.ok, true);
     const checkpoint = store.createEcosystemCheckpoint('positive', 'Valid restore snapshot', owner).checkpoint!;
     const internal = store as unknown as {
-      state: { ucre_records: any[]; ecosystem_checkpoints: any[] };
+      state: { ucre_records: any[]; ecosystem_checkpoints: any[]; audit_logs: any[] };
       persistToDisk: (targetState?: unknown) => void;
     };
     const originalPersist = internal.persistToDisk;
     let restorePersistCalls = 0;
+    const persistedSnapshots: any[] = [];
     internal.persistToDisk = function (targetState) {
       restorePersistCalls++;
+      persistedSnapshots.push(JSON.parse(JSON.stringify(targetState ?? internal.state)));
       originalPersist.call(store, targetState);
     };
 
@@ -1602,7 +1604,11 @@ test('valid descendant snapshot restore verifies the hash, preserves untested UC
     internal.persistToDisk = originalPersist;
 
     assert.equal(result.ok, true);
-    assert.equal(restorePersistCalls, 1, 'restore state and restore audit must share one primary commit after the separate pre-operation backup');
+    assert.equal(restorePersistCalls, 2, 'one separate pre-operation backup audit commit and one atomic restore state+audit commit are expected');
+    const finalPersist = persistedSnapshots[persistedSnapshots.length - 1];
+    const finalCheckpoint = finalPersist.ecosystem_checkpoints.find((item: any) => item.id === checkpoint.id);
+    assert.equal(finalCheckpoint?.verification_status, 'integrity_verified_at_restore');
+    assert.ok(finalPersist.audit_logs.some((event: any) => event.resource_id === checkpoint.id && event.event_type === 'DESCENDANT_SNAPSHOT_RESTORED'));
     assert.equal(result.checkpoint?.verification_status, 'integrity_verified_at_restore');
     assert.equal(result.checkpoint?.restore_status, 'restored');
     assert.ok(result.checkpoint?.last_integrity_verified_at);
