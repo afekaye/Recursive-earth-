@@ -1809,3 +1809,47 @@ test('RECOIN transfer does not seed wallets or mutate state when destination or 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('RECOIN policy update rolls back when the single policy commit fails after its pre-operation backup', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-policy-commit-failure-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
+    const internal = store as unknown as {
+      state: unknown;
+      persistToDisk: (targetState?: unknown) => void;
+      lastPersistError: string | null;
+      lastPersistPrimaryCommitted: boolean;
+    };
+    const originalPersist = internal.persistToDisk;
+    let calls = 0;
+    let postBackupState = '';
+    internal.persistToDisk = function (targetState) {
+      calls++;
+      if (calls === 1) {
+        originalPersist.call(store, targetState);
+        postBackupState = JSON.stringify(internal.state);
+      } else {
+        internal.lastPersistPrimaryCommitted = false;
+        internal.lastPersistError = 'injected RECOIN policy primary commit failure';
+      }
+    };
+
+    assert.throws(
+      () => store.updateRecoinPolicy({ login_coin_reward: 9 }, owner),
+      /primary state commit failed/i
+    );
+    internal.persistToDisk = originalPersist;
+    internal.lastPersistError = null;
+
+    assert.equal(calls, 2, 'pre-operation backup audit and policy state+audit must be separate single commits');
+    assert.equal(JSON.stringify(internal.state), postBackupState,
+      'failed policy commit must retain the durable pre-operation backup audit but roll back policy and policy-audit changes');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
