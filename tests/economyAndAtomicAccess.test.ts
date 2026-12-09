@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RecursiveEarthStore } from '../server/store';
@@ -2279,6 +2279,62 @@ test('isolated RECOIN file CAS adapter commits atomically, reads back exact byte
     if (stale.ok) throw new Error('Expected stale revision conflict.');
     assert.equal(stale.code, 'commit_conflict');
     assert.equal(readFileSync(statePath, 'utf8'), beforeStaleAttempt);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('isolated RECOIN file CAS adapter treats post-rename directory-fsync failure as ambiguous and replays after reload', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-recoin-fsync-'));
+  try {
+    const statePath = join(root, 'transfer-state.json');
+    const initial = createRecoinTransferSnapshot([
+      { walletId: 'wallet-a', openingBalance: 60, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:a' },
+      { walletId: 'wallet-b', openingBalance: 0, openingBalanceApprovalRef: 'synthetic-owner-approved-fixture:b' },
+    ]);
+    writeFileSync(statePath, JSON.stringify(initial, null, 2), 'utf8');
+    let directorySyncCalls = 0;
+    const adapter = createRecoinTransferFileCommitAdapter(statePath, {
+      syncDirectory: (directory) => {
+        directorySyncCalls++;
+        if (directorySyncCalls === 2) {
+          throw new Error('injected directory fsync failure after atomic rename');
+        }
+        const fd = openSync(directory, 'r');
+        try {
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+      },
+    });
+    const request = {
+      actorId: 'owner-1',
+      idempotencyKey: 'file-fsync-request-key-0001',
+      sourceWalletId: 'wallet-a',
+      destinationWalletId: 'wallet-b',
+      amount: 9,
+      note: 'Ambiguous post-rename durability',
+    };
+    const model = new RecoinTransferProtocolPoc(initial);
+    const result = await model.transfer(request, adapter);
+    assert.equal(result.ok, false);
+    if (result.ok) throw new Error('Expected ambiguous commit after directory fsync failure.');
+    assert.equal(result.code, 'commit_ambiguous');
+    assert.throws(() => model.snapshot(), /reload and verify the durable snapshot/i);
+
+    const persisted = JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.equal(persisted.revision, 1);
+    assert.equal(persisted.wallets.find((wallet: { walletId: string }) => wallet.walletId === 'wallet-a')?.balance, 51);
+    assert.equal(verifyRecoinTransferSnapshot(persisted).ok, true);
+
+    const restarted = new RecoinTransferProtocolPoc(persisted);
+    const replay = await restarted.transfer(request, adapter);
+    assert.ok(replay.ok);
+    if (!replay.ok) throw new Error('Expected durable receipt replay after reload.');
+    assert.equal(replay.replay, true);
+    assert.equal(directorySyncCalls, 3);
+    assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).revision, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
