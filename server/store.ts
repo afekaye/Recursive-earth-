@@ -3445,32 +3445,18 @@ export class RecursiveEarthStore {
       lineage_path: descendant.lineage_path,
       version: descendant.version,
       permissions_summary: `policy=${descendant.access_policy}, export_locked=${descendant.export_locked}`,
-      lifecycle_stage: 'tested',
+      lifecycle_stage: 'designed',
       provenance_hash: crypto
         .createHash('sha256')
         .update(`${descendant.id}:${descendant.name}:${descendant.version}`)
         .digest('hex')
         .slice(0, 16),
-      testing_status: 'tested',
+      testing_status: 'untested',
       physical_validation_required: false,
       created_at: now,
       updated_at: now,
     });
     this.ensureWallet(`wallet-desc-${descendant.id}`, 'descendant', descendant.id, descendant.name, 0);
-
-    if (face === 'positive') {
-      const posAmount = this.getRecoinState().policy.positive_reward_amount ?? 12;
-      this.awardVerifiedRecoin({
-        recipient: actor,
-        amount: posAmount,
-        reason: `POSITIVE constructive descendant creation: ${descendant.name}`,
-        verified_source_type: 'positive_descendant',
-        verified_source_id: descendant.id,
-        dedupeKey: `pos-desc:${descendant.id}`,
-        issuance_category: 'positive_intelligence',
-        intelligence_pool_id: 'wallet-intel-positive',
-      }, { skipPersist: true });
-    }
 
     this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
@@ -3480,7 +3466,7 @@ export class RecursiveEarthStore {
       resource_type: 'descendant',
       resource_id: descendant.id,
       outcome: 'allowed',
-      details: `Created & signed descendant "${descendant.name}" (Gen ${descendant.generation_number}).`,
+      details: `Created and signed descendant blueprint "${descendant.name}" (Gen ${descendant.generation_number}); testing and validation remain pending, and no RECOIN reward was issued.`,
     });
     if (!options?.skipPersist) {
       this.persistToDisk();
