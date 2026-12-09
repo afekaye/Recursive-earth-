@@ -2301,8 +2301,14 @@ async function startServer() {
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+      res.json({ policy, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'RECOIN policy update failed.';
+      const status = /backup|primary state commit/i.test(message) ? 409 : 400;
+      res.status(status).json({ error: message });
+    }
   });
 
   // ---------------------------------------------------------------------------
