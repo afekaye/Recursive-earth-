@@ -3473,7 +3473,7 @@ export class RecursiveEarthStore {
       if (!this.lastPersistPrimaryCommitted) {
         this.state = JSON.parse(stateBefore) as RecursiveEarthState;
         this.descendantSeals.delete(descendant.id);
-        return { ok: false, error: 'Descendant, UCRE record, wallet and associated RECOIN reward were rolled back because the primary state commit failed.' };
+        return { ok: false, error: 'Descendant, UCRE record and zero-balance descendant wallet were rolled back because the primary state commit failed.' };
       }
       void syncDescendantToSupabase(descendant);
     }
