@@ -97,11 +97,11 @@ export const NegativeLabOverviewApp: React.FC<{
       setTargetScope('POSITIVE Assumption');
       setSeverity('high');
       setChalMsg(
-        `NEGATIVE Rebellious Challenge recorded (${res.challenge.manufactured_risk_check}): +${res.challenge.recoin_awarded} RECOIN awarded.`
+        `NEGATIVE challenge recorded for independent validation; no RECOIN awarded.`
       );
       if (onRefresh) await onRefresh();
     } catch (error) {
-      setChalErr(error instanceof Error ? error.message : 'Unable to execute challenge.');
+      setChalErr(error instanceof Error ? error.message : 'Unable to record challenge submission.');
     } finally {
       setChalBusy(false);
     }
@@ -147,7 +147,7 @@ export const NegativeLabOverviewApp: React.FC<{
             className="px-3.5 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold flex items-center gap-1.5"
           >
             <FlaskConical className="w-3.5 h-3.5" />
-            <span>Open Failure Sandbox</span>
+            <span>Open Scenario Requests</span>
           </button>
           <button
             type="button"
@@ -168,7 +168,7 @@ export const NegativeLabOverviewApp: React.FC<{
           <p className="text-[11px] text-slate-400 mt-0.5">Contained internal lineage</p>
         </div>
         <div className="p-4 rounded-xl bg-[#0D111A] border border-slate-800">
-          <p className="text-slate-500">Sandbox Stress Runs</p>
+          <p className="text-slate-500">Scenario Requests</p>
           <p className="text-xl font-bold text-amber-300 mt-1">{sandboxRuns.length}</p>
           <p className="text-[11px] text-slate-400 mt-0.5">Zero production writes</p>
         </div>
@@ -238,7 +238,7 @@ export const NegativeLabOverviewApp: React.FC<{
             <span>NEGATIVE Permanent Rebellious Challenger (Owner-Governed Boundaries)</span>
           </div>
           <span className="font-mono text-slate-400">
-            Genuine Discoveries Rewarded · Manufactured Disputes Blocked
+            Challenges Awaiting Independent Validation · No Automatic Rewards
           </span>
         </div>
 
@@ -276,7 +276,7 @@ export const NegativeLabOverviewApp: React.FC<{
             minLength={15}
             value={challengeThesis}
             onChange={(e) => setChallengeThesis(e.target.value)}
-            placeholder="Substantive contradiction or failure thesis (min 15 chars)"
+            placeholder="Technical challenge thesis; evidence is reviewed separately (min 15 chars)"
             className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100"
           />
           <div className="flex gap-2">
@@ -307,24 +307,28 @@ export const NegativeLabOverviewApp: React.FC<{
                   [{ch.severity.toUpperCase()}] {ch.target_title} ({ch.target_scope})
                 </span>
                 <span
-                  className={
-                    ch.manufactured_risk_check === 'verified_genuine'
-                      ? 'text-emerald-400'
-                      : 'text-rose-400'
-                  }
+                  className={ch.validation_status === 'verified' ? 'text-emerald-400' : 'text-amber-300'}
                 >
-                  {ch.manufactured_risk_check} · +{ch.recoin_awarded} RC
+                  {ch.validation_status === 'verified'
+                    ? 'Independently verified'
+                    : ch.validation_status === 'rejected'
+                      ? 'Rejected after review'
+                      : 'Pending validation'} · {ch.recoin_awarded} RC
                 </span>
               </div>
               <p className="text-slate-200">{ch.challenge_thesis}</p>
               <p className="text-[11px] text-slate-400">
-                Weaknesses: {ch.hidden_weaknesses.join('; ')} | Alternative: {ch.alternative_proposal}
+                {ch.validation_status === 'verified'
+                  ? `Verified weaknesses: ${ch.hidden_weaknesses.join('; ')}`
+                  : 'No weaknesses or contradictions have been independently validated.'}
+                {ch.validation_note ? ` Review note: ${ch.validation_note}` : ''}
+                {' '}Alternative: {ch.alternative_proposal}
               </p>
             </div>
           ))}
           {challenges.length === 0 && (
             <p className="text-slate-500 text-center py-4">
-              No rebellious challenges filed yet. Submit a genuine technical challenge above.
+              No challenge submissions recorded yet. New submissions remain pending until evidence is independently validated.
             </p>
           )}
         </div>
@@ -370,14 +374,14 @@ export const NegativeSandboxApp: React.FC<{
         }
       );
       setMsg(
-        `Isolated sandbox completed: resilience ${res.simulation.resilience_score}% (production untouched, rollback verified).`
+        `Scenario request recorded. No simulation executed, no rollback verified and no RECOIN issued.`
       );
       setScenarioType('failure_cascade');
       setTitle('Cascading Node Desync & Rollback Verification');
       setTargetModel('ViperShield Synthetic Topology');
       await onRefresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Sandbox simulation blocked.');
+      setErr(error instanceof Error ? error.message : 'Scenario request could not be recorded.');
     } finally {
       setRunning(false);
     }
@@ -389,11 +393,11 @@ export const NegativeSandboxApp: React.FC<{
         <div className="flex items-center gap-2">
           <FlaskConical className="w-4 h-4 text-rose-400" />
           <h2 className="font-display text-lg font-semibold text-slate-100">
-            NEGATIVE Isolated Failure &amp; Recovery Sandbox
+            NEGATIVE Scenario Requests &amp; Evidence Runner
           </h2>
         </div>
         <span className="text-xs font-mono text-emerald-400">
-          Isolated Sandbox Only · Production Data Untouched
+          Scenario request only · runner not connected · no RECOIN issuance
         </span>
       </div>
 
@@ -455,7 +459,7 @@ export const NegativeSandboxApp: React.FC<{
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="font-mono text-slate-400">
-            Face Status: {negativeConfig.status} · Ephemeral Rollback Enforced
+            Face Status: {negativeConfig.status} · No execution runner connected
           </span>
           <button
             type="submit"
@@ -463,14 +467,14 @@ export const NegativeSandboxApp: React.FC<{
             className="px-4 py-2 bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-slate-950 font-semibold rounded-lg flex items-center gap-1.5"
           >
             <Play className="w-3.5 h-3.5" />
-            <span>{running ? 'Running Isolated Fault Probe…' : 'Execute Sandbox Stress Test'}</span>
+            <span>{running ? 'Recording Scenario Request…' : 'Queue Scenario Request'}</span>
           </button>
         </div>
       </form>
 
       <div className="space-y-3 text-xs">
         <p className="font-medium text-slate-300">
-          Recorded Sandbox Runs ({sandboxRuns.length})
+          Scenario Requests / Runs ({sandboxRuns.length})
         </p>
         {sandboxRuns.map((run) => (
           <div
@@ -485,37 +489,52 @@ export const NegativeSandboxApp: React.FC<{
                 </p>
               </div>
               <div className="text-right font-mono">
-                <div className="text-emerald-400 font-bold">
-                  Resilience {run.resilience_score}%
+                <div className={run.execution_status === 'executed' && run.validation_status === 'verified' ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
+                  {run.execution_status === 'executed' && run.validation_status === 'verified'
+                    ? `Resilience ${run.resilience_score}%`
+                    : 'Resilience not verified'}
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  Production Untouched · Rollback Verified
+                  {run.execution_status ?? 'legacy/unverified'} · {run.validation_status ?? 'validation not recorded'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {run.execution_status === 'executed' && run.validation_status === 'verified' && run.rollback_verified
+                    ? 'Rollback verified'
+                    : 'Rollback not verified'}
                 </div>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
               <div>
                 <p className="text-rose-300 font-medium mb-1">Findings</p>
-                <ul className="space-y-1 text-slate-300">
-                  {run.findings.map((f) => (
-                    <li key={f}>· {f}</li>
-                  ))}
-                </ul>
+                {run.execution_status === 'executed' && run.validation_status === 'verified' ? (
+                  <ul className="space-y-1 text-slate-300">
+                    {run.findings.map((f) => (
+                      <li key={f}>· {f}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-slate-400">No independently validated findings. Legacy claims, if any, are not proof of execution.</p>
+                )}
               </div>
               <div>
                 <p className="text-emerald-300 font-medium mb-1">Recovery &amp; Rollback</p>
-                <ul className="space-y-1 text-slate-300">
-                  {run.recovery_steps.map((s) => (
-                    <li key={s}>· {s}</li>
-                  ))}
-                </ul>
+                {run.execution_status === 'executed' && run.validation_status === 'verified' && run.rollback_verified ? (
+                  <ul className="space-y-1 text-slate-300">
+                    {run.recovery_steps.map((s) => (
+                      <li key={s}>· {s}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-slate-400">No recovery or rollback test has been independently verified.</p>
+                )}
               </div>
             </div>
           </div>
         ))}
         {sandboxRuns.length === 0 && (
           <div className="p-6 rounded-xl bg-[#0D111A] border border-slate-800 text-center text-slate-500">
-            No sandbox stress tests recorded yet. Execute a scenario above to validate failure recovery safely.
+            No scenario requests recorded yet. A real isolated runner must execute and validate a scenario before findings or rewards can be confirmed.
           </div>
         )}
       </div>
