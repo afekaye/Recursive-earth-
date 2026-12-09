@@ -750,11 +750,16 @@ export function verifyBackupRestorability(
 export function readVerifiedBackupState<T>(
   backupId: string,
   backupDir: string,
-  validateState: (obj: unknown) => obj is T
+  validateState: (obj: unknown) => obj is T,
+  expectedState?: unknown
 ): { state: T; report: BackupVerificationReport } | null {
   const snapshot = verifyBackupSnapshot(backupId, backupDir);
   if (!snapshot.report.valid_and_recoverable || snapshot.state === null) return null;
   if (!validateState(snapshot.state)) return null;
+  if (
+    expectedState !== undefined &&
+    sha256Hex(JSON.stringify(snapshot.state, null, 2)) !== sha256Hex(JSON.stringify(expectedState, null, 2))
+  ) return null;
   return { state: snapshot.state, report: snapshot.report };
 }
 
