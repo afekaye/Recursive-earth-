@@ -950,7 +950,7 @@ export const BalanceEvaluationApp: React.FC<{
           <p className="text-[10px] leading-relaxed text-slate-400">
             This snapshot contains descendant records only. Quantum experiments, connection channels,
             RECOIN balances/ledger history, UCRE records and backup archives are excluded; only safe zero-balance descendant wallet shells may be created. It is not a full ecosystem backup.
-            A recorded hash is not a restore test.
+            A SHA-256 content hash detects payload mismatch but is not a signed/authenticated backup or a restore test.
           </p>
 
           <div className="flex flex-wrap gap-2.5">
