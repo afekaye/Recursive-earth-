@@ -916,15 +916,22 @@ test('BALANCE report and RECOIN reward both roll back when the primary commit fa
 });
 
 
-test('descendant creation and its positive RECOIN reward commit together', () => {
-  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-atomic-success-'));
+test('descendant creation records an untested blueprint and issues no RECOIN before validation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-pending-'));
   try {
     const dataFile = join(root, 'state.json');
     const backupRoot = join(root, 'backups');
     const store = new RecursiveEarthStore({ dataFile, backupRoot });
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
     store.updateRecoinPolicy({ enabled: true, positive_reward_amount: 12 }, owner);
-    const internal = store as unknown as { persistToDisk: (targetState?: unknown) => void };
+    const internal = store as unknown as {
+      state: { recoin_ledger: any[]; recoin_wallets: any[]; ucre_records: any[] };
+      persistToDisk: (targetState?: unknown) => void;
+    };
+    const ledgerBefore = internal.state.recoin_ledger.length;
+    const ownerWalletBefore = internal.state.recoin_wallets.find(wallet =>
+      wallet.owner_type === 'user' && wallet.owner_id === owner.id
+    )?.balance;
     const originalPersist = internal.persistToDisk;
     let calls = 0;
     internal.persistToDisk = function (targetState) {
@@ -932,8 +939,8 @@ test('descendant creation and its positive RECOIN reward commit together', () =>
       originalPersist.call(store, targetState);
     };
     const result = store.createDescendant({
-      name: 'Atomic descendant',
-      purpose: 'Verify durable descendant and reward transaction.',
+      name: 'Pending validation descendant',
+      purpose: 'Verify descendant creation does not imply testing or verified value.',
       sector_id: '20000000-0000-4000-8000-000000000004',
       ecosystem_face: 'positive',
       parent_descendant_id: null,
@@ -947,24 +954,40 @@ test('descendant creation and its positive RECOIN reward commit together', () =>
       modules: ['CoreIdentity', 'PolicyGuard'],
     }, owner);
     internal.persistToDisk = originalPersist;
+
     assert.equal(result.ok, true);
     assert.equal(calls, 1);
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
     assert.ok(persisted.descendants.some((item: any) => item.id === result.descendant!.id));
-    assert.ok(persisted.ucre_records.some((item: any) => item.creation_id === result.descendant!.id));
-    assert.ok(persisted.recoin_wallets.some((item: any) => item.id === `wallet-desc-${result.descendant!.id}`));
-    assert.ok(persisted.recoin_ledger.some((entry: any) =>
-      entry.verified_source_id === result.descendant!.id && entry.issuance_category === 'positive_intelligence'
+    const ucre = persisted.ucre_records.find((item: any) => item.creation_id === result.descendant!.id);
+    assert.ok(ucre);
+    assert.equal(ucre.lifecycle_stage, 'designed');
+    assert.equal(ucre.testing_status, 'untested');
+    assert.ok(persisted.recoin_wallets.some((item: any) =>
+      item.id === `wallet-desc-${result.descendant!.id}` && item.balance === 0
     ));
+    assert.equal(persisted.recoin_ledger.length, ledgerBefore);
+    assert.equal(persisted.recoin_ledger.some((entry: any) =>
+      entry.verified_source_id === result.descendant!.id && entry.issuance_category === 'positive_intelligence'
+    ), false);
+    assert.equal(persisted.recoin_wallets.find((wallet: any) =>
+      wallet.owner_type === 'user' && wallet.owner_id === owner.id
+    )?.balance, ownerWalletBefore);
+
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
+    const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
     assert.ok(restarted.getDescendantById(result.descendant!.id));
-    assert.ok(restarted.getRecoinState(owner).ledger.some(entry => entry.verified_source_id === result.descendant!.id));
+    const restartedUcre = (restarted as unknown as { state: { ucre_records: any[] } }).state.ucre_records
+      .find(item => item.creation_id === result.descendant!.id);
+    assert.equal(restartedUcre?.lifecycle_stage, 'designed');
+    assert.equal(restartedUcre?.testing_status, 'untested');
+    assert.equal(restarted.getRecoinState(restartedOwner).ledger.length, ledgerBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('descendant creation rolls back UCRE, wallet, seal and RECOIN when primary persistence fails', () => {
+test('descendant creation rolls back UCRE, zero-balance wallet and seal when primary persistence fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-atomic-failure-'));
   try {
     const store = new RecursiveEarthStore({
@@ -1064,9 +1087,12 @@ test('offline descendant reconciliation treats primary commit as applied despite
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
     const descendant = persisted.descendants.find((item: any) => item.name === 'Offline committed descendant');
     assert.ok(descendant);
-    assert.ok(persisted.recoin_ledger.some((entry: any) =>
+    assert.equal(persisted.recoin_ledger.some((entry: any) =>
       entry.verified_source_id === descendant.id && entry.issuance_category === 'positive_intelligence'
-    ));
+    ), false);
+    const createdUcre = persisted.ucre_records.find((item: any) => item.creation_id === descendant.id);
+    assert.equal(createdUcre?.lifecycle_stage, 'designed');
+    assert.equal(createdUcre?.testing_status, 'untested');
     assert.ok(persisted.processed_tx_receipts.some((receipt: any) => receipt.transaction_id === 'offline-descendant-tx-1' && receipt.actor_id === owner.id));
   } finally {
     rmSync(root, { recursive: true, force: true });
