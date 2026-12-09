@@ -126,12 +126,12 @@ test('atomic backup file creation publishes new content without a temporary-file
 test('directory fsync treats only explicit unsupported-operation errors as optional', () => {
   const box = fixture();
   try {
-    assert.equal(
-      fsyncDirectoryEntry(box.root, () => {
+    assert.throws(
+      () => fsyncDirectoryEntry(box.root, () => {
         throw Object.assign(new Error('directory fsync unsupported'), { code: 'EINVAL' });
       }),
-      false,
-      'known unsupported directory fsync must be reported as unsupported',
+      (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'DIR_FSYNC_UNSUPPORTED'),
+      'known unsupported directory fsync must fail closed',
     );
     assert.throws(
       () => fsyncDirectoryEntry(box.root, () => {
