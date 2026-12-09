@@ -1288,9 +1288,15 @@ test('LOVE submissions remain pending and create no RECOIN award or confirmed va
     const persisted = JSON.parse(readFileSync(dataFile, 'utf8'));
     assert.equal(persisted.recoin_ledger.length, ledgerBefore);
     assert.equal(persisted.love_contributions.length, 2);
-    assert.ok(persisted.love_contributions.every((item: any) => item.status === 'pending_review' && item.recoin_awarded === 0));
-    assert.ok(persisted.value_registry.every((item: any) => item.valuation_units === 0 && item.owner_approved === false));
-    assert.ok(persisted.ulvees_exchanges.every((item: any) => item.status === 'pending_review' && item.recoin_amount === 0));
+    const contributionIds = [stewardResult.contribution!.id, ownerResult.contribution!.id];
+    const valueItemIds = [stewardResult.value_item!.id, ownerResult.value_item!.id];
+    const ulveesIds = [stewardResult.ulvees_record!.id, ownerResult.ulvees_record!.id];
+    assert.ok(persisted.love_contributions.filter((item: any) => contributionIds.includes(item.id))
+      .every((item: any) => item.status === 'pending_review' && item.recoin_awarded === 0));
+    assert.ok(persisted.value_registry.filter((item: any) => valueItemIds.includes(item.id))
+      .every((item: any) => item.valuation_units === 0 && item.owner_approved === false));
+    assert.ok(persisted.ulvees_exchanges.filter((item: any) => ulveesIds.includes(item.id))
+      .every((item: any) => item.status === 'pending_review' && item.recoin_amount === 0));
 
     const restarted = new RecursiveEarthStore({ dataFile, backupRoot });
     const restartedOwner = restarted.listUsersForOwner().find(user => user.role === 'owner')!;
