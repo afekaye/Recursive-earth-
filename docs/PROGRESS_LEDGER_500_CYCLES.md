@@ -6769,3 +6769,59 @@ The canonical Cycle 203 report is docs/SECURITY_INCIDENT_ARCHIVE_AND_OWNER_RECOV
 - Main remains `b26e12c1ec15377759ac540bac60be9c15c77473` at this check.
 - Global RE-284/RE-117 wallet bootstrap issue remains open outside the local descendant-creation/restore containment.
 - No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
+
+
+## Cycle 270 — RECOIN numeric integrity and policy commit hardening (supplemental; not canonical cycle acceptance)
+
+- Draft PR #95: https://github.com/afekaye/Recursive-earth-/pull/95 (open, unmerged).
+- Branch: `prototype/cycle-270-recoin-transaction-integrity-audit-2026-12-09`.
+- Exact verified head: `3b1f8124a510b57f300a4b1bd33e1877a3162c2c`.
+- GitHub Actions run 48286733150 completed successfully: **130 passed, 0 failed, 0 skipped**; canonical application/server TypeScript validation passed; server/test TypeScript validation passed; production build passed.
+- Files changed: `server/store.ts`, `server.ts`, `tests/economyAndAtomicAccess.test.ts`.
+
+**New RE-359 — unsafe numeric values in RECOIN policy and issuance**
+- Root cause: policy clamps accepted fractional values and could propagate NaN; `awardVerifiedRecoin()` checked only `amount <= 0`; login reward values were not validated as finite safe integers.
+- Prototype correction: policy numeric fields must be safe integers before backup/audit/state mutation; verified award amounts and policy thresholds are validated before wallet/ledger mutation; login reward/cooldown values fail closed; pending award decisions block on invalid daily-cap policy.
+- Tests cover fractions, NaN, Infinity, unsafe integers, zero and negative values, and verify state remains unchanged.
+- No production reward, wallet or policy was changed.
+
+**RE-197 — method-level Owner guard revalidation**
+- `updateRecoinPolicy()` previously relied on route middleware and lacked an internal Owner-role guard.
+- Prototype adds a method-level Owner check before backup or state mutation. The Owner API route also returns explicit 400/409 errors for invalid or blocked changes.
+- A non-Owner regression test verifies no state or backup mutation.
+
+**RE-354 / RE-160 — RECOIN policy commit containment**
+- `updateRecoinPolicy()` previously ignored the nullable pre-operation backup result and performed a separate audit persistence followed by another policy persistence.
+- Prototype requires a non-null pre-operation backup and a confirmed primary commit of its audit record; policy plus policy audit then share one primary commit. Failed commit/exception restores in-memory state to the post-backup checkpoint.
+- Tests verify unavailable backup refusal and rollback after injected primary-commit failure.
+- Partial only: the pre-operation backup is not independently verified and its creation path still invokes automatic pruning. RE-350 and RE-261 remain open; this is not a verified-backup receipt.
+
+**RE-284 — transfer-path containment**
+- `transferRecoin()` no longer invokes `ensureWallet()` before destination/source validation. Missing destination or source wallet returns failure without automatic default wallet creation or state mutation.
+- Tests verify both missing-wallet paths preserve state.
+- Global RE-284 remains open: current `ensureWallet()` call sites still include `getEconomyOverview()`, `awardVerifiedRecoin()`, `decidePendingRecoinAward()`, `awardLoginCoin()` and offline economy flows. No global seeding change is claimed.
+
+**Other RECOIN findings revalidated and still open**
+- RE-287: transfer lacks stable request idempotency; random event IDs permit duplicate effects on retry.
+- RE-286: ledger history retention is bounded/truncated; pending/replay evidence can be lost.
+- RE-292: transfer journal is one-sided rather than linked debit/credit postings.
+- RE-288 / RE-296 / RE-128: reward and login issuance source-debit/treasury accounting remains incomplete.
+- RE-293: full wallet bucket/balance invariants still require a single validator.
+- RE-353 is partial: store decision method and Owner API routes exist, but `RecoinEconomyView` has no pending-approval UI; evidence review and decision usability remain incomplete.
+- RE-284 global bootstrap remains open.
+- No transfer idempotency, double-entry ledger, treasury accounting or live reward policy was changed in this cycle.
+
+**Safety boundary**
+- Synthetic temporary state only. No live wallets/balances, real transfer, production reward, SQL/Supabase, database, backup deletion/overwrite, canonical root, protected descendant, permissions, deployment or release changed.
+- PR #95 remains Draft/open/unmerged.
+
+**Primary finding count correction:** Cycle 269 raised the declared count to 175 unique primary IDs. New RE-359 raises it to **176 unique primary IDs**. RE-197 and other revalidated items did not receive duplicate IDs.
+
+**Next independent task — proposed Cycle 271:** audit and prototype the RECOIN transfer transaction protocol: stable caller-supplied idempotency key, persisted request receipt, linked debit/credit journal postings, atomic settlement, retry/replay behavior, concurrent duplicate requests, and offline queue replay. Preserve all existing wallet balances and historical ledger entries; use synthetic isolated state and Owner approval for any accounting-policy or production change.
+
+**Canonical progress checkpoint after Cycle 270**
+- Accepted cycles remain **162/500**; last accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Prototypes 263–270 are verified isolated deliverables but are not automatically counted as canonical accepted cycles.
+- PRs #74–#95 remain Draft/open/unmerged; no production branch merge or deployment authorized.
+- Main remains `b26e12c1ec15377759ac540bac60be9c15c77473` at this check.
+- Global RE-284/RE-117 wallet bootstrap issue remains open.
+- No SQL/Supabase, production database, backup deletion/overwrite, canonical root, protected descendant, permission, deployment or release changed.
