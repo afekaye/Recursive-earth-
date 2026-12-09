@@ -2539,4 +2539,61 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
   assert.equal(settled.entry.status, 'confirmed');
   assert.equal(settled.entry.financialIntent?.state, 'settled');
   assert.equal(settled.entry.financialIntent?.confirmedBalanceDelta, 0);
+
+  if (!settled.snapshot) throw new Error('Expected confirmed receipt snapshot.');
+  const sameReceiptReplay = applyDurableOfflineServerReceipt(settled.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-valid-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
+  assert.ok(sameReceiptReplay.ok);
+  if (!sameReceiptReplay.ok) throw new Error('Same durable receipt should be idempotent.');
+  assert.equal(sameReceiptReplay.replay, true);
+
+  const conflictingReceipt = applyDurableOfflineServerReceipt(settled.snapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-different-002',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
+  assert.equal(conflictingReceipt.ok, false);
+  if (conflictingReceipt.ok) throw new Error('A different receipt must not replace an existing settlement.');
+  assert.equal(conflictingReceipt.code, 'idempotency_conflict');
+
+  const tamperedSnapshot = JSON.parse(JSON.stringify(replay.snapshot)) as typeof replay.snapshot;
+  tamperedSnapshot.entries[0].payload.amount = 999;
+  const tamperedReceipt = applyDurableOfflineServerReceipt(tamperedSnapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-valid-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
+  assert.equal(tamperedReceipt.ok, false);
+  if (tamperedReceipt.ok) throw new Error('A matching receipt must not settle a modified local payload.');
+  assert.equal(tamperedReceipt.code, 'payload_tampered');
+
+  const rejectedSnapshot = JSON.parse(JSON.stringify(replay.snapshot)) as typeof replay.snapshot;
+  rejectedSnapshot.entries[0].status = 'rejected';
+  const lateReceipt = applyDurableOfflineServerReceipt(rejectedSnapshot, queued.entry.id, 'user-A', {
+    receiptId: 'receipt-valid-001',
+    ownerUserId: 'user-A',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+    signature: 'signed-by-test-server-key',
+  }, testServerReceiptVerifier);
+  assert.equal(lateReceipt.ok, false);
+  if (lateReceipt.ok) throw new Error('Rejected entries must not be silently changed to confirmed.');
+  assert.equal(lateReceipt.code, 'invalid_request');
 });
