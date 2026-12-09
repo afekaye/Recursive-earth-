@@ -6301,24 +6301,28 @@ export class RecursiveEarthStore {
           : current.require_owner_approval_above,
       updated_at: new Date().toISOString(),
     };
-    this.state.recoin_policy = next;
-    const audit = this.pushAuditNoPersist(this.state, {
-      actor_id: owner.id,
-      actor_email: owner.email,
-      event_type: 'RECOIN_POLICY_UPDATED',
-      severity: 'warning',
-      resource_type: 'recoin',
-      resource_id: 'recoin_policy',
-      outcome: 'allowed',
-      details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
-    });
-    this.persistToDisk();
-    if (!this.lastPersistPrimaryCommitted) {
+    try {
+      this.state.recoin_policy = next;
+      const audit = this.pushAuditNoPersist(this.state, {
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'RECOIN_POLICY_UPDATED',
+        severity: 'warning',
+        resource_type: 'recoin',
+        resource_id: 'recoin_policy',
+        outcome: 'allowed',
+        details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
+      });
+      this.persistToDisk();
+      if (!this.lastPersistPrimaryCommitted) {
+        throw new Error('RECOIN policy update rolled back because the primary state commit failed.');
+      }
+      void syncAuditLogToSupabase(audit);
+      return next;
+    } catch (error) {
       this.state = JSON.parse(stateBeforePolicyCommit) as RecursiveEarthState;
-      throw new Error('RECOIN policy update rolled back because the primary state commit failed.');
+      throw error;
     }
-    void syncAuditLogToSupabase(audit);
-    return next;
   }
 
   private ensureWallet(
