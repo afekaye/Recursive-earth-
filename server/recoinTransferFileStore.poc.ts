@@ -68,8 +68,8 @@ function atomicWriteFileStrict(targetPath: string, content: string): void {
  * that the lock owner is gone and performs explicit recovery.
  *
  * The lock serializes cooperating processes. The persisted revision is the
- * compare-and-swap guard. atomicWriteFile provides the existing file+directory
- * durability behavior; read-back validates exact bytes and the snapshot.
+ * compare-and-swap guard. The local strict writer fsyncs file and directory entries;
+ * read-back validates exact bytes and the snapshot.
  */
 export function createRecoinTransferFileCommitAdapter(
   statePath: string
@@ -157,7 +157,7 @@ export function createRecoinTransferFileCommitAdapter(
       if (ownsLock) {
         try {
           fs.unlinkSync(lockPath);
-          fsyncDirectoryEntry(directory);
+          fsyncDirectoryEntryStrict(directory);
         } catch {
           cleanupFailed = true;
         }
