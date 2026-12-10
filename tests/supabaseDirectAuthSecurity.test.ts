@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -86,12 +86,28 @@ test('Supabase logout revocation survives a store restart', () => {
   }
 });
 
+test('logout is not acknowledged when the revocation write cannot be persisted', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-supabase-revocation-failure-'));
+  const dataFile = join(root, 'state.json');
+  const sessionId = createSupabaseSessionId(AUTH_UUID, 'failed-persist-session');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    unlinkSync(dataFile);
+    mkdirSync(dataFile);
+    assert.equal(store.revokeSession(sessionId), false);
+    assert.equal(store.isSessionRevoked(sessionId), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('both direct Supabase authentication paths enforce token revocation and canonical identity', () => {
   const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
   const logoutStart = source.indexOf("app.post('/api/auth/logout'");
   const logoutEnd = source.indexOf("app.get('/api/auth/me'", logoutStart);
   assert.ok(logoutStart >= 0 && logoutEnd > logoutStart);
   assert.match(source.slice(logoutStart, logoutEnd), /store\\.revokeSession\\(req\\.sessionId\\)/);
+  assert.match(source.slice(logoutStart, logoutEnd), /status\\(503\\)/);
 
   const authStart = source.indexOf('async function requireAuth');
   const authEnd = source.indexOf('\nfunction requireOwner', authStart);
