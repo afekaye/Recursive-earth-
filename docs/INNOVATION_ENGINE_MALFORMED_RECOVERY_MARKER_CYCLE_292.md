@@ -17,7 +17,14 @@ Recovery validated marker contents in the SWAPPED candidate helper, but the top-
 
 ## Verification
 
-Await exact-head CI. No test pass is claimed until the workflow completes on the final PR head.
+- Exact final PR head: `2aaeaea9d71e547422a6522a86a1a70a9dc6901e`.
+- GitHub Actions run `48502835411` completed successfully on that exact head.
+- Snapshot-install prototype tests: **31 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test job: passed.
+- Production build: passed.
 
 ## Production limitations and remedy
 
