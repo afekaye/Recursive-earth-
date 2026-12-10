@@ -401,7 +401,7 @@ export function createBackupBundle(params: {
  * Read a backup file without following a symlink and only from the resolved
  * backup directory. The opened inode must match the lstat result.
  */
-function readBackupFileNoFollow(backupDir: string, filename: string): Buffer {
+function readBackupFileNoFollow(backupDir: string, filename: string, maxBytes = Number.MAX_SAFE_INTEGER): Buffer {
   if (!filename || filename !== path.basename(filename) || filename.includes('\\\\') || filename.includes('..')) {
     throw new Error('Rejected unsafe backup filename.');
   }
@@ -417,6 +417,7 @@ function readBackupFileNoFollow(backupDir: string, filename: string): Buffer {
   if (!before.isFile() || before.isSymbolicLink()) {
     throw new Error('Backup entry is not a regular non-symlink file.');
   }
+  if (before.size > maxBytes) throw new Error('Backup file exceeds the configured read-size limit.');
   const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
   const fd = fs.openSync(target, fs.constants.O_RDONLY | noFollow);
   try {
@@ -424,7 +425,10 @@ function readBackupFileNoFollow(backupDir: string, filename: string): Buffer {
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error('Backup file changed while it was being opened.');
     }
-    return fs.readFileSync(fd);
+    if (opened.size > maxBytes) throw new Error('Backup file exceeds the configured read-size limit.');
+    const content = fs.readFileSync(fd);
+    if (content.length > maxBytes) throw new Error('Backup file grew beyond the configured read-size limit.');
+    return content;
   } finally {
     fs.closeSync(fd);
   }
@@ -1809,6 +1813,22 @@ export function readArchivedAuditEntries(
   return { entries, errors };
 }
 
+const MAX_DISPLACED_ARCHIVE_COMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_DISPLACED_ARCHIVE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+
+export interface DisplacedCheckpointArchivePayload {
+  id: string;
+  checkpoint_id: string;
+  ecosystem_face: PrimaryEcosystemId;
+  archived_at: string;
+  actor_email: string;
+  conflict_report: CheckpointConflictReport;
+  displaced_descendants: DescendantApp[];
+  preserved_ucre_records: UcreCreationDna[];
+  preserved_creation_overrides: Record<string, unknown>;
+  preserved_recoin_wallets: RecoinWallet[];
+}
+
 export function archiveDisplacedCheckpointRecords(
   displacedDir: string,
   params: {
@@ -1847,13 +1867,14 @@ export function archiveDisplacedCheckpointRecords(
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
-    atomicWriteFile(archivePath, gzBuf);
+    atomicCreateFile(archivePath, gzBuf);
 
     // Read-back verification before declaring success
     if (hashFileSha256Sync(archivePath) !== archiveSha) {
       throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
     }
-    const verifyParsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(archivePath)).toString('utf-8')) as {
+    const verifyGzip = readBackupFileNoFollow(displacedDir, archiveFilename, MAX_DISPLACED_ARCHIVE_COMPRESSED_BYTES);
+    const verifyParsed = JSON.parse(zlib.gunzipSync(verifyGzip, { maxOutputLength: MAX_DISPLACED_ARCHIVE_UNCOMPRESSED_BYTES }).toString('utf-8')) as {
       displaced_descendants?: unknown[];
     };
     if (
@@ -1874,9 +1895,10 @@ export function archiveDisplacedCheckpointRecords(
       displaced_descendants_count: params.displacedDescendants.length,
       preserved_ucre_count: params.preservedUcreRecords.length,
       preserved_override_count: Object.keys(params.preservedCreationOverrides).length,
+      preserved_wallet_count: params.preservedRecoinWallets.length,
       archive_sha256: archiveSha,
     };
-    atomicWriteFile(path.join(displacedDir, manifestFilename), JSON.stringify(meta, null, 2));
+    atomicCreateFile(path.join(displacedDir, manifestFilename), JSON.stringify(meta, null, 2));
     return { ok: true, meta };
   } catch (err) {
     return {
@@ -1886,3 +1908,82 @@ export function archiveDisplacedCheckpointRecords(
   }
 }
 
+/**
+ * Reads a displaced-checkpoint archive only after verifying its manifest,
+ * safe filenames, compressed digest, bounded decompression, payload identity,
+ * and every record count represented by the manifest.
+ */
+export function readDisplacedCheckpointArchive(
+  displacedDir: string,
+  archiveId: string
+): { ok: boolean; meta?: DisplacedCheckpointArchiveMeta; payload?: DisplacedCheckpointArchivePayload; error?: string } {
+  try {
+    if (!/^dcp_[A-Za-z0-9_-]{1,128}$/.test(archiveId)) {
+      throw new Error('Invalid displaced-checkpoint archive identifier.');
+    }
+    const manifestFilename = `${archiveId}.manifest.json`;
+    const manifestRaw = readBackupFileNoFollow(displacedDir, manifestFilename, 1024 * 1024);
+    const parsedMeta = JSON.parse(manifestRaw.toString('utf-8')) as Partial<DisplacedCheckpointArchiveMeta>;
+    if (
+      !parsedMeta ||
+      parsedMeta.id !== archiveId ||
+      parsedMeta.manifest_filename !== manifestFilename ||
+      parsedMeta.archive_filename !== `${archiveId}.json.gz` ||
+      typeof parsedMeta.checkpoint_id !== 'string' ||
+      !parsedMeta.checkpoint_id ||
+      (parsedMeta.ecosystem_face !== 'positive' && parsedMeta.ecosystem_face !== 'negative') ||
+      typeof parsedMeta.created_at !== 'string' ||
+      !Number.isFinite(Date.parse(parsedMeta.created_at)) ||
+      typeof parsedMeta.actor_email !== 'string' ||
+      !parsedMeta.actor_email.includes('@') ||
+      !Number.isSafeInteger(parsedMeta.displaced_descendants_count) || (parsedMeta.displaced_descendants_count ?? -1) < 0 ||
+      !Number.isSafeInteger(parsedMeta.preserved_ucre_count) || (parsedMeta.preserved_ucre_count ?? -1) < 0 ||
+      !Number.isSafeInteger(parsedMeta.preserved_override_count) || (parsedMeta.preserved_override_count ?? -1) < 0 ||
+      (parsedMeta.preserved_wallet_count !== undefined &&
+        (!Number.isSafeInteger(parsedMeta.preserved_wallet_count) || parsedMeta.preserved_wallet_count < 0)) ||
+      typeof parsedMeta.archive_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(parsedMeta.archive_sha256)
+    ) {
+      throw new Error('Displaced-checkpoint archive manifest failed strict schema validation.');
+    }
+
+    const meta = parsedMeta as DisplacedCheckpointArchiveMeta;
+    const compressed = readBackupFileNoFollow(displacedDir, meta.archive_filename, MAX_DISPLACED_ARCHIVE_COMPRESSED_BYTES);
+    if (sha256Hex(compressed) !== meta.archive_sha256) {
+      throw new Error('Displaced-checkpoint archive SHA-256 verification failed.');
+    }
+    const raw = zlib.gunzipSync(compressed, { maxOutputLength: MAX_DISPLACED_ARCHIVE_UNCOMPRESSED_BYTES });
+    const parsed = JSON.parse(raw.toString('utf-8')) as Partial<DisplacedCheckpointArchivePayload>;
+    const isRecordArray = (value: unknown): value is Array<Record<string, unknown>> =>
+      Array.isArray(value) && value.every((item) => Boolean(item && typeof item === 'object' && !Array.isArray(item)));
+    if (
+      !parsed ||
+      parsed.id !== meta.id ||
+      parsed.checkpoint_id !== meta.checkpoint_id ||
+      parsed.ecosystem_face !== meta.ecosystem_face ||
+      parsed.archived_at !== meta.created_at ||
+      parsed.actor_email !== meta.actor_email ||
+      !parsed.conflict_report || typeof parsed.conflict_report !== 'object' || Array.isArray(parsed.conflict_report) ||
+      !isRecordArray(parsed.displaced_descendants) ||
+      !isRecordArray(parsed.preserved_ucre_records) ||
+      !parsed.preserved_creation_overrides || typeof parsed.preserved_creation_overrides !== 'object' || Array.isArray(parsed.preserved_creation_overrides) ||
+      !isRecordArray(parsed.preserved_recoin_wallets)
+    ) {
+      throw new Error('Displaced-checkpoint archive payload failed schema or identity validation.');
+    }
+    if (
+      parsed.displaced_descendants.length !== meta.displaced_descendants_count ||
+      parsed.preserved_ucre_records.length !== meta.preserved_ucre_count ||
+      Object.keys(parsed.preserved_creation_overrides).length !== meta.preserved_override_count ||
+      (meta.preserved_wallet_count !== undefined && parsed.preserved_recoin_wallets.length !== meta.preserved_wallet_count)
+    ) {
+      throw new Error('Displaced-checkpoint archive payload counts do not match its manifest.');
+    }
+    return { ok: true, meta, payload: parsed as DisplacedCheckpointArchivePayload };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to verify displaced-checkpoint archive.',
+    };
+  }
+}
