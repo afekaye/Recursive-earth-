@@ -23,11 +23,31 @@ import type {
 } from '../src/types/recursiveEarth.ts';
 
 const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+export const MAX_BACKUP_ARCHIVE_PLAINTEXT_BYTES = 128 * 1024 * 1024;
 const MAX_MANUAL_BACKUPS = 50;
 const MAX_PREOP_BACKUPS = 80;
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+/**
+ * Decompress locally stored backup archives with a hard output ceiling.
+ * The optional lower limit exists for focused tests; callers cannot raise the
+ * application-wide 128 MiB safety ceiling.
+ */
+export function gunzipBackupArchive(
+  compressed: Buffer,
+  maxOutputBytes = MAX_BACKUP_ARCHIVE_PLAINTEXT_BYTES
+): Buffer {
+  if (
+    !Number.isSafeInteger(maxOutputBytes) ||
+    maxOutputBytes <= 0 ||
+    maxOutputBytes > MAX_BACKUP_ARCHIVE_PLAINTEXT_BYTES
+  ) {
+    throw new RangeError('Invalid backup decompression output limit.');
+  }
+  return zlib.gunzipSync(compressed, { maxOutputLength: maxOutputBytes });
 }
 
 export function hashFileSha256Sync(filePath: string): string {
@@ -472,7 +492,7 @@ export function verifyBackupRestorability(
   let rawBuf: Buffer | null = null;
   if (gzBuf && archiveChecksumOk) {
     try {
-      rawBuf = zlib.gunzipSync(gzBuf);
+      rawBuf = gunzipBackupArchive(gzBuf);
       decompressOk = true;
       checks.push({
         name: 'gzip_decompress',
@@ -654,7 +674,26 @@ export function readVerifiedBackupState<T>(
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
+  // Re-derive the archive path from the already-validated ID. Do not trust a
+  // sidecar filename a second time after the verification pass.
+  if (
+    manifest.id !== backupId ||
+    manifest.archive_filename !== `${backupId}.json.gz`
+  ) return null;
+  const archivePath = path.resolve(backupDir, `${backupId}.json.gz`);
+  const backupRoot = path.resolve(backupDir);
+  const relativeArchivePath = path.relative(backupRoot, archivePath);
+  if (
+    relativeArchivePath === '' ||
+    relativeArchivePath === '..' ||
+    relativeArchivePath.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativeArchivePath) ||
+    !fs.existsSync(archivePath)
+  ) return null;
+  const compressed = fs.readFileSync(archivePath);
+  if (sha256Hex(compressed) !== manifest.archive_sha256) return null;
+  const rawBuf = gunzipBackupArchive(compressed);
+  if (sha256Hex(rawBuf) !== manifest.state_sha256) return null;
   const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
   if (!validateState(parsed)) return null;
   return { state: parsed, report };
@@ -718,7 +757,7 @@ export const ENCRYPTED_BACKUP_SCHEMA_VERSION = '1.0.0' as const;
 export const MIN_RECOVERY_PASSPHRASE_LENGTH = 12;
 export const MAX_IMPORT_RAW_INPUT_BYTES = 64 * 1024 * 1024;
 export const MAX_IMPORT_CIPHERTEXT_BYTES = 48 * 1024 * 1024;
-export const MAX_IMPORT_PLAINTEXT_BYTES = 128 * 1024 * 1024;
+export const MAX_IMPORT_PLAINTEXT_BYTES = MAX_BACKUP_ARCHIVE_PLAINTEXT_BYTES;
 export const SCRYPT_PARAMS = {
   N: 32768,
   r: 8,
@@ -1186,7 +1225,7 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   const gzLength = gzBuf.length;
   let rawBuf: Buffer | null = null;
   try {
-    rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_IMPORT_PLAINTEXT_BYTES });
+    rawBuf = gunzipBackupArchive(gzBuf, MAX_IMPORT_PLAINTEXT_BYTES);
     gzBuf = null;
     checks.push({
       name: 'gzip_decompress',
@@ -1750,7 +1789,7 @@ export function archiveDisplacedCheckpointRecords(
     if (hashFileSha256Sync(archivePath) !== archiveSha) {
       throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
     }
-    const verifyParsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(archivePath)).toString('utf-8')) as {
+    const verifyParsed = JSON.parse(gunzipBackupArchive(fs.readFileSync(archivePath)).toString('utf-8')) as {
       displaced_descendants?: unknown[];
     };
     if (
