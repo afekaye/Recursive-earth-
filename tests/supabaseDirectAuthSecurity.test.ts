@@ -11,14 +11,16 @@ const AUTH_UUID = '11111111-1111-4111-8111-111111111111';
 const INTERNAL_UUID = '22222222-2222-4222-8222-222222222222';
 
 test('Supabase bearer session identifiers are stable, token-specific hashes', () => {
-  const first = createSupabaseSessionId('verified-access-token-one');
-  const same = createSupabaseSessionId('verified-access-token-one');
-  const other = createSupabaseSessionId('verified-access-token-two');
+  const first = createSupabaseSessionId(AUTH_UUID, 'session-one');
+  const refreshed = createSupabaseSessionId(AUTH_UUID, 'session-one');
+  const other = createSupabaseSessionId(AUTH_UUID, 'session-two');
+  const otherUser = createSupabaseSessionId(INTERNAL_UUID, 'session-one');
 
   assert.match(first, /^sb_[a-f0-9]{64}$/);
-  assert.equal(first, same, 'the same bearer token must map to the same revocation key');
-  assert.notEqual(first, other, 'different bearer tokens must have independent logout scope');
-  assert.equal(first.includes('verified-access-token-one'), false);
+  assert.equal(first, refreshed, 'access-token refreshes in one Supabase session share a revocation key');
+  assert.notEqual(first, other, 'different Supabase sessions have independent logout scope');
+  assert.notEqual(first, otherUser, 'session IDs are also bound to the verified Auth user');
+  assert.equal(first.includes('session-one'), false);
 });
 
 test('Supabase identity resolution requires the active canonical mapping RPC', async () => {
