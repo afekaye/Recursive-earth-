@@ -251,7 +251,7 @@ test('WS-2.1c: tampered checkpoint scope metadata is rejected before backup or s
     assert.equal(created.ok, true);
     const cp = created.checkpoint!;
     cp.excluded_components = ['descendants'];
-    const before = store.getBackupSystemStatus().backups.length;
+    const before = store.getBackupStatusSnapshot().backups.length;
     const result = store.restoreEcosystemCheckpoint(cp.id, owner);
     assert.equal(result.ok, false);
     assert.equal(result.status_code, 409);
