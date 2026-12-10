@@ -3,6 +3,7 @@ import { AuthGate } from './components/AuthGate';
 import { DesktopEnvironment } from './components/desktop/DesktopEnvironment';
 import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadGate';
 import { apiRequest, getAuthToken, setAuthToken } from './lib/api';
+import { AccountScopedSyncGuard } from './lib/accountScopedSync';
 import {
   clearOfflineMutation,
   countLegacyOfflineMutations,
@@ -243,7 +244,7 @@ export default function App() {
 
   const userRef = useRef(user);
   userRef.current = user;
-  const syncInFlightRef = useRef(new Set<string>());
+  const syncInFlightRef = useRef(new AccountScopedSyncGuard());
 
   const refreshOfflineQueue = useCallback(async (accountId: string = userRef.current?.id ?? '') => {
     if (!accountId) return;
@@ -424,12 +425,11 @@ export default function App() {
 
   const handleSyncReconcile = useCallback(async () => {
     const accountId = userRef.current?.id;
-    if (!accountId || syncInFlightRef.current.has(accountId)) return;
+    if (!accountId || !syncInFlightRef.current.acquire(accountId)) return;
     if (!navigator.onLine) {
       setSyncStatus(offlineQueue.length > 0 ? 'saved_locally' : 'offline');
       return;
     }
-    syncInFlightRef.current.add(accountId);
     const capturedToken = getAuthToken();
     setSyncing(true);
     setSyncStatus('synchronizing');
@@ -517,7 +517,7 @@ export default function App() {
         setSyncBanner(msg);
       }
     } finally {
-      syncInFlightRef.current.delete(accountId);
+      syncInFlightRef.current.release(accountId);
       setSyncing(syncInFlightRef.current.size > 0);
     }
   }, [loadEcosystem, offlineQueue.length, refreshOfflineQueue]);
