@@ -127,3 +127,22 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('Supabase readiness is distinct from cloud-sync enablement', () => {
+  assert.match(syncSource, /schemaReady: boolean/);
+  assert.match(syncSource, /cloudSyncEnabled: boolean/);
+  assert.match(syncSource, /schemaReady: physicalContractReady/);
+  assert.match(syncSource, /cloudSyncEnabled: CLOUD_SYNC_ENABLED/);
+});
+
+test('sync request cannot hydrate while cloud sync is disabled or claim completion', () => {
+  assert.match(read('server/store.ts'), /!status\.cloudSyncEnabled/);
+  const start = serverSource.indexOf("app.post('/api/owner/supabase-sync'");
+  const end = serverSource.indexOf("app.post('/api/owner/supabase-verify'", start);
+  const route = serverSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(route, /outcome: 'recorded'/);
+  assert.match(route, /No synchronization is claimed/);
+  assert.doesNotMatch(route, /Completed non-destructive bi-directional Supabase synchronization/);
+});
