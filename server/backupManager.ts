@@ -1863,7 +1863,13 @@ export function archiveDisplacedCheckpointRecords(
       preserved_recoin_wallets: params.preservedRecoinWallets,
     };
     const rawBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
+    if (rawBuf.length > MAX_DISPLACED_ARCHIVE_UNCOMPRESSED_BYTES) {
+      throw new Error('Displaced checkpoint archive exceeds the uncompressed-size limit.');
+    }
     const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+    if (gzBuf.length > MAX_DISPLACED_ARCHIVE_COMPRESSED_BYTES) {
+      throw new Error('Displaced checkpoint archive exceeds the compressed-size limit.');
+    }
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
