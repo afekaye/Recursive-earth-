@@ -167,7 +167,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   // Fallback: Verify Supabase Auth Access JWT server-side
   const sbIdentity = await verifySupabaseAccessToken(token);
   if (sbIdentity) {
-    const user = store.getUserByEmail(sbIdentity.email);
+    if (store.isSessionRevoked(sbIdentity.sessionId)) {
+      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+      return;
+    }
+    const user = store.getUserById(sbIdentity.internalUserId);
     if (!user || user.role === 'suspended') {
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
       return;
@@ -183,7 +187,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       }
     }
     req.authUser = user;
-    req.sessionId = `sb_${sbIdentity.authUserId}`;
+    req.sessionId = sbIdentity.sessionId;
     next();
     return;
   }
@@ -1797,8 +1801,8 @@ async function startServer() {
         }
       } else if (!payload) {
         const sbIdentity = await verifySupabaseAccessToken(token);
-        if (sbIdentity) {
-          const candidate = store.getUserByEmail(sbIdentity.email);
+        if (sbIdentity && !store.isSessionRevoked(sbIdentity.sessionId)) {
+          const candidate = store.getUserById(sbIdentity.internalUserId);
           if (candidate && candidate.role !== 'suspended') {
             resolvedUser = candidate;
           }
