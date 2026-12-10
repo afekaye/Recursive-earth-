@@ -7129,3 +7129,43 @@ The Cycle 278 isolated POC accepted a TypeScript-typed snapshot but did not vali
 - These audits overlap the existing RECOIN, offline queue and auth remediation register; retain existing finding IDs rather than creating duplicates.
 - Canonical accepted total remains **162/500**, last accepted numbered cycle **219**; intervening historical sequential reconciliation is still outstanding. These supplemental reports are durable evidence but do not bypass canonical acceptance.
 - Next independent task: inspect the three-layer recovery architecture/prototype against the agreed independent-failure-domain, journal, checkpoint, failover, repair and safe-rejoin requirements; identify any missing invariant without modifying production state.
+
+
+## Supplemental report — Cycle 284 three-layer recovery coordination design
+
+- Date: 10 December 2026.
+- Draft PR #105: https://github.com/afekaye/Recursive-earth-/pull/105 (open, Draft, unmerged; base main at `b26e12c1ec15377759ac540bac60be9c15c77473`).
+- Branch: `docs/cycle-284-three-layer-recovery-design-2026-12-10`.
+- Deliverable: `docs/THREE_LAYER_RECOVERY_COORDINATION_DESIGN.md`, commit `47b5148373fa7061a1107f8abdc73175099aa162`.
+
+### Finding and evidence
+
+Main currently has local primary JSON state, a `.last-good` shadow, local backup bundles, corruption quarantine/recovery and atomic file replacement. These are useful local recovery mechanisms but do not establish three independent operational failure domains or a unified recovery coordinator. Main has no integrated RecoveryCoordinator, cross-layer task/activity journal, quorum-certified writer handover, health/role state machine, or repair/rejoin protocol.
+
+The related draft PRs #59–#66 contain separate research artefacts for quorum witness/failover, replica catch-up, staged snapshot installation, filesystem durability, writer fencing, anti-rollback, fenced snapshot commit and atomic commit authority. These are not integrated into main. Several earlier prototype tests used reconstructed harnesses or in-memory test doubles, not exact production runtime evidence.
+
+### Resolution
+
+Created a concrete architecture design defining:
+- three independently administered operational layers, each able to preserve shared context and recover eligible work;
+- versioned task, activity/event, transaction-receipt, checkpoint and recovery journals;
+- majority-quorum and fencing-based commit authority;
+- fail-closed behavior when fewer than two independent members can establish authority;
+- failure detection/isolation, failover, reconciliation, repair, testing and non-voting rejoin;
+- orderly role rotation, Owner approval boundaries, alternatives and measurable acceptance criteria;
+- phased isolated prototype, independent staging qualification and controlled Owner-approved integration.
+
+### Status, blockers and next action
+
+- **Finding:** confirmed on main by source/tree inspection.
+- **Solution:** documented in `docs/THREE_LAYER_RECOVERY_COORDINATION_DESIGN.md`.
+- **Implementation:** design only; no production code or runtime behavior changed.
+- **Verification:** document/source review only; no runtime or failover tests because no integrated implementation exists.
+- **Dependencies:** three independently administered execution/storage domains, durable journals, authenticated quorum/commit authority, protected key custody, immutable checkpoints, monitoring and platform-specific qualification.
+- **Owner approval:** required before provider selection, external infrastructure, recurring spend, credentials, schema/SQL/Supabase, deployment, permissions or production integration.
+- **Safety:** no production, database, backup, permission, authentication, external service, canonical root, protected descendant, deployment or release changed.
+- **Next action:** continue read-only inventory and isolated protocol evaluation; Owner review is required before infrastructure selection or production integration.
+
+### Canonical acceptance checkpoint
+
+Cycle 284 is a documented architectural resolution proposal, not an implemented or runtime-verified high-availability system. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential reconciliation of historical cycles. PR #105 remains Draft/open/unmerged; main is unchanged.
