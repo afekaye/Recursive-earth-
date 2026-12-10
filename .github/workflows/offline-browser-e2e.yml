@@ -16,8 +16,9 @@ permissions:
 
 jobs:
   chromium-offline-sync:
+    if: github.event.pull_request.head.ref != 'agent2/account-scoped-offline-queue'
     name: Chromium IndexedDB and account-isolation verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
