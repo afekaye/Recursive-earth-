@@ -79,6 +79,8 @@ def install_checkpoint(replica, checkpoint, certificate, members, quorum_head):
                 raise CatchupError("invalid trusted quorum head coordinates")
             if not isinstance(checkpoint, dict):
                 raise CatchupError("invalid checkpoint")
+            if not isinstance(certificate, dict):
+                raise CatchupError("invalid checkpoint certificate")
             cp_sequence=checkpoint.get("sequence")
             cp_epoch=checkpoint.get("epoch")
             cp_head_hash=checkpoint.get("head_hash")
@@ -87,7 +89,12 @@ def install_checkpoint(replica, checkpoint, certificate, members, quorum_head):
                     or not isinstance(cp_head_hash, str) or len(cp_head_hash) != 64
                     or any(ch not in "0123456789abcdef" for ch in cp_head_hash)):
                 raise CatchupError("invalid checkpoint coordinates")
-            if certificate.get("checkpoint_digest")!=digest(checkpoint):
+            try:
+                checkpoint_digest=digest(checkpoint)
+                actual_state_digest=digest(checkpoint.get("state"))
+            except (TypeError, ValueError, OverflowError):
+                raise CatchupError("checkpoint or state is not canonical JSON")
+            if certificate.get("checkpoint_digest")!=checkpoint_digest:
                 raise CatchupError("checkpoint certificate digest mismatch")
             if certificate.get("sequence")!=checkpoint.get("sequence") or certificate.get("epoch")!=checkpoint.get("epoch"):
                 raise CatchupError("certificate coordinates mismatch")
@@ -102,7 +109,7 @@ def install_checkpoint(replica, checkpoint, certificate, members, quorum_head):
                 raise CatchupError("snapshot epoch rollback below replica high-water mark")
             if checkpoint["sequence"]<replica.highest_seen_sequence:
                 raise CatchupError("snapshot rollback below replica high-water mark")
-            if checkpoint.get("state_digest")!=digest(checkpoint.get("state")):
+            if checkpoint.get("state_digest")!=actual_state_digest:
                 raise CatchupError("snapshot state digest mismatch")
             if checkpoint["sequence"]<replica.sequence:
                 raise CatchupError("snapshot older than local replica state")
@@ -115,7 +122,7 @@ def install_checkpoint(replica, checkpoint, certificate, members, quorum_head):
             replica.quarantined=False
             replica.eligible_to_vote=True
             return {"status":"CAUGHT_UP","sequence":replica.sequence,"eligible_to_vote":True}
-        except (CatchupError,KeyError,TypeError):
+        except (CatchupError,KeyError,TypeError,ValueError,OverflowError):
             replica.quarantined=True
             replica.eligible_to_vote=False
             raise
