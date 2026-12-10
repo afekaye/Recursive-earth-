@@ -299,6 +299,58 @@ test('WS-2.1e: checkpoint creation preserves history beyond the former 30-checkp
   }
 });
 
+test('WS-2.1f: checkpoint restore detects version-history changes beyond version and timestamp', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-history-fingerprint-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'History Fingerprint Anchor',
+        purpose: 'Exercise complete version-history conflict comparison',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: true,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Node Test Runtime',
+        modules: ['HistoryFingerprint'],
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    const descendant = created.descendant!;
+    const snapshot = store.createEcosystemCheckpoint('positive', 'Before History Metadata Change', owner);
+    assert.equal(snapshot.ok, true);
+    const checkpointDescendant = snapshot.checkpoint!.descendant_snapshots.find((item) => item.id === descendant.id)!;
+    const internal = store as unknown as {
+      state: {
+        descendants: Array<{
+          id: string;
+          updated_at: string;
+          version_history: Array<{ version: string; changelog: string; released_at: string; released_by: string }>;
+        }>;
+      };
+    };
+    const live = internal.state.descendants.find((item) => item.id === descendant.id)!;
+    assert.ok(live.version_history.length > 0);
+    live.version_history[0].changelog = 'Changed changelog while preserving version and release timestamp';
+    live.updated_at = checkpointDescendant.updated_at;
+
+    const result = store.restoreEcosystemCheckpoint(snapshot.checkpoint!.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+    assert.ok(result.conflict_report?.downgraded_descendant_ids.includes(descendant.id));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.2: Supabase hydration rejects stale remote overwrites, preserves divergent branches for Founder review, and fast-forwards strictly newer histories', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-hydrate-');
   try {
