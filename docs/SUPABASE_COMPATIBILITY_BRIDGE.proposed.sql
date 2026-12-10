@@ -234,22 +234,24 @@ begin
     end if;
   end if;
 
-  select p.prosecdef and coalesce(p.proconfig @> array['search_path=""'], false)
-    into resolver_secure
-  from pg_catalog.pg_proc as p
-  where p.oid = pg_catalog.to_regprocedure('public.resolve_recursive_earth_sync_identity(uuid)');
-  if not coalesce(resolver_secure, false) then
-    missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH');
-  end if;
+  if pg_catalog.to_regprocedure('public.resolve_recursive_earth_sync_identity(uuid)') is not null then
+    select p.prosecdef and coalesce(p.proconfig @> array['search_path=""'], false)
+      into resolver_secure
+    from pg_catalog.pg_proc as p
+    where p.oid = pg_catalog.to_regprocedure('public.resolve_recursive_earth_sync_identity(uuid)');
+    if not coalesce(resolver_secure, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH');
+    end if;
 
-  resolver_service_execute := pg_catalog.has_function_privilege(
-    'service_role', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE'
-  );
-  resolver_client_execute :=
-    pg_catalog.has_function_privilege('anon', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE')
-    or pg_catalog.has_function_privilege('authenticated', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE');
-  if not coalesce(resolver_service_execute, false) or coalesce(resolver_client_execute, true) then
-    missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:EXECUTE_GRANTS_MISMATCH');
+    resolver_service_execute := pg_catalog.has_function_privilege(
+      'service_role', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE'
+    );
+    resolver_client_execute :=
+      pg_catalog.has_function_privilege('anon', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE')
+      or pg_catalog.has_function_privilege('authenticated', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE');
+    if not coalesce(resolver_service_execute, false) or coalesce(resolver_client_execute, true) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:EXECUTE_GRANTS_MISMATCH');
+    end if;
   end if;
 
   return pg_catalog.jsonb_build_object(
