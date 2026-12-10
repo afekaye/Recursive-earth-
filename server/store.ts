@@ -4852,7 +4852,9 @@ export class RecursiveEarthStore {
     conflictsDetected?: number;
   }> {
     const status = await probeSupabaseStatus();
-    if (!status.connected || !status.tablesReady) {
+    if (!status.connected || !status.tablesReady || !status.cloudSyncEnabled) {
+      // Schema readiness is not permission to synchronize. Keep local state untouched
+      // until the independent cloud-sync rollout gate is explicitly enabled.
       return { status, mergedCounts: {} };
     }
 
