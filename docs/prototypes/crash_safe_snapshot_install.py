@@ -265,6 +265,9 @@ class SnapshotInstaller:
                     s.quarantined=True
                     raise InstallError("orphan staging or uncommitted active pointer")
                 return "CLEAN"
+            if not isinstance(marker, dict):
+                s.quarantined=True
+                raise InstallError("invalid install recovery marker; evidence preserved")
             phase=marker.get("phase")
             if phase in ("STAGING","VERIFIED"):
                 # Active pointer must still be the prior committed snapshot.
