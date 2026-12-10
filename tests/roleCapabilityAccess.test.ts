@@ -146,6 +146,98 @@ test('restricted owners of existing descendants cannot evolve, edit policy, or r
 });
 
 
+
+test('descendant evolution and policy edits require the current persisted management capability', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-descendant-management-capability-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    const sector = store.listSectorsForUser(steward).find((item) => item.status === 'active');
+    assert.ok(sector, 'creator must have an active visible sector');
+
+    const created = store.createDescendant({
+      name: 'Management Capability Regression',
+      purpose: 'Tests independently granted descendant mutation authority.',
+      sector_id: sector.id,
+      access_policy: 'authorized_loves',
+      permissions: {
+        allow_fork: true,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'contained-test',
+      modules: ['test'],
+    }, steward);
+    assert.equal(created.ok, true);
+    const descendantId = created.descendant!.id;
+
+    const forgedGrant = {
+      ...steward,
+      permissions: { ...steward.permissions, can_manage_descendants: true },
+    } as EcosystemUser;
+    assert.equal(store.evolveDescendantVersion(descendantId, {
+      new_version: '1.0.1',
+      changelog: 'Caller-supplied grant must not authorize evolution.',
+    }, forgedGrant).ok, false, 'store must use the persisted Owner grant, not caller-supplied permissions');
+    assert.equal(store.updateDescendantPolicy(descendantId, {
+      access_policy: 'owner_only',
+    }, forgedGrant).ok, false, 'caller-supplied capability must not authorize policy changes');
+
+    const deniedLaunch = store.launchDescendantContained(descendantId, steward);
+    assert.equal(deniedLaunch.ok, true, 'read-only contained launch remains available');
+    assert.equal(deniedLaunch.launch?.allowed_actions.can_evolve, false);
+    assert.equal(deniedLaunch.launch?.allowed_actions.can_edit_policy, false);
+
+    assert.equal(store.updateUserGovernance(steward.id, {
+      permissions: { can_manage_descendants: true },
+    }, owner).ok, true, 'Owner can grant the independent management capability');
+    const grantedActor = store.listUsersForOwner().find((user) => user.id === steward.id)!;
+    assert.equal(store.evolveDescendantVersion(descendantId, {
+      new_version: '1.0.1',
+      changelog: 'Explicitly granted management capability.',
+    }, grantedActor).ok, true);
+    assert.equal(store.updateDescendantPolicy(descendantId, {
+      access_policy: 'owner_only',
+    }, grantedActor).ok, true);
+    const grantedLaunch = store.launchDescendantContained(descendantId, grantedActor);
+    assert.equal(grantedLaunch.launch?.allowed_actions.can_evolve, true);
+    assert.equal(grantedLaunch.launch?.allowed_actions.can_edit_policy, true);
+
+    assert.equal(store.updateUserGovernance(steward.id, {
+      permissions: { can_manage_descendants: false },
+    }, owner).ok, true, 'Owner can revoke the independent management capability');
+    const revokedActor = store.listUsersForOwner().find((user) => user.id === steward.id)!;
+    assert.equal(store.evolveDescendantVersion(descendantId, {
+      new_version: '1.0.2',
+      changelog: 'Must be denied after revocation.',
+    }, revokedActor).ok, false);
+    assert.equal(store.updateDescendantPolicy(descendantId, {
+      access_policy: 'authorized_loves',
+    }, revokedActor).ok, false);
+    const revokedLaunch = store.launchDescendantContained(descendantId, revokedActor);
+    assert.equal(revokedLaunch.launch?.allowed_actions.can_evolve, false);
+    assert.equal(revokedLaunch.launch?.allowed_actions.can_edit_policy, false);
+
+    assert.equal(store.updateUserGovernance(owner.id, {
+      permissions: { can_manage_descendants: false },
+    }, owner).ok, true);
+    const ownerAfterGrantRemoval = store.listUsersForOwner().find((user) => user.id === owner.id)!;
+    assert.equal(store.updateDescendantPolicy(descendantId, {
+      access_policy: 'owner_only',
+    }, ownerAfterGrantRemoval).ok, true, 'Original Owner authority is independent of the optional capability flag');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('client IP security decisions trust only the configured Express proxy chain', () => {
   const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
   const ipStart = source.indexOf('function getClientIp');
