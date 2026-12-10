@@ -23,3 +23,12 @@ export class AccountScopedSyncGuard {
 export function isCurrentAccountSession(activeAccountId: string | null | undefined, capturedAccountId: string): boolean {
   return Boolean(capturedAccountId) && activeAccountId === capturedAccountId;
 }
+
+/** Do not acquire an account mutex while offline; callers may safely retry on reconnect. */
+export function acquireAccountSyncIfOnline(
+  isOnline: boolean,
+  accountId: string,
+  guard: AccountScopedSyncGuard
+): boolean {
+  return isOnline && guard.acquire(accountId);
+}
