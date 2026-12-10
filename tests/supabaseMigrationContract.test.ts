@@ -141,4 +141,5 @@ test('bridge schema readiness verifies security posture and contract constraints
   assert.match(proposedSql, /EXECUTE_GRANTS_MISMATCH/);
   assert.match(proposedSql, /has_function_privilege/);
   assert.match(proposedSql, /has_table_privilege/);
+  assert.match(proposedSql, /if pg_catalog\.to_regprocedure\('public\.resolve_recursive_earth_sync_identity\(uuid\)'\) is not null then/);
 });
