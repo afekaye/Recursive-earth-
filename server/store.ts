@@ -5684,14 +5684,44 @@ export class RecursiveEarthStore {
   }
 
   private computeCheckpointSnapshotHash(
-    checkpoint: Pick<EcosystemCheckpoint, 'ecosystem_face' | 'sync_revision' | 'descendant_snapshots'>
+    checkpoint: Pick<
+      EcosystemCheckpoint,
+      | 'id'
+      | 'label'
+      | 'created_by'
+      | 'created_at'
+      | 'ecosystem_face'
+      | 'sync_revision'
+      | 'snapshot_scope'
+      | 'included_components'
+      | 'excluded_components'
+      | 'snapshot_summary'
+      | 'descendant_snapshots'
+      | 'snapshot_hash_version'
+    >
   ): string {
-    const payload = {
+    const corePayload = {
       snapshot_scope: 'descendants_only',
       ecosystem_face: checkpoint.ecosystem_face,
       sync_revision: checkpoint.sync_revision || 1,
       descendant_snapshots: checkpoint.descendant_snapshots,
     };
+    // Version 1 is retained for checkpoints created by the earlier draft.
+    // Version 2 binds the user-visible scope and provenance metadata as well.
+    const payload = checkpoint.snapshot_hash_version === 2
+      ? {
+          hash_version: 2,
+          id: checkpoint.id,
+          label: checkpoint.label,
+          created_by: checkpoint.created_by,
+          created_at: checkpoint.created_at,
+          declared_snapshot_scope: checkpoint.snapshot_scope,
+          included_components: checkpoint.included_components,
+          excluded_components: checkpoint.excluded_components,
+          snapshot_summary: checkpoint.snapshot_summary,
+          ...corePayload,
+        }
+      : corePayload;
     return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
   }
 
@@ -5717,6 +5747,7 @@ export class RecursiveEarthStore {
       created_by: owner.email,
       created_at: new Date().toISOString(),
       sync_revision: this.state.sync_revisions?.descendants || 1,
+      snapshot_hash_version: 2,
       snapshot_scope: 'descendants_only',
       included_components: ['descendants'],
       excluded_components: [
@@ -5742,10 +5773,9 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.ecosystem_checkpoints)) {
       this.state.ecosystem_checkpoints = [];
     }
+    // Checkpoint history is preservation material. Never silently discard older
+    // checkpoints; capacity management must pause new creation or require Owner action.
     this.state.ecosystem_checkpoints.unshift(cp);
-    if (this.state.ecosystem_checkpoints.length > 30) {
-      this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
-    }
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
@@ -5789,8 +5819,38 @@ export class RecursiveEarthStore {
     if (!cp) {
       return { ok: false, status_code: 404, error: 'Checkpoint not found.' };
     }
+    const expectedIncluded = ['descendants'];
+    const expectedExcluded = [
+      'quantum_experiments',
+      'connection_channels',
+      'recoin_balances_and_ledger_history',
+      'ucre_records',
+      'backup_archives',
+    ];
+    const summaryValid = Boolean(
+      cp.snapshot_summary &&
+      Number.isSafeInteger(cp.snapshot_summary.descendants_count) &&
+      cp.snapshot_summary.descendants_count === cp.descendant_snapshots?.length &&
+      Number.isSafeInteger(cp.snapshot_summary.experiments_count) &&
+      cp.snapshot_summary.experiments_count >= 0 &&
+      Number.isSafeInteger(cp.snapshot_summary.channels_count) &&
+      cp.snapshot_summary.channels_count >= 0
+    );
+    const metadataValid =
+      cp.snapshot_scope === 'descendants_only' &&
+      Array.isArray(cp.included_components) &&
+      JSON.stringify(cp.included_components) === JSON.stringify(expectedIncluded) &&
+      Array.isArray(cp.excluded_components) &&
+      JSON.stringify(cp.excluded_components) === JSON.stringify(expectedExcluded) &&
+      summaryValid &&
+      typeof cp.id === 'string' && cp.id.length > 0 &&
+      typeof cp.label === 'string' && cp.label.length > 0 &&
+      typeof cp.created_by === 'string' && cp.created_by.length > 0 &&
+      Number.isFinite(Date.parse(cp.created_at)) &&
+      Number.isSafeInteger(cp.sync_revision) && (cp.sync_revision || 0) >= 1 &&
+      (cp.snapshot_hash_version === undefined || cp.snapshot_hash_version === 1 || cp.snapshot_hash_version === 2);
     if (
-      cp.snapshot_scope !== 'descendants_only' ||
+      !metadataValid ||
       !cp.snapshot_hash ||
       !Array.isArray(cp.descendant_snapshots) ||
       cp.snapshot_hash !== this.computeCheckpointSnapshotHash(cp)
@@ -5814,7 +5874,8 @@ export class RecursiveEarthStore {
     const lineageMismatchIds: string[] = [];
     const conflicts: CheckpointConflictDetail[] = [];
 
-    const historySig = (v: { version: string; released_at: string }) => `${v.version}|${v.released_at}`;
+    const historySig = (v: { version: string; changelog: string; released_at: string; released_by: string }) =>
+      JSON.stringify([v.version, v.changelog, v.released_at, v.released_by]);
     const parseMs = (iso?: string) => {
       if (!iso) return 0;
       const ms = Date.parse(iso);

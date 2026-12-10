@@ -231,6 +231,126 @@ test('WS-2.1: checkpoint restoration refuses silent loss of post-checkpoint desc
   }
 });
 
+test('WS-2.1b: checkpoint hash binds declared scope, component lists, and summary metadata', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-metadata-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Metadata Integrity Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    assert.equal(cp.snapshot_hash_version, 2);
+    assert.equal(store.restoreEcosystemCheckpoint(cp.id, owner).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1c: tampered checkpoint scope metadata is rejected before backup or state mutation', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-scope-tamper-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Scope Tamper Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    cp.excluded_components = ['descendants'];
+    const before = store.getBackupStatusSnapshot().backups.length;
+    const result = store.restoreEcosystemCheckpoint(cp.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+    assert.match(result.error || '', /integrity could not be verified/i);
+    assert.equal(store.getBackupStatusSnapshot().backups.length, before);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1d: tampered checkpoint summary metadata invalidates the v2 hash', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-summary-tamper-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Summary Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    cp.snapshot_summary = { ...cp.snapshot_summary, channels_count: cp.snapshot_summary.channels_count + 1 };
+    const result = store.restoreEcosystemCheckpoint(cp.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1e: checkpoint creation preserves history beyond the former 30-checkpoint cap', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-retention-');
+  try {
+    const internal = store as unknown as { state: { ecosystem_checkpoints: unknown[] } };
+    internal.state.ecosystem_checkpoints = Array.from({ length: 30 }, (_, index) => ({
+      id: `historical-checkpoint-${index}`,
+      label: `Historical checkpoint ${index}`,
+    }));
+    const created = store.createEcosystemCheckpoint('positive', 'Thirty-First Checkpoint', owner);
+    assert.equal(created.ok, true);
+    assert.equal(internal.state.ecosystem_checkpoints.length, 31);
+    assert.ok(
+      internal.state.ecosystem_checkpoints.some(
+        (item) => (item as { id: string }).id === 'historical-checkpoint-0',
+      ),
+      'oldest checkpoint must remain present and unchanged',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1f: checkpoint restore detects version-history changes beyond version and timestamp', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-history-fingerprint-');
+  try {
+    const created = store.createDescendant(
+      {
+        name: 'History Fingerprint Anchor',
+        purpose: 'Exercise complete version-history conflict comparison',
+        sector_id: '20000000-0000-4000-8000-000000000004',
+        ecosystem_face: 'positive',
+        parent_descendant_id: null,
+        access_policy: 'authorized_loves',
+        permissions: {
+          allow_fork: true,
+          allow_export: false,
+          allow_reverse_engineering: false,
+          allow_commercialization: false,
+          allow_external_share: false,
+        },
+        protected_resources: [],
+        runtime: 'Node Test Runtime',
+        modules: ['HistoryFingerprint'],
+      },
+      owner
+    );
+    assert.equal(created.ok, true);
+    const descendant = created.descendant!;
+    const snapshot = store.createEcosystemCheckpoint('positive', 'Before History Metadata Change', owner);
+    assert.equal(snapshot.ok, true);
+    const checkpointDescendant = snapshot.checkpoint!.descendant_snapshots.find((item) => item.id === descendant.id)!;
+    const internal = store as unknown as {
+      state: {
+        descendants: Array<{
+          id: string;
+          updated_at: string;
+          version_history: Array<{ version: string; changelog: string; released_at: string; released_by: string }>;
+        }>;
+      };
+    };
+    const live = internal.state.descendants.find((item) => item.id === descendant.id)!;
+    assert.ok(live.version_history.length > 0);
+    live.version_history[0].changelog = 'Changed changelog while preserving version and release timestamp';
+    live.updated_at = checkpointDescendant.updated_at;
+
+    const result = store.restoreEcosystemCheckpoint(snapshot.checkpoint!.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+    assert.ok(result.conflict_report?.downgraded_descendant_ids.includes(descendant.id));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.2: Supabase hydration rejects stale remote overwrites, preserves divergent branches for Founder review, and fast-forwards strictly newer histories', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-hydrate-');
   try {
