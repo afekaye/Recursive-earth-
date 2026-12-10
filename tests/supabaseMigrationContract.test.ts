@@ -333,3 +333,58 @@ test('audit duplicate replay compares canonical JSON and normalized timestamps',
     occurredAt: '2026-12-10T11:00:00+01:00',
   }), true);
 });
+
+
+test('concurrent record insert accepts only a compatible unique-key winner', async () => {
+  const winner = {
+    schema_version: 1,
+    record_version: 1,
+    identity_id: null,
+    payload: { name: 'Stable' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  };
+  const makeRacingClient = (stored: Record<string, unknown>) => {
+    let reads = 0;
+    return {
+      from: () => ({
+        select: () => ({
+          match: () => ({
+            maybeSingle: async () => {
+              reads += 1;
+              return reads === 1
+                ? { data: null, error: null }
+                : { data: stored, error: null };
+            },
+          }),
+        }),
+        insert: async () => ({ error: { code: '23505' } }),
+      }),
+    };
+  };
+  const input = {
+    recordType: 'sector' as const,
+    recordId: 'sector-race',
+    payload: { name: 'Stable' },
+    sourceUpdatedAt: '2026-12-10T10:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(makeRacingClient(winner) as never, input), true);
+  assert.equal(await writeSyncRecord(makeRacingClient({
+    ...winner,
+    payload: { name: 'Conflicting winner' },
+  }) as never, input), false);
+});
+
+test('record replay rejects a malformed stored source timestamp', async () => {
+  assert.equal(await writeSyncRecord(recordReadClient({
+    schema_version: 1,
+    record_version: 1,
+    identity_id: null,
+    payload: { name: 'Stable' },
+    source_updated_at: 'not-a-timestamp',
+  }) as never, {
+    recordType: 'sector',
+    recordId: 'sector-corrupt-time',
+    payload: { name: 'New attempt' },
+    sourceUpdatedAt: '2026-12-10T11:00:00.000Z',
+  }), false);
+});
