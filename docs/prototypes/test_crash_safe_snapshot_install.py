@@ -274,4 +274,70 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertEqual(s.committed_manifest["sequence"],0)
         self.assertFalse(s.quarantined)
 
+
+    def test_begin_refuses_corrupt_active_committed_snapshot(self):
+        from crash_safe_snapshot_install import sha
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        s.active_bytes=b"not-json"
+        s.active_manifest["state_digest"]=sha(s.active_bytes)
+        s.committed_manifest=dict(s.active_manifest)
+        with self.assertRaisesRegex(InstallError,"active committed snapshot is invalid"):
+            i.begin(m)
+        self.assertTrue(s.quarantined)
+        self.assertIsNone(s.marker)
+        self.assertIsNone(s.staging)
+        self.assertEqual(s.active_bytes,b"not-json")
+
+    def test_recovery_quarantines_if_previous_manifest_metadata_is_tampered(self):
+        import copy
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        bad_previous=copy.deepcopy(s.marker["previous_manifest"])
+        bad_previous["head_hash"]="z"*64
+        s.marker["previous_manifest"]=bad_previous
+        s.committed_manifest=copy.deepcopy(bad_previous)
+        s.marker["candidate_state_digest"]="0"*64
+        candidate_bytes=s.active_bytes
+        with self.assertRaisesRegex(InstallError,"cannot prove candidate or previous"):
+            recover_store(s)
+        self.assertTrue(s.quarantined)
+        self.assertEqual(s.active_bytes,candidate_bytes)
+        self.assertEqual(s.committed_manifest,bad_previous)
+        self.assertIsNotNone(s.marker)
+
+    def test_recovery_does_not_restore_noncanonical_previous_bytes(self):
+        from crash_safe_snapshot_install import sha
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        noncanonical=b'{"old": true}'
+        previous=dict(s.marker["previous_manifest"])
+        previous["state_digest"]=sha(noncanonical)
+        s.marker["previous_bytes"]=noncanonical
+        s.marker["previous_manifest"]=previous
+        s.committed_manifest=dict(previous)
+        s.marker["candidate_state_digest"]="0"*64
+        candidate_bytes=s.active_bytes
+        with self.assertRaisesRegex(InstallError,"cannot prove candidate or previous"):
+            recover_store(s)
+        self.assertTrue(s.quarantined)
+        self.assertEqual(s.active_bytes,candidate_bytes)
+        self.assertEqual(s.committed_manifest,previous)
+
+
+    def test_staging_recovery_quarantines_if_previous_snapshot_is_invalid(self):
+        import copy
+        s,m,ch=fixture(); i=SnapshotInstaller(s); i.begin(m)
+        bad=copy.deepcopy(s.marker["previous_manifest"])
+        bad["head_hash"]="z"*64
+        s.marker["previous_manifest"]=bad
+        s.active_manifest=copy.deepcopy(bad)
+        s.committed_manifest=copy.deepcopy(bad)
+        active=s.active_bytes
+        with self.assertRaisesRegex(InstallError,"active state changed before swap"):
+            recover_store(s)
+        self.assertTrue(s.quarantined)
+        self.assertEqual(s.active_bytes,active)
+        self.assertIsNotNone(s.marker)
+        self.assertIsNotNone(s.staging)
+
 if __name__=="__main__": unittest.main()
