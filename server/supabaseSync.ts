@@ -66,6 +66,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       configured: true,
       connected: false,
       tablesReady: false,
+      schemaReady: false,
+      cloudSyncEnabled: CLOUD_SYNC_ENABLED,
       missingTables: [],
       verificationErrors: ['Supabase admin client could not be initialized.'],
       lastSyncAt,
