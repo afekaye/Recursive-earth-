@@ -9,6 +9,7 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
   updateOfflineMutation,
+  validateOfflineReconcileResults,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -448,11 +449,17 @@ export default function App() {
           method: 'POST',
           body: { mutations: queued },
         });
+        const acknowledgement = validateOfflineReconcileResults(queued, res.results);
+        if (!acknowledgement.ok) {
+          throw new Error(
+            `Offline reconciliation response was incomplete or invalid: ${acknowledgement.reason} All queued mutations were retained.`
+          );
+        }
         if (typeof res.current_revision === 'number') {
           setSyncRevision(res.current_revision);
         }
         const byId = new Map(queued.map((m) => [m.id, m]));
-        for (const item of res.results) {
+        for (const item of acknowledgement.results) {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
             await clearOfflineMutation(item.id);
