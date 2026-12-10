@@ -96,6 +96,7 @@ declare
   missing_columns text[];
   rls_enabled boolean;
   contract_ok boolean;
+  constraint_expression text;
   resolver_secure boolean;
   resolver_service_execute boolean;
   resolver_client_execute boolean;
@@ -168,6 +169,28 @@ begin
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:PRIMARY_KEY_MISMATCH');
     end if;
 
+    -- Verify actual CHECK expressions, not merely constraint names. PostgreSQL
+    -- normalizes IN lists to = ANY (ARRAY[...]); a same-name CHECK (true) must fail.
+    for contract in
+      select * from (values
+        ('record_type', '(record_type = ANY (ARRAY[''profile_projection''::text, ''sector''::text, ''reverse_engineering_case''::text, ''quantum_experiment_projection''::text, ''afekaye_session_projection''::text, ''platform_policy_projection''::text]))'),
+        ('payload', '(jsonb_typeof(payload) = ''object''::text)'),
+        ('schema_version', '(schema_version > 0)'),
+        ('record_version', '(record_version > 0)')
+      ) as required(column_name, expected_expression)
+    loop
+      select exists (
+        select 1 from pg_catalog.pg_constraint as c
+        where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_records')
+          and c.contype = 'c' and c.convalidated
+          and pg_catalog.regexp_replace(pg_catalog.lower(pg_catalog.pg_get_expr(c.conbin, c.conrelid)), '[[:space:]]+', '', 'g')
+            = pg_catalog.regexp_replace(pg_catalog.lower(contract.expected_expression), '[[:space:]]+', '', 'g')
+      ) into contract_ok;
+      if not coalesce(contract_ok, false) then
+        missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:' || pg_catalog.upper(contract.column_name) || '_CHECK_MISSING_OR_MISMATCHED');
+      end if;
+    end loop;
+
     if not (
       pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'SELECT')
       and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'INSERT')
@@ -217,16 +240,25 @@ begin
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:PRIMARY_KEY_MISMATCH');
     end if;
 
-    select exists (
-      select 1 from pg_catalog.pg_constraint as c
-      where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_events')
-        and c.conname = 'recursive_earth_sync_events_outcome_check'
-        and c.contype = 'c'
-        and c.convalidated
-    ) into contract_ok;
-    if not coalesce(contract_ok, false) then
-      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:OUTCOME_CHECK_MISSING');
-    end if;
+    -- Verify severity, outcome and details expressions as well as validation state.
+    for contract in
+      select * from (values
+        ('severity', '(severity = ANY (ARRAY[''info''::text, ''warning''::text, ''critical''::text]))'),
+        ('outcome', '(outcome = ANY (ARRAY[''allowed''::text, ''denied''::text, ''recorded''::text]))'),
+        ('details', '(jsonb_typeof(details) = ''object''::text)')
+      ) as required(column_name, expected_expression)
+    loop
+      select exists (
+        select 1 from pg_catalog.pg_constraint as c
+        where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_events')
+          and c.contype = 'c' and c.convalidated
+          and pg_catalog.regexp_replace(pg_catalog.lower(pg_catalog.pg_get_expr(c.conbin, c.conrelid)), '[[:space:]]+', '', 'g')
+            = pg_catalog.regexp_replace(pg_catalog.lower(contract.expected_expression), '[[:space:]]+', '', 'g')
+      ) into contract_ok;
+      if not coalesce(contract_ok, false) then
+        missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:' || pg_catalog.upper(contract.column_name) || '_CHECK_MISSING_OR_MISMATCHED');
+      end if;
+    end loop;
 
     if not (
       pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'SELECT')
