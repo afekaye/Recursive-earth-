@@ -1646,8 +1646,26 @@ export function archiveOverflowAuditEntries(
     };
   }
 
+  let lockFd: number | null = null;
+  let lockStat: fs.Stats | null = null;
+  const lockPath = path.join(auditArchiveDir, '.audit-index.lock');
+  const lockOwner = JSON.stringify({
+    pid: process.pid,
+    started_at: new Date().toISOString(),
+    token: crypto.randomUUID(),
+  });
   try {
     fs.mkdirSync(auditArchiveDir, { recursive: true });
+    try {
+      lockFd = fs.openSync(lockPath, 'wx', 0o600);
+      lockStat = fs.fstatSync(lockFd);
+      fs.writeFileSync(lockFd, lockOwner);
+    } catch (lockError) {
+      if ((lockError as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        throw new Error('Another audit archive writer holds the index lock; this batch was not archived and active audit entries must be retained for retry.');
+      }
+      throw lockError;
+    }
     const indexPath = path.join(auditArchiveDir, 'audit-index.json');
     const existingIndex = readAuditArchiveIndex(indexPath);
     const chunks = existingIndex ? [...existingIndex.chunks] : [];
@@ -1758,6 +1776,28 @@ export function archiveOverflowAuditEntries(
       totalArchivedCount: 0,
       error: msg,
     };
+  } finally {
+    if (lockFd !== null) {
+      try {
+        fs.closeSync(lockFd);
+      } catch {
+        // Best-effort close; lock cleanup still checks inode identity.
+      }
+      try {
+        const current = fs.lstatSync(lockPath);
+        if (
+          lockStat &&
+          current.isFile() &&
+          !current.isSymbolicLink() &&
+          current.dev === lockStat.dev &&
+          current.ino === lockStat.ino
+        ) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch {
+        // Preserve an uncertain lock rather than deleting a replacement lock.
+      }
+    }
   }
 }
 
