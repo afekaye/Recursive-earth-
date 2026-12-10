@@ -1575,10 +1575,10 @@ async function startServer() {
       severity: 'info',
       resource_type: 'database',
       resource_id: 'supabase',
-      outcome: out.status.tablesReady ? 'allowed' : 'recorded',
-      details: out.status.tablesReady
-        ? 'Completed non-destructive bi-directional Supabase synchronization.'
-        : `Supabase sync checked (configured=${out.status.configured}, connected=${out.status.connected}).`,
+      // A schema-ready response is not proof that any sync operation ran.
+      // Keep this as a recorded readiness check until per-record results exist.
+      outcome: 'recorded',
+      details: `Supabase readiness checked (configured=${out.status.configured}, connected=${out.status.connected}, schemaReady=${out.status.schemaReady}, tablesReady=${out.status.tablesReady}, cloudSyncEnabled=${out.status.cloudSyncEnabled}). No synchronization is claimed by this audit event.`,
     });
     res.json(out);
   });
