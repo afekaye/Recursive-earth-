@@ -7607,3 +7607,13 @@ No production files, live queues, wallets, RECOIN ledger, database/Supabase, bac
 ### Canonical acceptance checkpoint
 
 Cycle 294 is a verified isolated implementation/test deliverable, not a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of intervening supplemental work. PR #115 remains Draft/open/unmerged.
+
+
+## Verification addendum — Cycles 293–294 report-only heads
+
+After the preceding supplemental entries were written, the report-only documentation heads also completed exact-head CI successfully:
+
+- **Cycle 293 / PR #114:** final PR head `39c30745fe1f69b25d43ca3eabae5ae2a4590f35`; GitHub Actions run `48503575639` completed successfully. Persistence/authorization suite: **150 passed, 0 failed**; both structured-clone regression tests passed; both TypeScript validations and production build passed. PR #114 remains Draft/open/unmerged.
+- **Cycle 294 / PR #115:** final PR head `3cbd1644dcd322eb4230c313f95fbb2c2b2d52f9`; GitHub Actions run `48503888089` completed successfully. Persistence/authorization suite: **151 passed, 0 failed**; 6,000-row collision/idempotency regression passed; both TypeScript validations and production build passed. PR #115 remains Draft/open/unmerged.
+
+These later results supersede the temporary "no workflow run observed" notes at the time of the Cycle293/Cycle294 supplemental append. No implementation/test source changed after the previously recorded implementation/test heads; the subsequent commits updated documentation only. No production integration or canonical cycle acceptance occurred.
