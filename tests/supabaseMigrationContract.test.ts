@@ -170,3 +170,14 @@ test('Owner sync audit only describes completion when all attempted operations s
   assert.match(route, /No synchronization operation was attempted/);
   assert.match(route, /skippedOrFailed=/);
 });
+
+
+test('profile sync reports missing verified Auth identity instead of silently skipping', () => {
+  const start = syncSource.indexOf('export async function syncProfileToSupabase(');
+  const end = syncSource.indexOf('export async function syncPolicy', start);
+  const profileSync = syncSource.slice(start, end);
+  assert.match(profileSync, /if \(!verifiedAuthUserId\)/);
+  assert.match(profileSync, /no server-verified Supabase Auth UUID was supplied/);
+  assert.match(profileSync, /email inference and client-supplied identity IDs are not accepted/);
+  assert.match(profileSync, /resolveInternalIdentityId\(sb, verifiedAuthUserId\)/);
+});
