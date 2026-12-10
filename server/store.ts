@@ -1509,6 +1509,7 @@ export function mergeHydratedStateSafely(
   const sectorMap = new Map(next.sectors.map((s) => [s.id, s]));
   for (const r of remote.sectors || []) {
     const localS = sectorMap.get(r.id);
+    if (localS && JSON.stringify(localS) === JSON.stringify(r)) continue;
     rejectedRemoteCounts.sectors++;
     recordConflict({
       entity_type: 'sector',
