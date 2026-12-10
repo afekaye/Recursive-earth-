@@ -7261,3 +7261,46 @@ Cycle 235's replica catch-up model compared checkpoint sequence and state-head h
 ### Canonical acceptance checkpoint
 
 Cycle 286 is a verified isolated prototype correction, not a production replica/failover implementation and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #107 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 287 snapshot promotion revalidation
+
+- Date: 10 December 2026.
+- Draft PR #108: https://github.com/afekaye/Recursive-earth-/pull/108 (open, Draft, unmerged).
+- Branch: `prototype/cycle-287-snapshot-promotion-revalidation-2026-12-10`.
+- Base: Cycle 236 PR #61 branch, head `66b941445a1514112833e3830eac1257f36d5d02`.
+- Exact verified head: `e1cb2c5c0302b939c3c5b946c76cdfdebe849e96`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `.github/workflows/ci.yml`, `docs/INNOVATION_ENGINE_SNAPSHOT_PROMOTION_REVALIDATION_CYCLE_287.md`.
+
+### Finding and root cause
+
+The staged snapshot installer releases its lock between begin, chunk staging, verification, swap and commit. It captured the previous state at begin but did not re-check the active bytes, active manifest and committed manifest against that base immediately before swap. A concurrent commit during staging could be overwritten. After swap, commit checked only the active manifest's state digest, not the actual active bytes, sequence/head coordinates or unchanged previous committed pointer.
+
+### Implemented isolated correction
+
+- Before swap, require active bytes, active manifest and committed manifest to exactly match the captured previous committed snapshot; refuse promotion and preserve candidate evidence if changed.
+- Before commit, re-hash active bytes and verify candidate digest, sequence, head hash and unchanged previous committed pointer.
+- On mismatch, refuse commit and retain the marker so recovery can restore the previous proven commit or quarantine when proof is unavailable.
+- Added tests for a concurrent active commit between verify/swap, active-byte tampering after swap and active-pointer coordinate tampering after swap.
+- Added dedicated Python CI for syntax compilation and the snapshot-install suite.
+
+### Verification — exact head
+
+- GitHub Actions run `48500218136` completed successfully on `e1cb2c5c0302b939c3c5b946c76cdfdebe849e96`.
+- Snapshot-install Python tests: **19 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Resolution status and blockers
+
+- Cycle 287's staged snapshot promotion/commit TOCTOU defect is corrected and exact-head CI verified in the in-memory POC.
+- The model does not prove filesystem durability, fsync ordering, atomic pointer replacement, cross-process fencing, authenticated quorum authority or power-loss recovery.
+- Production requires durable compare-and-swap at the actual commit boundary, strict fsync/error semantics, crash/torn-write testing and Owner approval.
+- No production state, database/Supabase, backups, credentials, permissions, external services, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 287 is a verified isolated prototype correction, not a production persistence fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #108 remains Draft/open/unmerged.
