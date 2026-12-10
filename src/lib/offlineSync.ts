@@ -1,9 +1,10 @@
 import type { OfflineMutation } from '../types/recursiveEarth';
 
 const DB_NAME = 'recursive_earth_offline_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_QUEUE = 'mutation_queue';
+const STORE_ACCOUNT_QUEUE = 'account_mutation_queue';
 
 interface OfflineSnapshotRecord<T = unknown> {
   key: string;
@@ -37,6 +38,11 @@ function openOfflineDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_QUEUE)) {
         db.createObjectStore(STORE_QUEUE, { keyPath: 'id' });
+      }
+      // Keep legacy unscoped records intact; never infer or assign their owner.
+      if (!db.objectStoreNames.contains(STORE_ACCOUNT_QUEUE)) {
+        const accountQueue = db.createObjectStore(STORE_ACCOUNT_QUEUE, { keyPath: ['account_id', 'id'] });
+        accountQueue.createIndex('by_account', 'account_id', { unique: false });
       }
     };
 
@@ -180,8 +186,11 @@ export async function loadOfflineSnapshot<T>(key: string): Promise<OfflineSnapsh
 }
 
 export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise<void> {
+  if (typeof mutation.account_id !== 'string' || !mutation.account_id.trim()) {
+    throw new Error('An authenticated account_id is required for offline mutations.');
+  }
   await withOfflineDb((db) =>
-    writeStore(db, STORE_QUEUE, (store) => {
+    writeStore(db, STORE_ACCOUNT_QUEUE, (store) => {
       store.put(mutation);
     })
   );
@@ -193,10 +202,11 @@ export function sortOfflineMutations(mutations: OfflineMutation[]): OfflineMutat
   );
 }
 
-export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
+export async function listOfflineMutations(accountId: string): Promise<OfflineMutation[] | null> {
+  if (typeof accountId !== 'string' || !accountId.trim()) return null;
   try {
     const mutations = await withOfflineDb((db) =>
-      readStoreValue<OfflineMutation[]>(db, STORE_QUEUE, (store) => store.getAll())
+      readStoreValue<OfflineMutation[]>(db, STORE_ACCOUNT_QUEUE, (store) => store.index('by_account').getAll(accountId))
     );
     return sortOfflineMutations(mutations ?? []);
   } catch {
@@ -204,18 +214,26 @@ export async function listOfflineMutations(): Promise<OfflineMutation[] | null> 
   }
 }
 
-export async function clearOfflineMutation(id: string): Promise<void> {
+export async function countLegacyOfflineMutations(): Promise<number | null> {
+  try {
+    return await withOfflineDb((db) => readStoreValue<number>(db, STORE_QUEUE, (store) => store.count()));
+  } catch {
+    return null;
+  }
+}
+
+export async function clearOfflineMutation(accountId: string, id: string): Promise<void> {
+  if (!accountId.trim() || !id.trim()) throw new Error('Account and mutation IDs are required.');
   await withOfflineDb((db) =>
-    writeStore(db, STORE_QUEUE, (store) => {
-      store.delete(id);
-    })
+    writeStore(db, STORE_ACCOUNT_QUEUE, (store) => { store.delete([accountId, id]); })
   );
 }
 
-export async function updateOfflineMutation(mutation: OfflineMutation): Promise<void> {
+export async function updateOfflineMutation(accountId: string, mutation: OfflineMutation): Promise<void> {
+  if (!accountId.trim() || mutation.account_id !== accountId) {
+    throw new Error('Offline mutation account scope mismatch.');
+  }
   await withOfflineDb((db) =>
-    writeStore(db, STORE_QUEUE, (store) => {
-      store.put(mutation);
-    })
+    writeStore(db, STORE_ACCOUNT_QUEUE, (store) => { store.put(mutation); })
   );
 }
