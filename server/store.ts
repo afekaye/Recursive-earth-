@@ -118,6 +118,7 @@ import {
   listQuarantinedFiles,
   quarantineCorruptFile,
   readArchivedAuditEntries,
+  readDisplacedCheckpointArchive,
   readAuditArchiveSummary,
   recoverStateFromBackups,
   readVerifiedBackupState,
@@ -7038,6 +7039,10 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Unified Owner Creation Registry (Aggregated Across Entire Ecosystem)
   // ---------------------------------------------------------------------------
+  public readDisplacedCheckpointArchive(archiveId: string) {
+    return readDisplacedCheckpointArchive(this.displacedCheckpointDir, archiveId);
+  }
+
   public listCreationRegistry(actor: EcosystemUser): CreationRegistryEntry[] {
     const entries: CreationRegistryEntry[] = [];
     const overrides = this.state.creation_overrides || {};

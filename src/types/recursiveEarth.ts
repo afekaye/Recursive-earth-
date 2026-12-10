@@ -748,6 +748,7 @@ export interface DisplacedCheckpointArchiveMeta {
   displaced_descendants_count: number;
   preserved_ucre_count: number;
   preserved_override_count: number;
+  preserved_wallet_count?: number;
   archive_sha256: string;
 }
 
