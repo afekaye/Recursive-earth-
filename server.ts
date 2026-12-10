@@ -1426,6 +1426,34 @@ async function startServer() {
       return;
     }
 
+    // Validate the whole batch before any store operation. account_id is
+    // provenance, never an authorization credential.
+    for (const mutation of mutations) {
+      if (!mutation || typeof mutation !== 'object' || Array.isArray(mutation)) {
+        res.status(400).json({ error: 'Every mutation must be an object.' });
+        return;
+      }
+      if (typeof mutation.account_id !== 'string' || !mutation.account_id.trim()) {
+        res.status(400).json({ error: 'Every mutation must include its originating account_id.' });
+        return;
+      }
+      if (mutation.account_id !== user.id) {
+        store.recordSecurityIncident({
+          category: 'permission_bypass_attempt',
+          severity: 'warning',
+          actor_id: user.id,
+          actor_email: user.email,
+          source_ip: getClientIp(req),
+          endpoint: req.originalUrl,
+          details: 'Offline reconciliation rejected because mutation account provenance did not match the authenticated actor.',
+          action_taken: 'blocked_403',
+          trackAnomaly: true,
+        });
+        res.status(403).json({ error: 'Offline mutation account does not match the authenticated account. No mutations were applied.' });
+        return;
+      }
+    }
+
     const out = store.reconcileOfflineMutations(mutations, user);
     res.json(out);
   });
