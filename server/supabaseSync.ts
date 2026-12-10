@@ -153,8 +153,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
  * session. Hashing keeps the raw bearer token out of the persisted revocation
  * registry and keeps logout scoped to this token rather than every device.
  */
-export function createSupabaseSessionId(token: string): string {
-  return `sb_${createHash('sha256').update(token).digest('hex')}`;
+export function createSupabaseSessionId(authUserId: string, authSessionId: string): string {
+  return `sb_${createHash('sha256').update(`${authUserId}:${authSessionId}`).digest('hex')}`;
 }
 
 export async function verifySupabaseAccessToken(
@@ -163,19 +163,35 @@ export async function verifySupabaseAccessToken(
   const sb = getSupabaseAdmin();
   if (!sb) return null;
   try {
-    const { data, error } = await sb.auth.getUser(token);
-    if (error || !data?.user?.id || !data.user.email) return null;
+    const [
+      { data: userData, error: userError },
+      { data: claimsData, error: claimsError },
+    ] = await Promise.all([
+      sb.auth.getUser(token),
+      sb.auth.getClaims(token),
+    ]);
+    if (userError || claimsError || !userData?.user?.id || !userData.user.email) return null;
+
+    const claims = claimsData?.claims;
+    if (
+      !claims ||
+      claims.sub !== userData.user.id ||
+      typeof claims.session_id !== 'string' ||
+      !claims.session_id.trim()
+    ) return null;
 
     // Email is descriptive only. Privileges are bound exclusively through the
     // active, verified Auth-UUID -> Recursive Earth internal identity mapping.
-    const internalUserId = await resolveInternalIdentityId(sb, data.user.id);
+    const internalUserId = await resolveInternalIdentityId(sb, userData.user.id);
     if (!internalUserId) return null;
 
     return {
-      authUserId: data.user.id,
-      email: data.user.email.toLowerCase(),
+      authUserId: userData.user.id,
+      email: userData.user.email.toLowerCase(),
       internalUserId,
-      sessionId: createSupabaseSessionId(token),
+      // The verified Supabase session_id survives access-token refreshes, so
+      // logout revokes that login session across its rotated bearer tokens.
+      sessionId: createSupabaseSessionId(userData.user.id, claims.session_id),
     };
   } catch {
     return null;
