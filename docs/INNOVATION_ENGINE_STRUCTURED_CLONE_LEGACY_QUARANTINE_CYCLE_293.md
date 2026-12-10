@@ -14,7 +14,13 @@ Review of Cycle 274's lossless legacy quarantine found that it used `JSON.parse(
 
 ## Verification
 
-Await exact-head CI. No test pass is claimed until the final PR head completes.
+- Implementation/test head: `cb0064f9e280b28317190e1ff069e0c96592953f`.
+- GitHub Actions run `48503482603` completed successfully on that implementation/test head.
+- Persistence/authorization suite: **150 passed, 0 failed**.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- Both new structured-clone regression tests passed, including cyclic graphs, BigInt/Date/Map/Set/typed arrays/undefined/NaN/negative zero, repeated migration and fail-closed handling of uncloneable values.
 
 ## Limitations and next work
 
