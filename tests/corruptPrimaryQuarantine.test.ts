@@ -24,6 +24,7 @@ test('valid recovery does not overwrite corrupt primary when quarantine fails', 
     const corruptPrimary = '{ truncated primary state evidence';
     fs.writeFileSync(paths.dataFile, corruptPrimary);
     const lastGoodBefore = fs.readFileSync(`${paths.dataFile}.last-good`);
+    fs.mkdirSync(paths.backupRoot, { recursive: true });
     fs.writeFileSync(path.join(paths.backupRoot, 'quarantine'), 'blocking-file');
 
     const recovered = new RecursiveEarthStore({ dataFile: paths.dataFile, backupRoot: paths.backupRoot });
