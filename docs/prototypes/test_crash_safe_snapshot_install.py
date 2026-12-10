@@ -132,7 +132,6 @@ class CrashSafeInstallTests(unittest.TestCase):
 
     def test_commit_rehashes_active_bytes_and_recovers_tampering(self):
         s,m,ch=fixture(); i=SnapshotInstaller(s); previous=s.active_bytes
-        i.install(m,ch,crash_at="swapped") if False else None
         i.begin(m)
         for item in ch: i.add_chunk(*item)
         i.verify()
