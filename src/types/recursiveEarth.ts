@@ -701,6 +701,7 @@ export interface EcosystemCheckpoint {
   created_by: string;
   created_at: string;
   sync_revision?: number;
+  snapshot_hash_version?: 1 | 2;
   snapshot_scope?: 'descendants_only';
   included_components?: string[];
   excluded_components?: string[];
