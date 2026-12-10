@@ -53,7 +53,14 @@ The isolated UI correction prevents an unreadable queue from being mistaken for 
 - Snapshot missing/unavailable: no data dereference; no false `saved_locally` claim.
 - Snapshot found: authorized cached data continues to load.
 - Cross-account tests for the future approved protocol: Account A row cannot be listed, replayed, cleared, or settled by Account B; legacy rows never auto-bind; invalid/expired/revoked grants rejected; matching durable receipts are account/payload bound.
-- Full persistence/authorization suite, both TypeScript validations and production build pass on exact PR head.
+- Exact implementation/test head: `3372640cb82fd816dcc3bba3de96cd9dd68e6a59`.
+- GitHub Actions run `48506674475` completed successfully on that exact head.
+- Persistence/authorization suite: **89 passed, 0 failed, 2 skipped** (91 total); new queue-read status regression passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- Additional workflow `48506674462` completed successfully on the same exact head.
+- The documentation-only verification update is recorded separately; it does not change implementation or tests.
 
 ## Scope boundaries
 
