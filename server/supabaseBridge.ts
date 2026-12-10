@@ -10,6 +10,32 @@ export type SyncRecordType =
   | 'afekaye_session_projection'
   | 'platform_policy_projection';
 
+function canonicalJson(value: unknown): string | null {
+  try {
+    const normalize = (input: unknown): unknown => {
+      if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
+      if (typeof input === 'number') {
+        if (!Number.isFinite(input)) throw new TypeError('Non-finite JSON number.');
+        return input;
+      }
+      if (Array.isArray(input)) return input.map(normalize);
+      if (typeof input === 'object') {
+        const record = input as Record<string, unknown>;
+        const normalized: Record<string, unknown> = {};
+        for (const key of Object.keys(record).sort()) {
+          normalized[key] = normalize(record[key]);
+        }
+        return normalized;
+      }
+      throw new TypeError('Value is not JSON-compatible.');
+    };
+    const serialized = JSON.stringify(normalize(value));
+    return typeof serialized === 'string' ? serialized : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface SyncRecordRow {
   record_type: SyncRecordType;
   record_id: string;
@@ -72,7 +98,7 @@ export async function writeSyncRecord(
 
   const { data: existing, error: readError } = await sb
     .from('recursive_earth_sync_records')
-    .select('record_version,schema_version')
+    .select('record_version,schema_version,payload,identity_id,source_updated_at')
     .match(key)
     .maybeSingle();
 
@@ -93,11 +119,24 @@ export async function writeSyncRecord(
     return !error;
   }
 
-  if (input.ignoreDuplicates) return true;
   if (Number(existing.schema_version) !== 1) return false;
 
   const expectedVersion = Number(existing.record_version);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return false;
+
+  if (input.ignoreDuplicates) {
+    // "Already exists" is not proof that the remote record is equivalent.
+    // Treat it as idempotent success only when payload and identity match.
+    const existingPayload = canonicalJson(existing.payload);
+    const attemptedPayload = canonicalJson(input.payload);
+    return Boolean(
+      existingPayload !== null &&
+      attemptedPayload !== null &&
+      existingPayload === attemptedPayload &&
+      (existing.identity_id ?? null) === (input.identityId ?? null) &&
+      (input.sourceUpdatedAt == null || existing.source_updated_at === input.sourceUpdatedAt)
+    );
+  }
 
   const { data: updated, error: updateError } = await sb
     .from('recursive_earth_sync_records')
