@@ -14,6 +14,15 @@ import {
 
 type EvidenceState = 'verified' | 'in_progress' | 'blocked' | 'not_started';
 
+interface PrEvidence {
+  number: number;
+  title: string;
+  sha: string;
+  runs: string;
+  reviewNote?: string;
+  reviewTone?: 'warning' | 'success';
+}
+
 interface Workstream {
   title: string;
   state: EvidenceState;
@@ -22,17 +31,17 @@ interface Workstream {
   href?: string;
 }
 
-const VERIFIED_PRS = [
+const VERIFIED_PRS: PrEvidence[] = [
   { number: 116, title: 'Offline queue and snapshot failure handling', sha: 'd99e7006986d6808a9dfe8bd5475cc16087dfec3', runs: '2/2 successful' },
   { number: 117, title: 'Owner-granted descendant management capability', sha: '6edc918073942a02e66c5b76d4488a35629db7a3', runs: '2/2 successful' },
-  { number: 118, title: 'Supabase session revocation and identity binding', sha: '50781b09d891d316c8a518cc1076810729ab7a41', runs: '4/4 successful' },
+  { number: 118, title: 'Supabase session revocation and identity binding', sha: '50781b09d891d316c8a518cc1076810729ab7a41', runs: '4/4 CI jobs successful', reviewNote: 'Integration blocker: required resolve_recursive_earth_sync_identity RPC is absent from the connected database.', reviewTone: 'warning' },
   { number: 119, title: 'Backup manifest path traversal protection', sha: 'a589363d10ff1e854ccdc1183248192ad74217fb', runs: '2/2 successful' },
-  { number: 120, title: 'Bounded backup decompression', sha: '63b62ad7d3e38bca7d2fcd032d53d9fe5d8d2d20', runs: '2/2 successful' },
+  { number: 120, title: 'Bounded backup decompression', sha: '63b62ad7d3e38bca7d2fcd032d53d9fe5d8d2d20', runs: '2/2 successful', reviewNote: 'Review gap: compressed archive bytes are still read into memory without an input-size ceiling.', reviewTone: 'warning' },
   { number: 121, title: 'Preserve damaged recovery evidence', sha: 'ba5cff0506a10d6042ff67827a0e72a88e54e0c5', runs: '2/2 successful' },
   { number: 122, title: 'Fail closed when corrupt-primary quarantine fails', sha: 'b17fe422cfedca5a8b43c2847627323f63c192f6', runs: '2/2 successful' },
   { number: 123, title: 'Require backup before startup migration persistence', sha: 'b9dd2d361c24c970891b2f34850e521e4499bab0', runs: '2/2 successful' },
-  { number: 124, title: 'Require verified backups before critical Owner changes', sha: 'e8809a30dca2cffd4d4e2eee88bb8663aa069fac', runs: '2/2 successful' },
-  { number: 125, title: 'Verify payload equivalence for duplicate sync records', sha: '95e098ad9523ecb46c166427462f8ad0bb60f203', runs: '2/2 successful' },
+  { number: 124, title: 'Require verified backups before critical Owner changes', sha: 'e8809a30dca2cffd4d4e2eee88bb8663aa069fac', runs: '2/2 successful', reviewNote: 'Review gap: pre-operation backup creation is not followed by independent read-back restorability verification.', reviewTone: 'warning' },
+  { number: 125, title: 'Verify payload equivalence for duplicate sync records', sha: '9dd510b457037f86ad0e9b738b56c3f58def4371', runs: '2/2 successful · 92 passed, 2 skipped', reviewNote: 'Prototype-key collision corrected; top-level and nested __proto__ regression tests passed on this exact head.', reviewTone: 'success' },
 ];
 
 const WORKSTREAMS: Workstream[] = [
@@ -46,7 +55,7 @@ const WORKSTREAMS: Workstream[] = [
   {
     title: 'Draft security and recovery PR review',
     state: 'in_progress',
-    detail: 'PRs #116–#125 have successful exact-head CI evidence. All ten remain Draft and unmerged; CI does not establish production integration.',
+    detail: 'PRs #116–#125 have successful exact-head CI evidence. Independent review identified open integration/verification gaps in #118, #120 and #124; the __proto__ comparison defect in #125 was corrected and retested. All remain Draft and unmerged.',
     next: 'Complete independent code, threat-model, dependency and test-scope review before any merge decision.',
     href: 'https://github.com/afekaye/Recursive-earth-/pulls',
   },
@@ -211,6 +220,11 @@ export const ProjectProgressView: React.FC = () => {
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-slate-100">PR #{pr.number} · {pr.title}</div>
                 <div className="mt-1 break-all font-mono text-[10px] text-slate-500">{pr.sha}</div>
+                {pr.reviewNote && (
+                  <div className={`mt-1 text-[10px] leading-4 ${pr.reviewTone === 'success' ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    {pr.reviewNote}
+                  </div>
+                )}
               </div>
               <span className="shrink-0 text-[10px] font-semibold text-emerald-300">{pr.runs}</span>
             </a>
