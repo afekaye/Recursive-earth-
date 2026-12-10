@@ -18,6 +18,44 @@ def canonical(value):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
+def _swapped_candidate_is_valid(store, marker):
+    try:
+        manifest=marker.get("manifest")
+        if not isinstance(manifest, dict):
+            return False
+        unsigned=copy.deepcopy(manifest)
+        claimed=unsigned.pop("manifest_digest",None)
+        expected_keys={"sequence","head_hash","state_digest","total_bytes","chunk_count"}
+        if set(unsigned)!=expected_keys or not _valid_digest(claimed):
+            return False
+        if (type(unsigned.get("sequence")) is not int or not 1 <= unsigned["sequence"] <= MAX_SEQUENCE
+                or not _valid_digest(unsigned.get("head_hash"))
+                or not _valid_digest(unsigned.get("state_digest"))
+                or type(unsigned.get("total_bytes")) is not int or not 1 <= unsigned["total_bytes"] <= MAX_SNAPSHOT_BYTES
+                or type(unsigned.get("chunk_count")) is not int or not 1 <= unsigned["chunk_count"] <= MAX_CHUNKS
+                or unsigned["chunk_count"] > unsigned["total_bytes"]):
+            return False
+        if claimed != sha(canonical(unsigned)):
+            return False
+        expected=unsigned["state_digest"]
+        if marker.get("candidate_state_digest") != expected:
+            return False
+        if not isinstance(store.active_bytes, bytes) or len(store.active_bytes) != unsigned["total_bytes"]:
+            return False
+        if sha(store.active_bytes) != expected:
+            return False
+        active_manifest={
+            "sequence":unsigned["sequence"],
+            "head_hash":unsigned["head_hash"],
+            "state_digest":expected,
+        }
+        if store.active_manifest != active_manifest:
+            return False
+        state=json.loads(store.active_bytes.decode("utf-8"))
+        return canonical(state) == store.active_bytes
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, UnicodeDecodeError):
+        return False
+
 class InstallStore:
     """Models durable records and an atomic active-snapshot pointer."""
     def __init__(self, initial_state):
@@ -207,10 +245,7 @@ class SnapshotInstaller:
                 return "DISCARDED_INCOMPLETE_CANDIDATE"
             if phase=="SWAPPED":
                 expected=marker.get("candidate_state_digest")
-                if (s.active_manifest.get("state_digest")==expected and
-                    sha(s.active_bytes)==expected and
-                    s.active_manifest.get("sequence")==marker["manifest"]["sequence"] and
-                    s.active_manifest.get("head_hash")==marker["manifest"]["head_hash"] and
+                if (_swapped_candidate_is_valid(s, marker) and
                     s.committed_manifest in (marker["previous_manifest"], s.active_manifest)):
                     s.committed_manifest=copy.deepcopy(s.active_manifest)
                     s.staging=None
