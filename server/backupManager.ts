@@ -45,7 +45,7 @@ export function gunzipBackupArchive(
     maxOutputBytes <= 0 ||
     maxOutputBytes > MAX_BACKUP_ARCHIVE_PLAINTEXT_BYTES
   ) {
-    throw new RangeError('Invalid backup decompression output limit.');
+    throw new RangeError('Backup decompression output limit exceeds the application safety ceiling or is invalid.');
   }
   return zlib.gunzipSync(compressed, { maxOutputLength: maxOutputBytes });
 }
