@@ -5874,7 +5874,8 @@ export class RecursiveEarthStore {
     const lineageMismatchIds: string[] = [];
     const conflicts: CheckpointConflictDetail[] = [];
 
-    const historySig = (v: { version: string; released_at: string }) => `${v.version}|${v.released_at}`;
+    const historySig = (v: { version: string; changelog: string; released_at: string; released_by: string }) =>
+      JSON.stringify([v.version, v.changelog, v.released_at, v.released_by]);
     const parseMs = (iso?: string) => {
       if (!iso) return 0;
       const ms = Date.parse(iso);
