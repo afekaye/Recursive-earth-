@@ -81,6 +81,27 @@ test('audit archive refuses to append when an existing chunk payload disagrees w
   }
 });
 
+test('audit archive writer fails closed while another process holds the index lock', () => {
+  const box = fixture();
+  try {
+    const lockPath = path.join(box.root, '.audit-index.lock');
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999, started_at: new Date().toISOString() }));
+    const blocked = archiveOverflowAuditEntries(box.root, [entry('lock-blocked-entry')]);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error || '', /writer holds the index lock/);
+    assert.equal(fs.existsSync(path.join(box.root, 'audit-index.json')), false);
+    assert.equal(fs.existsSync(lockPath), true);
+
+    fs.unlinkSync(lockPath);
+    const retried = archiveOverflowAuditEntries(box.root, [entry('lock-blocked-entry')]);
+    assert.equal(retried.ok, true);
+    assert.equal(retried.newArchivedCount, 1);
+    assert.equal(fs.existsSync(lockPath), false);
+  } finally {
+    box.cleanup();
+  }
+});
+
 test('audit archive index rejects duplicate chunk references and inconsistent aggregate counts', () => {
   const box = fixture();
   try {
