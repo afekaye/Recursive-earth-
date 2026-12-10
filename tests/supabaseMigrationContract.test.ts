@@ -146,3 +146,27 @@ test('sync request cannot hydrate while cloud sync is disabled or claim completi
   assert.match(route, /No synchronization is claimed/);
   assert.doesNotMatch(route, /Completed non-destructive bi-directional Supabase synchronization/);
 });
+
+
+test('Supabase sync reports every attempted operation and does not ignore false results', () => {
+  const storeSource = read('server/store.ts');
+  const start = storeSource.indexOf('// 2. Non-destructively ensure local records not yet in Supabase exist remotely.');
+  const end = storeSource.indexOf('const updatedStatus = await probeSupabaseStatus();', start);
+  const syncLoop = storeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(storeSource, /syncResults: \{ attempted: number; succeeded: number; skippedOrFailed: number \}/);
+  assert.match(syncLoop, /recordSyncResult\(await syncProfileToSupabase/);
+  assert.match(syncLoop, /recordSyncResult\(await syncPoliciesToSupabase/);
+  assert.match(syncLoop, /recordSyncResult\(await syncAuditLogToSupabase/);
+  assert.match(syncLoop, /else syncResults\.skippedOrFailed\+\+/);
+});
+
+test('Owner sync audit only describes completion when all attempted operations succeeded', () => {
+  const start = serverSource.indexOf("app.post('/api/owner/supabase-sync'");
+  const end = serverSource.indexOf("app.post('/api/owner/supabase-verify'", start);
+  const route = serverSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(route, /out\.syncResults\.attempted > 0 && out\.syncResults\.skippedOrFailed === 0/);
+  assert.match(route, /No synchronization operation was attempted/);
+  assert.match(route, /skippedOrFailed=/);
+});
