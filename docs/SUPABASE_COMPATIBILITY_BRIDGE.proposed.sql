@@ -173,6 +173,9 @@ begin
       and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'INSERT')
       and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'UPDATE')
       and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'DELETE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'TRUNCATE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'REFERENCES')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'TRIGGER')
     ) then
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:SERVICE_ROLE_GRANTS_MISMATCH');
     end if;
@@ -180,9 +183,17 @@ begin
     if pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'SELECT')
       or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'INSERT')
       or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'UPDATE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'DELETE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'TRUNCATE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'REFERENCES')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'TRIGGER')
       or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'SELECT')
       or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'INSERT')
-      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'UPDATE') then
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'UPDATE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'DELETE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'TRUNCATE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'REFERENCES')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'TRIGGER') then
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:CLIENT_PRIVILEGE_PRESENT');
     end if;
   end if;
@@ -222,14 +233,27 @@ begin
       and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'INSERT')
       and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'UPDATE')
       and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'DELETE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'TRUNCATE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'REFERENCES')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'TRIGGER')
     ) then
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:SERVICE_ROLE_GRANTS_MISMATCH');
     end if;
 
     if pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'SELECT')
       or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'INSERT')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'UPDATE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'DELETE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'TRUNCATE')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'REFERENCES')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'TRIGGER')
       or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'SELECT')
-      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'INSERT') then
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'INSERT')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'UPDATE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'DELETE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'TRUNCATE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'REFERENCES')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'TRIGGER') then
       missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:CLIENT_PRIVILEGE_PRESENT');
     end if;
   end if;
