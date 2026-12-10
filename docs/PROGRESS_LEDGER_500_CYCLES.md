@@ -7350,3 +7350,45 @@ These are prototype limits, not approved production capacity settings.
 ### Canonical acceptance checkpoint
 
 Cycle 288 is a verified isolated prototype correction, not a production persistence fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #109 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 289 recovery committed-pointer guard
+
+- Date: 10 December 2026.
+- Draft PR #110: https://github.com/afekaye/Recursive-earth-/pull/110 (open, Draft, unmerged).
+- Branch: `prototype/cycle-289-recovery-commit-pointer-guard-2026-12-10`.
+- Base: Cycle 288 PR #109 branch, head `d412a5fc4a30859930254b82d776f78d855830d5`.
+- Exact verified head: `388eb40b6f0369230e75a0f68bfdef6b785ad847`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `docs/INNOVATION_ENGINE_RECOVERY_COMMIT_POINTER_GUARD_CYCLE_289.md`. The branch inherits the dedicated snapshot-install Python CI job.
+
+### Finding and root cause
+
+After a crash following snapshot swap, Cycle 236 recovery finalized a candidate when active bytes, state digest, sequence and head hash matched its marker. It did not also require the committed manifest pointer to remain either the captured previous manifest or the exact candidate active manifest. If the pointer had advanced to an unrelated manifest, recovery could overwrite that newer pointer with the staged candidate.
+
+### Implemented isolated correction
+
+- Finalize only when the committed pointer equals the captured previous manifest (commit not yet advanced) or the exact candidate active manifest (commit pointer already advanced before interruption).
+- Preserve idempotent recovery in the legitimate already-committed crash window.
+- If the committed pointer is unrelated, refuse overwrite, quarantine and preserve active bytes, marker, staging and pointer evidence.
+- Add regression tests for unrelated pointer advancement and already-committed candidate-pointer recovery.
+
+### Verification — exact head
+
+- GitHub Actions run `48500798078` completed successfully on `388eb40b6f0369230e75a0f68bfdef6b785ad847`.
+- Snapshot-install Python tests: **24 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Resolution status and blockers
+
+- Cycle 289's in-memory recovery pointer-overwrite defect is corrected and exact-head CI verified.
+- The prototype does not prove filesystem durability, atomic pointer publication, cross-process writer fencing or power-loss recovery.
+- Production requires a durable transactional commit pointer, journaled recovery protocol, crash/restore testing and Owner approval.
+- No production state, database/Supabase, backups, credentials, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 289 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #110 remains Draft/open/unmerged.
