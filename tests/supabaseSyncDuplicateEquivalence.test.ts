@@ -77,6 +77,40 @@ test('ignoreDuplicates accepts an existing record only when payload and identity
   assert.equal(mock.updateCalled, false);
 });
 
+test('ignoreDuplicates rejects top-level and nested __proto__ payload differences', async () => {
+  const existingTopLevel = JSON.parse(
+    '{"__proto__":{"unexpected":"value"},"record":"same"}'
+  ) as Record<string, unknown>;
+  const attemptedTopLevel = JSON.parse(
+    '{"record":"same"}'
+  ) as Record<string, unknown>;
+  const topLevel = mockExistingRecord(existingRecord({ payload: existingTopLevel }));
+  assert.equal(await writeSyncRecord(topLevel.client, {
+    recordType: RECORD_TYPE,
+    recordId: RECORD_ID,
+    payload: attemptedTopLevel,
+    identityId: IDENTITY_ID,
+    sourceUpdatedAt: SOURCE_UPDATED_AT,
+    ignoreDuplicates: true,
+  }), false, 'a top-level __proto__ key must remain part of payload equivalence');
+
+  const existingNested = JSON.parse(
+    '{"metadata":{"__proto__":{"nested":"value"},"flag":true}}'
+  ) as Record<string, unknown>;
+  const attemptedNested = JSON.parse(
+    '{"metadata":{"flag":true}}'
+  ) as Record<string, unknown>;
+  const nested = mockExistingRecord(existingRecord({ payload: existingNested }));
+  assert.equal(await writeSyncRecord(nested.client, {
+    recordType: RECORD_TYPE,
+    recordId: RECORD_ID,
+    payload: attemptedNested,
+    identityId: IDENTITY_ID,
+    sourceUpdatedAt: SOURCE_UPDATED_AT,
+    ignoreDuplicates: true,
+  }), false, 'a nested __proto__ key must remain part of payload equivalence');
+});
+
 test('ignoreDuplicates rejects payload, identity, and explicit source timestamp mismatches', async () => {
   const payloadMismatch = mockExistingRecord(existingRecord({
     payload: { ...basePayload, code: 'DIFFERENT' },
