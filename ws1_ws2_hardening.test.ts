@@ -231,6 +231,52 @@ test('WS-2.1: checkpoint restoration refuses silent loss of post-checkpoint desc
   }
 });
 
+test('WS-2.1b: checkpoint hash binds declared scope, component lists, and summary metadata', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-metadata-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Metadata Integrity Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    assert.equal(cp.snapshot_hash_version, 2);
+    assert.equal(store.restoreEcosystemCheckpoint(cp.id, owner).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1c: tampered checkpoint scope metadata is rejected before backup or state mutation', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-scope-tamper-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Scope Tamper Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    cp.excluded_components = ['descendants'];
+    const before = store.getBackupSystemStatus().backups.length;
+    const result = store.restoreEcosystemCheckpoint(cp.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+    assert.match(result.error || '', /integrity could not be verified/i);
+    assert.equal(store.getBackupSystemStatus().backups.length, before);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.1d: tampered checkpoint summary metadata invalidates the v2 hash', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-summary-tamper-');
+  try {
+    const created = store.createEcosystemCheckpoint('positive', 'Summary Baseline', owner);
+    assert.equal(created.ok, true);
+    const cp = created.checkpoint!;
+    cp.snapshot_summary = { ...cp.snapshot_summary, channels_count: cp.snapshot_summary.channels_count + 1 };
+    const result = store.restoreEcosystemCheckpoint(cp.id, owner);
+    assert.equal(result.ok, false);
+    assert.equal(result.status_code, 409);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.2: Supabase hydration rejects stale remote overwrites, preserves divergent branches for Founder review, and fast-forwards strictly newer histories', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-hydrate-');
   try {
