@@ -11,6 +11,17 @@ permissions:
   contents: read
 
 jobs:
+  quorum-witness-poc:
+    name: Quorum witness prototype tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile docs/prototypes/quorum_witness.py docs/prototypes/test_quorum_witness.py
+      - run: python -m unittest discover -s docs/prototypes -p 'test_quorum_witness.py' -v
+
   tests:
     name: Persistence and authorization tests
     runs-on: ubuntu-latest
