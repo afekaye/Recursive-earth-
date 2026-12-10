@@ -560,8 +560,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      store.revokeSession(req.sessionId);
+    if (req.sessionId && !store.revokeSession(req.sessionId)) {
+      res.status(503).json({
+        error: 'Logout could not be durably recorded. This session remains active; retry logout.',
+      });
+      return;
     }
     clearArchiveSessionCookie(res);
     res.json({ ok: true });
