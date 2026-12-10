@@ -370,8 +370,13 @@ test('WS-2.2: Supabase hydration rejects stale remote overwrites, preserves dive
     const ffNeg = ffResult.nextState.descendants.find((d) => d.id === negDesc.id)!;
     assert.equal(ffNeg.version, '3.0.0');
     assert.equal(ffNeg.ecosystem_face, 'negative');
-    assert.equal(ffResult.nextState.policies.allow_new_descendants, true);
+    // Remote policy timestamps cannot authorize governance changes; local policy remains canonical.
+    assert.equal(ffResult.nextState.policies.allow_new_descendants, false);
     assert.equal(ffResult.nextState.policies.allow_will_assistant, false);
+    const policyConflict = (ffResult.nextState.sync_conflicts || []).find(
+      (conflict) => conflict.entity_type === 'policy' && conflict.conflict_kind === 'divergent_branch_preserved'
+    );
+    assert.ok(policyConflict, 'Remote policy divergence must be preserved for Owner review');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
