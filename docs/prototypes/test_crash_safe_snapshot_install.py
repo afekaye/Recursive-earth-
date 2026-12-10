@@ -110,4 +110,53 @@ class CrashSafeInstallTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallError,"unknown install"): SnapshotInstaller(s).recover()
         self.assertTrue(s.quarantined)
 
+
+    def test_swap_refuses_to_overwrite_a_newer_active_commit(self):
+        import copy
+        from crash_safe_snapshot_install import canonical, sha
+        s,m,ch=fixture(); i=SnapshotInstaller(s); i.begin(m)
+        for item in ch: i.add_chunk(*item)
+        i.verify()
+        newer=canonical({"concurrent_commit":{"preserve":True}})
+        newer_manifest={"sequence":8,"head_hash":"b"*64,"state_digest":sha(newer)}
+        s.active_bytes=newer
+        s.active_manifest=copy.deepcopy(newer_manifest)
+        s.committed_manifest=copy.deepcopy(newer_manifest)
+        with self.assertRaisesRegex(InstallError,"base committed snapshot changed"):
+            i.swap()
+        self.assertEqual(s.active_bytes,newer)
+        self.assertEqual(s.active_manifest,newer_manifest)
+        self.assertEqual(s.committed_manifest,newer_manifest)
+        self.assertEqual(s.marker["phase"],"VERIFIED")
+        self.assertIsNotNone(s.staging)
+
+    def test_commit_rehashes_active_bytes_and_recovers_tampering(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s); previous=s.active_bytes
+        i.install(m,ch,crash_at="swapped") if False else None
+        i.begin(m)
+        for item in ch: i.add_chunk(*item)
+        i.verify()
+        i.swap()
+        s.active_bytes=b"tampered-after-swap"
+        with self.assertRaisesRegex(InstallError,"changed after swap"):
+            i.commit()
+        self.assertEqual(s.committed_manifest["sequence"],0)
+        self.assertEqual(s.marker["phase"],"SWAPPED")
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+        self.assertEqual(s.active_bytes,previous)
+        self.assertEqual(s.committed_manifest["sequence"],0)
+
+    def test_commit_revalidates_active_pointer_coordinates(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s); previous=s.active_bytes
+        i.begin(m)
+        for item in ch: i.add_chunk(*item)
+        i.verify()
+        i.swap()
+        s.active_manifest["sequence"]=99
+        with self.assertRaisesRegex(InstallError,"changed after swap"):
+            i.commit()
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+        self.assertEqual(s.active_bytes,previous)
+        self.assertEqual(s.committed_manifest["sequence"],0)
+
 if __name__=="__main__": unittest.main()
