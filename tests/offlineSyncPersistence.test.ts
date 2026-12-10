@@ -20,7 +20,7 @@ test('offline snapshot persistence reports unavailable browser storage instead o
     const loaded = await loadOfflineSnapshot('snapshot-storage-unavailable');
     assert.equal(loaded.status, 'unavailable', 'unavailable storage must be distinguishable from a missing snapshot');
 
-    const queued = await listOfflineMutations();
+    const queued = await listOfflineMutations('account-test');
     assert.equal(queued, null, 'an unreadable queue must not be mistaken for a genuinely empty queue');
   } finally {
     if (originalDescriptor) {
@@ -34,6 +34,7 @@ test('offline snapshot persistence reports unavailable browser storage instead o
 test('offline queue entries are replayed in creation order, not random IndexedDB key order', () => {
   const queued = [
     {
+      account_id: 'account-test',
       id: 'later',
       endpoint: '/api/descendants',
       method: 'POST',
@@ -42,6 +43,7 @@ test('offline queue entries are replayed in creation order, not random IndexedDB
       label: 'later',
     },
     {
+      account_id: 'account-test',
       id: 'earlier',
       endpoint: '/api/descendants',
       method: 'POST',
