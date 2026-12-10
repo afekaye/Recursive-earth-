@@ -219,7 +219,7 @@ export const ProjectProgressView: React.FC = () => {
       </section>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4 text-[11px] text-slate-500">
-        <span className="inline-flex items-center gap-1"><Clock3 className="h-3.5 w-3.5" /> Last reconciled: 10 December 2026, approximately 11:00 UTC</span>
+        <span className="inline-flex items-center gap-1"><Clock3 className="h-3.5 w-3.5" /> Last reconciled: 10 December 2026 · current verification session</span>
         <a href="https://github.com/afekaye/Recursive-earth-/issues/126" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200">
           Coordinated completion mandate <ArrowUpRight className="h-3.5 w-3.5" />
         </a>
