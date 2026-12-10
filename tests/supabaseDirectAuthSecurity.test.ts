@@ -106,8 +106,8 @@ test('both direct Supabase authentication paths enforce token revocation and can
   const logoutStart = source.indexOf("app.post('/api/auth/logout'");
   const logoutEnd = source.indexOf("app.get('/api/auth/me'", logoutStart);
   assert.ok(logoutStart >= 0 && logoutEnd > logoutStart);
-  assert.match(source.slice(logoutStart, logoutEnd), /store\\.revokeSession\\(req\\.sessionId\\)/);
-  assert.match(source.slice(logoutStart, logoutEnd), /status\\(503\\)/);
+  assert.match(source.slice(logoutStart, logoutEnd), /store\.revokeSession\(req\.sessionId\)/);
+  assert.match(source.slice(logoutStart, logoutEnd), /status\(503\)/);
 
   const authStart = source.indexOf('async function requireAuth');
   const authEnd = source.indexOf('\nfunction requireOwner', authStart);
