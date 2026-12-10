@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { validateOfflineMutationAccountScope } from './server/offlineMutationScope.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -1421,23 +1422,9 @@ async function startServer() {
   app.post('/api/sync/reconcile', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const { mutations } = req.body ?? {};
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ error: 'mutations array is required.' });
-      return;
-    }
-
-    // Validate the whole batch before any store operation. account_id is
-    // provenance, never an authorization credential.
-    for (const mutation of mutations) {
-      if (!mutation || typeof mutation !== 'object' || Array.isArray(mutation)) {
-        res.status(400).json({ error: 'Every mutation must be an object.' });
-        return;
-      }
-      if (typeof mutation.account_id !== 'string' || !mutation.account_id.trim()) {
-        res.status(400).json({ error: 'Every mutation must include its originating account_id.' });
-        return;
-      }
-      if (mutation.account_id !== user.id) {
+    const scope = validateOfflineMutationAccountScope(mutations, user.id);
+    if (!scope.ok) {
+      if (scope.status === 403) {
         store.recordSecurityIncident({
           category: 'permission_bypass_attempt',
           severity: 'warning',
@@ -1449,9 +1436,9 @@ async function startServer() {
           action_taken: 'blocked_403',
           trackAnomaly: true,
         });
-        res.status(403).json({ error: 'Offline mutation account does not match the authenticated account. No mutations were applied.' });
-        return;
       }
+      res.status(scope.status).json({ error: scope.error });
+      return;
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
