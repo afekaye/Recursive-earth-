@@ -116,7 +116,9 @@ test('restricted owners of existing descendants cannot evolve, edit policy, or r
     }, creator);
     assert.equal(created.ok, true);
     const descendantId = created.descendant!.id;
-    const restricted = { ...creator, role: 'restricted' } as EcosystemUser;
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    assert.equal(store.updateUserGovernance(steward.id, { role: 'restricted' }, owner).ok, true);
+    const restricted = store.listUsersForOwner().find((user) => user.id === steward.id)!;
 
     assert.equal(
       store.evolveDescendantVersion(descendantId, {
@@ -386,7 +388,7 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(storeSource, /desc\.permissions\.allow_export !== true/);
   assert.match(storeSource, /actor\.permissions\.can_export_protected !== true/);
   assert.match(storeSource, /user\.permissions\.can_use_reverse_engineering !== true/);
-  assert.match(storeSource, /desc\.permissions\.allow_fork === true && actor\.permissions\.can_create_descendant === true/);
+  assert.match(storeSource, /desc\.permissions\.allow_fork === true && currentActor\.permissions\.can_create_descendant === true/);
   assert.match(storeSource, /desc\.permissions\.allow_external_share === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external !== true/);
