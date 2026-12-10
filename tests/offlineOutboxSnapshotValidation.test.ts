@@ -40,6 +40,7 @@ test('offline outbox runtime validation rejects tampered snapshots before read o
   const replay = prepareOfflineReplay(tampered, queued.entry.id, 'user-A');
   assert.equal(replay.ok, false);
   if (replay.ok) throw new Error('Invalid persisted state must not be replayed.');
+  else assert.equal(replay.code, 'payload_tampered');
 
   const receipt = applyDurableOfflineServerReceipt(tampered, queued.entry.id, 'user-A', {
     receiptId: 'receipt-test',
@@ -52,6 +53,7 @@ test('offline outbox runtime validation rejects tampered snapshots before read o
   }, () => true);
   assert.equal(receipt.ok, false);
   if (receipt.ok) throw new Error('Invalid persisted state must not be settled.');
+  else assert.equal(receipt.code, 'payload_tampered');
 });
 
 test('offline outbox validator rejects duplicate identities and inconsistent financial intents', () => {
