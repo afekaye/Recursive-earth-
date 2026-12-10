@@ -2570,11 +2570,11 @@ export class RecursiveEarthStore {
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
     try {
       const serialized = JSON.stringify(targetState, null, 2);
@@ -2584,6 +2584,7 @@ export class RecursiveEarthStore {
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       this.lastPersistError = msg;
@@ -2600,6 +2601,7 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      return false;
     }
   }
 
@@ -2829,11 +2831,16 @@ export class RecursiveEarthStore {
     return this.state.revoked_session_ids.includes(sid);
   }
 
-  public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
-    }
+  public revokeSession(sid: string): boolean {
+    if (!sid.trim()) return false;
+    if (this.state.revoked_session_ids.includes(sid)) return true;
+
+    this.state.revoked_session_ids.push(sid);
+    if (this.persistToDisk()) return true;
+
+    // Never acknowledge logout when the revocation record was not durably saved.
+    this.state.revoked_session_ids = this.state.revoked_session_ids.filter((item) => item !== sid);
+    return false;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
