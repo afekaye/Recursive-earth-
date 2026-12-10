@@ -119,6 +119,7 @@ import {
   quarantineCorruptFile,
   readArchivedAuditEntries,
   readDisplacedCheckpointArchive,
+  listDisplacedCheckpointArchiveInventory,
   readAuditArchiveSummary,
   recoverStateFromBackups,
   readVerifiedBackupState,
@@ -7041,6 +7042,10 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   public readDisplacedCheckpointArchive(archiveId: string) {
     return readDisplacedCheckpointArchive(this.displacedCheckpointDir, archiveId);
+  }
+
+  public listDisplacedCheckpointArchiveInventory() {
+    return listDisplacedCheckpointArchiveInventory(this.displacedCheckpointDir);
   }
 
   public listCreationRegistry(actor: EcosystemUser): CreationRegistryEntry[] {

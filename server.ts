@@ -2208,6 +2208,19 @@ async function startServer() {
   );
 
   app.get(
+    '/api/owner/displaced-checkpoint-archives',
+    requireAuth,
+    requireOwner,
+    (_req: AuthenticatedRequest, res) => {
+      const inventory = store.listDisplacedCheckpointArchiveInventory();
+      res.json({
+        ok: true,
+        ...inventory,
+      });
+    }
+  );
+
+  app.get(
     '/api/owner/displaced-checkpoint-archives/:id',
     requireAuth,
     requireOwner,

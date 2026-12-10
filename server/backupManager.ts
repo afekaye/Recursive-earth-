@@ -1993,3 +1993,67 @@ export function readDisplacedCheckpointArchive(
     };
   }
 }
+
+export interface DisplacedCheckpointArchiveInventoryItem {
+  id: string;
+  status: 'verified' | 'orphan_archive' | 'orphan_manifest' | 'invalid';
+  meta?: DisplacedCheckpointArchiveMeta;
+  error?: string;
+}
+
+/**
+ * Inventories both sides of every displaced-checkpoint archive pair.
+ * It never repairs, renames, or deletes files. A bounded result explicitly
+ * reports incompleteness rather than silently omitting older entries.
+ */
+export function listDisplacedCheckpointArchiveInventory(
+  displacedDir: string,
+  maxItems = 5000
+): { items: DisplacedCheckpointArchiveInventoryItem[]; complete: boolean; error?: string } {
+  try {
+    if (!fs.existsSync(displacedDir)) return { items: [], complete: true };
+    const names = fs.readdirSync(displacedDir);
+    const ids = new Set<string>();
+    for (const name of names) {
+      const archiveMatch = name.match(/^(dcp_[A-Za-z0-9_-]{1,128})\.json\.gz$/);
+      const manifestMatch = name.match(/^(dcp_[A-Za-z0-9_-]{1,128})\.manifest\.json$/);
+      if (archiveMatch) ids.add(archiveMatch[1]);
+      if (manifestMatch) ids.add(manifestMatch[1]);
+    }
+    const orderedIds = [...ids].sort();
+    const complete = orderedIds.length <= maxItems;
+    const selectedIds = orderedIds.slice(0, Math.max(0, maxItems));
+    const items: DisplacedCheckpointArchiveInventoryItem[] = [];
+    for (const id of selectedIds) {
+      const archiveFilename = `${id}.json.gz`;
+      const manifestFilename = `${id}.manifest.json`;
+      const hasArchive = names.includes(archiveFilename);
+      const hasManifest = names.includes(manifestFilename);
+      if (hasArchive && !hasManifest) {
+        items.push({ id, status: 'orphan_archive', error: 'Archive exists without its manifest.' });
+        continue;
+      }
+      if (!hasArchive && hasManifest) {
+        items.push({ id, status: 'orphan_manifest', error: 'Manifest exists without its archive.' });
+        continue;
+      }
+      const result = readDisplacedCheckpointArchive(displacedDir, id);
+      if (result.ok && result.meta) {
+        items.push({ id, status: 'verified', meta: result.meta });
+      } else {
+        items.push({ id, status: 'invalid', error: result.error || 'Archive pair failed verification.' });
+      }
+    }
+    return {
+      items,
+      complete,
+      error: complete ? undefined : `Inventory capped at ${maxItems} items; ${orderedIds.length - selectedIds.length} additional archive IDs remain unreported.`,
+    };
+  } catch (err) {
+    return {
+      items: [],
+      complete: false,
+      error: err instanceof Error ? err.message : 'Unable to enumerate displaced checkpoint archives.',
+    };
+  }
+}
