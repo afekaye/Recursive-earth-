@@ -6951,3 +6951,74 @@ Read-only source revalidation against main `b26e12c1ec15377759ac540bac60be9c15c7
 - RE-241 and RE-299: revalidated; prior account-bound queue and offline-financial-outbox solutions remain the required paths. Owner approval is required for live changes.
 - **Next independent task — proposed Cycle 273:** build an isolated account-bound offline outbox/quarantine model. Test User A enqueue → sign-out → User B sign-in/reconnect, legacy unbound entries, actor/payload-bound receipts, queue retention, and the RECOIN draft-versus-confirmed boundary. Do not replay or clear actual user queues; do not integrate financial endpoints or alter live queue schema without Owner approval.
 - **Canonical acceptance:** this supplemental prototype report does not add a canonical accepted cycle. Accepted total remains **162/500**; last accepted numbered cycle remains **219**, pending the existing historical sequential reconciliation.
+
+
+## Supplemental report — Cycles 273–278 offline outbox and persistence prototypes (not canonical cycle acceptance)
+
+- Date: 9 December 2026.
+- Scope: reconcile the six later draft PRs against their exact branch heads and GitHub Actions results after the canonical ledger had ended at Cycle 272.
+- All six PRs remain Draft/open/unmerged and are stacked sequentially. None targets `main`; no production integration, deployment, release or database operation is implied.
+
+### Cycle 273 — account-bound offline outbox and RECOIN draft protocol
+
+- PR #98; branch `prototype/cycle-273-account-bound-offline-outbox-2026-12-09`; exact head `96d600b8c7ba865c6fadba24104eaeee9e3a7669`; base Cycle 272 branch.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`.
+- Synthetic POC binds queue records and idempotency/payload hashes to actor + transaction + operation; restricts operation routes; rejects cross-actor access; preserves legacy unbound entries in quarantine; clones returned payloads; and keeps RECOIN intents as draft-only with zero confirmed balance delta pending a receipt.
+- Regression scenarios described: User A/User B isolation; legacy quarantine; actor/payload collision; wrong-actor receipt; invalid operation-route pairing; returned-payload mutation.
+- Exact-head Actions run `48326616643` completed successfully. All four jobs passed: persistence/authorization tests, server/test TypeScript validation, canonical application/server TypeScript + lint, and production build. The PR body does not state an exact test count; none is inferred here.
+- Limitation: in-memory synthetic model only; caller-supplied actor ID is not an authorization trust anchor. Not integrated with IndexedDB, App.tsx, API routes, server reconciliation or live RECOIN.
+
+### Cycle 274 — lossless legacy queue quarantine
+
+- PR #99; branch `prototype/cycle-274-lossless-legacy-quarantine-2026-12-09`; exact head `a660fbfaad68d479baa58ad5625dd064a4d9a390`; stacked on Cycle 273.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`.
+- Corrects duplicate legacy IDs being treated as unique row identity: preserves every distinct raw row, assigns deterministic collision-safe quarantine IDs and makes repeated migration idempotent.
+- Exact-head Actions run `48379183777` completed successfully. PR verification report states 148 tests passed, 0 failed, 0 skipped; both TypeScript validations and production build passed.
+- Scope is synthetic migration only; no actual browser queue was accessed or migrated.
+
+### Cycle 275 — trusted server-receipt verification seam
+
+- PR #100; branch `prototype/cycle-275-verified-server-receipt-seam-2026-12-09`; exact head `45de5549eedf31f0416474331253edcddcab2cbe`; stacked on Cycle 274.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`.
+- Requires an injected receipt-verifier dependency; binds verifier input to expected actor, transaction and payload hash; fails closed when verifier is absent, false or throws; and requires a signature field.
+- Exact-head Actions run `48379649378` completed successfully. PR verification report states 148 tests passed, 0 failed, 0 skipped; both TypeScript validations and production build passed.
+- Limitation: injected verifier is a test seam, not a production cryptographic verifier. Production key custody, server-derived identity, rotation, expiry and durable receipt binding remain unresolved.
+
+### Cycle 276 — receipt payload integrity and terminal-state protection
+
+- PR #101; branch `prototype/cycle-276-receipt-state-and-payload-integrity-2026-12-09`; exact head `98ddac685fddae4e7a74c2c499fcf295ec08ac9f`; stacked on Cycle 275.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`.
+- Recomputes canonical payload hash before settlement; permits idempotent replay only for the same receipt ID; rejects a different receipt for a confirmed transaction; and rejects settlement from rejected/conflict-review states.
+- Exact-head Actions run `48380043053` completed successfully. PR verification report states 148 tests passed, 0 failed, 0 skipped; both TypeScript validations and production build passed.
+- Limitation: isolated POC; not integrated with live queue, wallets or server receipt authority.
+
+### Cycle 277 — persistence and recovery approval design
+
+- PR #102; branch `prototype/cycle-277-persistence-recovery-gates-design-2026-12-09`; exact head `6f064229880c9bbebd67c28619b96604ffc349de`; stacked on Cycle 276.
+- File: `docs/OWNER_APPROVAL_PERSISTENCE_RECOVERY_DESIGN.md`.
+- Documents existing findings RE-092, RE-255, RE-256, RE-257 and RE-258 without assigning duplicate IDs. Specifies structured persistence results, verified backup receipts, candidate-state commit boundary, audit/outbound side-effect ordering, transactional Supabase hydration, recovery-required startup, interim containment and fault-injection acceptance criteria.
+- Exact-head Actions run `48380438386` completed successfully. PR verification report states 148 tests passed, 0 failed, 0 skipped; both TypeScript validations and production build passed.
+- Documentation is an actionable proposal, not a production fix. Production implementation and cloud operations remain Owner-approval gated.
+
+### Cycle 278 — require server-replay state before offline receipt settlement
+
+- PR #103; branch `prototype/cycle-278-recoin-receipt-state-gate-2026-12-09`; exact head `d36f766b0f2503e17e9cf1572fc91deb78cddf01`; stacked on Cycle 277.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`.
+- Finding: a validly signed receipt could previously settle a locally queued RECOIN draft without first entering `awaiting_server`.
+- Correction: first receipt settlement now requires `awaiting_server`; already-confirmed same-receipt idempotent replay remains available; rejected/conflict-review states and conflicting receipts remain rejected.
+- Regression test verifies a correctly signed premature receipt is rejected and the entry remains `queued_local` / `draft_only`, with zero confirmed balance delta.
+- Exact-head Actions run `48420576466` completed successfully on the exact head. All four jobs passed: persistence/authorization tests, server/test TypeScript validation, canonical application/server TypeScript + lint, and production build. The earlier PR body said verification was pending; this later exact-head run supersedes that pending note. No numeric test count is inferred from the job summary.
+- Limitation: synthetic POC only; no production offline queue, live RECOIN ledger or wallet integration.
+
+### Shared approval and safety boundary
+
+- PRs #98–#103 are open Draft PRs, stacked and unmerged. Their synthetic actor IDs/verifier seams are not production trust anchors.
+- Owner approval remains required before live IndexedDB queue schema/migration, authentication/session contract, server API integration, RECOIN accounting/financial persistence or Supabase changes.
+- No actual browser queue was accessed, replayed, cleared or migrated. No wallet, balance, ledger, backup, SQL/Supabase, database, protected root/descendant, permission, main branch, deployment or release was changed.
+- These prototypes provide tested remediation paths for parts of existing RE-241, RE-299 and receipt-state integrity requirements; they do not close the corresponding production findings.
+
+### Canonical acceptance checkpoint
+
+- The canonical accepted total remains **162/500**, and the last canonically accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Cycles 263–278 are recorded as verified isolated prototype/documentation deliverables, not automatically accepted canonical cycles.
+- Main remains unchanged by this work; all six PRs remain Draft/open/unmerged.
+- Next action: continue sequential historical ledger reconciliation and independently audit the next uncompleted persistence/offline queue boundary. Preserve Owner approval requirements before production integration.
