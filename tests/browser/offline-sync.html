@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Recursive Earth offline sync browser harness</title>
+</head>
+<body>
+  <main>
+    <h1>Offline sync browser harness</h1>
+    <p id="status">Loading production offline-sync modules…</p>
+  </main>
+  <script type="module">
+    import * as offlineSync from '../../src/lib/offlineSync.ts';
+    import * as accountSync from '../../src/lib/accountScopedSync.ts';
+    window.offlineSyncBrowserHarness = { ...offlineSync, ...accountSync };
+    document.querySelector('#status').textContent = 'ready';
+  </script>
+</body>
+</html>
