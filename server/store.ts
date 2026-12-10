@@ -2623,7 +2623,7 @@ export class RecursiveEarthStore {
     email: string,
     password: string,
     suppliedClaimSecret?: string
-  ): { ok: boolean; error?: string; user?: EcosystemUser } {
+  ): { ok: boolean; error?: string; user?: EcosystemUser; code?: 'PRE_OPERATION_BACKUP_FAILED' } {
     const envPass = process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim();
     if (envPass) {
       return {
@@ -2668,7 +2668,13 @@ export class RecursiveEarthStore {
     if (!owner) {
       return { ok: false, error: 'Owner profile record not found.' };
     }
-    this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
+    if (!this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword')) {
+      return {
+        ok: false,
+        code: 'PRE_OPERATION_BACKUP_FAILED',
+        error: 'Owner credential claim aborted because mandatory pre-operation safety backup failed.',
+      };
+    }
     owner.password_hash = hashSecret(password);
     owner.updated_at = new Date().toISOString();
     this.state.owner_claimed = true;
@@ -2908,7 +2914,7 @@ export class RecursiveEarthStore {
       new_password?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; user?: EcosystemUser; error?: string } {
+  ): { ok: boolean; user?: EcosystemUser; error?: string; code?: 'PRE_OPERATION_BACKUP_FAILED' } {
     const target = this.state.users.find((u) => u.id === targetUserId);
     if (!target) return { ok: false, error: 'User not found.' };
 
@@ -2964,11 +2970,17 @@ export class RecursiveEarthStore {
       }
     }
 
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_user_governance',
       actor.email,
       `updateUserGovernance(${target.email})`
-    );
+    )) {
+      return {
+        ok: false,
+        code: 'PRE_OPERATION_BACKUP_FAILED',
+        error: 'User governance update aborted because mandatory pre-operation safety backup failed.',
+      };
+    }
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
@@ -3001,8 +3013,8 @@ export class RecursiveEarthStore {
     return this.state.policies;
   }
 
-  public updatePolicies(patch: Partial<PlatformPolicies>, actor: EcosystemUser): PlatformPolicies {
-    this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies');
+  public updatePolicies(patch: Partial<PlatformPolicies>, actor: EcosystemUser): PlatformPolicies | null {
+    if (!this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies')) return null;
     this.state.policies = {
       ...this.state.policies,
       ...patch,
@@ -3090,11 +3102,11 @@ export class RecursiveEarthStore {
   ): EcosystemSector | null {
     const sector = this.state.sectors.find((s) => s.id === sectorId);
     if (!sector) return null;
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_sector_update',
       actor.email,
       `updateSector(${sector.code})`
-    );
+    )) return null;
     Object.assign(sector, patch, { updated_at: new Date().toISOString() });
     this.recordAudit({
       actor_id: actor.id,
@@ -4850,6 +4862,8 @@ export class RecursiveEarthStore {
     mergedCounts: Record<string, number>;
     rejectedRemoteCounts?: Record<string, number>;
     conflictsDetected?: number;
+    backupBlocked?: true;
+    error?: string;
   }> {
     const status = await probeSupabaseStatus();
     if (!status.connected || !status.tablesReady) {
@@ -4871,11 +4885,19 @@ export class RecursiveEarthStore {
     let conflictsDetected = 0;
 
     if (remote) {
-      this.createPreOperationBackup(
+      const preSyncBackup = this.createPreOperationBackup(
         'pre_supabase_sync',
         this.state.owner_email || resolveValidOwnerEmail(),
         'hydrateAndSyncSupabase(safe_lineage_merge)'
       );
+      if (!preSyncBackup) {
+        return {
+          status,
+          mergedCounts: {},
+          backupBlocked: true,
+          error: 'Supabase hydration and all remote write-back were aborted because the mandatory pre-sync backup failed.',
+        };
+      }
       const mergeOut = mergeHydratedStateSafely(this.state, remote);
       mergedCounts = mergeOut.mergedCounts;
       rejectedRemoteCounts = mergeOut.rejectedRemoteCounts;
@@ -6092,8 +6114,8 @@ export class RecursiveEarthStore {
     };
   }
 
-  public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+  public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy | null {
+    if (!this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy')) return null;
     const current = this.getRecoinState().policy;
     const next: RecoinPolicy = {
       ...current,
@@ -7314,15 +7336,21 @@ export class RecursiveEarthStore {
     sourceId: string,
     action: 'pause' | 'retire' | 'restore' | 'quarantine',
     owner: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; code?: 'PRE_OPERATION_BACKUP_FAILED' } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may modify Creation Registry lifecycles.' };
     }
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_creation_lifecycle',
       owner.email,
       `updateCreationLifecycle(${action}:${sourceId})`
-    );
+    )) {
+      return {
+        ok: false,
+        code: 'PRE_OPERATION_BACKUP_FAILED',
+        error: 'Creation lifecycle update aborted because mandatory pre-operation safety backup failed.',
+      };
+    }
     if (!this.state.creation_overrides) this.state.creation_overrides = {};
     const now = new Date().toISOString();
     const map: Record<
