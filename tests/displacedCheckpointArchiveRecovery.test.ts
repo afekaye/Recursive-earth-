@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   archiveDisplacedCheckpointRecords,
+  listDisplacedCheckpointArchiveInventory,
   readDisplacedCheckpointArchive,
 } from '../server/backupManager.ts';
 import type { CheckpointConflictReport } from '../src/types/recursiveEarth.ts';
