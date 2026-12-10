@@ -18,3 +18,8 @@ export class AccountScopedSyncGuard {
     return this.inFlight.size;
   }
 }
+
+/** A delayed response may update visible state only for its initiating account. */
+export function isCurrentAccountSession(activeAccountId: string | null | undefined, capturedAccountId: string): boolean {
+  return Boolean(capturedAccountId) && activeAccountId === capturedAccountId;
+}
