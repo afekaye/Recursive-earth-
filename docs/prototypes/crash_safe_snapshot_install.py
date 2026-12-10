@@ -56,6 +56,34 @@ def _swapped_candidate_is_valid(store, marker):
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, UnicodeDecodeError):
         return False
 
+def _snapshot_bytes_and_manifest_valid(raw, manifest):
+    try:
+        if not isinstance(raw, bytes) or len(raw) < 1 or len(raw) > MAX_SNAPSHOT_BYTES:
+            return False
+        if not isinstance(manifest, dict) or set(manifest) != {"sequence","head_hash","state_digest"}:
+            return False
+        sequence=manifest.get("sequence")
+        if type(sequence) is not int or not 0 <= sequence <= MAX_SEQUENCE:
+            return False
+        if not _valid_digest(manifest.get("head_hash")) or not _valid_digest(manifest.get("state_digest")):
+            return False
+        if sha(raw) != manifest["state_digest"]:
+            return False
+        state=json.loads(raw.decode("utf-8"))
+        return canonical(state) == raw
+    except (TypeError, ValueError, OverflowError, UnicodeDecodeError):
+        return False
+
+def _active_committed_snapshot_is_valid(store):
+    return (store.active_manifest == store.committed_manifest
+            and _snapshot_bytes_and_manifest_valid(store.active_bytes, store.active_manifest))
+
+def _previous_snapshot_is_valid(store, marker):
+    previous_manifest=marker.get("previous_manifest")
+    previous_bytes=marker.get("previous_bytes")
+    return (store.committed_manifest == previous_manifest
+            and _snapshot_bytes_and_manifest_valid(previous_bytes, previous_manifest))
+
 class InstallStore:
     """Models durable records and an atomic active-snapshot pointer."""
     def __init__(self, initial_state):
@@ -104,6 +132,9 @@ class SnapshotInstaller:
             self._healthy()
             if self.store.marker is not None or self.store.staging is not None:
                 raise InstallError("another install is pending")
+            if not _active_committed_snapshot_is_valid(self.store):
+                self.store.quarantined=True
+                raise InstallError("active committed snapshot is invalid; recovery required before staging")
             if not isinstance(manifest, dict):
                 raise InstallError("manifest must be an object")
             m=copy.deepcopy(manifest)
@@ -252,8 +283,7 @@ class SnapshotInstaller:
                     s.marker=None
                     return "FINALIZED_VERIFIED_SWAP"
                 # Candidate cannot be trusted: restore the previous committed pointer/state.
-                if (sha(marker["previous_bytes"])==marker["previous_manifest"]["state_digest"] and
-                    marker["previous_manifest"]==s.committed_manifest):
+                if _previous_snapshot_is_valid(s, marker):
                     s.active_bytes=marker["previous_bytes"]
                     s.active_manifest=copy.deepcopy(marker["previous_manifest"])
                     s.staging=None
