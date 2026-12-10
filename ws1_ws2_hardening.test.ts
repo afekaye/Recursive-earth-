@@ -256,7 +256,7 @@ test('WS-2.1c: tampered checkpoint scope metadata is rejected before backup or s
     assert.equal(result.ok, false);
     assert.equal(result.status_code, 409);
     assert.match(result.error || '', /integrity could not be verified/i);
-    assert.equal(store.getBackupSystemStatus().backups.length, before);
+    assert.equal(store.getBackupStatusSnapshot().backups.length, before);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
