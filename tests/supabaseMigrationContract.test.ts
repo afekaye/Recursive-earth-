@@ -140,8 +140,8 @@ test('bridge writes validate runtime payloads and schema version before duplicat
   assert.match(writeFn, /Object\.getPrototypeOf\(input\.payload\)/);
   assert.match(writeFn, /JSON\.stringify\(input\.payload\)/);
   const schemaCheck = writeFn.indexOf('if (Number(existing.schema_version) !== 1) return false;');
-  const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) return true;');
-  assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate success');
+  const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) {');
+  assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate compatibility checks');
 });
 
 test('append-only audit writes validate event fields and JSON details at runtime', () => {
@@ -165,7 +165,13 @@ test('writeSyncRecord rejects unsupported stored schema even when ignoreDuplicat
       select: () => ({
         match: () => ({
           maybeSingle: async () => ({
-            data: { schema_version: schemaVersion, record_version: 1 },
+            data: {
+              schema_version: schemaVersion,
+              record_version: 1,
+              identity_id: null,
+              payload: { name: 'Example' },
+              source_updated_at: '2026-12-10T10:00:00.000Z',
+            },
             error: null,
           }),
         }),
