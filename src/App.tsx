@@ -441,6 +441,13 @@ export default function App() {
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
+        const queuedIds = new Set<string>();
+        for (const mutation of queued) {
+          if (!mutation || mutation.account_id !== accountId || typeof mutation.id !== 'string' || !mutation.id.trim() || queuedIds.has(mutation.id)) {
+            throw new Error('Malformed or duplicate account-scoped queue entry; no queued changes were sent.');
+          }
+          queuedIds.add(mutation.id);
+        }
         const res = await apiRequest<{
           results: {
             id: string;
