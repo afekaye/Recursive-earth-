@@ -16,6 +16,23 @@ export type OfflineSnapshotReadResult<T> =
   | { status: 'missing' }
   | { status: 'unavailable'; message: string };
 
+export type OfflineQueueReadStatus =
+  | 'unavailable'
+  | 'empty'
+  | 'pending'
+  | 'retry_required'
+  | 'conflict_review';
+
+/** A failed queue read is never equivalent to an empty queue. */
+export function getOfflineQueueReadStatus(
+  mutations: OfflineMutation[] | null
+): OfflineQueueReadStatus {
+  if (!Array.isArray(mutations)) return 'unavailable';
+  if (mutations.some((mutation) => mutation.status === 'conflict_review')) return 'conflict_review';
+  if (mutations.some((mutation) => mutation.status === 'retry_required')) return 'retry_required';
+  return mutations.length > 0 ? 'pending' : 'empty';
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Browser storage is unavailable.';
 }
