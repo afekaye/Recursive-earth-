@@ -43,7 +43,7 @@ test('missing primary with corrupt last-good and invalid backup evidence fails c
     assert.equal(fs.readFileSync(outsideVictim, 'utf8'), 'keep-this-evidence');
 
     const quarantineDir = path.join(paths.backupRoot, 'quarantine');
-    const quarantined = fs.readdirSync(quarantineDir).filter((name) => name.startsWith('state-corrupt-'));
+    const quarantined = fs.readdirSync(quarantineDir).filter((name) => name.startsWith('state-corrupt-') && !name.endsWith('.meta.json'));
     assert.equal(quarantined.length, 1);
     const quarantinedBytes = fs.readFileSync(path.join(quarantineDir, quarantined[0]));
     assert.equal(quarantinedBytes.toString('utf8'), '{ truncated last-good');
