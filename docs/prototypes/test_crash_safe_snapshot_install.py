@@ -323,4 +323,21 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertEqual(s.active_bytes,candidate_bytes)
         self.assertEqual(s.committed_manifest,previous)
 
+
+    def test_staging_recovery_quarantines_if_previous_snapshot_is_invalid(self):
+        import copy
+        s,m,ch=fixture(); i=SnapshotInstaller(s); i.begin(m)
+        bad=copy.deepcopy(s.marker["previous_manifest"])
+        bad["head_hash"]="z"*64
+        s.marker["previous_manifest"]=bad
+        s.active_manifest=copy.deepcopy(bad)
+        s.committed_manifest=copy.deepcopy(bad)
+        active=s.active_bytes
+        with self.assertRaisesRegex(InstallError,"active state changed before swap"):
+            recover_store(s)
+        self.assertTrue(s.quarantined)
+        self.assertEqual(s.active_bytes,active)
+        self.assertIsNotNone(s.marker)
+        self.assertIsNotNone(s.staging)
+
 if __name__=="__main__": unittest.main()
