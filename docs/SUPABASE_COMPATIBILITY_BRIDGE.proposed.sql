@@ -39,7 +39,8 @@ create table public.recursive_earth_sync_events (
   severity text not null check (severity in ('info', 'warning', 'critical')),
   resource_type text not null,
   resource_id text,
-  outcome text not null,
+  outcome text not null constraint recursive_earth_sync_events_outcome_check
+    check (outcome in ('allowed', 'denied', 'recorded')),
   details jsonb not null default '{}'::jsonb
     check (jsonb_typeof(details) = 'object'),
   occurred_at timestamptz not null
@@ -93,6 +94,11 @@ declare
   contract record;
   missing_objects text[] := array[]::text[];
   missing_columns text[];
+  rls_enabled boolean;
+  contract_ok boolean;
+  resolver_secure boolean;
+  resolver_service_execute boolean;
+  resolver_client_execute boolean;
 begin
   for contract in
     select *
@@ -140,6 +146,110 @@ begin
       missing_objects,
       'resolve_recursive_earth_sync_identity(uuid)'
     );
+  end if;
+
+  -- Security posture is part of readiness, not an assumption based on columns.
+  if pg_catalog.to_regclass('public.recursive_earth_sync_records') is not null then
+    select c.relrowsecurity into rls_enabled
+    from pg_catalog.pg_class as c
+    where c.oid = pg_catalog.to_regclass('public.recursive_earth_sync_records');
+    if not coalesce(rls_enabled, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:RLS_NOT_ENABLED');
+    end if;
+
+    select exists (
+      select 1 from pg_catalog.pg_constraint as c
+      where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_records')
+        and c.contype = 'p'
+        and pg_catalog.pg_get_constraintdef(c.oid) = 'PRIMARY KEY (record_type, record_id)'
+        and c.convalidated
+    ) into contract_ok;
+    if not coalesce(contract_ok, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:PRIMARY_KEY_MISMATCH');
+    end if;
+
+    if not (
+      pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'SELECT')
+      and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'INSERT')
+      and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'UPDATE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_records', 'DELETE')
+    ) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:SERVICE_ROLE_GRANTS_MISMATCH');
+    end if;
+
+    if pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'SELECT')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'INSERT')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_records', 'UPDATE')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'SELECT')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'INSERT')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_records', 'UPDATE') then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_records:CLIENT_PRIVILEGE_PRESENT');
+    end if;
+  end if;
+
+  if pg_catalog.to_regclass('public.recursive_earth_sync_events') is not null then
+    select c.relrowsecurity into rls_enabled
+    from pg_catalog.pg_class as c
+    where c.oid = pg_catalog.to_regclass('public.recursive_earth_sync_events');
+    if not coalesce(rls_enabled, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:RLS_NOT_ENABLED');
+    end if;
+
+    select exists (
+      select 1 from pg_catalog.pg_constraint as c
+      where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_events')
+        and c.contype = 'p'
+        and pg_catalog.pg_get_constraintdef(c.oid) = 'PRIMARY KEY (id)'
+        and c.convalidated
+    ) into contract_ok;
+    if not coalesce(contract_ok, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:PRIMARY_KEY_MISMATCH');
+    end if;
+
+    select exists (
+      select 1 from pg_catalog.pg_constraint as c
+      where c.conrelid = pg_catalog.to_regclass('public.recursive_earth_sync_events')
+        and c.conname = 'recursive_earth_sync_events_outcome_check'
+        and c.contype = 'c'
+        and c.convalidated
+    ) into contract_ok;
+    if not coalesce(contract_ok, false) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:OUTCOME_CHECK_MISSING');
+    end if;
+
+    if not (
+      pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'SELECT')
+      and pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'INSERT')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'UPDATE')
+      and not pg_catalog.has_table_privilege('service_role', 'public.recursive_earth_sync_events', 'DELETE')
+    ) then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:SERVICE_ROLE_GRANTS_MISMATCH');
+    end if;
+
+    if pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'SELECT')
+      or pg_catalog.has_table_privilege('anon', 'public.recursive_earth_sync_events', 'INSERT')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'SELECT')
+      or pg_catalog.has_table_privilege('authenticated', 'public.recursive_earth_sync_events', 'INSERT') then
+      missing_objects := pg_catalog.array_append(missing_objects, 'recursive_earth_sync_events:CLIENT_PRIVILEGE_PRESENT');
+    end if;
+  end if;
+
+  select p.prosecdef and coalesce(p.proconfig @> array['search_path=""'], false)
+    into resolver_secure
+  from pg_catalog.pg_proc as p
+  where p.oid = pg_catalog.to_regprocedure('public.resolve_recursive_earth_sync_identity(uuid)');
+  if not coalesce(resolver_secure, false) then
+    missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH');
+  end if;
+
+  resolver_service_execute := pg_catalog.has_function_privilege(
+    'service_role', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE'
+  );
+  resolver_client_execute :=
+    pg_catalog.has_function_privilege('anon', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE')
+    or pg_catalog.has_function_privilege('authenticated', 'public.resolve_recursive_earth_sync_identity(uuid)', 'EXECUTE');
+  if not coalesce(resolver_service_execute, false) or coalesce(resolver_client_execute, true) then
+    missing_objects := pg_catalog.array_append(missing_objects, 'resolve_recursive_earth_sync_identity:EXECUTE_GRANTS_MISMATCH');
   end if;
 
   return pg_catalog.jsonb_build_object(
