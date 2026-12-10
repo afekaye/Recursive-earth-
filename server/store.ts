@@ -1924,7 +1924,9 @@ export class RecursiveEarthStore {
       return manifest;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown backup creation error';
-      this.recordAudit({
+      // Persist the local failure audit without attempting a remote audit write:
+      // a failed safety backup must not be followed by remote synchronization.
+      this.pushAuditNoPersist(this.state, {
         actor_id: null,
         actor_email: actorEmail,
         event_type: 'BACKUP_CREATE_FAILED',
@@ -1934,6 +1936,7 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Failed to create pre-operation backup before ${actionDescription}: ${msg}`,
       });
+      this.persistToDisk();
       return null;
     }
   }
@@ -4870,6 +4873,22 @@ export class RecursiveEarthStore {
       return { status, mergedCounts: {} };
     }
 
+    // A durable local snapshot is mandatory before any hydration or remote write-back,
+    // including the case where the remote snapshot is unavailable/null.
+    const preSyncBackup = this.createPreOperationBackup(
+      'pre_supabase_sync',
+      this.state.owner_email || resolveValidOwnerEmail(),
+      'hydrateAndSyncSupabase(safe_lineage_merge)'
+    );
+    if (!preSyncBackup) {
+      return {
+        status,
+        mergedCounts: {},
+        backupBlocked: true,
+        error: 'Supabase hydration and all remote write-back were aborted because the mandatory pre-sync backup failed.',
+      };
+    }
+
     // 1. Pull remote existing records safely without allowing stale remote snapshots to clobber newer local history
     const remote = await fetchSupabaseSnapshot();
     let mergedCounts: Record<string, number> = {
@@ -4885,19 +4904,6 @@ export class RecursiveEarthStore {
     let conflictsDetected = 0;
 
     if (remote) {
-      const preSyncBackup = this.createPreOperationBackup(
-        'pre_supabase_sync',
-        this.state.owner_email || resolveValidOwnerEmail(),
-        'hydrateAndSyncSupabase(safe_lineage_merge)'
-      );
-      if (!preSyncBackup) {
-        return {
-          status,
-          mergedCounts: {},
-          backupBlocked: true,
-          error: 'Supabase hydration and all remote write-back were aborted because the mandatory pre-sync backup failed.',
-        };
-      }
       const mergeOut = mergeHydratedStateSafely(this.state, remote);
       mergedCounts = mergeOut.mergedCounts;
       rejectedRemoteCounts = mergeOut.rejectedRemoteCounts;
