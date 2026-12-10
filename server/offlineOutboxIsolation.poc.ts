@@ -67,6 +67,12 @@ export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
 export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, legacyRows: unknown[], now = new Date().toISOString()): OfflineOutboxSnapshot {
   const next = cloneSnapshot(snapshot);
   const occurrenceByBaseId = new Map<string, number>();
+  const entriesById = new Map<string, QuarantinedLegacyEntry[]>();
+  for (const item of next.quarantinedLegacy) {
+    const existing = entriesById.get(item.id);
+    if (existing) existing.push(item);
+    else entriesById.set(item.id, [item]);
+  }
   for (let index = 0; index < legacyRows.length; index++) {
     const raw = legacyRows[index];
     const candidate = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -82,13 +88,13 @@ export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, 
     }
 
     let id = preferredId;
-    const existingPreferred = next.quarantinedLegacy.find(item => item.id === preferredId);
+    const existingPreferred = entriesById.get(preferredId)?.[0];
     if (existingPreferred) {
       if (isDeepStrictEqual(existingPreferred.raw, rawCopy)) continue;
       let collision = 2;
       while (true) {
         const candidateId = `${preferredId}#collision-${collision++}`;
-        const existingCollision = next.quarantinedLegacy.find(item => item.id === candidateId);
+        const existingCollision = entriesById.get(candidateId)?.[0];
         if (!existingCollision) {
           id = candidateId;
           break;
@@ -98,11 +104,15 @@ export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, 
           break;
         }
       }
-      const existingExact = next.quarantinedLegacy.find(item => item.id === id);
+      const existingExact = entriesById.get(id)?.[0];
       if (existingExact && isDeepStrictEqual(existingExact.raw, rawCopy)) continue;
     }
 
-    next.quarantinedLegacy.push({ id, reason: 'legacy_origin_unverifiable', raw: rawCopy, quarantinedAt: now });
+    const quarantined: QuarantinedLegacyEntry = { id, reason: 'legacy_origin_unverifiable', raw: rawCopy, quarantinedAt: now };
+    next.quarantinedLegacy.push(quarantined);
+    const indexed = entriesById.get(id);
+    if (indexed) indexed.push(quarantined);
+    else entriesById.set(id, [quarantined]);
   }
   return next;
 }
