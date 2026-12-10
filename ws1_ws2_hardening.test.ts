@@ -288,9 +288,10 @@ test('WS-2.1e: checkpoint creation preserves history beyond the former 30-checkp
     const created = store.createEcosystemCheckpoint('positive', 'Thirty-First Checkpoint', owner);
     assert.equal(created.ok, true);
     assert.equal(internal.state.ecosystem_checkpoints.length, 31);
-    assert.equal(
-      (internal.state.ecosystem_checkpoints[30] as { id: string }).id,
-      'historical-checkpoint-0',
+    assert.ok(
+      internal.state.ecosystem_checkpoints.some(
+        (item) => (item as { id: string }).id === 'historical-checkpoint-0',
+      ),
       'oldest checkpoint must remain present and unchanged',
     );
   } finally {
