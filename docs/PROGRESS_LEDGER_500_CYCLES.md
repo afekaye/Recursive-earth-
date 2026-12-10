@@ -7213,3 +7213,51 @@ The Cycle 234 in-memory quorum witness did not validate epoch, holder, logical-c
 ### Canonical acceptance checkpoint
 
 Cycle 285 is a verified isolated prototype correction, not a production consensus fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending historical sequential reconciliation. PR #106 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 286 replica catch-up epoch binding
+
+- Date: 10 December 2026.
+- Draft PR #107: https://github.com/afekaye/Recursive-earth-/pull/107 (open, Draft, unmerged).
+- Branch: `prototype/cycle-286-replica-epoch-binding-2026-12-10`.
+- Base: Cycle 235 PR #60 branch, head `2594af4718cd3ae56a0fb0403bc31cf027594618`.
+- Exact tested code/test commit: `197536fd834ebd129888e2168b5f36a18408cf73`.
+- Current branch head includes a later documentation-only commit `04d3a4e3fd64871e1c45befda8b504a31cbed737`; verified source/test blobs remained unchanged: source `dad2bbb0a5fa7e4458c0ec470442438d1a1d4047`, tests `3a1b75f63d61ad3d40f4703ccfca581a6fe243cf`.
+
+### Finding and root cause
+
+Cycle 235's replica catch-up model compared checkpoint sequence and state-head hash with a trusted quorum head that did not include writer epoch. Replica voting eligibility likewise ignored epoch. A replica with the same sequence/head hash but stale writer epoch could be treated as eligible; checkpoint epoch was not bound to the trusted quorum head.
+
+### Implemented isolated correction
+
+- Add writer epoch to trusted quorum-head coordinates and require checkpoint sequence, head hash and epoch to match exactly.
+- Track current and highest-seen epoch on each replica.
+- Reject checkpoint epoch rollback below the replica high-water mark.
+- Require voting eligibility to match sequence, head hash and epoch.
+- Validate checkpoint coordinates and canonical state; malformed certificates/non-canonical state quarantine the replica and keep it non-voting.
+- Add regression tests for epoch mismatch, missing trusted epoch, stale replica epoch, epoch rollback, malformed certificate, non-canonical state and invalid coordinates.
+- Add a dedicated CI job to run the Python syntax check and replica catch-up test suite.
+
+### Verification and correction history
+
+- First exact-head run `48499755468` exposed two test-harness errors: the minority/unknown-voter tests called `build_certificate()`, which correctly rejected invalid voter sets before `install_checkpoint()` could be tested.
+- Corrected tests construct malformed certificate data directly to exercise the installer boundary.
+- Final code/test run `48499854556` passed:
+  - Replica catch-up Python tests: **20 passed, 0 failed**.
+  - Python syntax compilation: passed.
+  - Canonical application/server TypeScript validation: passed.
+  - Server/test TypeScript validation: passed.
+  - Persistence/authorization suite: passed.
+  - Production build: passed.
+- The later doc-only commit did not alter the tested source/test blobs.
+
+### Resolution status and production blockers
+
+- Isolated Cycle 235 replica catch-up epoch-binding defect: corrected and exact code/test commit verified.
+- Prototype remains in-memory and uses caller-supplied voter identities/certificates; it does not provide authenticated quorum certificates, durable epoch high-water marks or production consensus.
+- Production integration requires authenticated quorum authority, durable anti-rollback, crash-safe installation, independent failure-domain qualification and Owner approval.
+- No production code/state, SQL/Supabase, credentials, keys, backups, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 286 is a verified isolated prototype correction, not a production replica/failover implementation and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #107 remains Draft/open/unmerged.
