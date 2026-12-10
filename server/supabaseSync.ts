@@ -157,6 +157,20 @@ export function createSupabaseSessionId(authUserId: string, authSessionId: strin
   return `sb_${createHash('sha256').update(`${authUserId}:${authSessionId}`).digest('hex')}`;
 }
 
+export function getSupabaseSessionIdFromVerifiedClaims(
+  authUserId: string,
+  claims: unknown
+): string | null {
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) return null;
+  const verifiedClaims = claims as Record<string, unknown>;
+  if (
+    verifiedClaims.sub !== authUserId ||
+    typeof verifiedClaims.session_id !== 'string' ||
+    !verifiedClaims.session_id.trim()
+  ) return null;
+  return createSupabaseSessionId(authUserId, verifiedClaims.session_id);
+}
+
 export async function verifySupabaseAccessToken(
   token: string
 ): Promise<{ authUserId: string; email: string; internalUserId: string; sessionId: string } | null> {
@@ -172,13 +186,11 @@ export async function verifySupabaseAccessToken(
     ]);
     if (userError || claimsError || !userData?.user?.id || !userData.user.email) return null;
 
-    const claims = claimsData?.claims;
-    if (
-      !claims ||
-      claims.sub !== userData.user.id ||
-      typeof claims.session_id !== 'string' ||
-      !claims.session_id.trim()
-    ) return null;
+    const sessionId = getSupabaseSessionIdFromVerifiedClaims(
+      userData.user.id,
+      claimsData?.claims
+    );
+    if (!sessionId) return null;
 
     // Email is descriptive only. Privileges are bound exclusively through the
     // active, verified Auth-UUID -> Recursive Earth internal identity mapping.
@@ -191,7 +203,7 @@ export async function verifySupabaseAccessToken(
       internalUserId,
       // The verified Supabase session_id survives access-token refreshes, so
       // logout revokes that login session across its rotated bearer tokens.
-      sessionId: createSupabaseSessionId(userData.user.id, claims.session_id),
+      sessionId,
     };
   } catch {
     return null;
