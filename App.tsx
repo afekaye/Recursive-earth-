@@ -5,6 +5,7 @@ import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadG
 import { apiRequest, setAuthToken } from './lib/api';
 import {
   clearOfflineMutation,
+  getOfflineQueueReadStatus,
   listOfflineMutations,
   loadOfflineSnapshot,
   saveOfflineSnapshot,
@@ -242,14 +243,20 @@ export default function App() {
 
   const refreshOfflineQueue = useCallback(async () => {
     const q = await listOfflineMutations();
+    const queueStatus = getOfflineQueueReadStatus(q);
+    if (queueStatus === 'unavailable') {
+      setSyncStatus('retry_required');
+      setSyncBanner('Local offline queue is unavailable; queued work was neither submitted nor treated as empty.');
+      return;
+    }
     setOfflineQueue(q);
     if (!navigator.onLine) {
       setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
-    } else if (q.some((m) => m.status === 'conflict_review')) {
+    } else if (queueStatus === 'conflict_review') {
       setSyncStatus('conflict_review');
-    } else if (q.some((m) => m.status === 'retry_required')) {
+    } else if (queueStatus === 'retry_required') {
       setSyncStatus('retry_required');
-    } else if (q.length > 0) {
+    } else if (queueStatus === 'pending') {
       setSyncStatus('pending');
     }
   }, []);
@@ -323,11 +330,15 @@ export default function App() {
       const now = new Date().toISOString();
       setLastSyncedAt(now);
       const pendingQueue = await listOfflineMutations();
-      if (pendingQueue.some((m) => m.status === 'conflict_review')) {
-        setSyncStatus('conflict_review');
-      } else if (pendingQueue.some((m) => m.status === 'retry_required')) {
+      const queueStatus = getOfflineQueueReadStatus(pendingQueue);
+      if (queueStatus === 'unavailable') {
         setSyncStatus('retry_required');
-      } else if (pendingQueue.length > 0) {
+        setSyncBanner('Local offline queue could not be read; server data loaded, but sync completion is not claimed.');
+      } else if (queueStatus === 'conflict_review') {
+        setSyncStatus('conflict_review');
+      } else if (queueStatus === 'retry_required') {
+        setSyncStatus('retry_required');
+      } else if (queueStatus === 'pending') {
         setSyncStatus('pending');
       } else {
         setSyncStatus('last_successful_sync');
@@ -395,6 +406,11 @@ export default function App() {
     setSyncStatus('synchronizing');
     try {
       const queued = await listOfflineMutations();
+      if (getOfflineQueueReadStatus(queued) === 'unavailable') {
+        setSyncStatus('retry_required');
+        setSyncBanner('Local offline queue is unavailable; no reconciliation request was sent.');
+        return;
+      }
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
