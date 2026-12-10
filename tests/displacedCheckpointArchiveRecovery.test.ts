@@ -119,11 +119,13 @@ test('displaced checkpoint archive inventory reports invalid pairs and explicit 
     const bytes = fs.readFileSync(archivePath);
     bytes[0] = bytes[0] ^ 0xff;
     fs.writeFileSync(archivePath, bytes);
-    const inventory = listDisplacedCheckpointArchiveInventory(box.displacedDir, 1);
-    assert.equal(inventory.complete, false);
-    assert.match(inventory.error || '', /capped at 1/);
-    assert.equal(inventory.items.length, 1);
-    assert.equal(inventory.items[0].status, 'invalid');
+    const completeInventory = listDisplacedCheckpointArchiveInventory(box.displacedDir, 2);
+    assert.equal(completeInventory.complete, true);
+    assert.ok(completeInventory.items.some((item) => item.status === 'invalid'));
+    const truncated = listDisplacedCheckpointArchiveInventory(box.displacedDir, 1);
+    assert.equal(truncated.complete, false);
+    assert.match(truncated.error || '', /capped at 1/);
+    assert.equal(truncated.items.length, 1);
   } finally {
     box.cleanup();
   }
