@@ -2562,6 +2562,71 @@ export class RecursiveEarthStore {
       return recState;
     }
 
+    // Missing primary state is not proof that this is a first launch. If any
+    // recovery evidence remains but none passed validation, preserve it and
+    // fail closed rather than replacing .last-good with a fresh seed.
+    let backupEvidenceEntries: string[] = [];
+    let backupEvidenceInspectionError: string | null = null;
+    try {
+      if (fs.existsSync(this.localBackupDir)) {
+        backupEvidenceEntries = fs.readdirSync(this.localBackupDir);
+      }
+    } catch (err) {
+      backupEvidenceInspectionError =
+        err instanceof Error ? err.message : 'Unable to inspect local backup evidence.';
+    }
+
+    const hasLastGoodEvidence = fs.existsSync(this.lastGoodFile);
+    const hasBackupEvidence = backupEvidenceEntries.length > 0;
+    if (hasLastGoodEvidence || hasBackupEvidence || backupEvidenceInspectionError) {
+      let quarantinedLastGood: ReturnType<typeof quarantineCorruptFile> = null;
+      let quarantineFailure: string | null = null;
+
+      if (hasLastGoodEvidence) {
+        try {
+          quarantinedLastGood = quarantineCorruptFile(
+            this.lastGoodFile,
+            this.quarantineDir,
+            'Primary state file is missing and the .last-good candidate failed recovery validation.'
+          );
+          if (!quarantinedLastGood) {
+            quarantineFailure = 'The existing .last-good file could not be confirmed quarantined.';
+          }
+        } catch (err) {
+          quarantineFailure = err instanceof Error ? err.message : 'Unable to quarantine invalid .last-good evidence.';
+        }
+      }
+
+      this.persistenceBlockedOnCorruption = true;
+      this.lastPersistError =
+        'Primary state file is missing and recovery evidence exists but no verified recovery candidate was usable. Automatic seeding and persistence are blocked pending Owner inspection.';
+      const emergencyFallback = createInitialState();
+      this.pushAuditNoPersist(emergencyFallback, {
+        actor_id: null,
+        actor_email: emergencyFallback.owner_email,
+        event_type: 'STATE_RECOVERY_BLOCKED',
+        severity: 'critical',
+        resource_type: 'persistence',
+        resource_id: quarantinedLastGood?.filename || path.basename(this.lastGoodFile),
+        outcome: 'denied',
+        details: [
+          'Primary state file is missing and automatic fresh-state seeding was blocked to preserve recovery evidence.',
+          hasBackupEvidence ? `Unverified local backup evidence entries: ${backupEvidenceEntries.length}.` : '',
+          backupEvidenceInspectionError ? `Backup evidence inspection failed: ${backupEvidenceInspectionError}` : '',
+          quarantineFailure ? `Last-good quarantine failed: ${quarantineFailure}` : '',
+          quarantinedLastGood ? `Invalid last-good evidence preserved as ${quarantinedLastGood.filename}.` : '',
+        ].filter(Boolean).join(' '),
+      });
+      this.lastRecoveryEvent = {
+        recovered_at: new Date().toISOString(),
+        source: 'recovery_blocked_missing_primary',
+        backup_id: null,
+        quarantined_file: quarantinedLastGood?.filename ?? null,
+        details: this.lastPersistError,
+      };
+      return emergencyFallback;
+    }
+
     const fresh = createInitialState();
     this.persistToDisk(fresh);
     return fresh;
