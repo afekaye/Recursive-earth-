@@ -390,7 +390,7 @@ test('server capability gates reject malformed truthy values across descendant, 
   assert.match(storeSource, /user\.permissions\.can_use_reverse_engineering !== true/);
   assert.match(storeSource, /desc\.permissions\.allow_fork === true && currentActor\.permissions\.can_create_descendant === true/);
   assert.match(storeSource, /desc\.permissions\.allow_external_share === true/);
-  assert.match(storeSource, /actor\.permissions\.can_share_external === true/);
+  assert.match(storeSource, /currentActor\.permissions\.can_share_external === true/);
   assert.match(storeSource, /actor\.permissions\.can_share_external !== true/);
   assert.match(storeSource, /allow_fork: params\.permissions\.allow_fork === true/);
   assert.match(storeSource, /allow_reverse_engineering: params\.permissions\.allow_reverse_engineering === true/);
