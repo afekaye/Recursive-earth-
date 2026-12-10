@@ -7437,3 +7437,46 @@ During SWAPPED-phase recovery, Cycle 236 checked active bytes/state digest and s
 ### Canonical acceptance checkpoint
 
 Cycle 290 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #111 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 291 active and rollback snapshot validation
+
+- Date: 10 December 2026.
+- Draft PR #112: https://github.com/afekaye/Recursive-earth-/pull/112 (open, Draft, unmerged).
+- Branch: `prototype/cycle-291-rollback-manifest-validation-2026-12-10`.
+- Base: Cycle 290 PR #111 branch, head `8546eeb9f2962a05da9124511ab585f805bf347a`.
+- Exact verified head: `24fc5421c0f25cb34f35fead403e515354880abd`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `docs/INNOVATION_ENGINE_ROLLBACK_MANIFEST_VALIDATION_CYCLE_291.md`. The branch inherits the snapshot-install Python CI job.
+
+### Finding and root cause
+
+Cycle 236 rollback trusted previous bytes when their hash matched the previous manifest and that manifest equalled the committed pointer, but it did not validate manifest shape, sequence type/range, head-hash format or canonical JSON. STAGING/VERIFIED recovery likewise discarded a candidate based on pointer equality without proving the previous snapshot valid. Begin did not validate the active committed base before staging a new install.
+
+### Implemented isolated correction
+
+- Add canonical validation for snapshot bytes + manifest: exact fields, bounded integer sequence, SHA-256 formats, byte hash and canonical JSON round-trip.
+- Require active and committed manifests to match and validate before staging; quarantine/refuse installation if the base is invalid.
+- Require previous bytes/manifest/committed pointer to validate before discarding an incomplete candidate or rolling back a swapped candidate.
+- If previous state cannot be proven, quarantine and preserve evidence rather than restoring questionable bytes.
+- Add tests for corrupt active base, tampered previous metadata, non-canonical previous bytes and invalid previous state during STAGING recovery.
+
+### Verification — exact head
+
+- GitHub Actions run `48501538843` completed successfully on `24fc5421c0f25cb34f35fead403e515354880abd`.
+- Snapshot-install Python tests: **30 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Resolution status and blockers
+
+- Cycle 291's isolated active-base/rollback-manifest validation gap is corrected and exact-head CI verified.
+- The model remains in-memory; local hashes are not authenticated signatures or independent quorum certificates.
+- Production requires durable manifests/journals, protected checkpoint authentication, atomic commit-pointer publication, cross-process fencing and crash/power-loss qualification.
+- No production state, database/Supabase, backups, credentials, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 291 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #112 remains Draft/open/unmerged.
