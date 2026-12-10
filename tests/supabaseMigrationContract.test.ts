@@ -127,3 +127,18 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('bridge writes validate runtime payloads and schema version before duplicate success', () => {
+  const start = bridgeSource.indexOf('export async function writeSyncRecord(');
+  const end = bridgeSource.indexOf('export async function appendSyncEvent(', start);
+  const writeFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(writeFn, /allowedRecordTypes\.includes\(input\.recordType\)/);
+  assert.match(writeFn, /Array\.isArray\(input\.payload\)/);
+  assert.match(writeFn, /Object\.getPrototypeOf\(input\.payload\)/);
+  assert.match(writeFn, /JSON\.stringify\(input\.payload\)/);
+  const schemaCheck = writeFn.indexOf('if (Number(existing.schema_version) !== 1) return false;');
+  const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) return true;');
+  assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate success');
+});
