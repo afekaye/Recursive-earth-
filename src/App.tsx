@@ -578,9 +578,6 @@ export default function App() {
     setSyncStatus('sign_in_required');
     try { await apiRequest('/api/auth/logout', { method: 'POST', token: tokenAtSignOut }); }
     catch { /* Ignore network errors on sign out. */ }
-    setAuthToken(null);
-    setPolicies(null);
-    setSyncStatus('sign_in_required');
   };
 
   if (!user || !policies) {
