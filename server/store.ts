@@ -5773,10 +5773,9 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.ecosystem_checkpoints)) {
       this.state.ecosystem_checkpoints = [];
     }
+    // Checkpoint history is preservation material. Never silently discard older
+    // checkpoints; capacity management must pause new creation or require Owner action.
     this.state.ecosystem_checkpoints.unshift(cp);
-    if (this.state.ecosystem_checkpoints.length > 30) {
-      this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
-    }
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
