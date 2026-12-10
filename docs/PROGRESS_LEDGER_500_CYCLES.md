@@ -7304,3 +7304,49 @@ The staged snapshot installer releases its lock between begin, chunk staging, ve
 ### Canonical acceptance checkpoint
 
 Cycle 287 is a verified isolated prototype correction, not a production persistence fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #108 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 288 snapshot manifest and chunk bounds
+
+- Date: 10 December 2026.
+- Draft PR #109: https://github.com/afekaye/Recursive-earth-/pull/109 (open, Draft, unmerged).
+- Branch: `prototype/cycle-288-snapshot-manifest-bounds-2026-12-10`.
+- Base: Cycle 287 PR #108 branch, head `e1cb2c5c0302b939c3c5b946c76cdfdebe849e96`.
+- Exact verified head: `d412a5fc4a30859930254b82d776f78d855830d5`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `docs/INNOVATION_ENGINE_SNAPSHOT_MANIFEST_BOUNDS_CYCLE_288.md`. The branch inherits the dedicated snapshot-install Python CI job from Cycle 287.
+
+### Finding and root cause
+
+The Cycle 236 snapshot factory/installer relied on simple comparisons and a matching manifest digest without strict runtime type/range validation. Boolean/fractional sequence and chunk-size values could pass; a self-hashed manifest could carry malformed coordinates, impossible chunk counts or excessive declared bytes. Chunk admission lacked maximum chunk-size and cumulative declared-byte enforcement.
+
+### Implemented isolated correction
+
+- Require bounded positive integer sequence, lowercase 64-character SHA-256 head/state digests and bounded integer chunk size.
+- Add synthetic model bounds: 128 MiB snapshot, 1 MiB per chunk and 1,000,000 chunks.
+- Validate exact manifest field set, integer types, digest formats, byte count, chunk count and monotonic sequence before staging mutation.
+- Reject malformed self-hashed manifests before creating marker/staging state.
+- Require integer chunk indexes, non-empty bounded byte chunks, valid chunk digests and cumulative bytes within declared total.
+- Add tests for booleans/fractional/oversized coordinates, malformed hashes, impossible counts, unexpected fields, NaN payloads, oversized chunks and declared-byte overflow.
+
+These are prototype limits, not approved production capacity settings.
+
+### Verification — exact head
+
+- GitHub Actions run `48500494303` completed successfully on `d412a5fc4a30859930254b82d776f78d855830d5`.
+- Snapshot-install Python tests: **22 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Resolution status and blockers
+
+- Cycle 288's isolated manifest/type/resource-bound defect is corrected and exact-head CI verified.
+- Model remains in-memory and does not prove durable storage, fsync ordering, atomic pointer publication, cross-process fencing, quorum authentication or power-loss recovery.
+- Production capacity policy, durable adapter, strict fsync/error semantics and production integration require separate design, platform qualification and Owner approval.
+- No production state, database/Supabase, backups, credentials, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 288 is a verified isolated prototype correction, not a production persistence fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #109 remains Draft/open/unmerged.
