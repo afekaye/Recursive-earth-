@@ -96,7 +96,6 @@ declare
   missing_columns text[];
   rls_enabled boolean;
   contract_ok boolean;
-  constraint_expression text;
   resolver_secure boolean;
   resolver_service_execute boolean;
   resolver_client_execute boolean;
