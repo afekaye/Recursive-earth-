@@ -570,6 +570,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     const tokenAtSignOut = getAuthToken();
+    setAuthToken(null);
     userRef.current = null;
     setUser(null);
     setOfflineQueue([]);
