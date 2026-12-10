@@ -178,6 +178,7 @@ export async function writeSyncRecord(
     ? null
     : normalizedTimestamp(input.sourceUpdatedAt);
   const storedSourceAt = normalizedTimestamp(existing.source_updated_at);
+  if (existing.source_updated_at != null && storedSourceAt === null) return false;
 
   if (input.ignoreDuplicates) {
     return attemptedPayload === storedPayload &&
