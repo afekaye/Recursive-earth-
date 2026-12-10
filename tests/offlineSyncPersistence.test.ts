@@ -105,6 +105,27 @@ test('account-scoped queue isolates same IDs and preserves unscoped legacy recor
   await enqueueOfflineMutation(makeMutation('account-B'));
 
   assert.equal(await countLegacyOfflineMutations(), 1, 'legacy queue must remain held and unchanged');
+  const legacyRecord = await new Promise<{ id: string; payload: unknown }>((resolve, reject) => {
+    const request = indexedDB.open(dbName);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('mutation_queue', 'readonly');
+      const get = tx.objectStore('mutation_queue').get('legacy-unscoped');
+      get.onsuccess = () => resolve(get.result);
+      get.onerror = () => reject(get.error);
+      tx.oncomplete = () => db.close();
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+  assert.deepEqual(legacyRecord, {
+    id: 'legacy-unscoped',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'do-not-reassign' },
+    created_at: '2026-01-01T00:00:00.000Z',
+    label: 'legacy',
+  }, 'legacy record must remain unchanged');
   assert.deepEqual((await listOfflineMutations('account-A'))?.map((item) => item.account_id), ['account-A']);
   assert.deepEqual((await listOfflineMutations('account-B'))?.map((item) => item.account_id), ['account-B']);
 
