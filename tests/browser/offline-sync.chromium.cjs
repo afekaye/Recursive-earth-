@@ -4,7 +4,6 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
 
 const origin = 'http://127.0.0.1:4173';
-const dbName = 'recursive_earth_offline_v1';
 
 async function waitForServer(child) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -34,9 +33,8 @@ async function main() {
 
     // Seed the actual v1 layout, then let the production module perform its v1 -> v2 upgrade.
     const legacy = await page.evaluate(async () => {
-      const name = 'recursive_earth_offline_v1';
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open(name, 1);
+        const request = indexedDB.open('recursive_earth_offline_v1', 1);
         request.onupgradeneeded = () => {
           const database = request.result;
           database.createObjectStore('snapshots', { keyPath: 'key' });
@@ -62,7 +60,6 @@ async function main() {
       return record;
     });
 
-    const api = () => page.evaluate(() => window.offlineSyncBrowserHarness);
     const legacyCount = await page.evaluate(() => window.offlineSyncBrowserHarness.countLegacyOfflineMutations());
     assert.equal(legacyCount, 1, 'v1 legacy queue record survives the production DB upgrade');
 
@@ -150,7 +147,7 @@ async function main() {
       otherLockStillHeld: true,
     });
 
-    // Confirm legacy bytes/shape are unchanged, not just that the count remains one.
+    // Confirm legacy record shape is unchanged, not just that the count remains one.
     const legacyAfter = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('recursive_earth_offline_v1');
