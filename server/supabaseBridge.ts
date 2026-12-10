@@ -21,7 +21,9 @@ function canonicalJson(value: unknown): string | null {
       if (Array.isArray(input)) return input.map(normalize);
       if (typeof input === 'object') {
         const record = input as Record<string, unknown>;
-        const normalized: Record<string, unknown> = {};
+        // A null-prototype accumulator preserves dangerous JSON keys such as __proto__
+        // as ordinary own data properties instead of invoking Object.prototype setters.
+        const normalized = Object.create(null) as Record<string, unknown>;
         for (const key of Object.keys(record).sort()) {
           normalized[key] = normalize(record[key]);
         }
