@@ -2488,6 +2488,37 @@ test('isolated offline outbox preserves undefined legacy rows and aborts unclone
   assert.deepEqual(existing.quarantinedLegacy[0].raw, before);
 });
 
+test('isolated offline outbox quarantine indexes large batches and preserves deterministic collisions', () => {
+  const now = '2026-12-09T00:00:00.000Z';
+  const initial = quarantineLegacyOfflineEntries(
+    createOfflineOutboxSnapshot(),
+    [{ id: 'legacy-collision', value: 'existing' }],
+    now,
+  );
+  const collided = quarantineLegacyOfflineEntries(
+    initial,
+    [{ id: 'legacy-collision', value: 'incoming' }],
+    now,
+  );
+  assert.equal(collided.quarantinedLegacy.length, 2);
+  assert.equal(collided.quarantinedLegacy[1].id, 'legacy-collision#collision-2');
+  assert.deepEqual(collided.quarantinedLegacy[1].raw, { id: 'legacy-collision', value: 'incoming' });
+  const repeatedCollision = quarantineLegacyOfflineEntries(
+    collided,
+    [{ id: 'legacy-collision', value: 'incoming' }],
+    now,
+  );
+  assert.equal(repeatedCollision.quarantinedLegacy.length, 2, 'collision allocation must remain idempotent');
+
+  const rows = Array.from({ length: 6000 }, (_, index) => ({ id: `legacy-batch-${index}`, value: index }));
+  const batch = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), rows, now);
+  assert.equal(batch.quarantinedLegacy.length, rows.length);
+  assert.equal(new Set(batch.quarantinedLegacy.map(item => item.id)).size, rows.length);
+  assert.deepEqual(batch.quarantinedLegacy.map(item => item.raw), rows);
+  const repeatedBatch = quarantineLegacyOfflineEntries(batch, rows, now);
+  assert.equal(repeatedBatch.quarantinedLegacy.length, rows.length, 'large batch re-import must remain idempotent');
+});
+
 test('isolated offline outbox binds idempotency to actor and payload', () => {
   const empty = createOfflineOutboxSnapshot();
   const request = {
