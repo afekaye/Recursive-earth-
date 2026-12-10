@@ -103,6 +103,10 @@ class SnapshotInstaller:
             marker=self.store.marker
             if marker is None or marker["phase"]!="VERIFIED":
                 raise InstallError("candidate not verified")
+            if (self.store.active_bytes!=marker["previous_bytes"]
+                    or self.store.active_manifest!=marker["previous_manifest"]
+                    or self.store.committed_manifest!=marker["previous_manifest"]):
+                raise InstallError("base committed snapshot changed during staging; candidate preserved for review")
             raw=b"".join(item[1] for item in self.store.staging["chunks"])
             m=marker["manifest"]
             if sha(raw)!=marker["candidate_state_digest"]:
@@ -121,8 +125,14 @@ class SnapshotInstaller:
             marker=self.store.marker
             if marker is None or marker["phase"]!="SWAPPED":
                 raise InstallError("snapshot has not been swapped")
-            if self.store.active_manifest["state_digest"]!=marker["candidate_state_digest"]:
-                raise InstallError("active snapshot differs from verified candidate")
+            expected=marker["candidate_state_digest"]
+            manifest=marker["manifest"]
+            if (self.store.active_manifest.get("state_digest")!=expected
+                    or sha(self.store.active_bytes)!=expected
+                    or self.store.active_manifest.get("sequence")!=manifest["sequence"]
+                    or self.store.active_manifest.get("head_hash")!=manifest["head_hash"]
+                    or self.store.committed_manifest!=marker["previous_manifest"]):
+                raise InstallError("active snapshot or commit pointer changed after swap; recovery required")
             self.store.committed_manifest=copy.deepcopy(self.store.active_manifest)
             self.store.marker=None
             self.store.staging=None
