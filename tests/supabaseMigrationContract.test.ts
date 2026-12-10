@@ -132,7 +132,7 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
 test('remote policy projections cannot change Owner-governed platform controls', () => {
   const storeSource = read('server/store.ts');
   const start = storeSource.indexOf('// 2. Platform policies are Owner-governed authority, never cloud-hydrated.');
-  const end = storeSource.indexOf('// 3. Sectors:', start);
+  const end = storeSource.indexOf('// 3. Sector catalogue and access policy are Owner-governed local authority.', start);
   const policyMerge = storeSource.slice(start, end);
   assert.ok(start >= 0 && end > start);
   assert.match(policyMerge, /A remote timestamp is not proof of Owner authorization/);
