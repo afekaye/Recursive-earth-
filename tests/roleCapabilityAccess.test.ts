@@ -222,6 +222,13 @@ test('descendant evolution and policy edits require the current persisted manage
     assert.equal(store.updateDescendantPolicy(descendantId, {
       access_policy: 'authorized_loves',
     }, revokedActor).ok, false);
+    assert.equal(store.evolveDescendantVersion(descendantId, {
+      new_version: '1.0.3',
+      changelog: 'A stale pre-revocation actor must also be denied.',
+    }, grantedActor).ok, false, 'persisted revocation must override stale request snapshots');
+    assert.equal(store.updateDescendantPolicy(descendantId, {
+      access_policy: 'authorized_loves',
+    }, grantedActor).ok, false, 'stale actor snapshots cannot retain management authority');
     const revokedLaunch = store.launchDescendantContained(descendantId, revokedActor);
     assert.equal(revokedLaunch.launch?.allowed_actions.can_evolve, false);
     assert.equal(revokedLaunch.launch?.allowed_actions.can_edit_policy, false);
