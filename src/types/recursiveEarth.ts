@@ -2,6 +2,7 @@ export type UserRole = 'owner' | 'steward' | 'love' | 'restricted' | 'suspended'
 
 export interface UserPermissions {
   can_create_descendant: boolean;
+  can_manage_descendants?: boolean;
   can_use_reverse_engineering: boolean;
   can_run_quantum_sim: boolean;
   can_connect_quantum_hardware: boolean;
