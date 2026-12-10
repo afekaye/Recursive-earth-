@@ -241,4 +241,37 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertIsNone(s.marker)
         self.assertIsNone(s.staging)
 
+
+    def test_recovery_revalidates_manifest_and_candidate_digest_before_finalize(self):
+        import copy
+        from crash_safe_snapshot_install import canonical, sha
+        mutations = [
+            ("manifest_digest", lambda m: m.__setitem__("manifest_digest","0"*64)),
+            ("state_digest", lambda m: (m.__setitem__("state_digest","f"*64),
+                m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"}))))),
+            ("total_bytes", lambda m: (m.__setitem__("total_bytes",m["total_bytes"]+1),
+                m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"}))))),
+            ("head_hash", lambda m: (m.__setitem__("head_hash","e"*64),
+                m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"}))))),
+        ]
+        for name, mutate in mutations:
+            with self.subTest(field=name):
+                s,m,ch=fixture(); i=SnapshotInstaller(s); previous=s.active_bytes
+                with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+                mutate(s.marker["manifest"])
+                self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+                self.assertEqual(s.active_bytes,previous)
+                self.assertEqual(s.committed_manifest["sequence"],0)
+                self.assertIsNone(s.marker)
+                self.assertFalse(s.quarantined)
+
+    def test_recovery_rejects_tampered_candidate_state_digest(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s); previous=s.active_bytes
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        s.marker["candidate_state_digest"]="0"*64
+        self.assertEqual(recover_store(s),"ROLLED_BACK_TO_PREVIOUS_COMMIT")
+        self.assertEqual(s.active_bytes,previous)
+        self.assertEqual(s.committed_manifest["sequence"],0)
+        self.assertFalse(s.quarantined)
+
 if __name__=="__main__": unittest.main()
