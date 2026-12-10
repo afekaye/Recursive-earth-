@@ -7565,3 +7565,45 @@ A separate performance issue remains open: repeated linear `find` scans inside t
 ### Canonical acceptance checkpoint
 
 Cycle 293 is a verified isolated implementation/test deliverable, not a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of intervening supplemental work. PR #114 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 294 indexed legacy quarantine lookup
+
+- Date: 10 December 2026.
+- Draft PR #115: https://github.com/afekaye/Recursive-earth-/pull/115 (open, Draft, unmerged).
+- Branch: `prototype/cycle-294-indexed-legacy-quarantine-2026-12-10`, based on Cycle 293 PR #114.
+- Verified implementation/test head: `86c6d098925d94f656d8e6b17d7f4091439dd37c`; GitHub Actions run `48503807871` completed successfully on this exact head.
+- Current report-only PR head: `3cbd1644dcd322eb4230c313f95fbb2c2b2d52f9`. No workflow run for this later documentation-only head was observed at ledger update time. Do not call that later head exact-head CI verified without re-fetching.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`, `docs/INNOVATION_ENGINE_INDEXED_LEGACY_QUARANTINE_CYCLE_294.md`.
+- Source blob: `0ac81140b5358eab3412fac14fbf33dfd52097a5`; test blob: `ccf3bf50dde7761c6d148dd0396b830c5011f50f`; report blob: `5a77c2f2099a1be52b80f1f0d22a8b902a693963`.
+
+### Finding and root cause
+
+Cycle 274's legacy quarantine repeatedly scanned the growing quarantine array for preferred IDs, collision IDs and exact duplicates. This creates quadratic lookup work for large batches.
+
+### Implemented isolated correction
+
+- Build an ID-to-entry-list map once from existing quarantined entries.
+- Resolve preferred IDs, deterministic collision suffixes and exact duplicates through indexed lookups.
+- Update the map as entries are appended, preserving prior collision semantics and idempotency.
+- Retain structured-clone-safe copies and deep equality from Cycle 293.
+- Add collision/repeated-collision tests and a 6,000-row batch test for unique IDs, full row preservation and repeat-migration idempotency.
+
+### Verification — implementation/test head
+
+- Exact implementation/test head `86c6d098925d94f656d8e6b17d7f4091439dd37c`; Actions run `48503807871` completed successfully.
+- Persistence/authorization suite: **151 passed, 0 failed**; 6,000-row regression passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- The subsequent report-only documentation commit is not represented as an exact-head CI pass; re-fetch its workflow state before claiming that.
+
+### Resolution status and limitations
+
+The quadratic repeated-lookup defect is corrected and tested in the isolated synthetic POC on its implementation/test head. Expected ID lookup work is now linear on average, excluding structured cloning and deep-comparison costs. Production IndexedDB migration and offline authorization remain unverified and Owner-approval-gated.
+
+No production files, live queues, wallets, RECOIN ledger, database/Supabase, backups, canonical roots, protected descendants, permissions, main branch or deployment changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 294 is a verified isolated implementation/test deliverable, not a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of intervening supplemental work. PR #115 remains Draft/open/unmerged.
