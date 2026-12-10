@@ -629,7 +629,9 @@ export function verifyBackupRestorability(
     errors,
   };
 
-  if (manifest && fs.existsSync(manifestPath)) {
+  // Preserve malformed or unrecoverable sidecars byte-for-byte. Verification
+  // metadata is written only after the archive and reconstructed state pass.
+  if (manifest && report.valid_and_recoverable && fs.existsSync(manifestPath)) {
     try {
       const updatedManifest: BackupManifest = {
         ...manifest,
