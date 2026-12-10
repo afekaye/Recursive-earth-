@@ -17,8 +17,9 @@ Recovery validated marker contents in the SWAPPED candidate helper, but the top-
 
 ## Verification
 
-- Exact final PR head: `2aaeaea9d71e547422a6522a86a1a70a9dc6901e`.
-- GitHub Actions run `48502835411` completed successfully on that exact head.
+- Implementation/test head: `2aaeaea9d71e547422a6522a86a1a70a9dc6901e`.
+- GitHub Actions run `48502835411` completed successfully on the implementation/test head.
+- The subsequent report-only documentation commit was also validated by GitHub Actions run `48502961686`; it did not alter the prototype implementation or tests.
 - Snapshot-install prototype tests: **31 passed, 0 failed**.
 - Python syntax compilation: passed.
 - Canonical application/server TypeScript validation: passed.
