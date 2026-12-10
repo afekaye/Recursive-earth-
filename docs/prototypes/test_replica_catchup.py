@@ -23,7 +23,7 @@ class ReplicaCatchupTests(unittest.TestCase):
         self.assertFalse(r.voting_eligible(quorum))
     def test_minority_certificate_rejected(self):
         _,_,cp,_,quorum=setup_snapshot()
-        cert=build_certificate(cp,("a","b"),MEMBERS)
+        cert={"checkpoint_digest":__import__("replica_catchup").digest(cp),"epoch":cp["epoch"],"sequence":cp["sequence"],"voters":("a","b")}
         r=Replica("d"); r.mark_stale_for_rejoin()
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
         self.assertFalse(r.eligible_to_vote)
@@ -34,7 +34,7 @@ class ReplicaCatchupTests(unittest.TestCase):
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
     def test_unknown_voter_rejected(self):
         _,_,cp,_,quorum=setup_snapshot()
-        cert=build_certificate(cp,("a","b","z"),MEMBERS)
+        cert={"checkpoint_digest":__import__("replica_catchup").digest(cp),"epoch":cp["epoch"],"sequence":cp["sequence"],"voters":("a","b","z")}
         r=Replica("d")
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
     def test_tampered_state_detected(self):
