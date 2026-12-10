@@ -7074,3 +7074,58 @@ The Cycle 278 isolated POC accepted a TypeScript-typed snapshot but did not vali
 - Accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential reconciliation of the intervening historical cycles.
 - PR #104 remains Draft/open/unmerged. Main and production are unchanged.
 - Next task: continue the remediation audit on offline outbox replay concurrency and durable server-side receipt authority; do not treat client snapshot validation as a substitute for server idempotency, authenticated actor binding or durable receipts.
+
+
+## Supplemental reports — Cycles 280–283 read-only main-branch audits
+
+- Date: 10 December 2026.
+- Source branch: `main`; inspected source commit `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- Files inspected: `server.ts` (blob `3342b3c8422bfbcc060c236d071ca68e5b3f853b`), `server/store.ts` (blob `030aee399229c5a0a5975eac80343fec101173f3`).
+- These are read-only audits with documented remediation paths. No source, state, backup, database, queue, permission or production change was made; no runtime tests were run in these audit cycles.
+
+### Cycle 280 — durable session revocation and logout response
+
+- Evidence: `server.ts` lines 558–564 call `store.revokeSession(req.sessionId)` and unconditionally return `{ok:true}`; `server/store.ts` lines 2832–2839 add the session ID to `revoked_session_ids` and call `persistToDisk()`; `persistToDisk()` lines 2570 onward returns `void` and records failure in `lastPersistError` rather than returning a durable commit result.
+- Finding: logout can report success even when revocation was not durably persisted. A restart may lose the revocation record, leaving a still-valid signed token usable until expiry, subject to other session controls.
+- Root cause: the logout route and revocation method do not receive a structured durable persistence outcome.
+- Remedy: make revocation a durable transaction with a structured result; report logout success only after durable commit; add an append-only revocation journal/authoritative session repository and fail-closed authorization checks.
+- Alternative: if durable revocation is unavailable, invalidate the client token locally but report server-side revocation as unconfirmed; retain server fail-closed controls and short token expiry.
+- Verification: inject primary-write, shadow-write and restart failures; confirm no success response before durable revocation; test concurrent requests, expiry, replay after restart and authoritative revocation lookup.
+- Status: inspected; solution designed; not implemented; no runtime tests; production auth changes require Owner approval.
+
+### Cycle 281 — RECOIN daily anti-farming and history retention
+
+- Evidence: `server/store.ts` lines 6230–6340 use `this.state.recoin_ledger` for duplicate detection and daily awarded totals, then truncate the same authoritative list with `ledger.slice(0, 300)`.
+- Finding: duplicate detection and daily-cap calculations depend on a display/history list capped at 300 entries. Sufficient subsequent ledger volume can remove same-day records from the calculation and dedupe evidence.
+- Root cause: authoritative anti-fraud/accounting state and bounded display history share one collection.
+- Remedy: separate append-only transaction/issuance journal and durable daily aggregates from the bounded UI history; enforce unique event IDs and daily limits transactionally; reconcile wallet projections against journal.
+- Alternative: preserve all same-day entries in a protected non-truncated side index while migrating to a permanent journal; never infer daily totals from the display list.
+- Verification: exceed 300 entries within one day, replay old dedupe keys, restart, archive, restore and verify no duplicate issuance or cap bypass; compare wallet balances to authoritative postings.
+- Status: inspected; solution designed; not implemented; no reward or wallet state changed; Owner approval required for financial schema/issuance changes.
+
+### Cycle 282 — RECOIN transfer atomicity and balanced accounting
+
+- Evidence: `server/store.ts` lines 8111 onward mutate source and destination wallet balances, then append a single destination-side transfer ledger entry whose `verified_source_id` references the source wallet; audit and persistence are invoked afterward. The current `RecoinLedgerEntry` shape has no explicit debit/credit posting pair or shared balanced transaction record.
+- Finding: the transfer history is one-sided rather than a balanced debit/credit journal, and the method returns success without an explicit structured commit result from the persistence boundary.
+- Root cause: wallet projection mutation, one-sided ledger event, audit and persistence are not one atomic double-entry transaction.
+- Remedy: immutable transaction header plus linked debit and credit postings sharing one stable transaction ID; candidate wallet projections and audit event committed atomically; structured durable outcome; reversals append compensating postings without deleting history.
+- Alternative: keep the current API unavailable for transfers until the balanced journal adapter is ready; do not represent one-sided events as complete financial accounting.
+- Verification: every transfer has equal debit/credit postings; insufficient funds/frozen wallet/permission failures leave state unchanged; inject failures at each write boundary; restart and reconcile every wallet from opening balance plus journal.
+- Status: inspected; solution designed; not implemented; no live transfer or balance changed; Owner approval required for financial schema/API changes.
+
+### Cycle 283 — offline transaction idempotency retention and payload binding
+
+- Evidence: `server/store.ts` lines 7395–7442 use a state-level `processed_tx_ids` set for replay detection; lines 7544–7548 add IDs and truncate the list to 2,000. The lookup is by transaction ID alone, without actor or canonical payload hash binding.
+- Finding: the bounded list eventually forgets old IDs; a reused ID with a different payload can be classified as an idempotent replay while its ID remains present. Once evicted, an old ID can be treated as new if other checks permit it.
+- Root cause: replay protection is a bounded ID cache rather than a durable transaction-receipt authority.
+- Remedy: append-only durable receipt index keyed by authenticated actor + operation + stable transaction ID, with canonical payload hash, durable outcome, and atomic uniqueness; same ID/same hash returns original outcome, same ID/different hash rejects and audits.
+- Alternative: until the durable receipt journal is integrated, refuse automatic replay for IDs whose provenance/retention cannot be verified and route them to Owner review; preserve original queue entries.
+- Verification: same payload replay across restarts and after >2,000 newer transactions returns original outcome; changed-payload reuse rejects; concurrent duplicate submissions execute once; receipt history survives archive/restore.
+- Status: inspected; solution designed; not implemented in main; no queue mutation or replay performed; Owner approval required for server/idempotency schema integration.
+
+### Shared resolution and checkpoint status
+
+- Cycles 280–283 are read-only findings with actionable remedies; no issue is classified as fixed.
+- These audits overlap the existing RECOIN, offline queue and auth remediation register; retain existing finding IDs rather than creating duplicates.
+- Canonical accepted total remains **162/500**, last accepted numbered cycle **219**; intervening historical sequential reconciliation is still outstanding. These supplemental reports are durable evidence but do not bypass canonical acceptance.
+- Next independent task: inspect the three-layer recovery architecture/prototype against the agreed independent-failure-domain, journal, checkpoint, failover, repair and safe-rejoin requirements; identify any missing invariant without modifying production state.
