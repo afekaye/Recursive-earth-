@@ -7617,3 +7617,51 @@ After the preceding supplemental entries were written, the report-only documenta
 - **Cycle 294 / PR #115:** final PR head `3cbd1644dcd322eb4230c313f95fbb2c2b2d52f9`; GitHub Actions run `48503888089` completed successfully. Persistence/authorization suite: **151 passed, 0 failed**; 6,000-row collision/idempotency regression passed; both TypeScript validations and production build passed. PR #115 remains Draft/open/unmerged.
 
 These later results supersede the temporary "no workflow run observed" notes at the time of the Cycle293/Cycle294 supplemental append. No implementation/test source changed after the previously recorded implementation/test heads; the subsequent commits updated documentation only. No production integration or canonical cycle acceptance occurred.
+
+
+## Supplemental report — Cycle 295 offline queue and snapshot failure handling
+
+- Date: 10 December 2026.
+- Draft PR #116: https://github.com/afekaye/Recursive-earth-/pull/116 (open, Draft, unmerged).
+- Branch: `prototype/cycle-295-offline-queue-unavailable-fail-closed-2026-12-10`, based directly on `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.
+- Implementation/test head: `3372640cb82fd816dcc3bba3de96cd9dd68e6a59`; exact-head GitHub Actions run `48506674475` completed successfully.
+- Files changed: `src/lib/offlineSync.ts`, `App.tsx`, `tests/offlineSyncPersistence.test.ts`, `docs/INNOVATION_ENGINE_OFFLINE_QUEUE_UNAVAILABLE_CYCLE_295.md`.
+- Source blob SHAs: offline helper `c164b95ade75024de8f1e6ae4bfd67f856036319`; App `e55463ca8d235886c395328097ec53c693812b32`; test `e3eed55f6ef826f1c67d7c1498dfe21bfecd1f22`; report `ad554e026fe0990ba9cd55f4e0a62211d33d92ce`.
+
+### Findings and root causes
+
+1. `listOfflineMutations()` returns `null` when IndexedDB is unavailable or unreadable, but App.tsx treated it as an array in queue refresh, ecosystem load and reconciliation. This could throw a secondary TypeError and interrupt recovery; a queue that cannot be read must never be treated as empty or sent to the server.
+2. `loadOfflineSnapshot()` returns a discriminated `found | missing | unavailable` result, but the error path used a truthiness check and dereferenced `data` for missing/unavailable results. It could also claim `saved_locally` without a found snapshot.
+3. Production account-origin issue confirmed: IndexedDB mutation queue is browser-global; `OfflineMutation` has no account binding; App submits all stored rows under the currently authenticated session; server reconciliation derives actor from that current session. A row left by Account A can therefore be submitted while Account B is signed in and may execute as B if B's permissions/policy permit it. This is not solved by the current session check.
+
+### Implemented isolated correction
+
+- Add `getOfflineQueueReadStatus()` to distinguish unavailable, empty, pending, retry-required and conflict-review states.
+- Queue refresh/load/reconcile now fail closed on an unavailable queue read; no reconciliation request is sent and no false empty/success state is reported.
+- Offline snapshot fallback narrows on `status === 'found'` before reading cached fields.
+- Report `saved_locally` only when an authorized cached snapshot was actually found.
+- Add regression coverage for null versus empty and pending/retry/conflict states.
+
+### Exact-head verification
+
+- GitHub Actions run `48506674475` on implementation/test head `3372640cb82fd816dcc3bba3de96cd9dd68e6a59`: completed success.
+- Persistence/authorization suite: **89 passed, 0 failed, 2 skipped** (91 total); new offline-queue status test passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- Additional workflow `48506674462` on the same exact head: completed success.
+- Report-only documentation commit `d99e7006986d6808a9dfe8bd5475cc16087dfec3` is separate; re-fetch its exact-head CI before claiming that latest PR head verified.
+
+### Account-binding issue — resolution path
+
+- Proposed production solution: server-issued, short-lived, revocable offline grants with actor/account, endpoint/operation, resource scope, expiry and payload digest binding; server verifies current session plus grant and persists idempotency/receipt atomically.
+- Legacy unbound rows must be preserved in quarantine, never auto-assigned to the next signed-in account and never silently discarded.
+- Safer interim alternative: quarantine legacy/unbound rows and require originating-account re-authentication plus explicit per-mutation re-authorization; otherwise keep replay disabled.
+- Dependencies: authenticated account identity, server grant issue/revoke endpoints, versioned IndexedDB migration, transactionally persisted replay receipts, account-switch lifecycle and audit events.
+- Owner approval required before production queue/auth schema, live queue, replay route, or RECOIN settlement changes.
+- Security/data implications: protects against cross-account replay but requires careful migration to preserve all legacy rows and avoid granting authority from client-supplied actor IDs.
+- Next action: Owner review of account-binding protocol; meanwhile continue safe, isolated audits and regression work.
+
+### Scope and canonical acceptance
+
+No production merge/deploy, live IndexedDB queue, database/Supabase, backup, canonical root, protected descendant, permission, wallet or RECOIN ledger was modified. PR #116 remains Draft/open/unmerged. UI failure handling is implemented and verified in the isolated branch; cross-account replay-origin issue remains open with a detailed remedy and approval blocker. Cycle 295 is a supplemental verified deliverable, not yet canonically accepted. Canonical accepted total remains **162/500**, last accepted numbered cycle 219 pending sequential reconciliation of intervening work.
