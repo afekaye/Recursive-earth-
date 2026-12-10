@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import {
+  listOfflineMutations,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+  sortOfflineMutations,
+  validateOfflineReconcileResults,
+} from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
@@ -51,4 +57,43 @@ test('offline queue entries are replayed in creation order, not random IndexedDB
   ] as OfflineMutation[];
 
   assert.deepEqual(sortOfflineMutations(queued).map((item) => item.id), ['earlier', 'later']);
+});
+
+
+test('offline reconciliation accepts only a complete one-to-one acknowledgement set', () => {
+  const queued = [
+    { id: 'mutation-1', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:00.000Z', label: 'one' },
+    { id: 'mutation-2', endpoint: '/api/descendants', method: 'PATCH', payload: {}, created_at: '2026-01-01T00:00:01.000Z', label: 'two' },
+  ] as OfflineMutation[];
+  const valid = validateOfflineReconcileResults(queued, [
+    { id: 'mutation-1', status: 'applied', message: 'Applied' },
+    { id: 'mutation-2', status: 'already_applied_idempotent', message: 'Already applied' },
+  ]);
+  assert.equal(valid.ok, true);
+});
+
+test('offline reconciliation rejects incomplete, duplicate, extra, and malformed acknowledgements', () => {
+  const queued = [
+    { id: 'mutation-1', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:00.000Z', label: 'one' },
+    { id: 'mutation-2', endpoint: '/api/descendants', method: 'PATCH', payload: {}, created_at: '2026-01-01T00:00:01.000Z', label: 'two' },
+  ] as OfflineMutation[];
+
+  assert.equal(validateOfflineReconcileResults(queued, [
+    { id: 'mutation-1', status: 'applied', message: 'Applied' },
+  ]).ok, false);
+
+  assert.equal(validateOfflineReconcileResults(queued, [
+    { id: 'mutation-1', status: 'applied', message: 'Applied' },
+    { id: 'mutation-1', status: 'applied', message: 'Duplicate' },
+  ]).ok, false);
+
+  assert.equal(validateOfflineReconcileResults(queued, [
+    { id: 'mutation-1', status: 'applied', message: 'Applied' },
+    { id: 'unexpected', status: 'applied', message: 'Unexpected' },
+  ]).ok, false);
+
+  assert.equal(validateOfflineReconcileResults(queued, [
+    { id: 'mutation-1', status: 'unknown', message: 'Invalid status' },
+    { id: 'mutation-2', status: 'applied', message: 'Applied' },
+  ]).ok, false);
 });
