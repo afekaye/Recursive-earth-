@@ -36,7 +36,7 @@ test('retention rejects a traversal filename and preserves the outside file and 
     fs.writeFileSync(outsideVictim, 'preserve-this-file');
 
     const oldest = makeBackup(backupDir);
-    for (let index = 0; index < 49; index += 1) makeBackup(backupDir);
+    for (let index = 0; index < 50; index += 1) makeBackup(backupDir);
 
     const manifestPath = path.join(backupDir, `${oldest.id}.manifest.json`);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
