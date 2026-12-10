@@ -146,3 +146,14 @@ test('bridge schema readiness verifies security posture and contract constraints
   }
   assert.match(proposedSql, /if pg_catalog\.to_regprocedure\('public\.resolve_recursive_earth_sync_identity\(uuid\)'\) is not null then/);
 });
+
+
+test('bridge readiness validates every CHECK expression rather than trusting constraint names', () => {
+  assert.match(proposedSql, /pg_catalog\.pg_get_expr\(c\.conbin, c\.conrelid\)/);
+  assert.match(proposedSql, /CHECK_MISSING_OR_MISMATCHED/);
+  for (const field of ['record_type', 'payload', 'schema_version', 'record_version', 'severity', 'outcome', 'details']) {
+    assert.ok(proposedSql.includes("('" + field + "',"), 'expression contract missing for ' + field);
+  }
+  assert.match(proposedSql, /pg_catalog\.regexp_replace\(pg_catalog\.lower\(pg_catalog\.pg_get_expr/);
+  assert.doesNotMatch(proposedSql, /c\.conname = 'recursive_earth_sync_events_outcome_check'[\s\S]{0,250}into contract_ok/);
+});
