@@ -7480,3 +7480,46 @@ Cycle 236 rollback trusted previous bytes when their hash matched the previous m
 ### Canonical acceptance checkpoint
 
 Cycle 291 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #112 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 292 malformed recovery-marker quarantine
+
+- Date: 10 December 2026.
+- Draft PR #113: https://github.com/afekaye/Recursive-earth-/pull/113 (open, Draft, unmerged).
+- Branch: `prototype/cycle-292-malformed-recovery-marker-guard-2026-12-10`.
+- Base: Cycle 291 branch `prototype/cycle-291-rollback-manifest-validation-2026-12-10`.
+- Final PR head: `a5a0cfe980a9d6adb9aa57875163b6795ac626d5`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `docs/INNOVATION_ENGINE_MALFORMED_RECOVERY_MARKER_CYCLE_292.md`.
+- Source blob: `999f627cc382226fea8b4960b5bc5d48b79e0d54`; test blob: `fbefaa6940aaecc936eed14bdc9d3d932b91dfe0`; report blob: `00799e7206830097cb508c27f363689dd337cac0`.
+
+### Finding and root cause
+
+The Cycle 291 recovery dispatcher dereferenced `marker.get("phase")` before checking the persisted marker's outer type. A malformed list, string, integer or boolean could escape the intended fail-closed quarantine protocol via an unclassified exception. Root cause: recovery validated marker fields in a candidate helper but assumed the outer marker container was always a dictionary.
+
+### Implemented isolated correction
+
+- Validate that a non-null marker is a dictionary before reading its phase.
+- Quarantine and raise a structured `InstallError` for malformed marker types.
+- Preserve marker, staging, active bytes, active manifest and committed manifest; do not roll back or clean up evidence when marker structure is untrusted.
+- Add regression cases for list, string, integer and boolean marker values, verifying quarantine and preservation of all recovery evidence.
+
+### Verification — exact final PR head
+
+- GitHub Actions run `48503072184` completed successfully on exact final head `a5a0cfe980a9d6adb9aa57875163b6795ac626d5`.
+- Snapshot-install prototype tests: **31 passed, 0 failed**; malformed-marker regression passed.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test job: passed.
+- Production build: passed.
+- Earlier failed CI runs on different commits are historical only and do not apply to this final head.
+
+### Resolution status and limitations
+
+The malformed-marker defect is corrected and exact-head CI verified in the isolated in-memory prototype. This does not prove durable filesystem behavior, authenticated manifests, atomic commit-pointer publication, cross-process fencing or power-loss recovery. Production integration requires a durable storage adapter, authenticated checkpoint evidence, fault-injection/crash qualification and explicit Owner approval.
+
+No production source, main branch, database/Supabase, backups, canonical roots, protected descendants, permissions, deployments, releases or live RECOIN records changed. No RE identifier was allocated; this cycle is a supplemental prototype record, not a new canonical acceptance.
+
+### Canonical acceptance checkpoint
+
+Cycle 292 is verified as an isolated prototype deliverable, not yet a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of the intervening supplemental/draft work. PR #113 remains Draft/open/unmerged.
