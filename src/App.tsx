@@ -3,7 +3,7 @@ import { AuthGate } from './components/AuthGate';
 import { DesktopEnvironment } from './components/desktop/DesktopEnvironment';
 import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadGate';
 import { apiRequest, getAuthToken, setAuthToken } from './lib/api';
-import { AccountScopedSyncGuard, isCurrentAccountSession } from './lib/accountScopedSync';
+import { AccountScopedSyncGuard, acquireAccountSyncIfOnline, isCurrentAccountSession } from './lib/accountScopedSync';
 import {
   clearOfflineMutation,
   countLegacyOfflineMutations,
@@ -425,15 +425,17 @@ export default function App() {
 
   const handleSyncReconcile = useCallback(async () => {
     const accountId = userRef.current?.id;
-    if (!accountId || !syncInFlightRef.current.acquire(accountId)) return;
-    if (!navigator.onLine) {
-      setSyncStatus(offlineQueue.length > 0 ? 'saved_locally' : 'offline');
+    if (!accountId) return;
+    if (!acquireAccountSyncIfOnline(navigator.onLine, accountId, syncInFlightRef.current)) {
+      if (!navigator.onLine) {
+        setSyncStatus(offlineQueue.length > 0 ? 'saved_locally' : 'offline');
+      }
       return;
     }
-    const capturedToken = getAuthToken();
-    setSyncing(true);
-    setSyncStatus('synchronizing');
     try {
+      const capturedToken = getAuthToken();
+      setSyncing(true);
+      setSyncStatus('synchronizing');
       const queued = await listOfflineMutations(accountId);
       if (queued === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
