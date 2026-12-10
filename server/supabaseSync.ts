@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getSupabaseAdmin, isSupabaseConfigured } from './security.ts';
 import { appendSyncEvent, readSyncEvents, readSyncRecords, resolveInternalIdentityId, writeSyncRecord } from './supabaseBridge.ts';
 import type {
@@ -147,17 +148,34 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   };
 }
 
+/**
+ * Bind a direct Supabase bearer token to its own revocable Recursive Earth
+ * session. Hashing keeps the raw bearer token out of the persisted revocation
+ * registry and keeps logout scoped to this token rather than every device.
+ */
+export function createSupabaseSessionId(token: string): string {
+  return `sb_${createHash('sha256').update(token).digest('hex')}`;
+}
+
 export async function verifySupabaseAccessToken(
   token: string
-): Promise<{ authUserId: string; email: string } | null> {
+): Promise<{ authUserId: string; email: string; internalUserId: string; sessionId: string } | null> {
   const sb = getSupabaseAdmin();
   if (!sb) return null;
   try {
     const { data, error } = await sb.auth.getUser(token);
-    if (error || !data?.user?.email) return null;
+    if (error || !data?.user?.id || !data.user.email) return null;
+
+    // Email is descriptive only. Privileges are bound exclusively through the
+    // active, verified Auth-UUID -> Recursive Earth internal identity mapping.
+    const internalUserId = await resolveInternalIdentityId(sb, data.user.id);
+    if (!internalUserId) return null;
+
     return {
       authUserId: data.user.id,
       email: data.user.email.toLowerCase(),
+      internalUserId,
+      sessionId: createSupabaseSessionId(token),
     };
   } catch {
     return null;
