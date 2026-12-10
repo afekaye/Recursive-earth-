@@ -159,7 +159,38 @@ export async function appendSyncEvent(
     occurredAt: string;
   }
 ): Promise<boolean> {
-  if (!isUuid(input.id)) return false;
+  const allowedSeverities = ['info', 'warning', 'critical'] as const;
+  const allowedOutcomes = ['allowed', 'denied', 'recorded'] as const;
+  if (
+    !isUuid(input.id) ||
+    typeof input.actorEmail !== 'string' ||
+    !input.actorEmail.trim() ||
+    input.actorEmail.length > 320 ||
+    typeof input.eventType !== 'string' ||
+    !input.eventType.trim() ||
+    input.eventType.length > 128 ||
+    !allowedSeverities.includes(input.severity) ||
+    typeof input.resourceType !== 'string' ||
+    !input.resourceType.trim() ||
+    input.resourceType.length > 128 ||
+    (input.resourceId !== null &&
+      (typeof input.resourceId !== 'string' || input.resourceId.length > 256)) ||
+    !allowedOutcomes.includes(input.outcome) ||
+    !input.details ||
+    typeof input.details !== 'object' ||
+    Array.isArray(input.details) ||
+    (Object.getPrototypeOf(input.details) !== Object.prototype &&
+      Object.getPrototypeOf(input.details) !== null) ||
+    typeof input.occurredAt !== 'string' ||
+    !Number.isFinite(Date.parse(input.occurredAt))
+  ) {
+    return false;
+  }
+  try {
+    if (typeof JSON.stringify(input.details) !== 'string') return false;
+  } catch {
+    return false;
+  }
 
   const { error } = await sb.from('recursive_earth_sync_events').insert({
     id: input.id,
