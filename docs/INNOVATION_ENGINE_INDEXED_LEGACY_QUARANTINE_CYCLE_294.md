@@ -14,7 +14,12 @@ Cycle 274's duplicate-preserving quarantine used repeated linear `Array.find` sc
 
 ## Verification
 
-Await exact-head CI. No test pass is claimed until the final PR head completes.
+- Exact implementation/test head: `86c6d098925d94f656d8e6b17d7f4091439dd37c`.
+- GitHub Actions run `48503807871` completed successfully on that exact head.
+- Persistence/authorization suite: **151 passed, 0 failed**; the 6,000-row indexed migration/collision regression passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
 
 ## Limitations
 
