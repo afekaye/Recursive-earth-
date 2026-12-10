@@ -277,6 +277,27 @@ test('WS-2.1d: tampered checkpoint summary metadata invalidates the v2 hash', ()
   }
 });
 
+test('WS-2.1e: checkpoint creation preserves history beyond the former 30-checkpoint cap', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-cp-retention-');
+  try {
+    const internal = store as unknown as { state: { ecosystem_checkpoints: unknown[] } };
+    internal.state.ecosystem_checkpoints = Array.from({ length: 30 }, (_, index) => ({
+      id: `historical-checkpoint-${index}`,
+      label: `Historical checkpoint ${index}`,
+    }));
+    const created = store.createEcosystemCheckpoint('positive', 'Thirty-First Checkpoint', owner);
+    assert.equal(created.ok, true);
+    assert.equal(internal.state.ecosystem_checkpoints.length, 31);
+    assert.equal(
+      (internal.state.ecosystem_checkpoints[30] as { id: string }).id,
+      'historical-checkpoint-0',
+      'oldest checkpoint must remain present and unchanged',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.2: Supabase hydration rejects stale remote overwrites, preserves divergent branches for Founder review, and fast-forwards strictly newer histories', () => {
   const { dir, dataFile, store, owner } = createIsolatedStore('re-ws2-hydrate-');
   try {
