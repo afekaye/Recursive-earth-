@@ -252,7 +252,7 @@ class CrashSafeInstallTests(unittest.TestCase):
             ("total_bytes", lambda m: (m.__setitem__("total_bytes",m["total_bytes"]+1),
                 m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"}))))),
             ("head_hash", lambda m: (m.__setitem__("head_hash","e"*64),
-                m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"})))),
+                m.__setitem__("manifest_digest",sha(canonical({k:v for k,v in m.items() if k!="manifest_digest"}))))),
         ]
         for name, mutate in mutations:
             with self.subTest(field=name):
