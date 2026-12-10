@@ -142,7 +142,7 @@ test('sync request cannot hydrate while cloud sync is disabled or claim completi
   const end = serverSource.indexOf("app.post('/api/owner/supabase-verify'", start);
   const route = serverSource.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.match(route, /outcome: 'recorded'/);
+  assert.match(route, /outcome: allWritesSucceeded \? 'allowed' : 'recorded'/);
   assert.match(route, /No synchronization is claimed/);
   assert.doesNotMatch(route, /Completed non-destructive bi-directional Supabase synchronization/);
 });
