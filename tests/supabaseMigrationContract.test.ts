@@ -142,3 +142,17 @@ test('bridge writes validate runtime payloads and schema version before duplicat
   const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) return true;');
   assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate success');
 });
+
+test('append-only audit writes validate event fields and JSON details at runtime', () => {
+  const start = bridgeSource.indexOf('export async function appendSyncEvent(');
+  const end = bridgeSource.indexOf('export async function readSyncRecords(', start);
+  const appendFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(appendFn, /allowedSeverities/);
+  assert.match(appendFn, /allowedOutcomes/);
+  assert.match(appendFn, /Number\.isFinite\(Date\.parse\(input\.occurredAt\)\)/);
+  assert.match(appendFn, /Object\.getPrototypeOf\(input\.details\)/);
+  assert.match(appendFn, /JSON\.stringify\(input\.details\)/);
+  assert.match(appendFn, /\.insert\(/);
+  assert.doesNotMatch(appendFn, /\.upsert\(|\.update\(|\.delete\(/);
+});
