@@ -63,7 +63,33 @@ export async function writeSyncRecord(
     ignoreDuplicates?: boolean;
   }
 ): Promise<boolean> {
-  if (!input.recordId.trim()) return false;
+  const allowedRecordTypes: readonly SyncRecordType[] = [
+    'profile_projection',
+    'sector',
+    'reverse_engineering_case',
+    'quantum_experiment_projection',
+    'afekaye_session_projection',
+    'platform_policy_projection',
+  ];
+  if (
+    !allowedRecordTypes.includes(input.recordType) ||
+    typeof input.recordId !== 'string' ||
+    !input.recordId.trim() ||
+    input.recordId.length > 256 ||
+    !input.payload ||
+    typeof input.payload !== 'object' ||
+    Array.isArray(input.payload) ||
+    (Object.getPrototypeOf(input.payload) !== Object.prototype &&
+      Object.getPrototypeOf(input.payload) !== null) ||
+    (input.identityId != null && !isUuid(input.identityId))
+  ) {
+    return false;
+  }
+  try {
+    if (typeof JSON.stringify(input.payload) !== 'string') return false;
+  } catch {
+    return false;
+  }
 
   const key = {
     record_type: input.recordType,
@@ -93,11 +119,13 @@ export async function writeSyncRecord(
     return !error;
   }
 
-  if (input.ignoreDuplicates) return true;
+  // Validate stored schema/revision metadata before treating an existing
+  // row as an idempotent duplicate. Unknown versions must always fail closed.
   if (Number(existing.schema_version) !== 1) return false;
 
   const expectedVersion = Number(existing.record_version);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return false;
+  if (input.ignoreDuplicates) return true;
 
   const { data: updated, error: updateError } = await sb
     .from('recursive_earth_sync_records')
