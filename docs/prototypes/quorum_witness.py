@@ -1,8 +1,35 @@
 """Quorum witness and failover model. In-memory replicas; not production consensus."""
 from __future__ import annotations
-import copy, hashlib, json, threading
+import copy, hashlib, json, math, threading
 
 ZERO = "0" * 64
+MAX_EPOCH = (1 << 63) - 1
+MAX_SEQUENCE = (1 << 63) - 1
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError):
+        return False
+
+def _valid_epoch(value):
+    return type(value) is int and 1 <= value <= MAX_EPOCH
+
+def _valid_holder(value):
+    return isinstance(value, str) and bool(value.strip())
+
+def _valid_lease_inputs(epoch, holder, now, duration):
+    if not _valid_epoch(epoch) or not _valid_holder(holder):
+        return False
+    if not _finite_number(now) or now < 0 or not _finite_number(duration) or duration <= 0:
+        return False
+    try:
+        expiry = now + duration
+    except (OverflowError, TypeError):
+        return False
+    return _finite_number(expiry) and expiry > now
 
 class QuorumError(ValueError): pass
 
@@ -24,11 +51,20 @@ class WitnessReplica:
 
     def promise(self, proposal):
         with self.lock:
-            seq = proposal["sequence"]
+            if not isinstance(proposal, dict):
+                return False
+            seq = proposal.get("sequence")
+            if type(seq) is not int or not 1 <= seq <= MAX_SEQUENCE or not _valid_epoch(proposal.get("epoch")):
+                return False
+            if not isinstance(proposal.get("previous_hash"), str) or len(proposal["previous_hash"]) != 64:
+                return False
+            try:
+                pd = digest(proposal)
+            except (TypeError, ValueError, OverflowError):
+                return False
             if proposal["epoch"] < self.epoch:
                 return False
             prior = self.promises.get(seq)
-            pd = digest(proposal)
             if prior is not None and prior != pd:
                 return False
             committed = self.committed.get(seq)
@@ -40,7 +76,7 @@ class WitnessReplica:
 
     def grant_lease(self, epoch, holder, now, duration):
         with self.lock:
-            if epoch < self.epoch or duration <= 0:
+            if not _valid_lease_inputs(epoch, holder, now, duration) or epoch < self.epoch:
                 return False
             if now < self.lease_until and self.lease_holder != holder:
                 return False
@@ -53,8 +89,17 @@ class WitnessReplica:
 
     def commit(self, proposal, certificate_digest):
         with self.lock:
-            seq = proposal["sequence"]
-            pd = digest(proposal)
+            if not isinstance(proposal, dict):
+                return False
+            seq = proposal.get("sequence")
+            if type(seq) is not int or not 1 <= seq <= MAX_SEQUENCE or not _valid_epoch(proposal.get("epoch")):
+                return False
+            if not isinstance(certificate_digest, str) or len(certificate_digest) != 64:
+                return False
+            try:
+                pd = digest(proposal)
+            except (TypeError, ValueError, OverflowError):
+                return False
             if self.promises.get(seq) != pd:
                 return False
             old = self.committed.get(seq)
@@ -87,6 +132,8 @@ class QuorumWitnessCluster:
 
     def grant_leader_lease(self, holder, epoch, now, duration, reachable=None):
         with self.lock:
+            if not _valid_lease_inputs(epoch, holder, now, duration):
+                raise QuorumError("invalid lease parameters: epoch, holder, clock and duration must be valid and bounded")
             if epoch <= self.epoch:
                 raise QuorumError("leader epoch must increase")
             chosen = self._reachable(reachable)
@@ -100,6 +147,10 @@ class QuorumWitnessCluster:
 
     def propose(self, payload, epoch, holder, now, reachable=None, lease_reachable=None):
         with self.lock:
+            if not _valid_epoch(epoch) or not _valid_holder(holder) or not _finite_number(now) or now < 0:
+                raise QuorumError("invalid proposal lease parameters")
+            if type(self.sequence) is not int or self.sequence >= MAX_SEQUENCE:
+                raise QuorumError("sequence exhausted; refusing unsafe rollover")
             if epoch != self.epoch or epoch <= 0 or holder != self.leader_holder:
                 raise QuorumError("proposal does not use current fenced leader identity/epoch")
             if now >= self.lease_until:

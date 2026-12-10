@@ -94,4 +94,66 @@ class QuorumWitnessTests(unittest.TestCase):
         with self.assertRaisesRegex(QuorumError,"must increase"):
             self.c.grant_leader_lease("leader-1",1,now=20,duration=10)
 
+
+    def test_invalid_lease_inputs_fail_before_any_replica_is_mutated(self):
+        invalid = [
+            ("", 2, 1, 10),
+            ("leader-2", True, 1, 10),
+            ("leader-2", 2.5, 1, 10),
+            ("leader-2", float("inf"), 1, 10),
+            ("leader-2", 2**63, 1, 10),
+            ("leader-2", 2, float("nan"), 10),
+            ("leader-2", 2, float("inf"), 10),
+            ("leader-2", 2, -1, 10),
+            ("leader-2", 2, 1, 0),
+            ("leader-2", 2, 1, float("nan")),
+            ("leader-2", 2, 1, float("inf")),
+            ("leader-2", 2, 1e308, 1e308),
+        ]
+        for holder, epoch, now, duration in invalid:
+            c = QuorumWitnessCluster(["a", "b", "c", "d", "e"])
+            before = [(r.epoch, r.lease_holder, r.lease_until) for r in c.replicas.values()]
+            with self.subTest(holder=holder, epoch=epoch, now=now, duration=duration):
+                with self.assertRaisesRegex(QuorumError, "invalid lease parameters"):
+                    c.grant_leader_lease(holder, epoch, now, duration)
+                self.assertEqual(c.epoch, 0)
+                self.assertIsNone(c.leader_holder)
+                self.assertEqual(
+                    [(r.epoch, r.lease_holder, r.lease_until) for r in c.replicas.values()],
+                    before,
+                )
+
+    def test_invalid_proposal_clock_and_epoch_are_rejected_without_advancing_sequence(self):
+        invalid = [
+            (True, "leader-1", 1),
+            (1.5, "leader-1", 1),
+            (float("nan"), "leader-1", 1),
+            (float("inf"), "leader-1", 1),
+            (1, "", 1),
+            (1, "leader-1", float("nan")),
+            (1, "leader-1", float("inf")),
+            (1, "leader-1", -1),
+        ]
+        for epoch, holder, now in invalid:
+            with self.subTest(epoch=epoch, holder=holder, now=now):
+                with self.assertRaisesRegex(QuorumError, "invalid proposal lease parameters"):
+                    self.c.propose({"event": "invalid"}, epoch=epoch, holder=holder, now=now)
+                self.assertEqual(self.c.sequence, 0)
+
+    def test_replica_rejects_invalid_lease_values_without_state_change(self):
+        from quorum_witness import WitnessReplica
+        replica = WitnessReplica("voter")
+        for epoch, holder, now, duration in [
+            (True, "leader", 0, 10),
+            (1, "", 0, 10),
+            (1, "leader", float("nan"), 10),
+            (1, "leader", 0, float("inf")),
+            (1, "leader", 0, 0),
+        ]:
+            with self.subTest(epoch=epoch, holder=holder, now=now, duration=duration):
+                self.assertFalse(replica.grant_lease(epoch, holder, now, duration))
+                self.assertEqual(replica.epoch, 0)
+                self.assertIsNone(replica.lease_holder)
+                self.assertEqual(replica.lease_until, 0)
+
 if __name__ == "__main__": unittest.main()
