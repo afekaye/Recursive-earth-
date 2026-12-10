@@ -7392,3 +7392,48 @@ After a crash following snapshot swap, Cycle 236 recovery finalized a candidate 
 ### Canonical acceptance checkpoint
 
 Cycle 289 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #110 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 290 recovery manifest integrity
+
+- Date: 10 December 2026.
+- Draft PR #111: https://github.com/afekaye/Recursive-earth-/pull/111 (open, Draft, unmerged).
+- Branch: `prototype/cycle-290-recovery-manifest-integrity-2026-12-10`.
+- Base: Cycle 289 PR #110 branch, head `388eb40b6f0369230e75a0f68bfdef6b785ad847`.
+- Exact verified head: `8546eeb9f2962a05da9124511ab585f805bf347a`.
+- Files: `docs/prototypes/crash_safe_snapshot_install.py`, `docs/prototypes/test_crash_safe_snapshot_install.py`, `docs/INNOVATION_ENGINE_RECOVERY_MANIFEST_INTEGRITY_CYCLE_290.md`. The branch inherits the snapshot-install Python CI job.
+
+### Finding and root cause
+
+During SWAPPED-phase recovery, Cycle 236 checked active bytes/state digest and sequence/head coordinates but did not revalidate the complete persisted recovery manifest or ensure its digest/state digest matched the marker's candidate digest. A corrupted marker could be treated as a verified candidate despite inconsistent metadata.
+
+### Implemented isolated correction
+
+- Revalidate exact manifest fields, manifest digest, sequence, head hash, state digest, byte count and chunk count during recovery.
+- Require marker candidate-state digest to equal manifest state digest.
+- Require active bytes to match declared byte count and SHA-256 and decode/re-encode as canonical JSON.
+- Require active manifest metadata to exactly match the verified recovery manifest.
+- Preserve Cycle 289's committed-pointer guard: finalize only if pointer is previous or exact candidate; otherwise rollback only when previous state is proven, else quarantine.
+- Add tests for tampered manifest digest, state digest, byte count, head hash and candidate-state digest.
+
+### Verification — exact final head
+
+- Initial run `48501082143` found a syntax error in the new test matrix; this was corrected before final acceptance.
+- Final GitHub Actions run `48501156236` completed successfully on `8546eeb9f2962a05da9124511ab585f805bf347a`.
+- Snapshot-install Python tests: **26 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Resolution status and blockers
+
+- Cycle 290's in-memory recovery marker/manifest integrity gap is corrected and exact-head CI verified.
+- A local self-hash detects accidental corruption but is not an authenticated signature or independent quorum certificate.
+- Production requires protected signed manifests, durable journal/marker writes, atomic commit-pointer publication, cross-process fencing and crash/power-loss qualification.
+- No production state, database/Supabase, backups, credentials, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+### Canonical acceptance checkpoint
+
+Cycle 290 is a verified isolated prototype correction, not a production recovery fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential historical reconciliation. PR #111 remains Draft/open/unmerged.
