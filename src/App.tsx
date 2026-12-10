@@ -265,9 +265,11 @@ export default function App() {
   }, []);
 
   const loadEcosystem = useCallback(async () => {
+    const requestAccountId = userRef.current?.id;
+    if (!requestAccountId) return;
     try {
       const data = await apiRequest<EcosystemSnapshot>('/api/ecosystem/overview');
-      if (userRef.current && userRef.current.id !== data.user.id) return;
+      if (userRef.current?.id !== requestAccountId || data.user.id !== requestAccountId) return;
       setUser(data.user);
       setPolicies(data.policies);
       setSectors(data.sectors);
@@ -357,6 +359,7 @@ export default function App() {
         setSyncBanner(localWarnings.join(' '));
       }
     } catch (err) {
+      if (userRef.current?.id !== requestAccountId) return;
       const currentUser = userRef.current;
       let cachedSnapshotLoaded = false;
       if (currentUser) {
