@@ -15,6 +15,8 @@ export interface SupabaseStatusReport {
   configured: boolean;
   connected: boolean;
   tablesReady: boolean;
+  schemaReady: boolean;
+  cloudSyncEnabled: boolean;
   missingTables: string[];
   verificationErrors: string[];
   lastSyncAt: string | null;
@@ -49,6 +51,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       configured: false,
       connected: false,
       tablesReady: false,
+      schemaReady: false,
+      cloudSyncEnabled: CLOUD_SYNC_ENABLED,
       missingTables: [],
       verificationErrors: ['Supabase is not configured; required-table presence cannot be checked.'],
       lastSyncAt,
@@ -136,6 +140,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     configured: true,
     connected,
     tablesReady,
+    schemaReady: physicalContractReady,
+    cloudSyncEnabled: CLOUD_SYNC_ENABLED,
     missingTables,
     verificationErrors,
     lastSyncAt,
