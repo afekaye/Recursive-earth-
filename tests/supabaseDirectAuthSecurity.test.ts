@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createSupabaseSessionId,
+  getSupabaseSessionIdFromVerifiedClaims,
 } from '../server/supabaseSync';
 import { resolveInternalIdentityId } from '../server/supabaseBridge';
 import { RecursiveEarthStore } from '../server/store';
@@ -23,6 +24,22 @@ test('Supabase bearer session identifiers are stable, token-specific hashes', ()
   assert.notEqual(first, other, 'different Supabase sessions have independent logout scope');
   assert.notEqual(first, otherUser, 'session IDs are also bound to the verified Auth user');
   assert.equal(first.includes('session-one'), false);
+});
+
+test('only matching verified Supabase subject and session claims create a revocation key', () => {
+  const valid = getSupabaseSessionIdFromVerifiedClaims(AUTH_UUID, {
+    sub: AUTH_UUID,
+    session_id: 'verified-session',
+  });
+  assert.equal(valid, createSupabaseSessionId(AUTH_UUID, 'verified-session'));
+  assert.equal(getSupabaseSessionIdFromVerifiedClaims(AUTH_UUID, {
+    sub: INTERNAL_UUID,
+    session_id: 'verified-session',
+  }), null);
+  assert.equal(getSupabaseSessionIdFromVerifiedClaims(AUTH_UUID, {
+    sub: AUTH_UUID,
+  }), null);
+  assert.equal(getSupabaseSessionIdFromVerifiedClaims(AUTH_UUID, null), null);
 });
 
 test('Supabase identity resolution requires the active canonical mapping RPC', async () => {
