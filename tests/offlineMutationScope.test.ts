@@ -7,7 +7,9 @@ test('offline reconciliation rejects missing or malformed account provenance bef
     ok: false, status: 400, error: 'mutations array is required.',
   });
   assert.equal(validateOfflineMutationAccountScope([null], 'account-A').ok, false);
-  assert.equal(validateOfflineMutationAccountScope([{ id: 'm1' }], 'account-A').status, 400);
+  const missingAccount = validateOfflineMutationAccountScope([{ id: 'm1' }], 'account-A');
+  assert.equal(missingAccount.ok, false);
+  if (!missingAccount.ok) assert.equal(missingAccount.status, 400);
 });
 
 test('offline reconciliation rejects an entire cross-account batch', () => {
