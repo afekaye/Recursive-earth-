@@ -28,3 +28,7 @@ Await exact-head GitHub Actions: Python syntax compilation, focused replica-catc
 The model still uses in-memory replicas and caller-supplied voter IDs/certificates. It does not authenticate quorum certificates, persist epoch high-water marks, prove independent failure domains or implement a durable production consensus service. Production integration requires independently reviewed authenticated quorum authority, durable anti-rollback, crash-safe installation and Owner approval.
 
 No production state, SQL/Supabase, backups, keys, credentials, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+
+## CI correction note
+
+The first exact-head CI run found two test-harness errors, not failures of the new epoch-binding assertions: the legacy minority/unknown-voter tests attempted to construct invalid certificates through `build_certificate()`, which correctly rejects those certificates before installation. The tests were corrected to construct malformed certificate data directly and exercise the `install_checkpoint()` verifier boundary. The final exact-head run must pass before Cycle 286 is accepted.
