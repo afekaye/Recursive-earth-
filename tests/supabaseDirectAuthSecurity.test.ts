@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  createSupabaseSessionId,
+} from '../server/supabaseSync';
+import { resolveInternalIdentityId } from '../server/supabaseBridge';
+
+const AUTH_UUID = '11111111-1111-4111-8111-111111111111';
+const INTERNAL_UUID = '22222222-2222-4222-8222-222222222222';
+
+test('Supabase bearer session identifiers are stable, token-specific hashes', () => {
+  const first = createSupabaseSessionId('verified-access-token-one');
+  const same = createSupabaseSessionId('verified-access-token-one');
+  const other = createSupabaseSessionId('verified-access-token-two');
+
+  assert.match(first, /^sb_[a-f0-9]{64}$/);
+  assert.equal(first, same, 'the same bearer token must map to the same revocation key');
+  assert.notEqual(first, other, 'different bearer tokens must have independent logout scope');
+  assert.equal(first.includes('verified-access-token-one'), false);
+});
+
+test('Supabase identity resolution requires the active canonical mapping RPC', async () => {
+  let observedName = '';
+  let observedArgs: Record<string, unknown> | undefined;
+  const client = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      observedName = name;
+      observedArgs = args;
+      return { data: INTERNAL_UUID, error: null };
+    },
+  };
+
+  const resolved = await resolveInternalIdentityId(client as never, AUTH_UUID);
+  assert.equal(resolved, INTERNAL_UUID);
+  assert.equal(observedName, 'resolve_recursive_earth_sync_identity');
+  assert.deepEqual(observedArgs, { p_external_auth_id: AUTH_UUID });
+});
+
+test('missing, failed, or malformed Supabase identity mappings fail closed', async () => {
+  const noMapping = { rpc: async () => ({ data: null, error: null }) };
+  const failedMapping = { rpc: async () => ({ data: INTERNAL_UUID, error: { message: 'denied' } }) };
+  const malformedMapping = { rpc: async () => ({ data: 'not-a-uuid', error: null }) };
+
+  assert.equal(await resolveInternalIdentityId(noMapping as never, AUTH_UUID), null);
+  assert.equal(await resolveInternalIdentityId(failedMapping as never, AUTH_UUID), null);
+  assert.equal(await resolveInternalIdentityId(malformedMapping as never, AUTH_UUID), null);
+  assert.equal(await resolveInternalIdentityId(noMapping as never, 'not-a-uuid'), null);
+});
+
+test('both direct Supabase authentication paths enforce token revocation and canonical identity', () => {
+  const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const authStart = source.indexOf('async function requireAuth');
+  const authEnd = source.indexOf('\nfunction requireOwner', authStart);
+  assert.ok(authStart >= 0 && authEnd > authStart);
+  const auth = source.slice(authStart, authEnd);
+  assert.match(auth, /store\.isSessionRevoked\(sbIdentity\.sessionId\)/);
+  assert.match(auth, /store\.getUserById\(sbIdentity\.internalUserId\)/);
+  assert.doesNotMatch(auth, /getUserByEmail\(sbIdentity\.email\)/);
+  assert.match(auth, /req\.sessionId = sbIdentity\.sessionId/);
+
+  const archiveStart = source.indexOf("app.get('/api/owner/project-archive'");
+  const archiveEnd = source.indexOf('// ---------------------------------------------------------------------------', archiveStart);
+  assert.ok(archiveStart >= 0 && archiveEnd > archiveStart);
+  const archive = source.slice(archiveStart, archiveEnd);
+  assert.match(archive, /!store\.isSessionRevoked\(sbIdentity\.sessionId\)/);
+  assert.match(archive, /store\.getUserById\(sbIdentity\.internalUserId\)/);
+  assert.doesNotMatch(archive, /getUserByEmail\(sbIdentity\.email\)/);
+});
