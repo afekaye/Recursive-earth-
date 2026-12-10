@@ -127,3 +127,18 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('bridge schema readiness verifies security posture and contract constraints', () => {
+  assert.match(proposedSql, /recursive_earth_sync_events_outcome_check/);
+  assert.match(proposedSql, /outcome in \('allowed', 'denied', 'recorded'\)/);
+  assert.match(proposedSql, /relrowsecurity/);
+  assert.match(proposedSql, /PRIMARY_KEY_MISMATCH/);
+  assert.match(proposedSql, /OUTCOME_CHECK_MISSING/);
+  assert.match(proposedSql, /SERVICE_ROLE_GRANTS_MISMATCH/);
+  assert.match(proposedSql, /CLIENT_PRIVILEGE_PRESENT/);
+  assert.match(proposedSql, /SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH/);
+  assert.match(proposedSql, /EXECUTE_GRANTS_MISMATCH/);
+  assert.match(proposedSql, /has_function_privilege/);
+  assert.match(proposedSql, /has_table_privilege/);
+});
