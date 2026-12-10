@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createSupabaseSessionId,
 } from '../server/supabaseSync';
 import { resolveInternalIdentityId } from '../server/supabaseBridge';
+import { RecursiveEarthStore } from '../server/store';
 
 const AUTH_UUID = '11111111-1111-4111-8111-111111111111';
 const INTERNAL_UUID = '22222222-2222-4222-8222-222222222222';
@@ -51,8 +53,29 @@ test('missing, failed, or malformed Supabase identity mappings fail closed', asy
   assert.equal(await resolveInternalIdentityId(noMapping as never, 'not-a-uuid'), null);
 });
 
+test('Supabase logout revocation survives a store restart', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-supabase-session-revocation-'));
+  const dataFile = join(root, 'state.json');
+  const sessionId = createSupabaseSessionId(AUTH_UUID, 'durable-session');
+  try {
+    const firstStore = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    assert.equal(firstStore.isSessionRevoked(sessionId), false);
+    firstStore.revokeSession(sessionId);
+
+    const restartedStore = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    assert.equal(restartedStore.isSessionRevoked(sessionId), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('both direct Supabase authentication paths enforce token revocation and canonical identity', () => {
   const source = readFileSync(join(process.cwd(), 'server.ts'), 'utf8');
+  const logoutStart = source.indexOf("app.post('/api/auth/logout'");
+  const logoutEnd = source.indexOf("app.get('/api/auth/me'", logoutStart);
+  assert.ok(logoutStart >= 0 && logoutEnd > logoutStart);
+  assert.match(source.slice(logoutStart, logoutEnd), /store\\.revokeSession\\(req\\.sessionId\\)/);
+
   const authStart = source.indexOf('async function requireAuth');
   const authEnd = source.indexOf('\nfunction requireOwner', authStart);
   assert.ok(authStart >= 0 && authEnd > authStart);
