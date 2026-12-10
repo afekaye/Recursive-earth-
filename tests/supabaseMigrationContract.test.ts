@@ -134,7 +134,7 @@ test('bridge schema readiness verifies security posture and contract constraints
   assert.match(proposedSql, /outcome in \('allowed', 'denied', 'recorded'\)/);
   assert.match(proposedSql, /relrowsecurity/);
   assert.match(proposedSql, /PRIMARY_KEY_MISMATCH/);
-  assert.match(proposedSql, /OUTCOME_CHECK_MISSING/);
+  assert.match(proposedSql, /CHECK_MISSING_OR_MISMATCHED/);
   assert.match(proposedSql, /SERVICE_ROLE_GRANTS_MISMATCH/);
   assert.match(proposedSql, /CLIENT_PRIVILEGE_PRESENT/);
   assert.match(proposedSql, /SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH/);
