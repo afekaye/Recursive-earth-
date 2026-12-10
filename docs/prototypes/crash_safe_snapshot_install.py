@@ -5,6 +5,14 @@ import copy, hashlib, json, threading
 class InstallError(ValueError): pass
 class SimulatedCrash(RuntimeError): pass
 
+MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024
+MAX_CHUNK_BYTES = 1024 * 1024
+MAX_CHUNKS = 1_000_000
+MAX_SEQUENCE = (1 << 63) - 1
+
+def _valid_digest(value):
+    return isinstance(value, str) and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
 def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()
 def sha(data):
@@ -30,11 +38,20 @@ class SnapshotInstaller:
 
     @staticmethod
     def make_snapshot(state, sequence, head_hash, chunk_size=16):
-        if sequence<1 or len(head_hash)!=64 or chunk_size<1:
-            raise InstallError("invalid snapshot coordinates")
-        raw=canonical(state)
+        if (type(sequence) is not int or not 1 <= sequence <= MAX_SEQUENCE
+                or not _valid_digest(head_hash)
+                or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES):
+            raise InstallError("invalid snapshot coordinates or chunk size")
+        try:
+            raw=canonical(state)
+        except (TypeError, ValueError, OverflowError):
+            raise InstallError("snapshot state is not canonical JSON")
+        if len(raw) > MAX_SNAPSHOT_BYTES:
+            raise InstallError("snapshot exceeds maximum byte limit")
         chunks=[raw[i:i+chunk_size] for i in range(0,len(raw),chunk_size)]
         if not chunks: chunks=[b""]
+        if len(chunks) > MAX_CHUNKS:
+            raise InstallError("snapshot exceeds maximum chunk count")
         manifest={"sequence":sequence,"head_hash":head_hash,"state_digest":sha(raw),
                   "total_bytes":len(raw),"chunk_count":len(chunks)}
         manifest["manifest_digest"]=sha(canonical(manifest))
@@ -49,16 +66,35 @@ class SnapshotInstaller:
             self._healthy()
             if self.store.marker is not None or self.store.staging is not None:
                 raise InstallError("another install is pending")
+            if not isinstance(manifest, dict):
+                raise InstallError("manifest must be an object")
             m=copy.deepcopy(manifest)
             claimed=m.pop("manifest_digest",None)
-            if claimed!=sha(canonical(m)):
+            expected_keys={"sequence","head_hash","state_digest","total_bytes","chunk_count"}
+            if set(m) != expected_keys or not _valid_digest(claimed):
+                raise InstallError("manifest shape or digest field invalid")
+            if (type(m.get("sequence")) is not int or not 1 <= m["sequence"] <= MAX_SEQUENCE
+                    or not _valid_digest(m.get("head_hash"))
+                    or not _valid_digest(m.get("state_digest"))
+                    or type(m.get("total_bytes")) is not int or not 1 <= m["total_bytes"] <= MAX_SNAPSHOT_BYTES
+                    or type(m.get("chunk_count")) is not int or not 1 <= m["chunk_count"] <= MAX_CHUNKS
+                    or m["chunk_count"] > m["total_bytes"]):
+                raise InstallError("manifest coordinates or resource bounds invalid")
+            try:
+                manifest_digest=sha(canonical(m))
+            except (TypeError, ValueError, OverflowError):
+                raise InstallError("manifest is not canonical JSON")
+            if claimed!=manifest_digest:
                 raise InstallError("manifest digest invalid")
-            if m["sequence"]<=self.store.committed_manifest["sequence"]:
+            committed_sequence=self.store.committed_manifest.get("sequence")
+            if type(committed_sequence) is not int or committed_sequence < 0:
+                raise InstallError("committed manifest sequence is invalid")
+            if m["sequence"]<=committed_sequence:
                 raise InstallError("snapshot sequence is not newer")
             self.store.marker={"phase":"STAGING","manifest":copy.deepcopy(manifest),
                 "previous_bytes":self.store.active_bytes,
                 "previous_manifest":copy.deepcopy(self.store.active_manifest)}
-            self.store.staging={"manifest":copy.deepcopy(manifest),"chunks":[]}
+            self.store.staging={"manifest":copy.deepcopy(manifest),"chunks":[],"bytes_received":0}
 
     def add_chunk(self, index, chunk, chunk_digest, crash_after=False):
         with self.lock:
@@ -66,11 +102,15 @@ class SnapshotInstaller:
             if self.store.marker is None or self.store.marker["phase"]!="STAGING":
                 raise InstallError("no staging transaction")
             s=self.store.staging
-            if index!=len(s["chunks"]) or index>=s["manifest"]["chunk_count"]:
+            if type(index) is not int or index!=len(s["chunks"]) or index>=s["manifest"]["chunk_count"]:
                 raise InstallError("chunk order/count invalid")
-            if not isinstance(chunk,bytes) or sha(chunk)!=chunk_digest:
-                raise InstallError("chunk digest mismatch")
+            if (not isinstance(chunk,bytes) or not 1 <= len(chunk) <= MAX_CHUNK_BYTES
+                    or not _valid_digest(chunk_digest) or sha(chunk)!=chunk_digest):
+                raise InstallError("chunk digest/size invalid")
+            if s["bytes_received"] + len(chunk) > s["manifest"]["total_bytes"]:
+                raise InstallError("staged chunks exceed declared total byte count")
             s["chunks"].append((index,bytes(chunk),chunk_digest))
+            s["bytes_received"] += len(chunk)
             if crash_after:
                 raise SimulatedCrash("crash after staging chunk")
 
@@ -83,7 +123,7 @@ class SnapshotInstaller:
             if len(s["chunks"])!=m["chunk_count"]:
                 raise InstallError("snapshot chunk set incomplete")
             raw=b"".join(item[1] for item in s["chunks"])
-            if len(raw)!=m["total_bytes"] or sha(raw)!=m["state_digest"]:
+            if s["bytes_received"]!=m["total_bytes"] or len(raw)!=m["total_bytes"] or sha(raw)!=m["state_digest"]:
                 raise InstallError("snapshot bytes/digest mismatch")
             try:
                 state=json.loads(raw.decode())
