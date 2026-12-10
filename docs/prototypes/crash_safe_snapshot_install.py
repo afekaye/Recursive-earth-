@@ -268,7 +268,7 @@ class SnapshotInstaller:
             phase=marker.get("phase")
             if phase in ("STAGING","VERIFIED"):
                 # Active pointer must still be the prior committed snapshot.
-                if s.active_bytes!=marker["previous_bytes"] or s.active_manifest!=marker["previous_manifest"] or s.committed_manifest!=marker["previous_manifest"]:
+                if s.active_bytes!=marker["previous_bytes"] or s.active_manifest!=marker["previous_manifest"] or not _previous_snapshot_is_valid(s, marker):
                     s.quarantined=True
                     raise InstallError("active state changed before swap")
                 s.staging=None
