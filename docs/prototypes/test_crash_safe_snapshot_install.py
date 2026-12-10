@@ -340,4 +340,23 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertIsNotNone(s.marker)
         self.assertIsNotNone(s.staging)
 
+    def test_malformed_recovery_marker_quarantines_without_mutating_evidence(self):
+        import copy
+        for malformed in ([], "not-a-marker", 17, True):
+            with self.subTest(marker=malformed):
+                s,m,ch=fixture(); i=SnapshotInstaller(s); i.begin(m)
+                s.marker=malformed
+                active_before=s.active_bytes
+                active_manifest_before=copy.deepcopy(s.active_manifest)
+                committed_before=copy.deepcopy(s.committed_manifest)
+                staging_before=copy.deepcopy(s.staging)
+                with self.assertRaisesRegex(InstallError,"invalid install recovery marker"):
+                    recover_store(s)
+                self.assertTrue(s.quarantined)
+                self.assertEqual(s.marker,malformed)
+                self.assertEqual(s.active_bytes,active_before)
+                self.assertEqual(s.active_manifest,active_manifest_before)
+                self.assertEqual(s.committed_manifest,committed_before)
+                self.assertEqual(s.staging,staging_before)
+
 if __name__=="__main__": unittest.main()
