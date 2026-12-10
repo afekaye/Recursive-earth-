@@ -23,7 +23,7 @@ import type {
 } from '../src/types/recursiveEarth.ts';
 
 const SAFE_BACKUP_ID_REGEX =
-  /^bk_\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z_(?:manual_owner|pre_checkpoint_restore|pre_supabase_sync|pre_creation_lifecycle|pre_policy_update|pre_user_governance|pre_sector_update|pre_owner_claim|pre_recoin_policy|pre_startup_migration|pre_encrypted_import_restore)_[a-f0-9]{6}$/;
+  /^bk_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_(?:manual_owner|pre_checkpoint_restore|pre_supabase_sync|pre_creation_lifecycle|pre_policy_update|pre_user_governance|pre_sector_update|pre_owner_claim|pre_recoin_policy|pre_startup_migration|pre_encrypted_import_restore)_[a-f0-9]{6}$/;
 const VALID_BACKUP_TRIGGERS = new Set<BackupTriggerKind>([
   'manual_owner',
   'pre_checkpoint_restore',
@@ -62,6 +62,8 @@ function isValidBackupManifestForRetention(
   if (
     !isSafeBackupId(manifest.id) ||
     !VALID_BACKUP_TRIGGERS.has(manifest.trigger as BackupTriggerKind) ||
+    typeof manifest.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(manifest.created_at)) ||
     manifestFilename !== `${manifest.id}.manifest.json` ||
     manifest.archive_filename !== `${manifest.id}.json.gz`
   ) return false;
