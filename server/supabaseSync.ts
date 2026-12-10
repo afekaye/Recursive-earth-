@@ -321,7 +321,13 @@ export async function syncAuditLogToSupabase(entry: AuditLogEntry): Promise<bool
     resourceType: entry.resource_type,
     resourceId: entry.resource_id,
     outcome: entry.outcome,
-    details: { actor_local_id: entry.actor_id, details: entry.details },
+    // A local profile ID is not the canonical identities.id UUID. Keep the FK null
+    // until a server-verified Auth UUID can be resolved through the restricted RPC.
+    details: {
+      actor_local_id: entry.actor_id,
+      actor_identity_resolution: 'unresolved_local_id_only',
+      details: entry.details,
+    },
     occurredAt: entry.created_at,
   });
   if (!ok) {
