@@ -2432,6 +2432,62 @@ test('isolated offline outbox preserves duplicate legacy IDs losslessly and idem
   assert.deepEqual(repeated.quarantinedLegacy.map(item => item.raw), legacy);
 });
 
+test('isolated offline outbox preserves structured-clone legacy values and cyclic graphs', () => {
+  const rich: any = {
+    id: 'legacy-rich',
+    bigint: 9007199254740993n,
+    date: new Date('2026-12-09T12:34:56.000Z'),
+    map: new Map([['nested', { value: 7 }]]),
+    set: new Set(['one', 'two']),
+    bytes: new Uint8Array([1, 2, 255]),
+    missing: undefined,
+    nan: Number.NaN,
+    negativeZero: -0,
+  };
+  rich.self = rich;
+
+  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [rich], '2026-12-09T00:00:00.000Z');
+  assert.equal(migrated.quarantinedLegacy.length, 1);
+  const stored = migrated.quarantinedLegacy[0].raw as any;
+  assert.notEqual(stored, rich);
+  assert.equal(stored.self, stored, 'cyclic references must remain cyclic after structured cloning');
+  assert.equal(stored.bigint, rich.bigint);
+  assert.equal(stored.date.getTime(), rich.date.getTime());
+  assert.deepEqual([...stored.map.entries()], [...rich.map.entries()]);
+  assert.deepEqual([...stored.set.values()], [...rich.set.values()]);
+  assert.deepEqual([...stored.bytes], [...rich.bytes]);
+  assert.equal(Object.hasOwn(stored, 'missing'), true);
+  assert.equal(stored.missing, undefined);
+  assert.ok(Number.isNaN(stored.nan));
+  assert.equal(Object.is(stored.negativeZero, -0), true);
+
+  const extended = quarantineLegacyOfflineEntries(migrated, [{ id: 'legacy-next', bytes: new Uint8Array([9, 8]) }], '2026-12-09T00:00:00.000Z');
+  const preserved = extended.quarantinedLegacy[0].raw as any;
+  assert.equal(preserved.self, preserved, 'copying a snapshot to append a row must preserve existing cyclic values');
+  assert.equal(preserved.bigint, rich.bigint);
+  assert.deepEqual([...preserved.bytes], [...rich.bytes]);
+
+  const repeated = quarantineLegacyOfflineEntries(migrated, [rich], '2026-12-09T00:00:00.000Z');
+  assert.equal(repeated.quarantinedLegacy.length, 1, 'deeply equal structured-clone rows must remain idempotent');
+  assert.equal((repeated.quarantinedLegacy[0].raw as any).self, repeated.quarantinedLegacy[0].raw);
+});
+
+test('isolated offline outbox preserves undefined legacy rows and aborts uncloneable rows without mutating source', () => {
+  const withUndefined = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [undefined], '2026-12-09T00:00:00.000Z');
+  assert.equal(withUndefined.quarantinedLegacy.length, 1);
+  assert.equal(withUndefined.quarantinedLegacy[0].raw, undefined);
+
+  const existing = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [{ id: 'safe', value: 1 }], '2026-12-09T00:00:00.000Z');
+  const before = existing.quarantinedLegacy[0].raw;
+  const uncloneable = { id: 'uncloneable', callback: () => 'not IndexedDB cloneable' };
+  assert.throws(
+    () => quarantineLegacyOfflineEntries(existing, [uncloneable], '2026-12-09T00:00:00.000Z'),
+    /not structured-cloneable; migration aborted/,
+  );
+  assert.equal(existing.quarantinedLegacy.length, 1);
+  assert.deepEqual(existing.quarantinedLegacy[0].raw, before);
+});
+
 test('isolated offline outbox binds idempotency to actor and payload', () => {
   const empty = createOfflineOutboxSnapshot();
   const request = {

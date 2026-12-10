@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 export type OfflineOutboxStatus = 'queued_local' | 'awaiting_server' | 'conflict_review' | 'rejected' | 'confirmed';
 export type OfflineOutboxEntry = {
@@ -56,7 +57,7 @@ function isAllowedOfflineOperation(request: OfflineOutboxRequest): boolean {
   return false;
 }
 function cloneSnapshot(snapshot: OfflineOutboxSnapshot): OfflineOutboxSnapshot {
-  return JSON.parse(JSON.stringify(snapshot)) as OfflineOutboxSnapshot;
+  return structuredClone(snapshot);
 }
 export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
   return { schemaVersion: 1, entries: [], quarantinedLegacy: [] };
@@ -73,13 +74,17 @@ export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, 
     const occurrence = (occurrenceByBaseId.get(baseId) || 0) + 1;
     occurrenceByBaseId.set(baseId, occurrence);
     const preferredId = occurrence === 1 ? baseId : `${baseId}#duplicate-${occurrence}`;
-    const rawCopy = JSON.parse(JSON.stringify(raw ?? null));
-    const rawFingerprint = JSON.stringify(rawCopy);
+    let rawCopy: unknown;
+    try {
+      rawCopy = structuredClone(raw);
+    } catch {
+      throw new Error(`Legacy row ${index} is not structured-cloneable; migration aborted without modifying the source snapshot.`);
+    }
 
     let id = preferredId;
     const existingPreferred = next.quarantinedLegacy.find(item => item.id === preferredId);
     if (existingPreferred) {
-      if (JSON.stringify(existingPreferred.raw) === rawFingerprint) continue;
+      if (isDeepStrictEqual(existingPreferred.raw, rawCopy)) continue;
       let collision = 2;
       while (true) {
         const candidateId = `${preferredId}#collision-${collision++}`;
@@ -88,13 +93,13 @@ export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, 
           id = candidateId;
           break;
         }
-        if (JSON.stringify(existingCollision.raw) === rawFingerprint) {
+        if (isDeepStrictEqual(existingCollision.raw, rawCopy)) {
           id = candidateId;
           break;
         }
       }
       const existingExact = next.quarantinedLegacy.find(item => item.id === id);
-      if (existingExact && JSON.stringify(existingExact.raw) === rawFingerprint) continue;
+      if (existingExact && isDeepStrictEqual(existingExact.raw, rawCopy)) continue;
     }
 
     next.quarantinedLegacy.push({ id, reason: 'legacy_origin_unverifiable', raw: rawCopy, quarantinedAt: now });
