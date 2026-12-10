@@ -7169,3 +7169,47 @@ Created a concrete architecture design defining:
 ### Canonical acceptance checkpoint
 
 Cycle 284 is a documented architectural resolution proposal, not an implemented or runtime-verified high-availability system. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential reconciliation of historical cycles. PR #105 remains Draft/open/unmerged; main is unchanged.
+
+
+## Supplemental report — Cycle 285 quorum witness lease input validation
+
+- Date: 10 December 2026.
+- Draft PR #106: https://github.com/afekaye/Recursive-earth-/pull/106 (open, Draft, unmerged).
+- Branch: `prototype/cycle-285-quorum-lease-input-validation-2026-12-10`.
+- Base: Cycle 234 PR #59 branch `prototype/cycle-234-witness-quorum-failover-2026-12-07`, head `567bbd4406e01970d0a8b34f1cea7cf51cdb5b76`.
+- Exact final verified head: `9f8b63b861275989d802e1b9792c1ec074e29ae2`.
+- Files: `docs/prototypes/quorum_witness.py`, `docs/prototypes/test_quorum_witness.py`, `docs/INNOVATION_ENGINE_QUORUM_LEASE_INPUT_VALIDATION_CYCLE_285.md`, `.github/workflows/ci.yml`.
+
+### Finding and root cause
+
+The Cycle 234 in-memory quorum witness did not validate epoch, holder, logical-clock or lease-duration inputs before mutating replica lease state. A non-finite/infinite duration could produce a lease that does not expire; an unbounded or non-integer epoch could poison future leadership transitions. This is a prototype defect, not a production consensus incident.
+
+### Implemented isolated correction
+
+- Require positive bounded integer epochs (signed 64-bit range), non-empty string holder, finite non-negative logical clock and finite positive duration.
+- Reject expiry overflow/non-finite result before any replica lease state changes.
+- Apply validation at cluster and individual replica boundaries.
+- Validate proposal epoch/clock inputs and refuse sequence rollover beyond the bounded sequence range.
+- Add adversarial tests for NaN, infinity, negative time, zero duration, boolean/fractional/oversized epochs, empty holder and expiry overflow.
+- Add a dedicated CI job for Python syntax compilation and the quorum witness unit suite.
+
+### Verification — exact final head
+
+- GitHub Actions run `48499366442` completed successfully on exact head `9f8b63b861275989d802e1b9792c1ec074e29ae2`.
+- Quorum witness Python tests: **20 passed, 0 failed**.
+- Python syntax compilation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Persistence/authorization test suite: passed.
+- Production build: passed.
+
+### Limitations and resolution status
+
+- The correction is limited to the synthetic in-memory Cycle 234 model. It does not provide durable voter promises, authenticated identities/certificates, production clock guarantees, network transport, durable consensus, reconfiguration safety or production fencing.
+- Production consensus remains blocked pending independently reviewed proven consensus, durable quorum state, authenticated certificates, atomic fencing at the actual commit boundary, crash/partition/failover qualification and explicit Owner approval.
+- No production code/data, SQL/Supabase, credentials, keys, backups, permissions, external infrastructure, deployment, canonical roots or protected descendants changed.
+- Cycle 285's prototype input-validation defect is implemented and exact-head CI verified. Production high-availability gaps remain open.
+
+### Canonical acceptance checkpoint
+
+Cycle 285 is a verified isolated prototype correction, not a production consensus fix and not yet canonical cycle acceptance. Canonical accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending historical sequential reconciliation. PR #106 remains Draft/open/unmerged.
