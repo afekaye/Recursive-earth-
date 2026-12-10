@@ -245,7 +245,7 @@ export default function App() {
   userRef.current = user;
   const syncInFlightRef = useRef(new Set<string>());
 
-  const refreshOfflineQueue = useCallback(async (accountId: string) => {
+  const refreshOfflineQueue = useCallback(async (accountId: string = userRef.current?.id ?? '') => {
     if (!accountId) return;
     const q = await listOfflineMutations(accountId);
     if (userRef.current?.id !== accountId) return;
