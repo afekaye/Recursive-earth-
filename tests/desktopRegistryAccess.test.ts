@@ -192,8 +192,8 @@ test('Project Progress dashboard is Owner-only in the desktop registry and rende
     path.join(process.cwd(), 'src/components/desktop/DesktopEnvironment.tsx'),
     'utf8'
   );
-  assert.match(
-    desktopSource,
-    /app\.id === 'app:project_progress' && user\.role === 'owner'/
+  assert.ok(
+    desktopSource.includes("app.id === 'app:project_progress' && user.role === 'owner'"),
+    'the desktop render path must independently enforce Owner role'
   );
 });
