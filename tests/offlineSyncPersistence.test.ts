@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import { getOfflineQueueReadStatus, listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
+
+test('offline queue read status distinguishes unavailable storage from an empty queue', () => {
+  assert.equal(getOfflineQueueReadStatus(null), 'unavailable');
+  assert.equal(getOfflineQueueReadStatus([]), 'empty');
+  assert.equal(getOfflineQueueReadStatus([{
+    id: 'pending', endpoint: '/api/descendants', method: 'POST', payload: {},
+    created_at: '2026-01-01T00:00:00.000Z', label: 'pending',
+  } as OfflineMutation]), 'pending');
+  assert.equal(getOfflineQueueReadStatus([{
+    id: 'conflict', endpoint: '/api/descendants', method: 'POST', payload: {},
+    created_at: '2026-01-01T00:00:00.000Z', label: 'conflict', status: 'conflict_review',
+  } as OfflineMutation]), 'conflict_review');
+  assert.equal(getOfflineQueueReadStatus([{
+    id: 'retry', endpoint: '/api/descendants', method: 'POST', payload: {},
+    created_at: '2026-01-01T00:00:00.000Z', label: 'retry', status: 'retry_required',
+  } as OfflineMutation]), 'retry_required');
+});
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
