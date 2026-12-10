@@ -2207,6 +2207,30 @@ async function startServer() {
     }
   );
 
+  app.get(
+    '/api/owner/displaced-checkpoint-archives/:id',
+    requireAuth,
+    requireOwner,
+    (req: AuthenticatedRequest, res) => {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const out = store.readDisplacedCheckpointArchive(id);
+      if (!out.ok || !out.meta || !out.payload) {
+        res.status(409).json({
+          ok: false,
+          verified: false,
+          error: out.error || 'Displaced checkpoint archive could not be verified.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        verified: true,
+        archive: out.meta,
+        payload: out.payload,
+      });
+    }
+  );
+
   app.post(
     '/api/owner/ecosystems/checkpoints/:id/restore',
     requireAuth,
