@@ -8,7 +8,7 @@ def setup_snapshot():
     head="a"*64
     cp=build_checkpoint(state,9,head,epoch=3)
     cert=build_certificate(cp,("a","b","c"),MEMBERS)
-    return state,head,cp,cert,{"sequence":9,"head_hash":head}
+    return state,head,cp,cert,{"sequence":9,"head_hash":head,"epoch":3}
 
 class ReplicaCatchupTests(unittest.TestCase):
     def test_valid_snapshot_rejoins_and_becomes_eligible(self):
@@ -16,14 +16,14 @@ class ReplicaCatchupTests(unittest.TestCase):
         r=Replica("d"); r.mark_stale_for_rejoin()
         result=install_checkpoint(r,cp,cert,MEMBERS,quorum)
         self.assertEqual(result["status"],"CAUGHT_UP")
-        self.assertEqual(r.state,state); self.assertTrue(r.voting_eligible(quorum))
+        self.assertEqual(r.state,state); self.assertEqual(r.epoch,3); self.assertEqual(r.highest_seen_epoch,3); self.assertTrue(r.voting_eligible(quorum))
     def test_stale_replica_cannot_vote_before_catchup(self):
         _,_,_,_,quorum=setup_snapshot()
         r=Replica("d",sequence=4,head_hash="b"*64); r.mark_stale_for_rejoin()
         self.assertFalse(r.voting_eligible(quorum))
     def test_minority_certificate_rejected(self):
         _,_,cp,_,quorum=setup_snapshot()
-        cert=build_certificate(cp,("a","b"),MEMBERS)
+        cert={"checkpoint_digest":__import__("replica_catchup").digest(cp),"epoch":cp["epoch"],"sequence":cp["sequence"],"voters":("a","b")}
         r=Replica("d"); r.mark_stale_for_rejoin()
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
         self.assertFalse(r.eligible_to_vote)
@@ -34,7 +34,7 @@ class ReplicaCatchupTests(unittest.TestCase):
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
     def test_unknown_voter_rejected(self):
         _,_,cp,_,quorum=setup_snapshot()
-        cert=build_certificate(cp,("a","b","z"),MEMBERS)
+        cert={"checkpoint_digest":__import__("replica_catchup").digest(cp),"epoch":cp["epoch"],"sequence":cp["sequence"],"voters":("a","b","z")}
         r=Replica("d")
         with self.assertRaisesRegex(CatchupError,"distinct member quorum"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
     def test_tampered_state_detected(self):
@@ -45,7 +45,7 @@ class ReplicaCatchupTests(unittest.TestCase):
     def test_wrong_quorum_head_rejected(self):
         _,_,cp,cert,quorum=setup_snapshot()
         r=Replica("d")
-        bad={"sequence":9,"head_hash":"c"*64}
+        bad={"sequence":9,"head_hash":"c"*64,"epoch":3}
         with self.assertRaisesRegex(CatchupError,"trusted quorum head"): install_checkpoint(r,cp,cert,MEMBERS,bad)
     def test_snapshot_rollback_below_local_high_water_rejected(self):
         state,head,cp,cert,quorum=setup_snapshot()
@@ -57,7 +57,7 @@ class ReplicaCatchupTests(unittest.TestCase):
         with self.assertRaisesRegex(CatchupError,"older than local"): install_checkpoint(r,cp,cert,MEMBERS,quorum)
     def test_snapshot_ahead_of_quorum_head_rejected(self):
         _,_,cp,cert,quorum=setup_snapshot()
-        bad={"sequence":10,"head_hash":"e"*64}
+        bad={"sequence":10,"head_hash":"e"*64,"epoch":3}
         r=Replica("d")
         with self.assertRaisesRegex(CatchupError,"trusted quorum head"): install_checkpoint(r,cp,cert,MEMBERS,bad)
     def test_certificate_coordinates_mismatch(self):
@@ -68,7 +68,7 @@ class ReplicaCatchupTests(unittest.TestCase):
     def test_failure_quarantines_and_disables_voting(self):
         _,_,cp,cert,quorum=setup_snapshot()
         r=Replica("d"); r.mark_stale_for_rejoin()
-        with self.assertRaises(CatchupError): install_checkpoint(r,cp,cert,MEMBERS,{"sequence":9,"head_hash":"f"*64})
+        with self.assertRaises(CatchupError): install_checkpoint(r,cp,cert,MEMBERS,{"sequence":9,"head_hash":"f"*64,"epoch":3})
         self.assertTrue(r.quarantined); self.assertFalse(r.eligible_to_vote)
     def test_successful_catchup_updates_monotonic_high_water(self):
         _,_,cp,cert,quorum=setup_snapshot()
@@ -78,5 +78,61 @@ class ReplicaCatchupTests(unittest.TestCase):
         _,_,cp,_,quorum=setup_snapshot()
         with self.assertRaisesRegex(CatchupError,"fixed membership"): build_certificate(cp,("a","b"),("a","b"))
         with self.assertRaisesRegex(CatchupError,"fixed membership"): build_certificate(cp,("a","b","c"),("a","a","b"))
+
+
+    def test_checkpoint_epoch_must_match_trusted_quorum_head(self):
+        state,head,_,_,_ = setup_snapshot()
+        future = build_checkpoint(state,9,head,epoch=4)
+        cert = build_certificate(future,("a","b","c"),MEMBERS)
+        r = Replica("d"); r.mark_stale_for_rejoin()
+        with self.assertRaisesRegex(CatchupError,"trusted quorum head"):
+            install_checkpoint(r,future,cert,MEMBERS,{"sequence":9,"head_hash":head,"epoch":3})
+        self.assertTrue(r.quarantined)
+        self.assertFalse(r.eligible_to_vote)
+
+    def test_replica_epoch_high_water_prevents_epoch_rollback(self):
+        _,head,cp,cert,quorum = setup_snapshot()
+        r = Replica("d",sequence=9,head_hash=head,epoch=4)
+        with self.assertRaisesRegex(CatchupError,"epoch rollback"):
+            install_checkpoint(r,cp,cert,MEMBERS,quorum)
+        self.assertTrue(r.quarantined)
+        self.assertEqual(r.highest_seen_epoch,4)
+
+    def test_replica_with_stale_epoch_cannot_vote_on_matching_state_head(self):
+        _,head,_,_,quorum = setup_snapshot()
+        r = Replica("d",sequence=9,head_hash=head,epoch=2)
+        self.assertFalse(r.voting_eligible(quorum))
+
+    def test_install_rejects_missing_epoch_in_trusted_quorum_head(self):
+        _,_,cp,cert,_ = setup_snapshot()
+        r = Replica("d"); r.mark_stale_for_rejoin()
+        with self.assertRaisesRegex(CatchupError,"trusted quorum head coordinates"):
+            install_checkpoint(r,cp,cert,MEMBERS,{"sequence":9,"head_hash":cp["head_hash"]})
+        self.assertTrue(r.quarantined)
+        self.assertFalse(r.eligible_to_vote)
+
+    def test_malformed_certificate_and_noncanonical_state_quarantine_replica(self):
+        _,_,cp,_,quorum = setup_snapshot()
+        r = Replica("d"); r.mark_stale_for_rejoin()
+        with self.assertRaisesRegex(CatchupError,"invalid checkpoint certificate"):
+            install_checkpoint(r,cp,None,MEMBERS,quorum)
+        self.assertTrue(r.quarantined)
+        self.assertFalse(r.eligible_to_vote)
+
+        _,_,cp,cert,quorum = setup_snapshot()
+        cp["state"]["bad"] = float("nan")
+        r = Replica("e"); r.mark_stale_for_rejoin()
+        with self.assertRaisesRegex(CatchupError,"canonical JSON"):
+            install_checkpoint(r,cp,cert,MEMBERS,quorum)
+        self.assertTrue(r.quarantined)
+        self.assertFalse(r.eligible_to_vote)
+
+    def test_checkpoint_builder_rejects_invalid_epoch_and_coordinates(self):
+        with self.assertRaisesRegex(CatchupError,"coordinates"):
+            build_checkpoint({"x":1},9,"a"*64,epoch=3.5)
+        with self.assertRaisesRegex(CatchupError,"coordinates"):
+            build_checkpoint({"x":1},True,"a"*64,epoch=3)
+        with self.assertRaisesRegex(CatchupError,"coordinates"):
+            build_checkpoint({"x":1},9,"z"*64,epoch=3)
 
 if __name__=="__main__": unittest.main()
