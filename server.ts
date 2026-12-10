@@ -1568,17 +1568,20 @@ async function startServer() {
   app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
+    const allWritesSucceeded =
+      out.syncResults.attempted > 0 && out.syncResults.skippedOrFailed === 0;
+    const didAttemptSync = out.syncResults.attempted > 0;
     store.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SUPABASE_SYNC_EXECUTED',
-      severity: 'info',
+      severity: out.syncResults.skippedOrFailed > 0 ? 'warning' : 'info',
       resource_type: 'database',
       resource_id: 'supabase',
-      // A schema-ready response is not proof that any sync operation ran.
-      // Keep this as a recorded readiness check until per-record results exist.
-      outcome: 'recorded',
-      details: `Supabase readiness checked (configured=${out.status.configured}, connected=${out.status.connected}, schemaReady=${out.status.schemaReady}, tablesReady=${out.status.tablesReady}, cloudSyncEnabled=${out.status.cloudSyncEnabled}). No synchronization is claimed by this audit event.`,
+      outcome: allWritesSucceeded ? 'allowed' : 'recorded',
+      details: didAttemptSync
+        ? `Supabase sync operation results: attempted=${out.syncResults.attempted}, succeeded=${out.syncResults.succeeded}, skippedOrFailed=${out.syncResults.skippedOrFailed}. A complete sync is claimed only when every attempted operation succeeds.`
+        : `Supabase readiness checked (configured=${out.status.configured}, connected=${out.status.connected}, schemaReady=${out.status.schemaReady}, tablesReady=${out.status.tablesReady}, cloudSyncEnabled=${out.status.cloudSyncEnabled}). No synchronization operation was attempted.`,
     });
     res.json(out);
   });
