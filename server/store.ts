@@ -3452,7 +3452,7 @@ export class RecursiveEarthStore {
     if (!isOwner && (desc.owner_id !== currentActor.id || currentActor.permissions.can_manage_descendants !== true)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'UNAUTHORIZED_EVOLUTION_ATTEMPT',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3468,7 +3468,7 @@ export class RecursiveEarthStore {
       version: desc.version,
       changelog: params.changelog.trim() || 'Iterative architecture evolution.',
       released_at: now,
-      released_by: actor.email,
+      released_by: currentActor.email,
     });
     if (typeof params.lock_export === 'boolean') {
       desc.export_locked = params.lock_export;
@@ -3480,7 +3480,7 @@ export class RecursiveEarthStore {
     this.descendantSeals.set(desc.id, signDescendantManifest(desc));
     this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_VERSION_EVOLVED',
       severity: 'info',
       resource_type: 'descendant',
@@ -3661,7 +3661,7 @@ export class RecursiveEarthStore {
     if (!isOwner && !this.listDescendantsForUser(currentActor).some((item) => item.id === desc.id)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
         severity: 'warning',
         resource_type: 'descendant',
@@ -3674,7 +3674,7 @@ export class RecursiveEarthStore {
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3692,7 +3692,7 @@ export class RecursiveEarthStore {
     if (!isOwner && sector && sector.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_SECTOR_BLOCKED',
         severity: 'warning',
         resource_type: 'descendant',
@@ -3712,7 +3712,7 @@ export class RecursiveEarthStore {
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         source_ip: 'internal',
         endpoint: `/api/descendants/${desc.id}/launch`,
         details: `Blocked launch of "${desc.name}": ${integrity.message}`,
@@ -3732,7 +3732,7 @@ export class RecursiveEarthStore {
 
     this.recordAudit({
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_CONTAINED_LAUNCH',
       severity: 'info',
       resource_type: 'descendant',
@@ -3754,14 +3754,14 @@ export class RecursiveEarthStore {
           can_fork:
             isOwner ||
             (!isRestricted &&
-              (isCreator || (desc.permissions.allow_fork === true && actor.permissions.can_create_descendant === true))),
+              (isCreator || (desc.permissions.allow_fork === true && currentActor.permissions.can_create_descendant === true))),
           can_export:
             isOwner ||
             (!isRestricted &&
               !desc.export_locked &&
               desc.permissions.allow_export === true &&
               this.state.policies.allow_protected_exports &&
-              (isCreator || actor.permissions.can_export_protected === true)),
+              (isCreator || currentActor.permissions.can_export_protected === true)),
           can_edit_policy: canManage,
           can_request_external_bridge:
             isOwner ||
@@ -3796,7 +3796,7 @@ export class RecursiveEarthStore {
     if (!isOwner && (desc.owner_id !== currentActor.id || currentActor.permissions.can_manage_descendants !== true)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'UNAUTHORIZED_DESCENDANT_POLICY_EDIT',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3845,7 +3845,7 @@ export class RecursiveEarthStore {
 
     this.recordAudit({
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_POLICY_UPDATED',
       severity: 'warning',
       resource_type: 'descendant',
