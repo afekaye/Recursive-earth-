@@ -3,7 +3,7 @@ import { AuthGate } from './components/AuthGate';
 import { DesktopEnvironment } from './components/desktop/DesktopEnvironment';
 import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadGate';
 import { apiRequest, getAuthToken, setAuthToken } from './lib/api';
-import { AccountScopedSyncGuard } from './lib/accountScopedSync';
+import { AccountScopedSyncGuard, isCurrentAccountSession } from './lib/accountScopedSync';
 import {
   clearOfflineMutation,
   countLegacyOfflineMutations,
@@ -249,7 +249,7 @@ export default function App() {
   const refreshOfflineQueue = useCallback(async (accountId: string = userRef.current?.id ?? '') => {
     if (!accountId) return;
     const q = await listOfflineMutations(accountId);
-    if (userRef.current?.id !== accountId) return;
+    if (!isCurrentAccountSession(userRef.current?.id, accountId)) return;
     if (q === null) {
       setSyncStatus('retry_required');
       setSyncBanner('The signed-in account queue could not be read. Stored records were left untouched.');
@@ -270,7 +270,7 @@ export default function App() {
     if (!requestAccountId) return;
     try {
       const data = await apiRequest<EcosystemSnapshot>('/api/ecosystem/overview');
-      if (userRef.current?.id !== requestAccountId || data.user.id !== requestAccountId) return;
+      if (!isCurrentAccountSession(userRef.current?.id, requestAccountId) || data.user.id !== requestAccountId) return;
       setUser(data.user);
       setPolicies(data.policies);
       setSectors(data.sectors);
@@ -360,7 +360,7 @@ export default function App() {
         setSyncBanner(localWarnings.join(' '));
       }
     } catch (err) {
-      if (userRef.current?.id !== requestAccountId) return;
+      if (!isCurrentAccountSession(userRef.current?.id, requestAccountId)) return;
       const currentUser = userRef.current;
       let cachedSnapshotLoaded = false;
       if (currentUser) {
@@ -496,7 +496,7 @@ export default function App() {
           }
         }
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
-        if (userRef.current?.id === accountId) setSyncBanner(summary);
+        if (isCurrentAccountSession(userRef.current?.id, accountId)) setSyncBanner(summary);
       }
       if (userRef.current?.id !== accountId) return;
       await refreshOfflineQueue(accountId);
