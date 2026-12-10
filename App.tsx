@@ -348,7 +348,7 @@ export default function App() {
       const currentUser = userRef.current;
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
-        if (cached) {
+        if (cached.status === 'found') {
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
           setQuantumExperiments(cached.data.quantum_experiments);
@@ -386,8 +386,17 @@ export default function App() {
         }
       }
       if (!navigator.onLine) {
-        setSyncStatus('saved_locally');
-        setSyncBanner('Offline mode active: reading authorized local snapshot.');
+        if (cached.status === 'found') {
+          setSyncStatus('saved_locally');
+          setSyncBanner('Offline mode active: reading authorized local snapshot.');
+        } else {
+          setSyncStatus('retry_required');
+          setSyncBanner(
+            cached.status === 'unavailable'
+              ? 'Offline snapshot storage is unavailable; no cached data can be safely loaded.'
+              : 'No authorized offline snapshot is available for this account.'
+          );
+        }
       } else if (err instanceof Error && err.message.includes('401')) {
         setSyncStatus('sign_in_required');
         setUser(null);
