@@ -7523,3 +7523,45 @@ No production source, main branch, database/Supabase, backups, canonical roots, 
 ### Canonical acceptance checkpoint
 
 Cycle 292 is verified as an isolated prototype deliverable, not yet a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of the intervening supplemental/draft work. PR #113 remains Draft/open/unmerged.
+
+
+## Supplemental report — Cycle 293 structured-clone-safe legacy quarantine
+
+- Date: 10 December 2026.
+- Draft PR #114: https://github.com/afekaye/Recursive-earth-/pull/114 (open, Draft, unmerged).
+- Branch: `prototype/cycle-293-structured-clone-legacy-preservation-2026-12-10`, a parallel follow-up based on Cycle 274 PR #99 branch `prototype/cycle-274-lossless-legacy-quarantine-2026-12-09`.
+- Verified implementation/test head: `cb0064f9e280b28317190e1ff069e0c96592953f`; GitHub Actions run `48503482603` completed successfully on this exact code/test head.
+- Current report-only PR head: `39c30745fe1f69b25d43ca3eabae5ae2a4590f35`. It adds only the verification report; no workflow run for this later documentation-only head was observed at ledger update time. Do not describe that later head as exact-head CI verified.
+- Files: `server/offlineOutboxIsolation.poc.ts`, `tests/economyAndAtomicAccess.test.ts`, `docs/INNOVATION_ENGINE_STRUCTURED_CLONE_LEGACY_QUARANTINE_CYCLE_293.md`.
+- Source blob: `7d33311377e779e0b409193514b6a480bcdeb900`; test blob: `0f2344d1515419e849195b19b9a981f392403ffc`; report blob: `6c3293ae2f5528dddc8f07a810b8787c33aef871`.
+
+### Finding and root cause
+
+Cycle 274's legacy quarantine copied snapshot and raw row values through JSON stringify/parse. IndexedDB structured-clone values are not limited to JSON: BigInt, Date, Map, Set, typed arrays, undefined, NaN, negative zero and cyclic references may be valid. JSON copying can lose or alter these values, coerce undefined to null, or throw on cycles/BigInt. This contradicted the lossless-preservation claim.
+
+### Implemented isolated correction
+
+- Use native `structuredClone` for snapshot and raw legacy-row copies.
+- Use `isDeepStrictEqual` for duplicate detection without JSON fingerprints.
+- Preserve undefined rows as undefined.
+- Abort with a clear error on non-structured-cloneable input before returning a partially migrated snapshot; the source snapshot remains unchanged.
+- Add tests for BigInt, Date, Map, Set, typed arrays, undefined properties and rows, NaN, negative zero, cyclic references, repeated migration, appending while preserving previous rich values, and uncloneable function-bearing rows.
+
+### Verification — implementation/test head
+
+- Exact implementation/test head `cb0064f9e280b28317190e1ff069e0c96592953f`; Actions run `48503482603` completed successfully.
+- Persistence/authorization suite: **150 passed, 0 failed**. Both new structured-clone regression tests passed.
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- The later report-only documentation commit is not represented as an exact-head CI pass; re-fetch its workflow state before claiming that.
+
+### Resolution status and limitations
+
+The JSON-copy data-loss defect is corrected and tested in the isolated synthetic POC on its implementation/test head. Production IndexedDB migration, account attribution, offline authorization and RECOIN settlement remain unverified and Owner-approval-gated. No production files, live queues, wallets, RECOIN ledger, database/Supabase, backups, canonical roots, protected descendants, permissions, main branch or deployment changed.
+
+A separate performance issue remains open: repeated linear `find` scans inside the quarantine loop can make large migrations quadratic. It is not fixed or counted by Cycle 293; investigate bounded input and indexed lookup in a separate cycle.
+
+### Canonical acceptance checkpoint
+
+Cycle 293 is a verified isolated implementation/test deliverable, not a canonically accepted 500-cycle milestone. Canonical accepted total remains **162/500**, with Cycle 219 as the last accepted numbered cycle pending sequential review of intervening supplemental work. PR #114 remains Draft/open/unmerged.
