@@ -178,7 +178,11 @@ export async function syncProfileToSupabase(
   verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady || !verifiedAuthUserId) return false;
+  if (!sb || !schemaReady) return false;
+  if (!verifiedAuthUserId) {
+    lastError = 'Profile projection skipped: no server-verified Supabase Auth UUID was supplied; email inference and client-supplied identity IDs are not accepted.';
+    return false;
+  }
 
   const identityId = await resolveInternalIdentityId(sb, verifiedAuthUserId);
   if (!identityId) {
