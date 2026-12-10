@@ -210,7 +210,8 @@ class SnapshotInstaller:
                 if (s.active_manifest.get("state_digest")==expected and
                     sha(s.active_bytes)==expected and
                     s.active_manifest.get("sequence")==marker["manifest"]["sequence"] and
-                    s.active_manifest.get("head_hash")==marker["manifest"]["head_hash"]):
+                    s.active_manifest.get("head_hash")==marker["manifest"]["head_hash"] and
+                    s.committed_manifest in (marker["previous_manifest"], s.active_manifest)):
                     s.committed_manifest=copy.deepcopy(s.active_manifest)
                     s.staging=None
                     s.marker=None
