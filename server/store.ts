@@ -1504,59 +1504,27 @@ export function mergeHydratedStateSafely(
     }
   }
 
-  // 3. Sectors: timestamp-guarded merge
+  // 3. Sector catalogue and access policy are Owner-governed local authority.
+  // Remote timestamps cannot provision sectors or change their status/access policy.
   const sectorMap = new Map(next.sectors.map((s) => [s.id, s]));
   for (const r of remote.sectors || []) {
     const localS = sectorMap.get(r.id);
-    if (!localS) {
-      sectorMap.set(r.id, r);
-      mergedCounts.sectors++;
-      continue;
-    }
-    const localMs = parseMs(localS.updated_at);
-    const remoteMs = parseMs(r.updated_at);
-    const differs =
-      localS.status !== r.status ||
-      localS.access_policy !== r.access_policy ||
-      localS.architecture_version !== r.architecture_version ||
-      localS.name !== r.name ||
-      localS.description !== r.description ||
-      localS.governance_notes !== r.governance_notes;
-
-    if (remoteMs < localMs && differs) {
-      rejectedRemoteCounts.sectors++;
-      recordConflict({
-        entity_type: 'sector',
-        entity_id: localS.id,
-        entity_label: localS.code || localS.name,
-        conflict_kind: 'stale_remote_rejected',
-        reason: `Remote sector (${r.updated_at}) is older than local sector (${localS.updated_at}).`,
-        local_summary: { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at },
-        remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
-        local_snapshot: localS,
-        remote_snapshot: r,
-      });
-    } else if (remoteMs === localMs && differs) {
-      rejectedRemoteCounts.sectors++;
-      recordConflict({
-        entity_type: 'sector',
-        entity_id: localS.id,
-        entity_label: localS.code || localS.name,
-        conflict_kind: 'divergent_branch_preserved',
-        reason: 'Remote and local sector updates share timestamp with differing governance state.',
-        local_summary: { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at },
-        remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
-        local_snapshot: localS,
-        remote_snapshot: r,
-      });
-    } else if (remoteMs > localMs) {
-      sectorMap.set(r.id, {
-        ...localS,
-        ...r,
-        allowed_user_ids: Array.isArray(r.allowed_user_ids) ? r.allowed_user_ids : localS.allowed_user_ids,
-      });
-      mergedCounts.sectors++;
-    }
+    rejectedRemoteCounts.sectors++;
+    recordConflict({
+      entity_type: 'sector',
+      entity_id: r.id,
+      entity_label: r.code || r.name,
+      conflict_kind: 'divergent_branch_preserved',
+      reason: localS
+        ? 'Rejected remote sector projection; sector catalogue, status, access policy, and governance metadata remain Owner-governed local authority.'
+        : 'Rejected remote sector because sectors must be provisioned through the local Owner-governed catalogue.',
+      local_summary: localS
+        ? { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at }
+        : { status: 'not_found_locally' },
+      remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
+      local_snapshot: localS || null,
+      remote_snapshot: r,
+    });
   }
   next.sectors = Array.from(sectorMap.values());
 
