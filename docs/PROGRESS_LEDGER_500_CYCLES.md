@@ -7022,3 +7022,55 @@ Read-only source revalidation against main `b26e12c1ec15377759ac540bac60be9c15c7
 - The canonical accepted total remains **162/500**, and the last canonically accepted numbered cycle remains **219**. Cycles 220–249 still require sequential reconciliation. Cycles 263–278 are recorded as verified isolated prototype/documentation deliverables, not automatically accepted canonical cycles.
 - Main remains unchanged by this work; all six PRs remain Draft/open/unmerged.
 - Next action: continue sequential historical ledger reconciliation and independently audit the next uncompleted persistence/offline queue boundary. Preserve Owner approval requirements before production integration.
+
+
+## Supplemental report — Cycle 279 offline outbox snapshot runtime validation
+
+- Date: 10 December 2026.
+- Draft PR #104: https://github.com/afekaye/Recursive-earth-/pull/104 (open, Draft, unmerged).
+- Branch: `prototype/cycle-279-offline-snapshot-validation-2026-12-10`.
+- Exact final verified head: `8b6c1da51ca7508fa32c6b77dff0096ff11c2e09`.
+- Base: Cycle 278 PR #103 head `d36f766b0f2503e17e9cf1572fc91deb78cddf01`.
+- Files changed: `server/offlineOutboxIsolation.poc.ts`, `tests/offlineOutboxSnapshotValidation.test.ts`, and `package.json` (test script includes the new suite).
+
+### Finding and root cause
+
+The Cycle 278 isolated POC accepted a TypeScript-typed snapshot but did not validate runtime state loaded from storage/import before list, enqueue, replay, quarantine or receipt application. Static TypeScript types do not validate runtime JSON/IndexedDB data. A malformed/tampered snapshot could contain duplicate entry/idempotency identities, mismatched payload hashes, invalid financial/receipt state or malformed quarantine metadata. The POC also coerced string RECOIN amounts with `Number()`. Canonical array hashing did not reject sparse arrays even though JSON cloning changes their representation.
+
+### Implemented isolated correction
+
+- Added `validateOfflineOutboxSnapshot(unknown)` with fail-closed schema, shape, identity, allowed operation/method/endpoint, timestamp, hash, actor/transaction/payload, receipt-state, financial-intent and quarantine validation.
+- Queue listing and quarantine reject invalid snapshots explicitly; enqueue, replay and receipt settlement return a failure without changing the supplied snapshot.
+- RECOIN offline intent requires a numeric positive safe integer and a non-empty string destination matching the payload; no string coercion; confirmed balance delta remains zero.
+- Confirmed entries require a receipt ID; non-confirmed entries cannot carry one; financial draft/settled state must match entry state.
+- Canonical JSON rejects sparse arrays to prevent hash/clone representation mismatch.
+- Added four regression tests covering tampered payloads across read/write/replay/receipt paths, duplicate identities and inconsistent receipt state, string-valued RECOIN amount, sparse arrays and malformed quarantine metadata.
+
+### Verification history — failure was investigated and corrected
+
+- Initial exact-head run `48498112095` exposed one regression: **151 passed, 1 failed**. Existing receipt application expected a tampered payload to return `payload_tampered`, but the new whole-snapshot validator returned `invalid_request` first.
+- Root cause: validation ordering obscured the more specific payload-integrity result.
+- Correction: targeted entry payload integrity is checked before whole-snapshot structural validation in replay and receipt application; structurally invalid state still fails closed after that check.
+- Intermediate run `48498237132` passed all four jobs on source head `4599c5c404dcebf7a0bec09b4bdb191f8629c9eb`; it was not treated as final because the test assertion was subsequently strengthened.
+- Final exact-head Actions run `48498249836` on `8b6c1da51ca7508fa32c6b77dff0096ff11c2e09` completed successfully:
+  - Tests: **152 passed, 0 failed, 0 skipped**.
+  - Canonical application/server TypeScript validation: passed.
+  - Server/test TypeScript validation: passed.
+  - Production build: passed.
+- Exact-head test log explicitly shows all four new offline snapshot validation tests passing.
+
+### Resolution and approval status
+
+- Isolated POC snapshot structural validation: implemented and exact-head CI verified.
+- Numeric RECOIN amount coercion and sparse-array canonicalization: corrected in the isolated POC and tested.
+- Production RE-241/RE-299 offline queue and live RECOIN remain unresolved; this POC is not integrated with IndexedDB, App.tsx, server reconciliation, live authentication or financial processing.
+- Resource/size/count limits tracked under existing RE-301/RE-206/RE-207 remain separate and open; this cycle does not claim to resolve them.
+- Owner approval remains required before live queue migration/schema, authentication/session, API, financial or Supabase integration.
+- No actual browser queue was accessed or changed; no live wallet/ledger, backup, SQL/Supabase, database, protected root/descendant, permission, main branch, deployment or release changed.
+
+### Canonical acceptance checkpoint
+
+- Cycle 279 is a verified isolated prototype deliverable, not production closure and not yet canonical cycle acceptance.
+- Accepted total remains **162/500**; last canonically accepted numbered cycle remains **219** pending sequential reconciliation of the intervening historical cycles.
+- PR #104 remains Draft/open/unmerged. Main and production are unchanged.
+- Next task: continue the remediation audit on offline outbox replay concurrency and durable server-side receipt authority; do not treat client snapshot validation as a substitute for server idempotency, authenticated actor binding or durable receipts.
