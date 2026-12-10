@@ -217,4 +217,28 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertEqual(len(s.staging["chunks"]),0)
         self.assertEqual(s.staging["bytes_received"],0)
 
+
+    def test_recovery_never_overwrites_an_unrelated_committed_pointer(self):
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        candidate_bytes=s.active_bytes
+        advanced={"sequence":8,"head_hash":"b"*64,"state_digest":"c"*64}
+        s.committed_manifest=dict(advanced)
+        with self.assertRaisesRegex(InstallError,"cannot prove candidate or previous"):
+            recover_store(s)
+        self.assertTrue(s.quarantined)
+        self.assertEqual(s.active_bytes,candidate_bytes)
+        self.assertEqual(s.committed_manifest,advanced)
+        self.assertIsNotNone(s.marker)
+
+    def test_recovery_is_idempotent_if_candidate_pointer_was_already_committed(self):
+        import copy
+        s,m,ch=fixture(); i=SnapshotInstaller(s)
+        with self.assertRaises(SimulatedCrash): i.install(m,ch,crash_at="swapped")
+        s.committed_manifest=copy.deepcopy(s.active_manifest)
+        self.assertEqual(recover_store(s),"FINALIZED_VERIFIED_SWAP")
+        self.assertEqual(s.committed_manifest,s.active_manifest)
+        self.assertIsNone(s.marker)
+        self.assertIsNone(s.staging)
+
 if __name__=="__main__": unittest.main()
