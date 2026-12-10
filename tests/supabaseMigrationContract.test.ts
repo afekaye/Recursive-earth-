@@ -221,3 +221,115 @@ test('appendSyncEvent rejects unsupported outcome before database access', async
   assert.equal(result, false);
   assert.equal(databaseAccessed, false);
 });
+
+
+function recordReadClient(existing: Record<string, unknown>) {
+  return {
+    from: () => ({
+      select: () => ({
+        match: () => ({
+          maybeSingle: async () => ({ data: existing, error: null }),
+        }),
+      }),
+      update: () => {
+        throw new Error('update must not run for duplicate or stale-source checks');
+      },
+    }),
+  };
+}
+
+test('record duplicate replay accepts identical content independent of object key order', async () => {
+  const client = recordReadClient({
+    schema_version: 1,
+    record_version: 3,
+    identity_id: null,
+    payload: { nested: { b: 2, a: 1 }, name: 'Example' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  });
+  assert.equal(await writeSyncRecord(client as never, {
+    recordType: 'sector',
+    recordId: 'sector-replay',
+    payload: { name: 'Example', nested: { a: 1, b: 2 } },
+    sourceUpdatedAt: '2026-12-10T11:00:00+01:00',
+    ignoreDuplicates: true,
+  }), true);
+});
+
+test('record duplicate replay rejects divergent payload or identity', async () => {
+  const existing = {
+    schema_version: 1,
+    record_version: 2,
+    identity_id: null,
+    payload: { name: 'Original' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-divergent',
+    payload: { name: 'Changed' },
+    ignoreDuplicates: true,
+  }), false);
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-divergent',
+    payload: { name: 'Original' },
+    identityId: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    ignoreDuplicates: true,
+  }), false);
+});
+
+test('older source revisions and equal-timestamp divergent content fail closed', async () => {
+  const existing = {
+    schema_version: 1,
+    record_version: 5,
+    identity_id: null,
+    payload: { name: 'Newer' },
+    source_updated_at: '2026-12-10T12:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-order',
+    payload: { name: 'Older' },
+    sourceUpdatedAt: '2026-12-10T11:59:59.000Z',
+  }), false);
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-order',
+    payload: { name: 'Different at same revision time' },
+    sourceUpdatedAt: '2026-12-10T12:00:00.000Z',
+  }), false);
+});
+
+test('audit duplicate replay compares canonical JSON and normalized timestamps', async () => {
+  const existing = {
+    actor_email: 'owner@example.invalid',
+    event_type: 'SYNC_TEST',
+    severity: 'info',
+    resource_type: 'sync',
+    resource_id: null,
+    outcome: 'recorded',
+    details: { nested: { b: 2, a: 1 }, action: 'saved' },
+    occurred_at: '2026-12-10T10:00:00.000Z',
+  };
+  const client = {
+    from: () => ({
+      insert: async () => ({ error: { code: '23505' } }),
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: existing, error: null }),
+        }),
+      }),
+    }),
+  };
+  assert.equal(await appendSyncEvent(client as never, {
+    id: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    actorEmail: 'owner@example.invalid',
+    eventType: 'SYNC_TEST',
+    severity: 'info',
+    resourceType: 'sync',
+    resourceId: null,
+    outcome: 'recorded',
+    details: { action: 'saved', nested: { a: 1, b: 2 } },
+    occurredAt: '2026-12-10T11:00:00+01:00',
+  }), true);
+});
