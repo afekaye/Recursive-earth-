@@ -158,4 +158,63 @@ class CrashSafeInstallTests(unittest.TestCase):
         self.assertEqual(s.active_bytes,previous)
         self.assertEqual(s.committed_manifest["sequence"],0)
 
+
+    def test_snapshot_builder_rejects_invalid_numeric_and_hash_coordinates(self):
+        from crash_safe_snapshot_install import MAX_SEQUENCE
+        for sequence in (True, 1.5, 0, MAX_SEQUENCE + 1):
+            with self.subTest(sequence=sequence):
+                with self.assertRaisesRegex(InstallError,"coordinates"):
+                    SnapshotInstaller.make_snapshot({"x":1},sequence=sequence,head_hash="a"*64)
+        with self.assertRaisesRegex(InstallError,"coordinates"):
+            SnapshotInstaller.make_snapshot({"x":1},sequence=1,head_hash="z"*64)
+        for chunk_size in (True, 0, 1.5, 1024*1024+1):
+            with self.subTest(chunk_size=chunk_size):
+                with self.assertRaisesRegex(InstallError,"coordinates"):
+                    SnapshotInstaller.make_snapshot({"x":1},sequence=1,head_hash="a"*64,chunk_size=chunk_size)
+        with self.assertRaisesRegex(InstallError,"canonical JSON"):
+            SnapshotInstaller.make_snapshot({"not_finite":float("nan")},sequence=1,head_hash="a"*64)
+
+    def test_begin_rejects_self_hashed_malformed_manifest_before_staging(self):
+        from crash_safe_snapshot_install import canonical, sha, MAX_SNAPSHOT_BYTES, MAX_CHUNKS
+        _,manifest,_=fixture()
+        invalid_manifests=[]
+        for key,value in [
+            ("sequence",True),
+            ("sequence",1.5),
+            ("head_hash","z"*64),
+            ("state_digest","g"*64),
+            ("total_bytes",MAX_SNAPSHOT_BYTES+1),
+            ("chunk_count",True),
+            ("chunk_count",0),
+            ("chunk_count",MAX_CHUNKS+1),
+        ]:
+            candidate=dict(manifest); candidate[key]=value
+            payload={k:v for k,v in candidate.items() if k!="manifest_digest"}
+            candidate["manifest_digest"]=sha(canonical(payload))
+            invalid_manifests.append(candidate)
+        candidate=dict(manifest); candidate["extra"]="unexpected"
+        payload={k:v for k,v in candidate.items() if k!="manifest_digest"}
+        candidate["manifest_digest"]=sha(canonical(payload))
+        invalid_manifests.append(candidate)
+        for bad in invalid_manifests:
+            s=InstallStore({"old":True}); i=SnapshotInstaller(s)
+            with self.subTest(manifest=bad):
+                with self.assertRaises(InstallError):
+                    i.begin(bad)
+                self.assertIsNone(s.marker)
+                self.assertIsNone(s.staging)
+
+    def test_chunk_index_type_size_and_declared_total_are_enforced(self):
+        from crash_safe_snapshot_install import sha, MAX_CHUNK_BYTES
+        s,m,ch=fixture(); i=SnapshotInstaller(s); i.begin(m)
+        index,data,digest_value=ch[0]
+        with self.assertRaisesRegex(InstallError,"order/count"):
+            i.add_chunk(False,data,digest_value)
+        with self.assertRaisesRegex(InstallError,"size"):
+            i.add_chunk(index,b"x"*(MAX_CHUNK_BYTES+1),sha(b"x"*(MAX_CHUNK_BYTES+1)))
+        with self.assertRaisesRegex(InstallError,"exceed declared"):
+            i.add_chunk(index,b"x"*(m["total_bytes"]+1),sha(b"x"*(m["total_bytes"]+1)))
+        self.assertEqual(len(s.staging["chunks"]),0)
+        self.assertEqual(s.staging["bytes_received"],0)
+
 if __name__=="__main__": unittest.main()
