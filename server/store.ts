@@ -2878,7 +2878,10 @@ export class RecursiveEarthStore {
       display_name: params.display_name.trim() || normalized.split('@')[0],
       role: params.role,
       clearance_tier: Math.max(1, Math.min(9, params.clearance_tier)),
-      permissions: params.permissions,
+      permissions: {
+        ...params.permissions,
+        can_manage_descendants: params.permissions.can_manage_descendants === true,
+      },
       password_hash: hashSecret(params.password),
       created_at: now,
       updated_at: now,
@@ -3765,7 +3768,7 @@ export class RecursiveEarthStore {
             (!isRestricted &&
               this.state.policies.allow_external_integrations &&
               desc.permissions.allow_external_share === true &&
-              actor.permissions.can_share_external === true),
+              currentActor.permissions.can_share_external === true),
         },
         connected_channels: channels,
       },
