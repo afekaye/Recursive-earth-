@@ -9721,6 +9721,7 @@ export class RecursiveEarthStore {
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
     let persistenceFailure = false;
+    let restoreAuditHistory: AuditLogEntry[] = [];
 
     try {
       this.recordAudit({
@@ -9733,9 +9734,6 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner explicitly approved live state restoration from verified encrypted backup ${staged.backupId}.`,
       });
-      // Keep the approval event in the rollback snapshot and in the restored
-      // candidate's merged audit history, while retaining pre-write disk bytes.
-      previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
 
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
@@ -9761,6 +9759,10 @@ export class RecursiveEarthStore {
         };
       }
 
+      // Preserve the approval and mandatory pre-operation backup audit events
+      // in the restore candidate without mutating the exact rollback snapshot.
+      restoreAuditHistory = JSON.parse(JSON.stringify(this.state.audit_logs || [])) as AuditLogEntry[];
+
       if (!fs.existsSync(staged.stagedFilePath)) {
         throw new Error('Staged isolated backup file is missing from temporary storage.');
       }
@@ -9779,7 +9781,7 @@ export class RecursiveEarthStore {
       for (const entry of restoredCandidate.audit_logs || []) {
         mergedAuditMap.set(entry.id, entry);
       }
-      for (const entry of previousState.audit_logs || []) {
+      for (const entry of restoreAuditHistory) {
         if (!mergedAuditMap.has(entry.id)) {
           mergedAuditMap.set(entry.id, entry);
         }
@@ -9870,7 +9872,7 @@ export class RecursiveEarthStore {
         this.descendantSeals.set(d.id, signDescendantManifest(d));
       }
       const msg = err instanceof Error ? err.message : 'Encrypted backup restoration failed.';
-      const failAudit = this.pushAuditNoPersist(previousState, {
+      const failureAuditEntry: Omit<AuditLogEntry, 'id' | 'created_at'> = {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_FAILED',
@@ -9879,7 +9881,7 @@ export class RecursiveEarthStore {
         resource_id: staged.backupId,
         outcome: 'denied',
         details: `Encrypted backup restoration failed for ${staged.backupId}: ${msg}`,
-      });
+      };
       // Restore each original file independently and verify its exact SHA-256.
       // Never call persistToDisk here: it may be blocked by corruption protection,
       // serializes mutable state, and must not promote a failed candidate to .last-good.
@@ -9918,12 +9920,19 @@ export class RecursiveEarthStore {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
         this.lastPersistError = previousPersistError;
         this.lastPersistAt = previousPersistAt;
+        // The exact rollback snapshot is now restored in memory and on disk.
+        // Commit the failure audit from that snapshot; the durable wrapper only
+        // synchronizes it remotely after the local write succeeds.
+        const failureAudit = this.recordAuditDurably(failureAuditEntry);
+        if (!failureAudit.persisted) persistenceFailure = true;
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
         persistenceFailure = true;
+        // Disk state is uncertain: retain local evidence only and never publish
+        // an uncommitted failure audit to the remote audit sink.
+        this.pushAuditNoPersist(this.state, failureAuditEntry);
       }
-      void syncAuditLogToSupabase(failAudit);
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
       try {
