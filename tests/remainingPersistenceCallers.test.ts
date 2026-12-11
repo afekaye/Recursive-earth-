@@ -141,7 +141,7 @@ test('AT-116: Owner user provisioning reports persistence failure and rolls back
     const internals = f.store as unknown as { state: Record<string, unknown> };
     const beforeDisk = fs.readFileSync(f.dataFile);
     const beforeUsers = (internals.state.users as Array<{ id: string }>).length;
-    const beforeWallets = (internals.state.recoin_state as { wallets: unknown[] }).wallets.length;
+    const beforeWallets = (internals.state.recoin_wallets as unknown[]).length;
     const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
     const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.createLoveUser({
       email: 'at-116@example.invalid',
@@ -157,7 +157,7 @@ test('AT-116: Owner user provisioning reports persistence failure and rolls back
     assert.equal(attempt.result.persistenceFailed, true);
     assert.equal((internals.state.users as Array<{ id: string }>).length, beforeUsers);
     assert.equal((internals.state.users as Array<{ email: string }>).some((user) => user.email === 'at-116@example.invalid'), false);
-    assert.equal((internals.state.recoin_state as { wallets: unknown[] }).wallets.length, beforeWallets);
+    assert.equal((internals.state.recoin_wallets as unknown[]).length, beforeWallets);
     assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
