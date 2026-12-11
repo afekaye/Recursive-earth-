@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Compass, Search, Sparkles, Layers } from 'lucide-react';
 import { SECTOR_CATALOGUE, type SectorCatalogueLifecycle } from '../data/sectorCatalogue';
+import { SectorCatalogueVisual } from './SectorCatalogueVisual';
 
 type CatalogueFilter = 'all' | SectorCatalogueLifecycle;
 
@@ -143,20 +144,23 @@ export const SectorDiscoveryCatalogueView: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {section.entries.map((entry) => (
-                <article key={entry.id} className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 transition-colors hover:border-slate-700">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="text-sm font-semibold leading-5 text-slate-100">{entry.name}</h3>
-                    <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium ${STATUS_STYLE[entry.lifecycle]}`}>
-                      {STATUS_LABEL[entry.lifecycle]}
-                    </span>
+                <article key={entry.id} className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/65 transition-colors hover:border-slate-600">
+                  <SectorCatalogueVisual entry={entry} />
+                  <div className="p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold leading-5 text-slate-100">{entry.name}</h3>
+                      <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-medium ${STATUS_STYLE[entry.lifecycle]}`}>
+                        {STATUS_LABEL[entry.lifecycle]}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-slate-400">{entry.description}</p>
+                    {(entry.persistedCode || entry.desktopAppId) && (
+                      <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-slate-500">
+                        {entry.persistedCode && <span>Sector: {entry.persistedCode}</span>}
+                        {entry.desktopAppId && <span>App: {entry.desktopAppId}</span>}
+                      </p>
+                    )}
                   </div>
-                  <p className="mt-2 text-xs leading-5 text-slate-400">{entry.description}</p>
-                  {(entry.persistedCode || entry.desktopAppId) && (
-                    <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-slate-500">
-                      {entry.persistedCode && <span>Sector: {entry.persistedCode}</span>}
-                      {entry.desktopAppId && <span>App: {entry.desktopAppId}</span>}
-                    </p>
-                  )}
                 </article>
               ))}
             </div>
