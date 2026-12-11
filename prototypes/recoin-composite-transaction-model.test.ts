@@ -19,6 +19,10 @@ type AggregateState = {
   ucre: string[];
   projects: string[];
   twins: string[];
+  loginSessions: string[];
+  cooldowns: Record<string, number>;
+  audit: string[];
+  outbox: string[];
 };
 
 class AggregateStore {
@@ -35,6 +39,10 @@ class AggregateStore {
     ucre: [],
     projects: [],
     twins: [],
+    loginSessions: [],
+    cooldowns: {},
+    audit: [],
+    outbox: [],
   };
   failNextCommit = false;
   commitCount = 0;
@@ -83,6 +91,46 @@ function transfer(
     amount: input.amount,
     kind: 'transfer',
   });
+  candidate.audit.push(`transfer:${input.key}`);
+  candidate.outbox.push(`deliver:${input.key}`);
+  try {
+    store.commit(candidate);
+    return { status: 'committed', generation: store.durable.generation };
+  } catch (error) {
+    return { status: 'not_committed', error: error instanceof Error ? error.message : 'unknown' };
+  }
+}
+
+
+function awardLoginReward(
+  store: AggregateStore,
+  input: { sessionId: string; amount: number; now: number },
+): Result {
+  const candidate = store.read();
+  if (candidate.loginSessions.includes(input.sessionId)) {
+    return { status: 'committed', generation: candidate.generation, duplicate: true };
+  }
+  const lastAward = candidate.cooldowns.alice ?? 0;
+  if (input.now - lastAward < 15 * 60_000) {
+    return { status: 'not_committed', error: 'login-reward-cooldown' };
+  }
+  const wallet = candidate.wallets.alice;
+  if (!wallet || input.amount <= 0) {
+    return { status: 'not_committed', error: 'login-reward-validation-failed' };
+  }
+  wallet.earned += input.amount;
+  wallet.balance += input.amount;
+  candidate.loginSessions.push(input.sessionId);
+  candidate.cooldowns.alice = input.now;
+  candidate.ledger.push({
+    key: `login:${input.sessionId}`,
+    from: 'policy-issuance',
+    to: 'alice',
+    amount: input.amount,
+    kind: 'login-reward',
+  });
+  candidate.audit.push(`login-reward:${input.sessionId}`);
+  candidate.outbox.push(`deliver:login:${input.sessionId}`);
   try {
     store.commit(candidate);
     return { status: 'committed', generation: store.durable.generation };
@@ -107,7 +155,7 @@ function submitLoveContribution(
   wallet.balance += input.amount;
   candidate.ledger.push({
     key: input.key,
-    from: 'treasury',
+    from: 'policy-issuance',
     to: 'alice',
     amount: input.amount,
     kind: 'love-award',
@@ -115,6 +163,8 @@ function submitLoveContribution(
   candidate.valueItems.push(input.valueId);
   candidate.ulvees.push(input.ulveesId);
   candidate.loveContributions.push(input.contributionId);
+  candidate.audit.push(`love:${input.contributionId}`);
+  candidate.outbox.push(`deliver:${input.key}`);
   try {
     store.commit(candidate);
     return { status: 'committed', generation: store.durable.generation };
@@ -131,6 +181,8 @@ function createAtomicProject(
   candidate.ucre.push(input.ucreId);
   candidate.projects.push(input.projectId);
   candidate.twins.push(input.twinId);
+  candidate.audit.push(`atomic-project:${input.projectId}`);
+  candidate.outbox.push(`deliver:atomic-project:${input.projectId}`);
   try {
     store.commit(candidate);
     return { status: 'committed', generation: store.durable.generation };
@@ -149,6 +201,8 @@ test('failed transfer commit publishes no debit, credit or ledger entry', () => 
   assert.equal(store.durable.wallets.treasury.earned, 0);
   assert.equal(store.durable.ledger.length, 0);
   assert.equal(store.durable.generation, 0);
+  assert.deepEqual(store.durable.audit, []);
+  assert.deepEqual(store.durable.outbox, []);
 });
 
 test('successful transfer retry with same idempotency key does not double debit or credit', () => {
@@ -164,6 +218,38 @@ test('successful transfer retry with same idempotency key does not double debit 
   assert.equal(store.durable.wallets.alice.earned, 70);
   assert.equal(store.durable.wallets.treasury.earned, 30);
   assert.equal(store.durable.ledger.filter((entry) => entry.key === input.key).length, 1);
+  assert.equal(store.commitCount, commitsAfterFirst);
+});
+
+
+test('failed login reward commit leaves wallet, ledger, session marker, cooldown, audit and outbox unchanged', () => {
+  const store = new AggregateStore();
+  store.failNextCommit = true;
+  const result = awardLoginReward(store, { sessionId: 'synthetic-session-1', amount: 5, now: 1_000_000 });
+
+  assert.equal(result.status, 'not_committed');
+  assert.equal(store.durable.wallets.alice.earned, 100);
+  assert.deepEqual(store.durable.loginSessions, []);
+  assert.deepEqual(store.durable.cooldowns, {});
+  assert.deepEqual(store.durable.audit, []);
+  assert.deepEqual(store.durable.outbox, []);
+  assert.equal(store.durable.ledger.length, 0);
+});
+
+test('login reward commits session idempotency marker and outbox with wallet credit', () => {
+  const store = new AggregateStore();
+  const input = { sessionId: 'synthetic-session-2', amount: 5, now: 1_000_000 };
+  const first = awardLoginReward(store, input);
+  const commitsAfterFirst = store.commitCount;
+  const retry = awardLoginReward(store, input);
+
+  assert.equal(first.status, 'committed');
+  assert.equal(retry.status, 'committed');
+  assert.equal(retry.duplicate, true);
+  assert.equal(store.durable.wallets.alice.earned, 105);
+  assert.deepEqual(store.durable.loginSessions, ['synthetic-session-2']);
+  assert.deepEqual(store.durable.audit, ['login-reward:synthetic-session-2']);
+  assert.deepEqual(store.durable.outbox, ['deliver:login:synthetic-session-2']);
   assert.equal(store.commitCount, commitsAfterFirst);
 });
 
