@@ -353,3 +353,27 @@ Read-only source inspected: `server/backupManager.ts` at main baseline
 6. Test-only instrumentation asserts the expected open count and records peak buffered bytes; do not infer these properties from a passing happy-path test.
 
 This inventory is source evidence only. No production code or archive files were changed, and no numeric production limit is selected here.
+
+
+## 11. Adjacent audit-archive JSON path — separate boundedness review
+
+The same source file contains a second archive family, `recursive-earth-audit-archive-v1`, which is **plain JSON chunks, not gzip backup archives**. It must remain a separate remediation scope and must not be processed using gzip-specific limits.
+
+Source locations in the same main-baseline blob:
+
+| Function | Source location | Observed behavior | Risk / required treatment |
+|---|---:|---|---|
+| `readAuditArchiveIndex` | 1460–1485 | Reads and parses the complete `audit-index.json` without a byte ceiling; validates format and that `chunks` is an array | Bound index bytes and chunk count before parsing/iteration; validate each metadata field and aggregate lengths |
+| `archiveOverflowAuditEntries` | 1510–1585 | Reads up to 25 recent JSON chunks for deduplication; writes a chunk, hashes it by pathname, then reopens and parses it for read-back | Bound each chunk and cumulative dedup scan; use one opened descriptor for hash and parse/read-back; verify entry schema/count |
+| `readArchivedAuditEntries` | 1650–1700 | Hashes each chunk by pathname, then separately reads the pathname and parses the complete JSON payload; caller's `limit` caps returned entries, not bytes read or entries parsed | Eliminate hash/read pathname race; enforce chunk byte and parse-work budgets before JSON parse; validate metadata, digest, and payload together |
+
+### Separate acceptance criteria
+
+1. Reject an oversized index before reading/parsing its full contents; reject excessive chunk counts and invalid metadata.
+2. Bound each JSON chunk and the total bytes/records inspected by deduplication and read APIs.
+3. Hash and parse the same opened file object; replacing the path after open must not substitute different bytes.
+4. Enforce the caller's requested entry limit without parsing an unbounded remainder of a chunk; if the JSON format requires whole-document parsing, the chunk byte ceiling must bound that work.
+5. Malformed JSON, digest mismatch, duplicate/missing metadata, invalid entry shapes, and truncated files produce explicit errors and no partial-success claim.
+6. Keep this scope independent of compressed backup limits and displaced-checkpoint archive verification.
+
+These are source-confirmed adjacent risks, not new numbered RE IDs or accepted-cycle entries. Their priority and remediation should be tracked in the existing archive/persistence review until the canonical issue ledger is reconciled.
