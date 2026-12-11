@@ -2987,6 +2987,11 @@ test('AT-96: successful local authentication fails closed when its security audi
       internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
       'the in-memory failure diagnostic must remain visible to the active process',
     );
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'OWNER_SIGNED_IN'),
+      false,
+      'a failed durable-only success audit must not linger in memory for a later unrelated write',
+    );
     assert.deepEqual(fs.readFileSync(dataFile), beforeDisk, 'failed audit commit must not alter the prior durable state');
 
     const reopened = new RecursiveEarthStore({
