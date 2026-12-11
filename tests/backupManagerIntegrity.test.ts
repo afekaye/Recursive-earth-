@@ -332,9 +332,9 @@ test('AT-35: failed user-governance persistence rolls back memory and suppresses
     assert.match(result.error || '', /Injected primary state rename failure/);
     const after: typeof internals.state = JSON.parse(JSON.stringify(internals.state));
     const before: typeof internals.state = JSON.parse(beforeState);
-    const failedEvent = after.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+    const failedEvent = after.audit_logs.find((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
     assert.ok(failedEvent, 'persistence failure evidence remains in memory');
-    after.audit_logs = after.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
     assert.deepEqual(after, before, 'uncommitted governance state and success audit must be rolled back');
     assert.equal(internals.state.audit_logs.some((entry) => entry.event_type === 'USER_GOVERNANCE_UPDATED'), false);
     assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary, 'primary disk bytes remain unchanged');
@@ -388,7 +388,7 @@ test('AT-36: failed global-policy persistence rolls back policy and hardware cap
     assert.equal(injected, true);
     const after: typeof internals.state = JSON.parse(JSON.stringify(internals.state));
     const before: typeof internals.state = JSON.parse(beforeState);
-    assert.ok(after.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
     after.audit_logs = after.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
     assert.deepEqual(after, before, 'policy and hardware profile state must be rolled back');
     assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
