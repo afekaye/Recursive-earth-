@@ -244,3 +244,80 @@ This crosswalk assigns no new RE issue IDs. Reconcile the canonical ledger befor
 - **Deployment/data changes:** none authorized or performed by this work.
 
 No new cycle number or RE issue ID is assigned. Production implementation, database changes, backup mutation/pruning, merges and deployments remain separately gated by explicit Owner approval.
+
+
+## 9. Additional persistence-caller audit — financial, offline, restore and lifecycle paths
+
+**Source:** `server/store.ts` at the reviewed main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`, blob `030aee399229c5a0a5975eac80343fec101173f3`. This is a read-only source diagnosis; it does not establish that any production write failed.
+
+### 9.1 RECOIN and value-ledger operations
+
+| Caller | Source-confirmed ordering | Failure exposure | Required remedy |
+|---|---|---|---|
+| `awardVerifiedRecoin` | Mutates wallet balances, appends ledger entry, calls void `persistToDisk`, returns awarded amount/entry | Can report an award although persistence failed; downstream callers may rely on the returned amount | Return a structured commit outcome; do not return an effective award until durable commit |
+| `awardLoginCoin` | Mutates wallet, ledger, session dedupe list and cooldown timestamp; calls `recordAudit`, then persists again | Audit's nested persistence and remote sync can occur independently; login reward may be acknowledged without durable commit | One transaction for wallet, ledger, dedupe, cooldown and audit/outbox |
+| `transferRecoin` | Mutates source and destination wallets and ledger; calls `recordAudit` (which persists and syncs); persists again; returns `ok:true` | Debit/credit/ledger/audit may be split across writes; audit remote effect may precede final transfer persistence; success does not prove final commit | One candidate transaction with both balances, ledger, audit and idempotency receipt; no external effect until committed |
+| `submitLoveContribution` | Calls `awardVerifiedRecoin` first (which independently persists); then creates value-registry, ULVEES and LOVE contribution records and persists again | Reward can commit without its associated contribution/value records; failed first award persistence can still be followed by a success-shaped contribution response; two independent commits can split the business event | Treat reward + wallet + ledger + contribution + value registry + ULVEES + audit as one atomic domain transaction |
+| `registerValueAsset` | Mutates value registry and calls void persist; returns the asset | Success-shaped returned asset may not be durable | Structured commit outcome and candidate-state publication |
+
+No RECOIN issuance, transfer, reward, or wallet was performed in this audit. Existing permission, freeze, balance, dedupe, anti-gaming, approval and peer-transfer restrictions must remain unchanged.
+
+### 9.2 Offline reconciliation
+
+`reconcileOfflineMutations` currently processes eligible descendant create/evolve mutations one at a time. It snapshots in-memory state before each mutation, applies the mutation with `skipPersist`, appends a processed transaction ID, calls `persistToDisk`, and checks the mutable `lastPersistError` to decide whether to roll back that mutation in memory.
+
+Additional observations:
+- Each accepted mutation is a separate persistence operation; the batch is not one atomic transaction. Partial batch success is possible and must be explicit in the response contract.
+- The final `OFFLINE_SYNC_RECONCILED` audit is written after the loop even if individual mutation results include persistence errors. It describes the number of results, not a durable all-success batch.
+- The mutable `lastPersistError` side channel is not a per-operation commit receipt and is vulnerable to future caller-order changes; the shared transaction API must return an operation-local outcome.
+- Processed transaction IDs are capped at 2,000. Any retention rule must be checked against the maximum offline retry/replay horizon before old receipts are retired; otherwise an old replay may lose its idempotency evidence.
+- The current rollback rebuilds descendant seals, but the transaction design must include every derived index/cache and audit/outbox change in the rollback/publication boundary.
+
+**Remedy:** preserve explicit per-mutation partial results or define an atomic batch contract; make each mutation plus its replay receipt and required audit/outbox one transaction; return only committed mutations as applied; keep rejected/failed entries retryable; define receipt retention from measured maximum offline queue age and replay policy.
+
+### 9.3 Checkpoint restore and displaced-record archival
+
+`restoreEcosystemCheckpoint` does check that a pre-restore backup exists before proceeding. It then may write a displaced-record archive for forced restores, mutates live descendants, UCRE records, wallets, revision and seals, records audit, calls void `persistToDisk`, and returns `ok:true` without checking persistence.
+
+**Failure exposure:** the method can publish an in-memory restored state and success response without a verified durable commit. A forced displaced archive may already have been written before state commit; if the state commit fails, that archive may remain orphaned or its metadata may not be committed. The archive must never be automatically deleted as a cleanup shortcut.
+
+**Remedy:** construct the restored state and seal/index set as a detached candidate; verify the pre-restore backup receipt; stage displaced archive with a durable operation ID and manifest; commit the state and archive reference through a recoverable multi-object journal/commit marker; publish state and seals only after verification. On failure, preserve the archive as a discoverable orphan with explicit reconciliation evidence and return failure/recovery-required, never success.
+
+### 9.4 Encrypted backup restore — stronger path, residual verification gaps
+
+`confirmEncryptedBackupRestore` is materially more defensive than the ordinary persistence callers: it snapshots original primary and last-good bytes, requires a pre-restore backup, verifies the staged payload, writes the primary candidate, reads it back and checks digest/structure/counts, then promotes last-good and publishes in-memory state. Its catch path attempts byte-exact rollback of both files and enters corruption-blocked mode if rollback verification fails.
+
+Residual issues to resolve before calling it fully verified:
+- The last-good promotion uses `atomicWriteFile` but does not independently read back and verify the promoted bytes/digest before reporting success.
+- The success path syncs the completed audit event only after state promotion, which is correctly ordered relative to the primary commit, but it is not yet backed by the common durable outbox contract.
+- The failure path syncs `BACKUP_RESTORE_FAILED` remotely after rollback without first committing that failure event locally; this violates the general local-commit-before-remote-effect rule.
+- The procedure is a special restore-only protocol and must be reconciled with the shared generation/commit contract rather than becoming a competing persistence mechanism.
+- The in-memory publication and seal rebuild occur after primary verification and last-good write, but last-good durability/readback and crash boundaries need explicit tests.
+
+**Remedy:** retain its byte-exact rollback safeguards; add independent last-good readback and a common commit receipt; stage completed/failed audit events in the transaction/outbox; test crashes after primary commit, during last-good promotion, after both writes but before memory publication, and during rollback. Do not weaken its current rollback protection while integrating the shared protocol.
+
+### 9.5 Creation lifecycle backup gate and Owner passkey metadata
+
+- `updateCreationLifecycle` calls `createPreOperationBackup` but ignores its nullable result, then mutates creation overrides and potentially game-module, OS-profile or descendant policy state before audit/persistence. This is a confirmed backup-gate bypass for an Owner lifecycle operation. Remedy: require a verified backup receipt before any mutation; then use the common candidate commit.
+- `registerOwnerPasskeyMeta` and `removeOwnerPasskeyMeta` mutate passkey metadata and call void persistence. Registration returns the metadata; removal returns true without a durable receipt. Removal also has no corresponding audit event in the reviewed method. These are metadata-only records, not raw biometric material, but their registration/removal status still must be durable and auditable. Remedy: candidate commit; add an audit/outbox record for removal; do not describe metadata registration as actual WebAuthn credential enrollment or device biometric storage.
+
+### 9.6 Updated caller migration order
+
+1. **Identity and security restrictions:** session revocation, credential/auth generation, Owner and user governance, channel/IP/OS/Anti-RE/isolation, creation lifecycle and passkey metadata.
+2. **Financial/value integrity:** RECOIN award, login reward, transfer, LOVE contribution/ULVEES and value registry as atomic business transactions.
+3. **Recovery and restore:** checkpoint restore with displaced archive journal; encrypted restore with shared commit receipt and audit outbox.
+4. **Offline replay:** per-mutation durable idempotency receipt, explicit partial-batch semantics and retention horizon.
+5. **Remaining ordinary state mutations:** apply the same commit result contract; no route-specific unchecked success.
+
+### 9.7 Acceptance tests added to the real-store plan
+
+- RECOIN award and login reward: injected failure at primary and last-good writes yields no effective reward success; wallet, ledger, dedupe and audit are all-or-none.
+- Transfer: source debit, destination credit, ledger entry, audit and idempotency receipt all commit together; restart and retry do not double-transfer.
+- LOVE contribution: reward and all linked contribution/value/ULVEES records commit atomically; no reward-only or contribution-only partial result.
+- Offline replay: two queued mutations with first success and second failure produce truthful per-item results; retry replays only the failed mutation; final audit describes actual committed outcomes.
+- Checkpoint restore: pre-backup failure leaves state untouched; forced displaced archive plus state commit failure leaves a preserved, discoverable archive and no success response; fresh-store restart selects only a committed generation.
+- Encrypted restore: inject failure at primary write, primary readback, last-good write, last-good readback, memory publication boundary and rollback writes; verify exact original bytes or recovery-required state; remote failure audit must not precede local durable outbox commit.
+- Creation lifecycle: failed mandatory backup means zero policy/override mutation.
+- Passkey metadata: failed registration/removal commit does not return success; removal creates a durable audit event; no raw biometric data enters the server state.
+
+No new RE issue ID or numbered cycle is assigned. All tests use synthetic state and isolated temporary directories.
