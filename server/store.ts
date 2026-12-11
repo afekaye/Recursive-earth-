@@ -3644,7 +3644,9 @@ export class RecursiveEarthStore {
       for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant creation was not committed to durable storage.' };
     }
-    void syncDescendantToSupabase(descendant);
+    if (!options?.skipPersist) {
+      void syncDescendantToSupabase(descendant);
+    }
     return { ok: true, descendant };
   }
 
@@ -3706,7 +3708,9 @@ export class RecursiveEarthStore {
       for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant evolution was not committed to durable storage.' };
     }
-    void syncDescendantToSupabase(desc);
+    if (!options?.skipPersist) {
+      void syncDescendantToSupabase(desc);
+    }
     return { ok: true, descendant: desc };
   }
 
@@ -8170,9 +8174,9 @@ export class RecursiveEarthStore {
           }
           this.state.processed_tx_ids.unshift(txId);
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
-          this.persistToDisk();
+          const committed = this.persistToDisk();
 
-          if (this.lastPersistError) {
+          if (!committed) {
             // Roll back in-memory state if atomic disk write failed so client queue retains mutation safely
             const persistMsg = this.lastPersistError;
             this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
@@ -8188,6 +8192,9 @@ export class RecursiveEarthStore {
               current_revision: this.state.sync_revisions?.descendants || serverRev,
             });
           } else {
+            if (out.descendant) {
+              void syncDescendantToSupabase(out.descendant);
+            }
             processedSet.add(txId);
             results.push({
               id: m.id,
