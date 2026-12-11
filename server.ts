@@ -3006,7 +3006,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ ok: true, economy: store.getEconomyOverview(user) });
