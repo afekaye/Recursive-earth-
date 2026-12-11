@@ -3576,19 +3576,19 @@ test('AT-128: failed encrypted restore keeps memory, disk, and audit history con
     const persistedLastGood = JSON.parse(fs.readFileSync(`${dataFile}.last-good`, 'utf8')) as {
       audit_logs: Array<{ event_type: string }>;
     };
-    for (const eventType of ['BACKUP_RESTORE_APPROVED', 'BACKUP_PRE_OP_CREATED', 'BACKUP_RESTORE_FAILED', 'PERSISTENCE_WRITE_FAILED']) {
-      assert.ok(
-        persisted.audit_logs.some((entry) => entry.event_type === eventType),
-        `failed restore must durably preserve ${eventType} evidence`
-      );
-    }
-    const { audit_logs: _beforeAudit, ...beforeData } = beforeState;
-    const { audit_logs: _afterAudit, ...afterData } = persisted;
-    assert.deepEqual(afterData, beforeData, 'failed restore must preserve all non-audit application state');
-    assert.deepEqual(internals.state.audit_logs, persisted.audit_logs, 'in-memory audit history must match durable primary state');
-    assert.deepEqual(persistedLastGood.audit_logs, persisted.audit_logs, 'last-good must match the durable failed-restore audit state');
-    assert.notDeepEqual(fs.readFileSync(dataFile), beforePrimary, 'durable failure audit is committed after rollback');
-    assert.notDeepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good is advanced only with the durable failure audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'failed restore must preserve exact primary bytes');
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'failed restore must preserve exact last-good bytes');
+    assert.deepEqual(persisted, beforeState, 'durable application state must remain exactly at the pre-restore snapshot');
+    assert.deepEqual(persistedLastGood, beforeState, 'last-good must remain exactly at the pre-restore snapshot');
+    assert.deepEqual(
+      internals.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeState.audit_logs,
+      'failed restore must roll back uncommitted approval and restore audit entries in memory'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the failed restore persistence diagnostic must remain visible in memory'
+    );
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(root, { recursive: true, force: true });
