@@ -527,8 +527,7 @@ async function startServer() {
             role: profile.role,
             sid,
           });
-          const login_coin = store.awardLoginCoin(profile, sid);
-          store.recordAudit({
+          const loginAudit = store.recordAuditDurably({
             actor_id: profile.id,
             actor_email: profile.email,
             event_type: 'SUPABASE_AUTH_SIGNED_IN',
@@ -538,6 +537,13 @@ async function startServer() {
             outcome: 'allowed',
             details: `Authenticated via existing Supabase Auth (${profile.role}).`,
           });
+          if (!loginAudit.persisted) {
+            res.status(409).json({
+              error: 'Authentication was blocked because its security audit could not be committed to durable storage.',
+            });
+            return;
+          }
+          const login_coin = store.awardLoginCoin(profile, sid);
           if (profile.role === 'owner') {
             setArchiveSessionCookie(req, res, token);
           } else {
