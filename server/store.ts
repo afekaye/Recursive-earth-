@@ -3801,10 +3801,15 @@ export class RecursiveEarthStore {
     return this.state.reverse_engineering_cases.filter((c) => c.created_by === user.id);
   }
 
-  public addReverseEngineeringCase(newCase: ReverseEngineeringCase): void {
+  public addReverseEngineeringCase(newCase: ReverseEngineeringCase): boolean {
+    const previousState = structuredClone(this.state);
     this.state.reverse_engineering_cases.unshift(newCase);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncReCaseToSupabase(newCase);
+    return true;
   }
 
   public listQuantumExperiments(user: EcosystemUser): QuantumExperimentRecord[] {
@@ -3814,10 +3819,15 @@ export class RecursiveEarthStore {
     );
   }
 
-  public addQuantumExperiment(exp: QuantumExperimentRecord): void {
+  public addQuantumExperiment(exp: QuantumExperimentRecord): boolean {
+    const previousState = structuredClone(this.state);
     this.state.quantum_experiments.unshift(exp);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncQuantumExperimentToSupabase(exp);
+    return true;
   }
 
   public getHardwareProfiles(): QuantumHardwareProfile[] {
@@ -3828,10 +3838,15 @@ export class RecursiveEarthStore {
     return this.state.afekaye_sessions;
   }
 
-  public addAfekayeSession(session: AfekayeSession): void {
+  public addAfekayeSession(session: AfekayeSession): boolean {
+    const previousState = structuredClone(this.state);
     this.state.afekaye_sessions.unshift(session);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncAfekayeSessionToSupabase(session, this.getOwnerId());
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -6788,11 +6803,16 @@ export class RecursiveEarthStore {
     return all.filter((s) => s.user_id === user.id);
   }
 
-  public addWillSession(session: WillSession): void {
+  public addWillSession(session: WillSession): boolean {
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.will_sessions)) this.state.will_sessions = [];
     this.state.will_sessions.unshift(session);
     this.state.will_sessions = this.state.will_sessions.slice(0, 100);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
