@@ -218,3 +218,37 @@ test('AT-118: ecosystem checkpoint reports persistence failure and removes uncom
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-119: desktop preference update throws and restores prior state on local persistence failure', () => {
+  const f = fixture();
+  try {
+    const user = f.store.listUsersForOwner().find((entry) => entry.role === 'owner')!;
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforePreferences = structuredClone(internals.state.desktop_preferences || {});
+    let injected = false;
+    const originalRename = fs.renameSync;
+    try {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+        if (!injected && String(newPath) === f.dataFile) {
+          injected = true;
+          const error = new Error('Injected desktop preference persistence failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalRename(oldPath, newPath);
+      }) as typeof fs.renameSync;
+      assert.throws(
+        () => f.store.updateDesktopPreferences(user.id, { theme: 'afekaye-amber' }),
+        /committed to durable storage/
+      );
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    }
+    assert.equal(injected, true);
+    assert.deepEqual(internals.state.desktop_preferences || {}, beforePreferences);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
