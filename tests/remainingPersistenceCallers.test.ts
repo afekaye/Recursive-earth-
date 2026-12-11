@@ -471,6 +471,7 @@ test('AT-124: SSRF guard remains fail-closed when its security audit cannot be d
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result.allowed, false);
     assert.equal(attempt.result.decision, 'blocked_by_ssrf_guard');
+    assert.equal(attempt.result.persistenceFailed, true, 'SSRF denial must report failed durable audit persistence');
     assert.match(attempt.result.reasons.join(' '), /private-network SSRF boundary/);
     const afterAudit = (internals.state.audit_logs || []) as Array<{ event_type: string }>;
     assert.deepEqual(
@@ -515,6 +516,7 @@ test('AT-125: external-integration policy denial remains fail-closed when its au
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result.allowed, false);
     assert.equal(attempt.result.decision, 'blocked_by_owner_policy');
+    assert.equal(attempt.result.persistenceFailed, true, 'Owner-policy denial must report failed durable audit persistence');
     const afterAudit = internals.state.audit_logs;
     assert.deepEqual(afterAudit.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'), beforeAudit);
     assert.ok(afterAudit.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
@@ -551,6 +553,7 @@ test('AT-126: external-sharing permission denial remains fail-closed when its au
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result.allowed, false);
     assert.equal(attempt.result.decision, 'blocked_by_user_permission');
+    assert.equal(attempt.result.persistenceFailed, true, 'permission denial must report failed durable audit persistence');
     const afterAudit = internals.state.audit_logs;
     assert.deepEqual(afterAudit.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'), beforeAudit);
     assert.ok(afterAudit.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
