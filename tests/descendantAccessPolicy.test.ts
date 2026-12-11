@@ -302,6 +302,62 @@ test('non-Owner descendant creation requires visibility of the parent before for
   }
 });
 
+test('owner-only descendants remain inaccessible to their non-Owner creator', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-only-creator-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible host sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const ownerOnly = makePersistenceIsolationDescendant(
+      'owner-only-creator-isolation-regression',
+      steward,
+      sector.id
+    );
+    ownerOnly.access_policy = 'owner_only';
+    internal.state.descendants.push(ownerOnly);
+
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === ownerOnly.id),
+      false,
+      'the self-owned shortcut must not expose an Owner-only descendant to its creator'
+    );
+    assert.equal(
+      store.launchDescendantContained(ownerOnly.id, steward).ok,
+      false,
+      'a non-Owner creator must not launch an Owner-only descendant by direct ID'
+    );
+    assert.equal(
+      store.listDescendantsForUser(owner).some((item) => item.id === ownerOnly.id),
+      true,
+      'the Original Owner must retain visibility of the Owner-only descendant'
+    );
+    assert.equal(
+      store.launchDescendantContained(ownerOnly.id, owner).ok,
+      true,
+      'the Original Owner must retain contained-launch authority'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('governed connection probes enforce user, sector, descendant, and action allowlists', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-channel-scope-'));
   try {
