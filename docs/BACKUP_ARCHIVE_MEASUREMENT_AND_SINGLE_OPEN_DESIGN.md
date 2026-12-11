@@ -1,0 +1,279 @@
+# Backup Archive Measurement and Single-Open Reader Design
+
+**Status:** supplemental design and read-only measurement procedure; no production implementation.
+**Target:** existing draft PR #146 branch `docs/persistence-archive-remediation-contract-2026-12-11`.
+**Reviewed main:** `b26e12c1ec15377759ac540bac60be9c15c77473`.
+**Reviewed source:** `server/backupManager.ts`, blob `9d104e748da7a49322f725c874537427a22600b8`.
+**Guardrails:** do not modify production state, backup files, backup retention, databases, canonical roots, descendants, credentials, permissions or deployment. Do not choose a production size limit until the measurement and host-budget evidence is available.
+
+## 1. Measurement status and evidence
+
+The current backup manifest schema already records:
+
+- `raw_bytes`: serialized JSON byte length before gzip.
+- `compressed_bytes`: gzip archive byte length.
+- `trigger` and `created_at`: cohort and time-window metadata.
+
+The current backup writer uses JSON serialization followed by gzip level 6. These fields are suitable for a first-pass size distribution, but they are claims in manifest metadata. A read-only measurement must compare `compressed_bytes` with the actual archive's `lstat` size and separately report missing, symlinked, non-regular or mismatched files.
+
+**No production backup directory or manifest collection was available during this repository review.** Consequently, there are no measured production percentiles, largest legitimate archive, or host memory/CPU figures in this document. Repository source and synthetic fixtures are not substitutes for that evidence.
+
+## 2. Read-only manifest measurement
+
+Run the following on the trusted host that holds the real backup directory, with a read-only account and the exact backup directory supplied by the Owner/operator. It reads manifest sidecars and archive metadata only; it never opens or parses archive payloads, never writes to the backup directory, and does not print actor emails, state content, wallet data, descendant data, or backup identifiers.
+
+```bash
+node --input-type=module - /absolute/path/to/backup-directory <<'NODE'
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dir = process.argv[2];
+if (!dir || !path.isAbsolute(dir)) {
+  throw new Error('Supply the absolute backup directory as the first argument.');
+}
+
+const records = [];
+const anomalies = {
+  malformed_manifest: 0,
+  symlink_manifest: 0,
+  missing_archive: 0,
+  symlink_archive: 0,
+  non_regular_archive: 0,
+  compressed_size_mismatch: 0,
+  invalid_size_fields: 0,
+};
+
+function percentile(sorted, p) {
+  if (!sorted.length) return null;
+  const index = Math.max(0, Math.ceil(p * sorted.length) - 1);
+  return sorted[index];
+}
+
+for (const name of fs.readdirSync(dir)) {
+  if (!name.endsWith('.manifest.json')) continue;
+  const manifestPath = path.join(dir, name);
+  let manifestStat;
+  try {
+    manifestStat = fs.lstatSync(manifestPath);
+    if (manifestStat.isSymbolicLink()) {
+      anomalies.symlink_manifest++;
+      continue;
+    }
+    if (!manifestStat.isFile()) {
+      anomalies.malformed_manifest++;
+      continue;
+    }
+    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (
+      !Number.isSafeInteger(m.raw_bytes) || m.raw_bytes < 0 ||
+      !Number.isSafeInteger(m.compressed_bytes) || m.compressed_bytes <= 0 ||
+      typeof m.created_at !== 'string' ||
+      typeof m.trigger !== 'string' ||
+      typeof m.archive_filename !== 'string' ||
+      path.basename(m.archive_filename) !== m.archive_filename
+    ) {
+      anomalies.invalid_size_fields++;
+      continue;
+    }
+
+    const archivePath = path.join(dir, m.archive_filename);
+    let archiveStat;
+    try {
+      archiveStat = fs.lstatSync(archivePath);
+    } catch {
+      anomalies.missing_archive++;
+      continue;
+    }
+    if (archiveStat.isSymbolicLink()) {
+      anomalies.symlink_archive++;
+      continue;
+    }
+    if (!archiveStat.isFile()) {
+      anomalies.non_regular_archive++;
+      continue;
+    }
+    if (archiveStat.size !== m.compressed_bytes) {
+      anomalies.compressed_size_mismatch++;
+      continue;
+    }
+
+    records.push({
+      raw: m.raw_bytes,
+      compressed: archiveStat.size,
+      ratio: m.raw_bytes / archiveStat.size,
+      trigger: m.trigger,
+      createdAt: m.created_at,
+    });
+  } catch {
+    anomalies.malformed_manifest++;
+  }
+}
+
+function summarize(rows) {
+  const raw = rows.map(x => x.raw).sort((a,b) => a-b);
+  const compressed = rows.map(x => x.compressed).sort((a,b) => a-b);
+  const ratio = rows.map(x => x.ratio).sort((a,b) => a-b);
+  const dates = rows.map(x => x.createdAt).sort();
+  return {
+    count: rows.length,
+    first_created_at: dates[0] ?? null,
+    last_created_at: dates.at(-1) ?? null,
+    raw_bytes: {
+      min: raw[0] ?? null, p50: percentile(raw,.50),
+      p90: percentile(raw,.90), p95: percentile(raw,.95),
+      p99: percentile(raw,.99), max: raw.at(-1) ?? null,
+    },
+    compressed_bytes: {
+      min: compressed[0] ?? null, p50: percentile(compressed,.50),
+      p90: percentile(compressed,.90), p95: percentile(compressed,.95),
+      p99: percentile(compressed,.99), max: compressed.at(-1) ?? null,
+    },
+    raw_to_compressed_ratio: {
+      p50: percentile(ratio,.50), p95: percentile(ratio,.95),
+      max: ratio.at(-1) ?? null,
+    },
+  };
+}
+
+const cohorts = {};
+for (const row of records) {
+  (cohorts[row.trigger] ??= []).push(row);
+}
+console.log(JSON.stringify({
+  measurement: 'manifest plus lstat metadata; no archive payload opened',
+  valid_archives: records.length,
+  all: summarize(records),
+  by_trigger: Object.fromEntries(
+    Object.entries(cohorts).map(([trigger, rows]) => [trigger, summarize(rows)])
+  ),
+  anomalies,
+}, null, 2));
+NODE
+```
+
+### Measurement acceptance
+
+1. Run against the actual backup directory without changing its contents.
+2. Record the collection date, host/runtime version, backup directory identity (not a user path in public reports), observation window and whether all backup volumes were included.
+3. Include every retained legitimate archive, not just recent or manually created backups. Separate manual, pre-operation and any other trigger cohorts.
+4. Resolve anomalous manifests/files before using their sizes as evidence. Do not silently count a manifest-only record as a valid archive.
+5. Capture a second measurement after the next normal backup interval to detect growth. Keep the output aggregate-only.
+6. Preserve the aggregate report as evidence; do not publish raw manifests or archive contents.
+
+For a useful tail estimate, target at least 100 valid archives where available. If fewer exist, report the sample count and observed maximum, and treat the tail percentile as weak evidence rather than a guarantee. Include a time-window comparison so an older small backup population cannot hide recent growth.
+
+## 3. Host resource budget — required measurements
+
+The archive size ceiling must be constrained by both legitimate workload and the actual deployment envelope. Collect these from the host/runtime under representative load:
+
+| Budget input | Required evidence | Why it matters |
+|---|---|---|
+| Memory limit | Container/cgroup or process memory limit | Hard upper bound |
+| Baseline RSS | Idle and normal-workload RSS, preferably p50/p95/p99 over a representative interval | Memory already consumed by the application |
+| Available headroom | Limit minus observed high-water RSS minus an explicit emergency reserve | Memory available to archive work |
+| Restore concurrency | Enforced maximum number of simultaneous verifications/restores | Multiplies per-restore memory and I/O |
+| CPU budget | Restore CPU time and wall-clock time for largest representative valid archive | Prevents decompression/parse denial of service |
+| Temporary disk budget | Available disk, quota and cleanup behavior for isolated spool files | Streaming decompression moves pressure from RAM to disk |
+| Legitimate size distribution | Section 2 report, split by trigger and time | Establishes expected compressed and raw sizes |
+| Parse amplification | Peak RSS while parsing the largest valid JSON state | JSON strings and object graphs can greatly exceed file size |
+
+Do not equate the compressed archive cap with the plaintext cap. Do not assume the encrypted-import 128 MiB plaintext constant is automatically the correct archive-restore limit; it belongs to a different code path and main currently has no corresponding archive decompression ceiling.
+
+### Budget derivation rule
+
+Choose limits only after these measurements exist:
+
+- `C_limit` (compressed bytes): above the observed legitimate maximum with documented growth/headroom, but below the maximum input and processing burden allowed by the host budget.
+- `P_limit` (decompressed bytes): derived independently from legitimate raw-state sizes and measured parse/restore memory, disk and CPU budgets.
+- `R_limit` (peak per-restore RSS): a measured admission-control budget that leaves the emergency reserve untouched.
+- `N_restore`: initially serialize restore/verification work to one operation unless measurements demonstrate safe concurrency.
+- `T_limit`: a measured wall-clock/CPU deadline based on the largest valid archive plus documented operational headroom.
+
+A candidate policy is acceptable only if the largest known legitimate backup plus documented growth allowance fits all four resource budgets. If the legitimate maximum and safe host budget conflict, do not truncate or prune backups; report the capacity conflict and propose storage/host capacity expansion or an approved archive format change.
+
+## 4. Proposed bounded, single-open archive reader
+
+Implement only after separate Owner approval. This is the proposed processing contract, not production code.
+
+### 4.1 Manifest phase
+
+- Open the manifest under a small, separately documented manifest-size ceiling.
+- Reject symlink/non-regular manifest files where supported.
+- Validate backup ID, exact expected archive basename, schema/version, digest formats and safe integer byte counts.
+- Reject declared compressed size above `C_limit` before opening the archive.
+- Do not trust manifest sizes as actual file metadata; compare them to descriptor metadata after archive open.
+
+### 4.2 Archive open and identity
+
+- Resolve the archive path only from the validated backup directory plus validated basename.
+- Open once, read-only, requesting no-follow semantics where the platform supports them.
+- Immediately call `fstat` on that descriptor. Require a regular file and reject a size above `C_limit` before reading any archive bytes.
+- Keep the same descriptor open through the complete compressed-byte hash and decompression pass.
+- Do not use `existsSync`, `stat(path)`, `readFileSync(path)`, or a second path-based open as the authority for archive identity.
+- Read no more than the initial descriptor size. Require exactly that many bytes; compare descriptor identity/size/timestamps before and after where meaningful.
+- A pathname replacement after open must not redirect the reader. In-place mutation must fail digest and/or descriptor-stability checks. Document weaker identity guarantees on platforms where device/inode metadata or no-follow flags are unavailable.
+
+### 4.3 One byte stream, two bounded hashes
+
+Use one pipeline from the opened descriptor:
+
+1. Bounded compressed-byte reader (fixed-size chunks).
+2. A pass-through hashing transform for SHA-256 of the exact compressed bytes.
+3. Streaming gzip decompressor.
+4. A plaintext byte-counting transform that aborts immediately when `P_limit` would be exceeded and hashes the exact plaintext bytes.
+5. A private, exclusive-created temporary spool file on a configured trusted staging volume, with restrictive permissions and cleanup in all error paths.
+
+After stream completion, compare compressed length/hash and plaintext length/hash with the manifest. Only then parse and validate the staged plaintext. The restore candidate remains untrusted and must not be published or replace canonical state until all checks pass.
+
+The archive descriptor is opened once. The temporary plaintext spool is a separate file created by the reader; it is not a second open of the archive. Never reopen the archive pathname to restore.
+
+### 4.4 Parse and restore
+
+- Enforce the plaintext ceiling before parsing.
+- Prefer a streaming JSON parser with explicit maximum nesting depth, token/string length and collection/record limits if a reviewed dependency is approved.
+- If the existing `JSON.parse` path is retained, measure its peak RSS on representative largest-state fixtures and include string allocation plus object-graph amplification in `R_limit`. Do not claim streaming decompression alone bounds parse memory.
+- Validate state schema, Owner identity invariants, record counts, lineage and ledger invariants using existing validators.
+- Keep the validated candidate detached from live state. Return a structured result such as `verified`, `invalid`, `oversized`, `changed_during_read`, `io_error`, or `resource_limit`.
+- Delete the temporary spool on success and every failure path. Do not mutate or prune the source archive.
+
+## 5. Fault-injection and integration test matrix
+
+All tests use synthetic fixtures and isolated temporary directories. They must instrument file opens and reads; do not use the live backup directory.
+
+| Test | Injection / setup | Required assertion |
+|---|---|---|
+| At compressed limit | Valid archive whose exact descriptor size equals `C_limit` | Accepted if all other checks pass |
+| One byte over | Valid archive one byte above `C_limit` | Rejected after `fstat`, before archive read/allocation |
+| Sparse oversized file | Sparse regular file with logical size above limit | Rejected by descriptor size without reading its contents |
+| Manifest claims small, file large | Manifest/file size mismatch | Rejected before stream consumption |
+| Manifest claims large, file small | Manifest/file size mismatch | Rejected |
+| Truncated gzip | Valid gzip truncated at multiple offsets | Structured invalid result; no candidate publication |
+| Corrupt gzip/CRC | Flip header, body and trailer bytes | Rejected; no candidate publication |
+| Compressed digest mismatch | Valid gzip but wrong manifest digest | Rejected |
+| Plaintext exactly at limit | Valid gzip expands to exactly `P_limit` | Accepted if state validation passes |
+| Plaintext one byte over | Valid gzip expands to `P_limit + 1` | Stream aborted before excess is spooled/parsed |
+| Path replacement after open | Pause after open/fstat, atomically replace pathname, resume | Reader consumes original opened file object; replacement is never restored |
+| In-place modification | Mutate/truncate same opened file during read | Digest/size/stability failure; no restore |
+| Symlink/non-regular | Symlink, directory, FIFO/device where supported | Rejected without blocking or following unsafe target |
+| Concurrent restore | Start more operations than `N_restore` | Admission control bounds active restores |
+| Temp disk exhaustion | Fail spool write | Structured I/O failure; spool cleanup; no candidate publication |
+| Cancellation/timeout | Abort during read, inflate and spool | Descriptor closed; temp removed; no candidate publication |
+| Same reader everywhere | Exercise verification, recovery, displaced-checkpoint inspection | All consumers invoke the shared reader and enforce identical limits |
+| Open-count invariant | Instrument archive open adapter | Exactly one archive open per verification/restore attempt |
+
+Also measure peak RSS, CPU time, wall time and temp disk high-water for small/median/p95/largest legitimate fixtures and adversarial high-compression-ratio fixtures. Run each test on the supported operating systems/filesystems; a mocked adapter alone cannot prove real descriptor or power-loss behavior.
+
+## 6. Acceptance gates and unresolved dependencies
+
+- [ ] Owner/operator supplies a read-only aggregate manifest measurement from the actual backup host.
+- [ ] Anomaly counts are resolved or explicitly excluded with reasons.
+- [ ] Host memory limit, baseline RSS, emergency reserve, temp disk quota, CPU budget and restore concurrency are documented.
+- [ ] Compressed and plaintext limits are derived independently and approved; no guessed constants.
+- [ ] One-open descriptor implementation and all archive consumers are covered by the same adapter.
+- [ ] Fault-injection suite passes, including path replacement, in-place mutation, sparse oversized file and corrupt/truncated gzip.
+- [ ] Peak RSS/CPU/disk tests pass on supported runtime platforms.
+- [ ] Full repository tests, both TypeScript checks and production build pass on the exact implementation commit.
+- [ ] Independent review confirms no production backup, state, database, root, descendant or retention mutation during testing.
+- [ ] Owner explicitly approves production implementation, separately from this design.
+
+**Current disposition:** measurement procedure and implementation/test design are documented; production size limits remain intentionally unset; no production code or backup data has been changed. No new cycle number or RE issue ID is assigned by this supplemental document.
