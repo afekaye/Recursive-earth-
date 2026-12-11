@@ -4909,6 +4909,7 @@ export class RecursiveEarthStore {
       else this.channelRequestTimestamps.delete(ch.id);
       return {
         ok: false,
+        persistenceFailed: true,
         channel: this.state.connection_channels.find((item) => item.id === channelId),
         evaluation: {
           ...baseEval,
