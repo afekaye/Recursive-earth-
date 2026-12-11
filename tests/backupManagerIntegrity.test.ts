@@ -906,7 +906,7 @@ test('AT-46: failed verified RECOIN issuance restores wallet balances and ledger
 });
 
 
-test('AT-39: failed user provisioning is rolled back and cannot report success', () => {
+test('AT-65: failed user provisioning is rolled back and cannot report success', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, 'provision-commit-state.json');
   const store = new RecursiveEarthStore({
@@ -1448,7 +1448,7 @@ test('AT-59: quantum experiments are not remotely published after local persiste
 });
 
 
-test('AT-52: governed channel probe fails closed when quota usage cannot be durably committed', () => {
+test('AT-66: governed channel probe fails closed when quota usage cannot be durably committed', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, 'channel-probe-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-probe-backups') });
@@ -1493,7 +1493,7 @@ test('AT-52: governed channel probe fails closed when quota usage cannot be dura
 });
 
 
-test('AT-53: failed ecosystem governance persistence restores the prior runtime and policy configuration', () => {
+test('AT-67: failed ecosystem governance persistence restores the prior runtime and policy configuration', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, 'ecosystem-governance-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'ecosystem-governance-backups') });
