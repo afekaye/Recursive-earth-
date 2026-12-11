@@ -187,11 +187,17 @@ export function validateOfflineMutationAcknowledgements(
     return { valid: false, error: 'The server returned no valid reconciliation result list. All queued changes were retained.' };
   }
   const expectedById = new Map<string, string>();
+  const seenTransactionIds = new Set<string>();
   for (const mutation of mutations) {
     if (!mutation.id || expectedById.has(mutation.id)) {
       return { valid: false, error: 'The local queue contains missing or duplicate mutation IDs. No queue entries were cleared.' };
     }
-    expectedById.set(mutation.id, mutation.transaction_id?.trim() || mutation.id);
+    const transactionId = mutation.transaction_id?.trim() || mutation.id;
+    if (seenTransactionIds.has(transactionId)) {
+      return { valid: false, error: 'The local queue reuses a transaction ID across distinct entries. All colliding queue entries were retained for review.' };
+    }
+    seenTransactionIds.add(transactionId);
+    expectedById.set(mutation.id, transactionId);
   }
   if (results.length !== expectedById.size) {
     return { valid: false, error: 'The server acknowledgement count does not match the submitted batch. All queued changes were retained.' };
