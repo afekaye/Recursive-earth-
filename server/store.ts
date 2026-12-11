@@ -5085,6 +5085,8 @@ export class RecursiveEarthStore {
     const target = conflicts.find((c) => c.id === conflictId);
     if (!target) return { ok: false, error: 'Sync conflict record not found.' };
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     if (choice === 'accepted_remote' && target.remote_snapshot) {
       if (target.entity_type === 'descendant') {
         const snap = target.remote_snapshot as DescendantApp;
@@ -5119,7 +5121,7 @@ export class RecursiveEarthStore {
     target.resolved_by = owner.email;
     target.resolution_choice = choice;
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'SYNC_CONFLICT_RESOLVED',
@@ -5129,8 +5131,18 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner resolved ${target.entity_type} hydration conflict (${target.conflict_kind}) with choice="${choice}".`,
     });
-    this.persistToDisk();
-    return { ok: true, conflict: target };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Sync conflict resolution was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    const committedConflict = this.state.sync_conflicts?.find((item) => item.id === conflictId);
+    return { ok: true, conflict: committedConflict };
   }
 
   public recordAudit(entry: Omit<AuditLogEntry, 'id' | 'created_at'>): AuditLogEntry {
