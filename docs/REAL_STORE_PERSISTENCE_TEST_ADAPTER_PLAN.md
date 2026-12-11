@@ -153,6 +153,21 @@ Guardrails:
 - Creation lifecycle: fail mandatory pre-operation backup and assert zero creation override, game module, OS profile or descendant-policy mutation.
 - Owner passkey metadata registration/removal: inject persistence failure and assert no success result; removal must have a durable audit event. Confirm tests never use raw biometric material and metadata operations are not treated as WebAuthn enrollment.
 
+
+### F. Composite aggregate workflows and RECOIN issuance
+
+Use synthetic state and a single test transaction. Preserve all current Owner, policy, freeze, anti-gaming, dedupe and peer-transfer restrictions.
+
+- `awardVerifiedRecoin`: fail the only candidate commit and assert no wallet credit, optional intelligence-pool credit or ledger entry becomes durable and no caller receives an awarded result.
+- `awardLoginCoin`: test wallet credit, ledger entry, awarded-session idempotency marker, cooldown timestamp and audit event as one commit; restart and retry must not issue twice.
+- `transferRecoin`: inject failure before commit and between current primary/last-good boundaries; source debit, destination credit, transfer ledger and audit must either all commit or none commit. Retry uses the same stable idempotency key.
+- `submitLoveContribution`: fail at the aggregate boundary and assert no partial award without its value-registry, ULVEES and LOVE contribution records; success commits all records in one generation.
+- `createAtomicProject`: fail after candidate construction and assert no orphan UCRE record, project or digital twin is published; success commits all linked records together.
+- `restoreEcosystemCheckpoint`: inject state-commit failure after a forced displaced-record archive succeeds; retain prior published state, preserve the archive and mark it for reconciliation without auto-deleting it.
+- `reconcileOfflineMutations`: test per-mutation primary/last-good failure, fresh-store restart, processed transaction receipts and final batch-audit failure; response must distinguish exactly which mutation receipts committed.
+- Owner passkey metadata registration/removal: failure must not return success or alter the durable metadata list.
+- Use only synthetic wallet IDs, synthetic actors, synthetic checkpoints and temporary directories. Do not enable issuance/transfers, access real balances or use real backups/credentials.
+
 ## 5. Crash and durability boundaries
 
 Test separately:
