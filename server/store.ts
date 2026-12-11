@@ -1880,6 +1880,17 @@ export class RecursiveEarthStore {
     return { archivedOk: true, newArchivedCount: res.newArchivedCount };
   }
 
+  private restoreStateAfterFailedPersistence(previousState: RecursiveEarthState): void {
+    const failureAudit = this.state.audit_logs.find(
+      (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+    );
+    this.state = previousState;
+    if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+      this.state.audit_logs.unshift(failureAudit);
+      this.enforceAuditRetentionWithArchival(this.state);
+    }
+  }
+
   private pushAuditNoPersist(
     targetState: RecursiveEarthState,
     entry: Omit<AuditLogEntry, 'id' | 'created_at'>
@@ -4559,6 +4570,7 @@ export class RecursiveEarthStore {
     }
     const ch = (this.state.connection_channels || []).find((c) => c.id === channelId);
     if (!ch) return { ok: false, error: 'Connection channel not found.' };
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     if (patch.status) {
       ch.status = patch.status;
@@ -4591,7 +4603,7 @@ export class RecursiveEarthStore {
     if (Array.isArray(patch.allowed_descendant_ids)) ch.allowed_descendant_ids = patch.allowed_descendant_ids;
     ch.last_evaluated_at = now;
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: patch.status === 'revoked' ? 'CONNECTION_CHANNEL_REVOKED' : 'CONNECTION_CHANNEL_UPDATED',
@@ -4601,7 +4613,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated channel "${ch.name}" (status=${ch.status}, read=${ch.can_read ?? true}, write=${ch.can_write ?? false}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Connection channel update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, channel: ch };
   }
 
@@ -5505,6 +5524,7 @@ export class RecursiveEarthStore {
     }
     const hours = Math.max(1, Math.min(168, Number(input.hours_valid) || 4));
     const now = new Date();
+    const previousState = structuredClone(this.state);
     const record: IpResearchException = {
       id: crypto.randomUUID(),
       user_id: targetUser.id,
@@ -5521,7 +5541,7 @@ export class RecursiveEarthStore {
       this.state.ip_exceptions = [];
     }
     this.state.ip_exceptions.unshift(record);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_IP_EXCEPTION_GRANTED',
@@ -5531,16 +5551,24 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner granted time-bound ${record.scope} exception to ${targetUser.email} for ${hours}h.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'IP exception grant was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, exception: record };
   }
 
-  public revokeIpException(exceptionId: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
+  public revokeIpException(exceptionId: string, owner: EcosystemUser): { ok: boolean; error?: string; notFound?: boolean } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Only the Verified Original Owner may revoke IP exceptions.' };
     const found = (this.state.ip_exceptions || []).find((e) => e.id === exceptionId);
-    if (!found) return false;
+    if (!found) return { ok: false, notFound: true, error: 'IP exception not found.' };
+    const previousState = structuredClone(this.state);
     found.revoked = true;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_IP_EXCEPTION_REVOKED',
@@ -5550,8 +5578,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner revoked IP research exception for ${found.user_email}.`,
     });
-    this.persistToDisk();
-    return true;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'IP exception revocation was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   public getIpProtectionSnapshot() {
