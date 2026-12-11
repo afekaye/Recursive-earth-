@@ -675,9 +675,17 @@ test('AT-43: failed RECOIN transfer persistence restores balances and ledger ato
       audit_logs: Array<{ id: string; event_type: string }>;
     };
     persistToDisk: () => boolean;
+    ensureWallet: (...args: unknown[]) => unknown;
   };
   const owner = internals.state.users.find((user) => user.role === 'owner');
   assert.ok(owner);
+  internals.ensureWallet(
+    `wallet-user-${owner.id}`,
+    'user',
+    owner.id,
+    `${owner.display_name} (${owner.role})`,
+    100000
+  );
   const sourceWallet = internals.state.recoin_wallets.find((wallet) => wallet.id === `wallet-user-${owner.id}`);
   const treasury = internals.state.recoin_wallets.find((wallet) => wallet.owner_type === 'treasury');
   assert.ok(sourceWallet && treasury);
