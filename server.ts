@@ -200,7 +200,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     return;
   }
 
-  store.recordSecurityIncident({
+  const incident = store.recordSecurityIncident({
     category: 'permission_bypass_attempt',
     severity: 'warning',
     actor_id: null,
@@ -211,7 +211,10 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     action_taken: 'blocked_403',
     trackAnomaly: true,
   });
-  res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
+  res.status(incident.persistenceFailed ? 503 : 401).json({
+    error: 'Session expired or invalid token. Please sign in again.',
+    security_incident_persisted: !incident.persistenceFailed,
+  });
 }
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -234,11 +237,13 @@ function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFuncti
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
-    res.status(403).json({
+    res.status(outcome.persistenceFailed ? 503 : 403).json({
       error: 'Access denied: Verified Original Owner authority is strictly required.',
+      security_incident_persisted: !outcome.persistenceFailed,
     });
     return;
   }
@@ -804,8 +809,9 @@ async function startServer() {
       return;
     }
     const integrity = store.verifyDescendantIntegrity(id);
+    let securityIncidentPersisted: boolean | null = null;
     if (integrity.tampered) {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: req.authUser?.id || null,
@@ -815,8 +821,9 @@ async function startServer() {
         details: integrity.message,
         action_taken: 'quarantined_manifest',
       });
+      securityIncidentPersisted = !incident.persistenceFailed;
     }
-    res.json({ integrity });
+    res.json({ integrity, security_incident_persisted: securityIncidentPersisted });
   });
 
   app.post('/api/descendants/:id/bridge-call', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -2266,16 +2273,24 @@ async function startServer() {
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
       ? body.evaluation_scope
       : 'ecosystem';
-    const report = store.createBalanceComparison(
-      {
-        title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
-        topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
-        evaluation_scope: scope,
-        target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
-      },
-      user
-    );
-    res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    try {
+      const report = store.createBalanceComparison(
+        {
+          title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
+          topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
+          evaluation_scope: scope,
+          target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
+        },
+        user
+      );
+      res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({
+        error: failure.message || 'BALANCE evaluation could not be completed.',
+        committed: false,
+      });
+    }
   });
 
   app.patch('/api/owner/ecosystems/:face', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
