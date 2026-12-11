@@ -425,3 +425,76 @@ test('AT-124: SSRF guard remains fail-closed when its security audit cannot be d
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-125: external-integration policy denial remains fail-closed when its audit cannot be committed', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const actor = {
+      ...owner,
+      id: 'at-125-synthetic-love',
+      email: 'at-125@example.invalid',
+      role: 'love' as const,
+      permissions: { ...owner.permissions, can_share_external: true },
+    };
+    const internals = f.store as unknown as { state: { policies: { allow_external_integrations: boolean }; audit_logs: Array<{ event_type: string }> } };
+    internals.state.policies.allow_external_integrations = false;
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeAudit = structuredClone(internals.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.evaluateConnectionRequest({
+      direction: 'internal_to_external',
+      source_kind: 'core_sector',
+      source_id: 'synthetic-source-sector',
+      target_kind: 'external_service',
+      target_id: 'at-125-external-target',
+      external_uri: 'https://example.invalid/service',
+    }, actor));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.allowed, false);
+    assert.equal(attempt.result.decision, 'blocked_by_owner_policy');
+    const afterAudit = internals.state.audit_logs;
+    assert.deepEqual(afterAudit.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'), beforeAudit);
+    assert.ok(afterAudit.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.equal(afterAudit.some((entry) => entry.event_type === 'CONNECTION_GOVERNANCE_DENIED'), false);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-126: external-sharing permission denial remains fail-closed when its audit cannot be committed', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const actor = {
+      ...owner,
+      id: 'at-126-synthetic-love',
+      email: 'at-126@example.invalid',
+      role: 'love' as const,
+      permissions: { ...owner.permissions, can_share_external: false },
+    };
+    const internals = f.store as unknown as { state: { policies: { allow_external_integrations: boolean }; audit_logs: Array<{ event_type: string }> } };
+    internals.state.policies.allow_external_integrations = true;
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeAudit = structuredClone(internals.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.evaluateConnectionRequest({
+      direction: 'internal_to_external',
+      source_kind: 'core_sector',
+      source_id: 'synthetic-source-sector',
+      target_kind: 'external_service',
+      target_id: 'at-126-external-target',
+      external_uri: 'https://example.invalid/service',
+    }, actor));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.allowed, false);
+    assert.equal(attempt.result.decision, 'blocked_by_user_permission');
+    const afterAudit = internals.state.audit_logs;
+    assert.deepEqual(afterAudit.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'), beforeAudit);
+    assert.ok(afterAudit.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.equal(afterAudit.some((entry) => entry.event_type === 'CONNECTION_GOVERNANCE_DENIED'), false);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
