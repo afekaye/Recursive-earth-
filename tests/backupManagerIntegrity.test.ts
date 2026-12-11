@@ -1190,3 +1190,66 @@ test('AT-52: failed Anti-RE policy update restores the prior security policy', (
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-53: failed Owner isolation release preserves the active security restriction', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'actor-isolation-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'actor-isolation-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      actor_isolations: Record<string, {
+        actor_key: string;
+        actor_email: string;
+        reason: string;
+        isolated_until: string;
+        strike_count: number;
+        active: boolean;
+      }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    persistToDisk: () => boolean;
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const actorKey = 'at-53-isolated-actor';
+  internals.state.actor_isolations[actorKey] = {
+    actor_key: actorKey,
+    actor_email: 'isolated@example.invalid',
+    reason: 'AT-53 failure-injection isolation',
+    isolated_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    strike_count: 1,
+    active: true,
+  };
+  assert.equal(internals.persistToDisk(), true);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected actor-isolation release failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.clearActorIsolation(actorKey, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected actor-isolation release failure/);
+    assert.equal(internals.state.actor_isolations[actorKey].active, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed release must preserve isolation and omit success audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
