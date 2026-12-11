@@ -9721,8 +9721,11 @@ export class RecursiveEarthStore {
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
 
       // Phase 1: Write primary state file ONLY; leave .last-good and this.state untouched until verified
-      this.persistToDisk(restoredCandidate, { skipLastGood: true, allowRestoreCommit: true });
-      if (this.lastPersistError || !fs.existsSync(this.dataFile)) {
+      const primaryCommitted = this.persistToDisk(restoredCandidate, {
+        skipLastGood: true,
+        allowRestoreCommit: true,
+      });
+      if (!primaryCommitted || !fs.existsSync(this.dataFile)) {
         throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
       }
 
