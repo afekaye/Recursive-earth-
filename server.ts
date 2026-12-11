@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
-import { validateOfflineReconcileBatch } from './server/offlineReconcileValidation.ts';
+import { createOfflineReconcileJsonParser, validateOfflineReconcileBatch } from './server/offlineReconcileValidation.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -260,7 +260,7 @@ async function startServer() {
   };
 
   const standardJsonParser = express.json({ limit: '10mb' });
-  const reconcileJsonParser = express.json({ limit: '1280kb' });
+  const reconcileJsonParser = createOfflineReconcileJsonParser();
   const largeImportJsonParser = express.json({ limit: '64mb' });
   app.use((req, res, next) => {
     const reqPath = req.path.toLowerCase().replace(/\\/+$/, '');
