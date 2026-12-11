@@ -3233,3 +3233,37 @@ test('AT-112: direct connection evaluation fails closed when its allowed-decisio
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-99: failed security-incident persistence restores incident and audit state', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'security-incident-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'security-incident-backups') });
+  const internals = store as unknown as {
+    state: {
+      security_incidents: Array<{ endpoint: string }>;
+      audit_logs: Array<{ event_type: string; resource_type?: string }>;
+    };
+  };
+  const beforeState = structuredClone(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () => store.recordSecurityIncident({
+      category: 'permission_bypass_attempt',
+      severity: 'warning',
+      actor_id: null,
+      actor_email: 'synthetic-at99@test.invalid',
+      source_ip: '192.0.2.99',
+      endpoint: '/synthetic/at-99',
+      details: 'Synthetic persistence-failure regression case.',
+      action_taken: 'blocked_403',
+      trackAnomaly: false,
+    }));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.deepEqual(internals.state.security_incidents, beforeState.security_incidents);
+    assert.deepEqual(internals.state.audit_logs, beforeState.audit_logs);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
