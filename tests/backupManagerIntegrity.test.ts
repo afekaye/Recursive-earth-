@@ -775,3 +775,54 @@ test('AT-44: failed hydrated-state persistence restores local state and descenda
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-45: failed Login Coin persistence restores wallet, ledger, and idempotency state', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'login-coin-state.json'),
+    backupRoot: path.join(fixture.root, 'login-coin-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      users: Array<{ role: string; id: string; email: string }>;
+      recoin_wallets: Array<Record<string, unknown>>;
+      recoin_ledger: Array<Record<string, unknown>>;
+      awarded_login_session_ids: string[];
+      login_award_timestamps: Record<string, string>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected Login Coin rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.awardLoginCoin(owner as never, 'session-at-45');
+    assert.equal(injected, true);
+    assert.equal(result.awarded, false);
+    assert.equal(result.amount, 0);
+    assert.match(result.reason, /Injected Login Coin rename failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed login reward must not leave wallet/ledger/idempotency changes');
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
