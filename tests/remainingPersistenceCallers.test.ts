@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { RecursiveEarthStore } from '../server/store.ts';
+import type {
+  AfekayeSession,
+  QuantumExperimentRecord,
+  ReverseEngineeringCase,
+} from '../src/types/recursiveEarth.ts';
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-remaining-persistence-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({
+    dataFile,
+    backupRoot: path.join(root, 'backups'),
+  });
+  return { root, dataFile, store };
+}
+
+function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { result: T; injected: boolean } {
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected primary persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    return { result: action(), injected };
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+  }
+}
+
+function assertFailedRecordCommit(
+  dataFile: string,
+  beforeDisk: Buffer,
+  state: Record<string, unknown>,
+  collection: string,
+  recordId: string
+) {
+  const records = state[collection] as Array<{ id: string }>;
+  assert.equal(records.some((item) => item.id === recordId), false, 'failed record must not remain in memory');
+  assert.ok(
+    (state.audit_logs as Array<{ event_type: string }>).some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+    'failure diagnostic must remain visible'
+  );
+  assert.deepEqual(fs.readFileSync(dataFile), beforeDisk, 'failed commit must preserve the exact prior primary bytes');
+}
+
+test('AT-113: quantum experiment insertion rolls back and reports false when primary persistence fails', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const experiment = {
+      id: 'at-113-quantum',
+      title: 'Isolated persistence fixture',
+      paradigm: 'quantum_simulation',
+      hardware_verified: false,
+      qubit_count: 1,
+      shots: 1,
+      seed: 1,
+      error_mitigation: 'none',
+      gates: [],
+      result_summary: {},
+      reproducibility_hash: 'test-hash',
+      created_by: 'synthetic-test',
+      created_at: new Date(0).toISOString(),
+    } as unknown as QuantumExperimentRecord;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.addQuantumExperiment(experiment));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result, false);
+    assertFailedRecordCommit(f.dataFile, beforeDisk, internals.state, 'quantum_experiments', experiment.id);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-114: reverse-engineering case insertion rolls back and reports false when primary persistence fails', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const reCase = {
+      id: 'at-114-re-case',
+      title: 'Isolated persistence fixture',
+      analysis_type: 'architecture',
+      authorization_scope: 'owner_authorized',
+      authorization_reference: 'synthetic-test-authorization',
+      owner_verified: true,
+      created_by: 'synthetic-test',
+      created_by_name: 'Synthetic Test',
+      target_descendant_id: null,
+      input_summary: 'Synthetic test only',
+      decomposition_report: {},
+      status: 'completed',
+      created_at: new Date(0).toISOString(),
+    } as unknown as ReverseEngineeringCase;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.addReverseEngineeringCase(reCase));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result, false);
+    assertFailedRecordCommit(f.dataFile, beforeDisk, internals.state, 'reverse_engineering_cases', reCase.id);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-115: AFEKAYE session insertion rolls back and reports false when primary persistence fails', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const session = {
+      id: 'at-115-afekaye-session',
+      query: 'Synthetic test only',
+      sector_focus: 'persistence',
+      structured_analysis: {},
+      created_at: new Date(0).toISOString(),
+    } as unknown as AfekayeSession;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.addAfekayeSession(session));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result, false);
+    assertFailedRecordCommit(f.dataFile, beforeDisk, internals.state, 'afekaye_sessions', session.id);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
