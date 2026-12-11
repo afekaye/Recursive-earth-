@@ -2760,7 +2760,9 @@ async function startServer() {
     const stage: CreationLifecycleStage = validStages.includes(body.lifecycle_stage)
       ? body.lifecycle_stage
       : 'concept';
-    const record = store.createUcreRecord(
+    let record: UcreCreationDna;
+    try {
+      record = store.createUcreRecord(
       {
         creation_title: body.creation_title,
         creation_type: typeof body.creation_type === 'string' ? body.creation_type : 'ecosystem_blueprint',
@@ -2787,7 +2789,12 @@ async function startServer() {
         physical_validation_required: body.physical_validation_required === true,
       },
       user
-    );
+      );
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      return;
+    }
     res.status(201).json({ record });
   });
 
@@ -3002,6 +3009,10 @@ async function startServer() {
       },
       user
     );
+    if (!out.ok) {
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      return;
+    }
     res.status(201).json(out);
   });
 
@@ -3026,7 +3037,7 @@ async function startServer() {
     const out = store.advanceAtomicLifecycle(id, nextStage, user);
     if (!out.ok) {
       res
-        .status(out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
+        .status(out.persistenceFailed ? 409 : out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
         .json({ error: out.error });
       return;
     }
@@ -3051,7 +3062,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
