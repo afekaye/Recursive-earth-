@@ -1,0 +1,246 @@
+# Persistence Remediation Dependency and Acceptance Matrix
+
+**Status:** documentation-only coordination artifact; no production implementation or authorization.
+**Target:** existing draft PR #146, branch docs/persistence-archive-remediation-contract-2026-12-11.
+**Reviewed base:** main at b26e12c1ec15377759ac540bac60be9c15c77473.
+**Related artifacts:** PR #146 (persistence/backup/archive design); PR #147 (synthetic transaction and outbox models); PR #148 (real-store fault-injection plan); PR #120 (partial archive output-limit candidate); PR #124 (partial persistence hardening candidate).
+
+This matrix coordinates those artifacts. It does not authorize source edits, merges, deployment, database changes, backup changes, or changes to protected identities/records.
+
+## 1. Executive disposition
+
+The remediation must be one ordered set of shared invariants, not independent fixes in each route.
+
+> A mutation is not successful, visible as committed state, or eligible to trigger dependent external effects until its required local state generation and required backup evidence have reached a verified durable commit boundary.
+
+Remote delivery is a separate post-commit concern. It must be durably queued with a stable idempotency key in the same local commit as the state mutation, then delivered and acknowledged through retryable outbox transitions.
+
+PR #147 exercises parts of this protocol synthetically. It does not exercise RecursiveEarthStore, actual filesystem semantics, process termination, Supabase, or production authentication. PR #148 describes the next integration layer but is a plan, not a test harness. PR #146 records source findings and acceptance criteria but does not implement them.
+
+## 2. Shared invariants and dependency graph
+
+| ID | Shared invariant | Depends on | Must be true before |
+|---|---|---|---|
+| I-01 | Every persistence operation returns explicit committed, not_committed, or indeterminate with generation and verification evidence. | Contract definition | Any caller migration |
+| I-02 | Candidate state is detached from published in-memory state until I-01 reports verified commit. | I-01 | Owner claim, hydration, transfers, restore, ordinary writes |
+| I-03 | Required pre-operation backup has a verified persisted receipt; null, malformed, mismatched or unverifiable backup blocks the protected operation. | Backup reader integrity; I-01 receipt contract | Migration, restore, high-impact operations |
+| I-04 | State generation uses one recoverable commit protocol; primary/last-good split writes cannot be mistaken for a completed transaction. | I-01; filesystem durability model | Any mutation claiming durable success |
+| I-05 | Audit records and remote-delivery outbox entries commit with the triggering state mutation or through an explicitly defined durable audit transaction. | I-01, I-02 | Audit sync and profile sync |
+| I-06 | Remote effects are delivered only from committed outbox entries; retries reuse stable idempotency keys and acknowledgements are durable. | I-05 | Supabase/profile/audit and other remote writes |
+| I-07 | Startup migration, first-install initialization and recovery use explicit outcomes; only a verified committed generation permits writable service. | I-01, I-03, I-04 | Server readiness and write routes |
+| I-08 | Backup archive and audit archive readers use bounded, single-open/identity-stable reads and validate metadata/payload relationships. | Actual measurements; format contracts | Restore, recovery and archive-list success responses |
+| I-09 | Audit archive is inventoried and recovered as a separate durable domain; a state-only backup is not represented as complete audit-history protection. | I-08; lifecycle manifest/generation protocol | Backup completeness claims and restore readiness |
+| I-10 | Real-store fault injection proves the invariants against isolated temporary storage and synthetic state. | I-01 through I-09 as applicable | Any production remediation proposal |
+
+Dependency order:
+
+1. Define commit and backup receipt contracts (I-01, I-03, I-04).
+2. Establish archive/resource measurements and bounded readers (I-08), without guessing production limits.
+3. Build isolated real-store adapters and capture current behavior (PR #148).
+4. Implement candidate-state commit and audit/outbox ordering (I-02, I-05, I-06).
+5. Apply the shared transaction to startup, migration, hydration and recovery (I-07).
+6. Coordinate audit archive inventory, backup and restore (I-09).
+7. Run the complete real-store and platform-specific fault matrix (I-10).
+8. Only after independent review and separate Owner approval, consider production implementation/release.
+
+Archive measurement can proceed independently while the commit contract is specified. Production archive limits must wait for measured data.
+
+## 3. Artifact crosswalk — what is and is not proven
+
+| Artifact | Evidence it provides | Does not prove |
+|---|---|---|
+| PR #146 remediation contract | Source-based failure modes, caller classes, method-level findings and acceptance criteria. | Production fix, real-store test, runtime durability or current live-data condition. |
+| PR #146 measurement/single-open design | Read-only measurement procedure; bounded single-open reader design; archive and audit archive test matrices. | Actual production backup distribution, safe numerical limits, measured host headroom, or implemented reader. |
+| PR #147 transaction model | Synthetic candidate-state ordering, injected write/flush/pointer failures, recovery-required behavior and external-effect suppression. | Filesystem durability, real store behavior, process/power-loss semantics, production crypto or Supabase integration. |
+| PR #147 outbox model | Synthetic enqueue/delivery/ambiguous-ack retry and receiver idempotency behavior. | Production outbox, real provider idempotency support or exactly-once remote delivery. |
+| PR #148 real-store adapter plan | Safe temporary-directory adapter strategy and focused Owner claim, audit, hydration and synthetic RECOIN scenarios. | Implemented adapter, executed real-store tests or production-safe source changes. |
+| PR #120 archive candidate | Decompressed-output ceiling in its candidate branch. | Compressed-input allocation bound, single-open guarantee, race resistance, measured limits or merged protection. |
+| PR #124 persistence candidate | Some pre-operation backup gates and structured route failures in its candidate branch. | Complete caller coverage, atomic primary/last-good transaction, universal commit result, candidate-state publication or verified remote-effect ordering. |
+
+The reviewed PRs remain drafts/unmerged. PR #147's two reported workflow runs completed successfully on its exact synthetic-model head; this validates only that candidate. PR #146 and #148 do not gain CI status by association.
+
+## 4. Workstream plan and acceptance gates
+
+### W0 — Evidence baseline and scope lock
+
+**Work:** record exact base commit, source blobs, constructor/path behavior, all persistence callsites and all backup/archive consumers. Use read-only access. Capture current CI/test baseline.
+
+**Acceptance:**
+- Every source claim points to an exact immutable commit/blob.
+- Every persistence caller is classified by mutation timing, audit, backup requirement, external effects, response and failure handling.
+- No production file, database, backup, credential, permission, canonical root or descendant is changed.
+- Existing safeguards are documented before refactoring.
+
+**Blocker:** source inventory incomplete or baseline moved. Refresh evidence before proceeding; do not patch from stale line numbers.
+
+### W1 — Commit and backup receipt contracts
+
+**Work:** specify discriminated commit outcomes, generation identity, digest/verification evidence, backup receipt validation, recovery-required state and the actual platform durability boundary. Decide whether versioned immutable generations plus a commit pointer or another journaled protocol is appropriate.
+
+**Acceptance:**
+- No caller can interpret a caught persistence error as success.
+- Primary/last-good partial writes have deterministic recovery semantics.
+- Indeterminate is not silently downgraded to failure or success.
+- A backup receipt is tied to the exact persisted artifact and verification result.
+- Commit/audit recursion is avoided.
+
+Do not assume that two independent renames are one transaction.
+
+### W2 — Backup archive measurement and bounded read path
+
+**Work:** run the documented read-only manifest/archive metadata inventory on the trusted host; measure host memory/CPU/disk headroom; design bounded single-open reading for each distinct archive consumer. Keep compressed state archives separate from audit JSON archives.
+
+**Acceptance:**
+- Actual valid archive count, trigger cohorts, size percentiles/maxima, anomalies and measurement date are reported.
+- Host memory limit, baseline/high-water RSS, restore concurrency, parse amplification, CPU and temporary disk budget are measured.
+- Chosen compressed and plaintext limits each have documented legitimate-workload and resource-budget justification.
+- The file descriptor used for digest verification is the same byte stream used for decompression/parse; path replacement cannot substitute different bytes between verify and restore.
+- Input, output, metadata, cumulative read and parsing work are bounded.
+- No legitimate backup is pruned or rewritten to make the measurements pass.
+
+**Blocker:** no access to real backup manifests or host telemetry. Continue design and synthetic tests; do not invent limits.
+
+### W3 — Test-only real-store adapter and baseline fault harness
+
+**Work:** implement only after explicit approval for source edits. Use existing constructor path options and temporary directories; add narrow internal filesystem, backup and remote-effect adapters. Keep adapters unavailable to HTTP/client/environment-controlled selection.
+
+**Acceptance:**
+- Default production dependencies are unchanged when no test adapter is supplied.
+- Every test uses an isolated temporary root and synthetic data.
+- Injected faults are deterministic by operation/path/call ordinal.
+- Remote adapter records attempted effects without contacting real services.
+- Tests prove existing behavior before any production logic change.
+- Test adapters cannot select arbitrary live paths, credentials, identities or providers.
+
+**Current status:** PR #148 is a plan only. No adapter implementation or real-store test execution has been established.
+
+### W4 — Shared candidate transaction and outbox
+
+**Work:** one shared transaction primitive for detached candidate state, staged audit entries, durable outbox enqueue, verified generation commit and state publication. Preserve prior committed state on failure. Remote delivery and durable acknowledgement are subsequent transactions.
+
+**Acceptance:**
+- A failed pre-commit write does not change published state.
+- A commit uncertainty sets recovery-required and blocks later writes.
+- No remote effect is attempted before local commit.
+- A crash after commit but before delivery leaves a pending outbox record.
+- Ambiguous remote acknowledgement retries with the same idempotency key.
+- Receiver acceptance is not duplicated when acknowledgement commit fails.
+- No API returns success for an uncommitted mutation.
+
+**Current status:** PR #147 models these invariants synthetically; it does not implement them in the real store.
+
+### W5 — Caller migration, ordered by risk
+
+Migrate one caller family at a time to the shared primitive. Do not retain route-specific mutable lastPersistError checks as the final contract.
+
+| Order | Caller family | Atomic unit | Required post-commit work |
+|---:|---|---|---|
+| 1 | Owner claim / credential lifecycle | Owner credential, claim state, matching audit and outbox | Profile sync/session issuance only after commit |
+| 2 | Audit/security events | Audit event, retention/index transition and outbox | Remote audit delivery |
+| 3 | Supabase hydration | Validated merged state, conflict records, audit and outbox | Publish seals/state, then permitted outbound sync |
+| 4 | RECOIN and financial ledger writers | Source debit, destination credit, transaction/ledger entry, audit and idempotency receipt | Separately authorized downstream notification |
+| 5 | Checkpoint/encrypted restore | Fully validated restored generation and displaced-record evidence | Publish restored state after verified commit |
+| 6 | Offline reconciliation | Batch mutations, revision and processed transaction receipts | Acknowledge only committed mutations |
+| 7 | Governance/security policy and remaining ordinary mutations | Each domain mutation plus required audit | Dependent integrations after commit |
+
+The order prioritizes identity, audit, external synchronization and financial consistency. It does not authorize Owner credential changes, RECOIN activation, policy changes, restore execution or other protected operations.
+
+**Acceptance:** each family has positive, negative, restart and retry tests; existing authorization, lineage, ownership, freeze and verification rules are unchanged; no family uses a separate incompatible commit protocol.
+
+### W6 — Startup migration and recovery state machine
+
+**Work:** distinguish healthy existing state, migration candidate, corrupt primary, missing primary, last-good candidate, backup candidate, fresh install, recovered-but-uncommitted and recovery-unavailable. Record each candidate and rejection reason. Verification mode must not mutate backup metadata.
+
+**Acceptance:**
+- Failed pre-migration backup means no migration write and no writable migrated state.
+- Only recovered-and-committed or fresh-state-committed outcomes can become writable.
+- Missing primary is not silently treated as first install without a durable install marker and recovery assessment.
+- Candidate selection and candidate commit are separate operations.
+- Rejected candidates have preserved diagnostic reasons.
+- Startup recovery does not modify backup manifests during read-only verification.
+- API write routes and background sync remain gated while recovery is required.
+
+### W7 — Audit archive domain integrity and lifecycle
+
+**Work:** treat audit archive index/chunks as a separate durable domain, with bounded metadata and payload validation, single-open chunk reads, truthful partial-result outcomes, startup inventory, generation-aware backup and coordinated restore.
+
+**Acceptance:**
+- A successful list response cannot conceal missing, corrupt, mismatched or partial chunks.
+- Index IDs, filenames, counts, digests, timestamps, totals and chunk payloads are validated.
+- Limits apply to bytes and parse work, not only returned entry count.
+- State-only backup is never described as complete audit-history backup.
+- Startup inventory is read-only and preserves orphaned/unindexed chunks.
+- Restore never publishes a mixed audit/state generation.
+- No automatic deletion or pruning of uncertain archive data occurs.
+
+### W8 — Independent verification and release gate
+
+**Work:** run the full real-store matrix, existing tests, both TypeScript checks, production build and platform-specific durability tests. Have an independent reviewer inspect exact diffs and exact tested commit.
+
+**Acceptance:**
+- All required tests pass on the exact reviewed head.
+- Reports include pass/fail/skip counts and skipped-case rationale.
+- Restart tests use fresh store instances and real temporary filesystem adapters.
+- Power-loss/directory-flush claims are limited to platform tests that actually establish them.
+- No protected data or live integration was used.
+- Production change, migration, merge and deployment remain separate Owner decisions.
+
+## 5. Consolidated fault-injection matrix
+
+Implement these cases once at the shared adapter/transaction layer and reuse them across caller families, with caller-specific assertions.
+
+| Fault boundary | Required common assertion | Caller-specific assertion |
+|---|---|---|
+| Required pre-operation backup fails | No protected mutation or dependent effect | Owner claim, migration, restore and hydration remain blocked |
+| Backup exists but receipt/checksum/structure fails | Backup rejected; no success | Existing Owner credentials/state remain unchanged |
+| Candidate serialization fails | Prior committed state remains authoritative | No audit/outbox entry for an uncommitted mutation |
+| Generation open/write/flush fails | Explicit not-committed or indeterminate; no publication | API reports retryable recovery condition |
+| Commit pointer update/flush fails | Recovery-required; restart chooses only verified generation | No duplicate transfer/claim on retry |
+| Last-good retention fails | Explicit protocol outcome; no false all-files-committed status | Existing verified generation remains recoverable |
+| Crash after pointer durability, before in-memory publication | Restart recovers committed generation | Operation receipt/audit appears exactly once |
+| Audit staging fails | Entire triggering transaction is not committed | Owner claim/transfer cannot exist without required audit |
+| Outbox delivery fails before receiver acceptance | Pending outbox remains | Retry can deliver |
+| Receiver accepts, acknowledgement commit fails | Same idempotency key is retried; no duplicate receiver effect | Audit/profile/notification is not double-applied |
+| Hydration merge validation fails | Candidate discarded; current state and seals unchanged | No outbound Supabase write |
+| Restore candidate verification fails | Candidate discarded; source and displaced data preserved | No restored state publication |
+| Archive index/chunk changes or is replaced during read | One-open reader consumes one stable opened object | No digest/parse mismatch or partial-success concealment |
+| Audit archive has missing/corrupt/orphaned chunk | Typed degraded/error result and preserved evidence | API cannot return unconditional success |
+
+## 6. Existing finding crosswalk
+
+| Existing finding / work item | Root cause class | Remedy location | Current disposition |
+|---|---|---|---|
+| RE-092 / RE-354 backup failure ignored by callers | Backup result not enforced consistently | PR #146; W1/W3/W5 | Source-confirmed; design/test plan only |
+| RE-255 Owner claim durability | Live credential mutation and success/remote sync without verified commit | PR #146; PR #148 Owner tests; W4/W5 | Source-confirmed; no production fix |
+| RE-256 corrupt recovery commit | Recovery candidate returned after unchecked persistence | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
+| RE-257 missing-primary initialization | Fresh state may be returned after unchecked persistence | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
+| RE-258 swallowed persistence failure | Void persistence API and mutable side-channel error | PR #146; PR #147 synthetic model; W1/W4/W5 | Source-confirmed; synthetic model only |
+| Audit archive read-path integrity | Unbounded index/chunk reads, separate hash/parse opens, success-shaped partial results | PR #146 archive section 13; W7 | Source-confirmed; design only |
+| Startup migration backup gate | Backup failure caught while migration persistence continues | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
+| Audit archive backup/recovery coverage | Separate archive domain omitted from state backup/recovery | PR #146 archive section 15; W7 | Coverage gap confirmed; no live data loss established |
+| Compressed archive allocation and TOCTOU | Full compressed read and verify/reopen sequence | PR #120 candidate; PR #146 archive design; W2 | Partial candidate only; input bound/single-open/measurement unresolved |
+
+This crosswalk assigns no new RE issue IDs. Reconcile the canonical ledger before any new ID or numbered 500-cycle entry.
+
+## 7. Explicit blockers and safe alternatives
+
+| Blocker | What must not happen | Safe next action |
+|---|---|---|
+| Production backup inventory and host telemetry unavailable | Do not guess compressed/plaintext limits or prune archives | Provide read-only measurement procedure to authorized host operator; continue synthetic bounded-reader tests |
+| Owner approval for source edits absent | Do not modify production source or integrate adapters into runtime | Continue review/design; stage adapter implementation for separate approval |
+| Real-store adapter not implemented | Do not describe PR #147 as real-store verification | After approval, implement narrow test-only adapter and run PR #148 matrix in isolated temp directories |
+| Filesystem/power-loss semantics unproven | Do not claim universal crash/power-loss durability from Node unit tests | Test supported target platforms and document guarantees/limitations |
+| Remote receiver idempotency unconfirmed | Do not claim exactly-once remote delivery | Require receiver idempotency contract or expose at-least-once delivery with reconciliation |
+| Audit archive backup coordination not implemented | Do not claim state backups preserve complete audit history | Maintain separate inventory and explicitly report archive coverage as unknown/degraded |
+
+## 8. Current overall acceptance status
+
+- **Source diagnosis:** persistence, startup recovery, archive read-path and audit archive lifecycle defects/coverage gaps are source-confirmed at the cited revisions.
+- **Design:** contracts, archive measurement/single-open design, audit archive findings, startup recovery findings and this matrix are documentation only.
+- **Synthetic protocol tests:** PR #147 has passing CI on its exact synthetic-model head; this is not real-store or production evidence.
+- **Real-store tests:** PR #148 is a plan only; no adapter execution is established.
+- **Archive resource limits:** unresolved until actual backup metadata and host resource measurements are supplied.
+- **Production remediation:** not implemented or approved by this work.
+- **Deployment/data changes:** none authorized or performed by this work.
+
+No new cycle number or RE issue ID is assigned. Production implementation, database changes, backup mutation/pruning, merges and deployments remain separately gated by explicit Owner approval.
