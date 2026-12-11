@@ -180,3 +180,20 @@ test('WILL and sponsorship desktop apps require boolean true capabilities', () =
     can_manage_sponsorship: true,
   }).some((id) => id === 'app:will' || id === 'app:sponsorship'), false);
 });
+
+
+test('Project Progress dashboard is Owner-only in the desktop registry and render path', () => {
+  assert.equal(registryFor('owner', {}).includes('app:project_progress'), true);
+  assert.equal(registryFor('love', {}).includes('app:project_progress'), false);
+  assert.equal(registryFor('restricted', {}).includes('app:project_progress'), false);
+  assert.equal(registryFor('suspended', {}).includes('app:project_progress'), false);
+
+  const desktopSource = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/desktop/DesktopEnvironment.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    desktopSource.includes("app.id === 'app:project_progress' && user.role === 'owner'"),
+    'the desktop render path must independently enforce Owner role'
+  );
+});
