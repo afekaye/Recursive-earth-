@@ -2366,8 +2366,9 @@ async function startServer() {
         confirm_phrase: confirmPhrase,
       });
       if (!out.ok) {
-        res.status(out.status_code || 409).json({
+        res.status(out.persistenceFailed ? 409 : out.status_code || 409).json({
           error: out.error,
+          persistence_failed: out.persistenceFailed === true,
           conflict_report: out.conflict_report || null,
         });
         return;
