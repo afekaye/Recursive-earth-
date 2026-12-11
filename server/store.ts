@@ -2582,7 +2582,51 @@ export class RecursiveEarthStore {
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
       return false;
     }
+
+    type FileSnapshot = { existed: boolean; bytes?: Buffer };
+    const captureFile = (filePath: string): FileSnapshot => {
+      try {
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile()) {
+          throw new Error(`Refusing persistence transaction: ${filePath} is not a regular file.`);
+        }
+        return { existed: true, bytes: fs.readFileSync(filePath) };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          return { existed: false };
+        }
+        throw err;
+      }
+    };
+    const restoreFile = (filePath: string, snapshot: FileSnapshot): void => {
+      if (snapshot.existed) {
+        atomicWriteFile(filePath, snapshot.bytes!);
+      } else if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        const dirFd = fs.openSync(path.dirname(filePath), 'r');
+        try {
+          fs.fsyncSync(dirFd);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EBADF', 'EISDIR'].includes(code || '')) {
+            throw err;
+          }
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      }
+    };
+
+    let primarySnapshot: FileSnapshot | null = null;
+    let lastGoodSnapshot: FileSnapshot | null = null;
     try {
+      // Capture both recovery files before changing either one. Non-regular targets
+      // are rejected up front rather than risking an incomplete rollback.
+      primarySnapshot = captureFile(this.dataFile);
+      if (!options?.skipLastGood) {
+        lastGoodSnapshot = captureFile(this.lastGoodFile);
+      }
+
       const serialized = JSON.stringify(targetState, null, 2);
       atomicWriteFile(this.dataFile, serialized);
       if (!options?.skipLastGood) {
@@ -2592,7 +2636,19 @@ export class RecursiveEarthStore {
       this.lastPersistError = null;
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
+      const originalMessage = err instanceof Error ? err.message : 'Atomic persistence write failed.';
+      let rollbackError: string | null = null;
+      try {
+        if (primarySnapshot) restoreFile(this.dataFile, primarySnapshot);
+        if (lastGoodSnapshot) restoreFile(this.lastGoodFile, lastGoodSnapshot);
+      } catch (rollbackErr) {
+        rollbackError = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
+        this.persistenceBlockedOnCorruption = true;
+      }
+
+      const msg = rollbackError
+        ? `${originalMessage}; exact-file rollback failed: ${rollbackError}. Persistence is now blocked pending recovery.`
+        : `${originalMessage}; original persistence files were restored.`;
       this.lastPersistError = msg;
       if (this.state) {
         this.pushAuditNoPersist(this.state, {
