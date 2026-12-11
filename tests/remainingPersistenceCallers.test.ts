@@ -389,3 +389,30 @@ test('AT-123: WILL session insertion returns failure and restores the session li
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-124: SSRF guard remains fail-closed when its security audit cannot be durably committed', () => {
+  const f = fixture();
+  try {
+    const actor = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeAudit = structuredClone(internals.state.audit_logs || []);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.evaluateConnectionRequest({
+      direction: 'internal_to_external',
+      source_kind: 'core_sector',
+      source_id: 'synthetic-source-sector',
+      target_kind: 'external_service',
+      target_id: 'at-124-private-target',
+      external_uri: 'http://127.0.0.1/admin',
+    }, actor));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.allowed, false);
+    assert.equal(attempt.result.decision, 'blocked_by_ssrf_guard');
+    assert.match(attempt.result.reasons.join(' '), /private-network SSRF boundary/);
+    assert.deepEqual(internals.state.audit_logs || [], beforeAudit);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
