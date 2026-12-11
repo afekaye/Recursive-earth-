@@ -3500,3 +3500,94 @@ test('AT-9003: checkpoint restore refusal stays enforced when its audit cannot b
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-128: failed encrypted restore rolls back audit memory and durably records only the failure', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-audit-rollback-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const backupRoot = path.join(root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string }> };
+    stagedEncryptedImports: Map<string, {
+      stageId: string;
+      backupId: string;
+      stagedDir: string;
+      stagedFilePath: string;
+      payloadSha256: string;
+      expiresAtMs: number;
+      preview: unknown;
+    }>;
+  };
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+  const stagedDir = path.join(root, 'staged-import');
+  fs.mkdirSync(stagedDir, { recursive: true });
+  const stagedFilePath = path.join(stagedDir, 'payload.json');
+  const stagedRaw = fs.readFileSync(dataFile, 'utf8');
+  fs.writeFileSync(stagedFilePath, stagedRaw);
+  const stageId = 'at-128-staged-restore';
+  const backupId = 'at-128-backup';
+  internals.stagedEncryptedImports.set(stageId, {
+    stageId,
+    backupId,
+    stagedDir,
+    stagedFilePath,
+    payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
+    expiresAtMs: Date.now() + 60_000,
+    preview: {},
+  });
+
+  const originalRename = fs.renameSync;
+  let primaryRenameCount = 0;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (String(newPath) === dataFile) {
+        primaryRenameCount += 1;
+        if (!injected && primaryRenameCount === 3) {
+          injected = true;
+          const error = new Error('Injected encrypted restore candidate failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.confirmEncryptedBackupRestore({
+      stageId,
+      confirmPhrase: 'CONFIRM RESTORE LIVE STATE',
+      expectedBackupId: backupId,
+      owner,
+    });
+
+    assert.equal(injected, true, 'the restore-candidate primary write must fail after approval and pre-op audit commits');
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as {
+      audit_logs: Array<{ event_type: string }>;
+    };
+    const persistedLastGood = JSON.parse(fs.readFileSync(`${dataFile}.last-good`, 'utf8')) as {
+      audit_logs: Array<{ event_type: string }>;
+    };
+    assert.ok(
+      persisted.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_FAILED'),
+      'failed restore must be recorded durably after exact rollback'
+    );
+    assert.equal(
+      persisted.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_APPROVED'),
+      false,
+      'aborted restore approval must not remain in the restored audit history'
+    );
+    assert.deepEqual(internals.state.audit_logs, persisted.audit_logs, 'in-memory audit history must match durable primary state');
+    assert.deepEqual(persistedLastGood.audit_logs, persisted.audit_logs, 'last-good must match the durable failed-restore audit state');
+    assert.notDeepEqual(fs.readFileSync(dataFile), beforePrimary, 'durable failure audit is committed after rollback');
+    assert.notDeepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good is advanced only with the durable failure audit');
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
