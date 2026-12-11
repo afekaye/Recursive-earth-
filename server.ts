@@ -263,7 +263,7 @@ async function startServer() {
   const reconcileJsonParser = createOfflineReconcileJsonParser();
   const largeImportJsonParser = express.json({ limit: '64mb' });
   app.use((req, res, next) => {
-    const reqPath = req.path.toLowerCase().replace(/\\/+$/, '');
+    const reqPath = req.path.toLowerCase().replace(/\/+$/, '');
     if (req.method === 'POST' && reqPath === '/api/owner/backups/import/preview') {
       next();
       return;
