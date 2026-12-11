@@ -3705,7 +3705,10 @@ export class RecursiveEarthStore {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
     }
-    if (actor.role !== 'owner' && (desc.owner_id !== actor.id || desc.access_policy === 'owner_only')) {
+    if (
+      actor.role !== 'owner' &&
+      !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
+    ) {
       this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
@@ -4083,7 +4086,10 @@ export class RecursiveEarthStore {
     }
 
     const isOwner = actor.role === 'owner';
-    if (!isOwner && (desc.owner_id !== actor.id || desc.access_policy === 'owner_only')) {
+    if (
+      !isOwner &&
+      !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
+    ) {
       const audit = this.pushAuditNoPersist(this.state, {
         actor_id: actor.id,
         actor_email: actor.email,
