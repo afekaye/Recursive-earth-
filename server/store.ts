@@ -9875,16 +9875,6 @@ export class RecursiveEarthStore {
         this.descendantSeals.set(d.id, signDescendantManifest(d));
       }
       const msg = err instanceof Error ? err.message : 'Encrypted backup restoration failed.';
-      const failureAuditEntry: Omit<AuditLogEntry, 'id' | 'created_at'> = {
-        actor_id: owner.id,
-        actor_email: owner.email,
-        event_type: 'BACKUP_RESTORE_FAILED',
-        severity: 'critical',
-        resource_type: 'encrypted_backup',
-        resource_id: staged.backupId,
-        outcome: 'denied',
-        details: `Encrypted backup restoration failed for ${staged.backupId}: ${msg}`,
-      };
       // Restore each original file independently and verify its exact SHA-256.
       // Never call persistToDisk here: it may be blocked by corruption protection,
       // serializes mutable state, and must not promote a failed candidate to .last-good.
@@ -9923,40 +9913,25 @@ export class RecursiveEarthStore {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
         this.lastPersistError = previousPersistError;
         this.lastPersistAt = previousPersistAt;
-        // Keep the approval and pre-operation backup records in the rollback
-        // history, then commit the failure event from that state. The durable
-        // wrapper only synchronizes remotely after the local write succeeds.
-        const rollbackAuditMap = new Map<string, AuditLogEntry>();
-        for (const entry of this.state.audit_logs || []) rollbackAuditMap.set(entry.id, entry);
-        for (const entry of [...restoreAuditHistory, ...persistenceDiagnostics]) {
-          rollbackAuditMap.set(entry.id, entry);
-        }
-        this.state.audit_logs = Array.from(rollbackAuditMap.values()).sort((a, b) =>
-          a.created_at < b.created_at ? 1 : -1
-        );
-        const failureAudit = this.recordAuditDurably(failureAuditEntry);
-        if (!failureAudit.persisted) {
-          // If the failure event itself cannot be committed, restore the exact
-          // pre-operation memory snapshot and retain only the local diagnostic.
-          const diagnostic = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
-          this.state = previousState;
-          if (diagnostic && !this.state.audit_logs.some((entry) => entry.id === diagnostic.id)) {
-            this.state.audit_logs.unshift(diagnostic);
+        // Exact pre-operation bytes are the recovery contract. Retain the failed
+        // write diagnostic in memory, but do not create or remotely publish an
+        // audit event that cannot be committed without changing those bytes.
+        for (const entry of persistenceDiagnostics) {
+          if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
+            this.state.audit_logs.unshift(entry);
           }
-          persistenceFailure = true;
         }
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
         persistenceFailure = true;
-        // Disk state is uncertain: retain local evidence only and never publish
-        // an uncommitted failure audit to the remote audit sink.
-        for (const entry of [...restoreAuditHistory, ...persistenceDiagnostics]) {
+        // Disk state is uncertain: retain local diagnostics only and never publish
+        // an uncommitted restore-failure audit to the remote audit sink.
+        for (const entry of persistenceDiagnostics) {
           if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
-            this.state.audit_logs.push(entry);
+            this.state.audit_logs.unshift(entry);
           }
         }
-        this.pushAuditNoPersist(this.state, failureAuditEntry);
       }
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
