@@ -108,6 +108,19 @@ Guardrails:
 - Retry with the same transaction idempotency key must not debit or credit twice.
 - No real wallets, balances, transfers, issuance, or Supabase data are used.
 
+
+### E. Session revocation and security-sensitive authorization mutations
+
+- Successful SID revocation survives a fresh RecursiveEarthStore instance and rejects the same signed token when the stable signing secret is unchanged.
+- Inject revocation persistence failure before any bytes are written; the logout handler must not return success, the SID must remain denied in the current process, and the failure must be explicit.
+- Inject failure between primary and last-good writes and at commit-pointer/flush verification; no success-shaped logout response is allowed.
+- Verify the project archive cookie/bearer authentication path and normal requireAuth path both consult the same durable revocation authority.
+- Demonstrate the residual limitation explicitly: if the only durable revocation write fails and the process then terminates, a process-local deny overlay is lost. The production design must use an independent durable revocation authority or a separately verified global invalidation/recovery procedure; do not claim cross-restart revocation from an uncommitted tombstone.
+- Password reset/change with an active token must advance a durable per-user auth generation or revoke all active sessions according to the approved policy. A failed credential commit must not publish the new credential, invalidate only some sessions, or sync a profile remotely.
+- Role suspension, permission removal, IP-exception revocation, connection-channel revocation/block/suspension, OS-profile revocation, Anti-RE policy tightening, and actor-isolation changes must not report success until their state and required audit/outbox data are committed.
+- For each injected failure, assert no dependent profile/policy/audit remote call occurs before the local commit; test the exact HTTP response and fresh-store restart behavior.
+- Use synthetic users, random synthetic SIDs and isolated temporary directories only. Never use real Owner credentials, live bearer tokens, production IP exceptions, live connection channels, production OS profiles, or real Supabase rows.
+
 ## 5. Crash and durability boundaries
 
 Test separately:
