@@ -2669,7 +2669,7 @@ async function startServer() {
     const notes = typeof req.body?.notes === 'string' ? req.body.notes : '';
     const out = store.declareLaunchStatus(nextStatus, notes, owner);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.json(out);
