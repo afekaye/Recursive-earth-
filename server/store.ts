@@ -5861,7 +5861,7 @@ export class RecursiveEarthStore {
       target_model: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string } {
+  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
     }
@@ -5940,6 +5940,7 @@ export class RecursiveEarthStore {
       },
     };
 
+    const previousState = structuredClone(this.state);
     const spec = scenarios[input.scenario_type] || scenarios.failure_cascade;
     const run: SandboxSimulationRun = {
       id: crypto.randomUUID(),
@@ -5974,9 +5975,9 @@ export class RecursiveEarthStore {
       dedupeKey: `neg-sb:${run.id}`,
       issuance_category: 'negative_intelligence',
       intelligence_pool_id: 'wallet-intel-negative',
-    });
+    }, { skipPersist: true });
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'NEGATIVE_SANDBOX_EXECUTED',
@@ -5986,7 +5987,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Executed isolated NEGATIVE sandbox "${run.title}" (resilience=${run.resilience_score}%, production_data_touched=false).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'NEGATIVE sandbox run was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, simulation: run };
   }
 
@@ -5994,6 +5999,7 @@ export class RecursiveEarthStore {
     input: { title: string; topic: string; evaluation_scope?: BalanceEvaluationScope; target_ref?: string },
     actor: EcosystemUser
   ): BalanceComparisonReport {
+    const previousState = structuredClone(this.state);
     const scope: BalanceEvaluationScope =
       input.evaluation_scope === 'individual' || input.evaluation_scope === 'sector'
         ? input.evaluation_scope
@@ -6052,7 +6058,7 @@ export class RecursiveEarthStore {
       dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
       issuance_category: 'balance_intelligence',
       intelligence_pool_id: 'wallet-intel-balance',
-    });
+    }, { skipPersist: true });
 
     const report: BalanceComparisonReport = {
       id: reportId,
@@ -6100,7 +6106,7 @@ export class RecursiveEarthStore {
       this.state.balance_reports = this.state.balance_reports.slice(0, 50);
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'BALANCE_EVALUATION_CREATED',
@@ -6110,7 +6116,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `BALANCE (${scope}) neutral observer generated "${report.title}" (recoin=${recoinOut.awardedAmount}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'BALANCE evaluation was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
+    void syncAuditLogToSupabase(audit);
     return report;
   }
 
