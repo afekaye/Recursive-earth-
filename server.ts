@@ -556,8 +556,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      store.revokeSession(req.sessionId);
+    if (!req.sessionId || !store.revokeSession(req.sessionId)) {
+      res.status(409).json({
+        error: 'Logout could not be committed to durable session-revocation storage. The session remains active; please retry.',
+      });
+      return;
     }
     clearArchiveSessionCookie(res);
     res.json({ ok: true });
