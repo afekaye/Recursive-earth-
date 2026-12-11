@@ -377,6 +377,8 @@ export type SyncStatusState =
 
 export interface OfflineMutation {
   id: string;
+  /** Authenticated account that originally authored this queued mutation. */
+  actor_id: string;
   transaction_id?: string;
   base_revision?: number;
   retry_count?: number;
