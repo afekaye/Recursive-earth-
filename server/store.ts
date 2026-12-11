@@ -9670,7 +9670,7 @@ export class RecursiveEarthStore {
     confirmPhrase: string;
     expectedBackupId?: string;
     owner: EcosystemUser;
-  }): { ok: boolean; result?: EncryptedRestoreResult; error?: string } {
+  }): { ok: boolean; result?: EncryptedRestoreResult; error?: string; persistenceFailed?: boolean } {
     const { stageId, confirmPhrase, expectedBackupId, owner } = params;
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may approve backup restoration.' };
@@ -9712,6 +9712,7 @@ export class RecursiveEarthStore {
     const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
+    let persistenceFailure = false;
 
     try {
       this.recordAudit({
@@ -9734,6 +9735,7 @@ export class RecursiveEarthStore {
         `confirmEncryptedBackupRestore(${staged.backupId})`
       );
       if (!preRestoreBackup) {
+        persistenceFailure = true;
         this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
@@ -9746,6 +9748,7 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: true,
           error: 'Aborted restoration because mandatory pre-restore local backup failed.',
         };
       }
@@ -9793,6 +9796,7 @@ export class RecursiveEarthStore {
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
 
       // Phase 1: Write primary state file ONLY; leave .last-good and this.state untouched until verified
+      persistenceFailure = true;
       const primaryCommitted = this.persistToDisk(restoredCandidate, {
         skipLastGood: true,
         allowRestoreCommit: true,
@@ -9909,9 +9913,10 @@ export class RecursiveEarthStore {
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
+        persistenceFailure = true;
       }
       void syncAuditLogToSupabase(failAudit);
-      return { ok: false, error: msg };
+      return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
       try {
         fs.rmSync(staged.stagedDir, { recursive: true, force: true });
