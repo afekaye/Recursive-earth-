@@ -3989,7 +3989,7 @@ export class RecursiveEarthStore {
       protected_resources?: string[];
     },
     actor: EcosystemUser
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3998,7 +3998,7 @@ export class RecursiveEarthStore {
 
     const isOwner = actor.role === 'owner';
     if (!isOwner && desc.owner_id !== actor.id) {
-      this.recordAudit({
+      const audit = this.pushAuditNoPersist(this.state, {
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_DESCENDANT_POLICY_EDIT',
@@ -4011,6 +4011,8 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Only the Original Owner or creator can alter descendant policies.' };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousSeal = this.descendantSeals.get(desc.id) || null;
     if (patch.access_policy && ['owner_only', 'authorized_loves', 'sector_scoped'].includes(patch.access_policy)) {
       desc.access_policy = patch.access_policy;
     }
@@ -4057,9 +4059,20 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Updated policy on "${desc.name}" (access=${desc.access_policy}, exportLocked=${desc.export_locked}).`,
     });
-    this.persistToDisk();
-    void syncDescendantToSupabase(desc);
-    return { ok: true, descendant: desc };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      if (previousSeal) this.descendantSeals.set(desc.id, previousSeal);
+      else this.descendantSeals.delete(desc.id);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Descendant policy update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    const committedDescendant = this.getDescendantById(desc.id);
+    if (committedDescendant) void syncDescendantToSupabase(committedDescendant);
+    return { ok: true, descendant: committedDescendant || undefined };
   }
 
   // ---------------------------------------------------------------------------
@@ -4496,7 +4509,7 @@ export class RecursiveEarthStore {
       notes?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; error?: string; persistenceFailed?: boolean } {
     const evaluation = this.evaluateConnectionRequest(input, actor);
     const now = new Date().toISOString();
     const isOwner = actor.role === 'owner';
@@ -4555,11 +4568,20 @@ export class RecursiveEarthStore {
       notes: input.notes?.trim() || evaluation.reasons[0] || '',
     };
 
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.connection_channels)) {
       this.state.connection_channels = [];
     }
     this.state.connection_channels.unshift(channel);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        evaluation,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Connection channel registration was not committed to durable storage.',
+      };
+    }
     return { ok: evaluation.allowed, channel, evaluation };
   }
 
