@@ -2812,3 +2812,46 @@ test('AT-90: failed read-permission denial diagnostic restores the channel witho
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-90: failed offline descendant replay preserves failure diagnostics and does not mark transaction processed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ name: string }>;
+      audit_logs: Array<{ event_type: string }>;
+      processed_tx_ids?: string[];
+      sync_revisions: { descendants: number };
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const transactionId = 'at-90-offline-descendant-transaction';
+  const mutations = [{
+    id: 'at-90-offline-mutation',
+    transaction_id: transactionId,
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'AT-90 offline descendant', purpose: 'Failure injection test.' },
+    base_revision: internals.state.sync_revisions.descendants,
+  }] as unknown as Parameters<RecursiveEarthStore['reconcileOfflineMutations']>[0];
+
+  try {
+    const { result, injected } = withPrimaryRenameFailure(
+      dataFile,
+      () => store.reconcileOfflineMutations(mutations, owner),
+    );
+    assert.equal(injected, true);
+    assert.equal(result.results[0]?.status, 'error');
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.equal(internals.state.descendants.some((item) => item.name === 'AT-90 offline descendant'), false);
+    assert.equal(internals.state.processed_tx_ids?.includes(transactionId) ?? false, false);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as typeof internals.state;
+    assert.ok(persisted.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.equal(persisted.descendants.some((item) => item.name === 'AT-90 offline descendant'), false);
+    assert.equal(persisted.processed_tx_ids?.includes(transactionId) ?? false, false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
