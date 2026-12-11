@@ -538,6 +538,40 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
   }
 });
 
+test('WS-2.3: duplicate transaction IDs in one batch are rejected before any colliding mutation applies', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-tx-collision-');
+  try {
+    const startRevision = store.getCurrentDescendantSyncRevision();
+    const beforeCount = store.listDescendantsForUser(owner).length;
+    const transactionId = `tx-collision-${crypto.randomUUID()}`;
+    const results = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-collision-a', actor_id: owner.id, transaction_id: transactionId,
+          base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+          payload: { name: 'Collision Candidate A', purpose: 'Must not be applied.' },
+          created_at: new Date().toISOString(), label: 'Collision A',
+        },
+        {
+          id: 'mut-collision-b', actor_id: owner.id, transaction_id: transactionId,
+          base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+          payload: { name: 'Collision Candidate B', purpose: 'Must not be applied.' },
+          created_at: new Date().toISOString(), label: 'Collision B',
+        },
+      ],
+      owner
+    );
+
+    assert.equal(results.results.length, 2);
+    assert.deepEqual(results.results.map((item) => item.status), ['conflict_review', 'conflict_review']);
+    assert.ok(results.results.every((item) => item.message.includes('Duplicate transaction_id')));
+    assert.equal(store.listDescendantsForUser(owner).length, beforeCount, 'neither colliding payload may create a descendant');
+    assert.equal(store.getCurrentDescendantSyncRevision(), startRevision, 'collision rejection must not advance the sync revision');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.3: offline queued descendant evolution is replayed through the server authorization path', () => {
   const { dir, store, owner } = createIsolatedStore('re-ws2-offline-evolve-');
   try {
