@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  createBackupBundle,
+  MAX_BACKUP_PLAINTEXT_BYTES,
+  verifyBackupRestorability,
+} from '../server/backupManager.ts';
+import { RecursiveEarthStore } from '../server/store.ts';
+
+function isolatedBackupState() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-integrity-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const backupRoot = path.join(root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const state = (store as unknown as { state: unknown }).state;
+  const backupDir = path.join(backupRoot, 'local');
+  return { root, state, backupDir };
+}
+
+test('AT-25: newly published backup is read back and independently verified before return', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-25 publication verification',
+    });
+
+    assert.ok(manifest.last_verified_at, 'published manifest must record verification time');
+    assert.ok(manifest.last_verification?.valid_and_recoverable);
+    const verification = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(verification.valid_and_recoverable, true);
+    assert.equal(verification.state_checksum_ok, true);
+    assert.equal(verification.counts_match_manifest, true);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-26: archive tampering is rejected by independent read-back verification', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-26 tamper detection',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    const bytes = fs.readFileSync(archivePath);
+    bytes[bytes.length - 1] = bytes[bytes.length - 1] ^ 0xff;
+    fs.writeFileSync(archivePath, bytes);
+
+    const verification = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(verification.valid_and_recoverable, false);
+    assert.equal(verification.archive_checksum_ok, false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-27: manifest-declared oversized plaintext is rejected before decompression', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-27 decompression bound',
+    });
+    const manifestPath = path.join(fixture.backupDir, `${manifest.id}.manifest.json`);
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    parsed.raw_bytes = MAX_BACKUP_PLAINTEXT_BYTES + 1;
+    fs.writeFileSync(manifestPath, JSON.stringify(parsed));
+
+    const verification = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(verification.valid_and_recoverable, false);
+    assert.equal(verification.manifest_ok, false);
+    assert.ok(verification.errors.some((error) => error.includes('Manifest')));
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-28: backup archive digest is SHA-256 and the generated identifier is unique', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const first = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-28 first',
+    });
+    const second = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-28 second',
+    });
+    assert.notEqual(first.id, second.id);
+    const archive = fs.readFileSync(path.join(fixture.backupDir, first.archive_filename));
+    assert.equal(crypto.createHash('sha256').update(archive).digest('hex'), first.archive_sha256);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
