@@ -423,6 +423,53 @@ function makePersistenceIsolationDescendant(
   };
 }
 
+test('connection gateway denies a hidden descendant used as the target endpoint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-target-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    const visibleSector = internal.state.sectors.find((sector) =>
+      sector.access_policy !== 'owner_only' && sector.status !== 'archived'
+    );
+    assert.ok(ownerOnlySector && visibleSector, 'seeded hidden and visible sector fixtures must exist');
+
+    const hiddenTarget = makePersistenceIsolationDescendant(
+      'hidden-target-gateway-regression',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hiddenTarget);
+
+    const attempt = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: visibleSector.id,
+      target_kind: 'descendant_app',
+      target_id: hiddenTarget.id,
+    }, steward);
+
+    assert.equal(attempt.allowed, false, 'a hidden descendant must not be reachable as a gateway target');
+    assert.equal(attempt.decision, 'blocked_by_descendant_isolation');
+    assert.ok(
+      attempt.reasons.some((reason) => reason.includes('not visible')),
+      'the denial must identify the target descendant visibility boundary'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('hidden descendant launch stays denied and reports audit persistence failure', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-launch-persistence-'));
   const dataFile = join(root, 'state.json');
