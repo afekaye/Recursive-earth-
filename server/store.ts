@@ -8085,6 +8085,7 @@ export class RecursiveEarthStore {
       current_revision: number;
     }[];
     current_revision: number;
+    audit_persisted?: boolean;
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
@@ -8281,7 +8282,7 @@ export class RecursiveEarthStore {
     }
 
     const finalRev = this.state.sync_revisions?.descendants || 1;
-    this.recordAudit({
+    const audit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'OFFLINE_SYNC_RECONCILED',
@@ -8295,6 +8296,7 @@ export class RecursiveEarthStore {
     return {
       results,
       current_revision: finalRev,
+      audit_persisted: audit.persisted,
     };
   }
 
@@ -9355,7 +9357,7 @@ export class RecursiveEarthStore {
   public createManualBackup(
     owner: EcosystemUser,
     note?: string
-  ): { ok: boolean; backup?: BackupManifest; error?: string } {
+  ): { ok: boolean; backup?: BackupManifest; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may create manual backups.' };
     }
@@ -9368,7 +9370,7 @@ export class RecursiveEarthStore {
         reason: 'Manual Owner-initiated verified local backup.',
         note: typeof note === 'string' ? note : null,
       });
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_CREATED',
@@ -9378,10 +9380,10 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner created manual backup ${backup.id} (${backup.compressed_bytes}B gzip, ${backup.counts.descendants} descendants, ${backup.counts.version_history_total} versions).`,
       });
-      return { ok: true, backup };
+      return { ok: true, backup, audit_persisted: audit.persisted };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Manual backup creation failed.';
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_CREATE_FAILED',
@@ -9391,20 +9393,21 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Manual backup creation failed: ${msg}`,
       });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, audit_persisted: audit.persisted };
     }
   }
 
   public verifyBackupById(
     backupId: string,
     owner: EcosystemUser
-  ): { ok: boolean; report?: BackupVerificationReport; error?: string } {
+  ): { ok: boolean; report?: BackupVerificationReport; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may verify backups.' };
     }
     const report = verifyBackupRestorability(backupId, this.localBackupDir);
+    let auditPersisted = false;
     if (report.valid_and_recoverable) {
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_VERIFIED',
@@ -9414,8 +9417,9 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Verified backup ${backupId} restorability (SHA-256, gzip, isolated tmpdir round-trip, and structure invariants passed).`,
       });
+      auditPersisted = audit.persisted;
     } else {
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_VERIFICATION_FAILED',
@@ -9425,11 +9429,13 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Backup verification failed for ${backupId}: ${report.errors.join(' | ') || 'unknown failure'}`,
       });
+      auditPersisted = audit.persisted;
     }
     return {
       ok: report.valid_and_recoverable,
       report,
       error: report.valid_and_recoverable ? undefined : report.errors.join(' | '),
+      audit_persisted: auditPersisted,
     };
   }
 
@@ -9474,7 +9480,7 @@ export class RecursiveEarthStore {
   public exportEncryptedBackup(
     owner: EcosystemUser,
     passphrase: string
-  ): { ok: boolean; filename?: string; bundle?: EncryptedBackupBundle; error?: string } {
+  ): { ok: boolean; filename?: string; bundle?: EncryptedBackupBundle; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may export encrypted backups.' };
     }
@@ -9484,7 +9490,7 @@ export class RecursiveEarthStore {
         passphrase,
       });
       this.lastEncryptedExportAt = bundle.created_at;
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_EXPORTED',
@@ -9498,10 +9504,11 @@ export class RecursiveEarthStore {
         ok: true,
         filename: `${bundle.backup_id}.rebackup.json`,
         bundle,
+        audit_persisted: audit.persisted,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Encrypted backup export failed.';
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_EXPORT_FAILED',
@@ -9511,7 +9518,7 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Encrypted backup export failed: ${msg}`,
       });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, audit_persisted: audit.persisted };
     }
   }
 
@@ -9525,6 +9532,7 @@ export class RecursiveEarthStore {
     preview?: StagedImportPreview;
     verification?: BackupVerificationReport;
     error?: string;
+    audit_persisted?: boolean;
   } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may import backups.' };
@@ -9556,7 +9564,7 @@ export class RecursiveEarthStore {
         !isolated.payloadSha256
       ) {
         const msg = isolated.error || 'Encrypted backup decryption/validation failed.';
-        this.recordAudit({
+        const audit = this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'BACKUP_IMPORT_FAILED',
@@ -9566,7 +9574,7 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: `Encrypted backup import verification failed: ${msg}`,
         });
-        return { ok: false, verification: isolated.verification, error: msg };
+        return { ok: false, verification: isolated.verification, error: msg, audit_persisted: audit.persisted };
       }
 
       const diff = buildBackupImportDiff(this.state, isolated.state);
@@ -9598,7 +9606,7 @@ export class RecursiveEarthStore {
       });
       this.pruneExpiredStagedImports();
 
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_IMPORT_VERIFIED',
@@ -9609,7 +9617,7 @@ export class RecursiveEarthStore {
         details: `Decrypted and verified encrypted backup ${isolated.bundle.backup_id} in isolated staging (${stageId}); awaiting explicit Owner confirmation before live state changes.`,
       });
 
-      return { ok: true, preview };
+      return { ok: true, preview, audit_persisted: audit.persisted };
     } finally {
       this.importPreviewInFlight = false;
     }
