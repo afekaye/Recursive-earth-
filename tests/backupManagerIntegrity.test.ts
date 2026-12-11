@@ -2915,7 +2915,7 @@ test('AT-94: failed offline descendant replay remains rejected after reopening t
 });
 
 
-test('AT-98: failed restore-candidate primary write is detected by its explicit commit result and preserves both recovery files', () => {
+test('AT-110: failed restore-candidate primary write is detected by its explicit commit result and preserves both recovery files', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const lastGoodFile = `${dataFile}.last-good`;
@@ -3005,7 +3005,7 @@ test('AT-96: successful local authentication fails closed when its security audi
 });
 
 
-test('AT-97: protected policy mutation aborts when its pre-operation backup audit cannot be durably committed', () => {
+test('AT-111: protected policy mutation aborts when its pre-operation backup audit cannot be durably committed', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const store = new RecursiveEarthStore({
