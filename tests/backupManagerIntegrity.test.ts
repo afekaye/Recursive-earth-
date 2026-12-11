@@ -658,3 +658,62 @@ test('AT-42: failed RECOIN policy persistence rolls back all policy fields', () 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-43: failed RECOIN transfer persistence restores balances and ledger atomically', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'recoin-transfer-state.json'),
+    backupRoot: path.join(fixture.root, 'recoin-transfer-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      users: Array<{ role: string; id: string; email: string; display_name: string }>;
+      recoin_wallets: Array<{ id: string; owner_type: string; earned_balance: number; balance: number; generosity_balance: number; frozen: boolean }>;
+      recoin_ledger: Array<Record<string, unknown>>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    persistToDisk: () => boolean;
+  };
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const sourceWallet = internals.state.recoin_wallets.find((wallet) => wallet.id === `wallet-user-${owner.id}`);
+  const treasury = internals.state.recoin_wallets.find((wallet) => wallet.owner_type === 'treasury');
+  assert.ok(sourceWallet && treasury);
+  sourceWallet.earned_balance = 100;
+  sourceWallet.balance = 100;
+  assert.equal(internals.persistToDisk(), true, 'fixture balance must be durably seeded before fault injection');
+
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected RECOIN transfer rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.transferRecoin(
+      { to_wallet_id: treasury.id, amount: 25, note: 'AT-43 atomic transfer' },
+      owner as never
+    );
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected RECOIN transfer rename failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'source/destination balances and ledger must be rolled back');
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
