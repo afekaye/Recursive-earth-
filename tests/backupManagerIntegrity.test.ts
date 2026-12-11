@@ -1684,6 +1684,7 @@ test('AT-68: failed remote hydration-conflict acceptance restores descendant dat
     };
     descendantSeals: Map<string, unknown>;
   };
+  if (!Array.isArray(internals.state.sync_conflicts)) internals.state.sync_conflicts = [];
   const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
   const local = internals.state.descendants[0];
   assert.ok(local, 'fixture must contain a descendant');
@@ -1787,7 +1788,10 @@ test('AT-70: failed checkpoint restoration restores state, wallet changes, and d
       audit_logs: Array<{ event_type: string }>;
     };
     descendantSeals: Map<string, unknown>;
+    createPreOperationBackup: (...args: unknown[]) => unknown;
   };
+  // Isolate the restore commit failure from the separately tested pre-operation backup/audit commit.
+  internals.createPreOperationBackup = () => ({ id: 'at-70-pre-restore-backup' });
   const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
   const local = internals.state.descendants[0];
   assert.ok(local, 'fixture must contain a descendant');
