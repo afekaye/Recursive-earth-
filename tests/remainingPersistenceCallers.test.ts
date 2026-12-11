@@ -1113,3 +1113,37 @@ test('AT-136: offline replay returns its original durable receipt after restart 
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-137: connection channel registration propagates a failed policy audit while keeping the channel blocked', () => {
+  const f = fixture();
+  try {
+    const steward = f.store.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.registerConnectionChannel({
+      name: 'AT-137 denied external channel',
+      direction: 'internal_to_external',
+      source_kind: 'core_sector',
+      source_id: '20000000-0000-4000-8000-000000000001',
+      source_label: 'Synthetic source sector',
+      target_kind: 'external_service',
+      target_id: 'at-137-external-target',
+      target_label: 'Synthetic external target',
+      data_scope: 'metadata only',
+      can_read: true,
+      can_write: false,
+    }, steward));
+
+    assert.equal(attempt.injected, true, 'policy denial audit write must be the injected failure');
+    assert.equal(attempt.result.ok, false, 'external integration must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'registration must propagate the failed policy audit');
+    assert.equal(attempt.result.evaluation.persistenceFailed, true);
+    assert.equal(attempt.result.channel?.status, 'blocked', 'a failed audit must never produce an approved channel');
+    const persisted = JSON.parse(fs.readFileSync(f.dataFile, 'utf8')) as {
+      connection_channels?: Array<{ id: string; status: string }>;
+    };
+    const saved = persisted.connection_channels?.find((item) => item.id === attempt.result.channel?.id);
+    assert.equal(saved?.status, 'blocked', 'only the blocked channel state may be committed');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
