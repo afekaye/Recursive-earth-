@@ -913,7 +913,7 @@ test('hidden descendant bridge stays denied and rolls back incident state when p
   }
 });
 
-test('unauthorized descendant policy edit stays denied and reports audit persistence failure', () => {
+test('AT-136: unauthorized descendant policy edit stays denied and reports audit persistence failure', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-policy-persistence-'));
   const dataFile = join(root, 'state.json');
   try {
@@ -971,7 +971,7 @@ test('unauthorized descendant policy edit stays denied and reports audit persist
   }
 });
 
-test('hidden descendant gateway denial reports failed durable audit persistence', () => {
+test('AT-137: hidden descendant gateway denial reports failed durable audit persistence', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-gateway-persistence-'));
   const dataFile = join(root, 'state.json');
   try {
