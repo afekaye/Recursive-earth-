@@ -8,6 +8,7 @@ import type {
   AfekayeSession,
   QuantumExperimentRecord,
   ReverseEngineeringCase,
+  UserPermissions,
 } from '../src/types/recursiveEarth.ts';
 
 function fixture() {
@@ -129,6 +130,90 @@ test('AT-115: AFEKAYE session insertion rolls back and reports false when primar
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result, false);
     assertFailedRecordCommit(f.dataFile, beforeDisk, internals.state, 'afekaye_sessions', session.id);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-116: Owner user provisioning reports persistence failure and rolls back user and wallet state', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeUsers = (internals.state.users as Array<{ id: string }>).length;
+    const beforeWallets = (internals.state.recoin_state as { wallets: unknown[] }).wallets.length;
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.createLoveUser({
+      email: 'at-116@example.invalid',
+      display_name: 'AT-116 synthetic',
+      role: 'love',
+      clearance_tier: 1,
+      password: 'synthetic-test-password',
+      permissions: {} as UserPermissions,
+      actor: owner,
+    }));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal((internals.state.users as Array<{ id: string }>).length, beforeUsers);
+    assert.equal((internals.state.users as Array<{ email: string }>).some((user) => user.email === 'at-116@example.invalid'), false);
+    assert.equal((internals.state.recoin_state as { wallets: unknown[] }).wallets.length, beforeWallets);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-117: Owner user governance reports persistence failure and restores prior permissions', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const created = f.store.createLoveUser({
+      email: 'at-117@example.invalid',
+      display_name: 'AT-117 synthetic',
+      role: 'love',
+      clearance_tier: 1,
+      password: 'synthetic-test-password',
+      permissions: {} as UserPermissions,
+      actor: owner,
+    });
+    assert.equal(created.ok, true);
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeUser = structuredClone(
+      (internals.state.users as Array<{ id: string }>).find((user) => user.id === created.user!.id)
+    );
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.updateUserGovernance(
+      created.user!.id,
+      { permissions: { can_use_will: true } },
+      owner
+    ));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    const afterUser = (internals.state.users as Array<{ id: string }>).find((user) => user.id === created.user!.id);
+    assert.deepEqual(afterUser, beforeUser);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-118: ecosystem checkpoint reports persistence failure and removes uncommitted checkpoint', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeCount = ((internals.state.ecosystem_checkpoints as unknown[]) || []).length;
+    const attempt = withPrimaryRenameFailure(f.dataFile, () =>
+      f.store.createEcosystemCheckpoint('positive', 'AT-118 synthetic', owner)
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal(((internals.state.ecosystem_checkpoints as unknown[]) || []).length, beforeCount);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
