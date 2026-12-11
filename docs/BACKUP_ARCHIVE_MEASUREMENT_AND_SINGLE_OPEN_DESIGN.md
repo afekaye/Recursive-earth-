@@ -33,6 +33,10 @@ if (!dir || !path.isAbsolute(dir)) {
 }
 
 const records = [];
+// This is a ceiling for tiny metadata sidecars in this read-only tool,
+// not a production compressed-archive or plaintext limit.
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const noFollow = fs.constants.O_NOFOLLOW ?? 0;
 const anomalies = {
   malformed_manifest: 0,
   symlink_manifest: 0,
@@ -54,16 +58,19 @@ for (const name of fs.readdirSync(dir)) {
   const manifestPath = path.join(dir, name);
   let manifestStat;
   try {
-    manifestStat = fs.lstatSync(manifestPath);
-    if (manifestStat.isSymbolicLink()) {
-      anomalies.symlink_manifest++;
-      continue;
+    const manifestFd = fs.openSync(manifestPath, fs.constants.O_RDONLY | noFollow);
+    let manifestText;
+    try {
+      manifestStat = fs.fstatSync(manifestFd);
+      if (!manifestStat.isFile() || manifestStat.size > MAX_MANIFEST_BYTES) {
+        anomalies.malformed_manifest++;
+        continue;
+      }
+      manifestText = fs.readFileSync(manifestFd, { encoding: 'utf8' });
+    } finally {
+      fs.closeSync(manifestFd);
     }
-    if (!manifestStat.isFile()) {
-      anomalies.malformed_manifest++;
-      continue;
-    }
-    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const m = JSON.parse(manifestText);
     if (
       !Number.isSafeInteger(m.raw_bytes) || m.raw_bytes < 0 ||
       !Number.isSafeInteger(m.compressed_bytes) || m.compressed_bytes <= 0 ||
@@ -78,15 +85,17 @@ for (const name of fs.readdirSync(dir)) {
 
     const archivePath = path.join(dir, m.archive_filename);
     let archiveStat;
+    let archiveFd;
     try {
-      archiveStat = fs.lstatSync(archivePath);
-    } catch {
-      anomalies.missing_archive++;
+      archiveFd = fs.openSync(archivePath, fs.constants.O_RDONLY | noFollow);
+      archiveStat = fs.fstatSync(archiveFd);
+    } catch (error) {
+      if (error?.code === 'ELOOP') anomalies.symlink_archive++;
+      else if (error?.code === 'ENOENT') anomalies.missing_archive++;
+      else anomalies.non_regular_archive++;
       continue;
-    }
-    if (archiveStat.isSymbolicLink()) {
-      anomalies.symlink_archive++;
-      continue;
+    } finally {
+      if (archiveFd !== undefined) fs.closeSync(archiveFd);
     }
     if (!archiveStat.isFile()) {
       anomalies.non_regular_archive++;
