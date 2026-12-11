@@ -1619,3 +1619,54 @@ test('AT-61: actor isolation expiry remains active when its durable release writ
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-62: failed desktop-preference persistence restores the prior preferences and preserves primary bytes', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'desktop-preferences-state.json');
+  const store = new RecursiveEarthStore({
+    dataFile,
+    backupRoot: path.join(fixture.root, 'desktop-preferences-backups'),
+  });
+  const internals = store as unknown as {
+    state: { desktop_preferences?: Record<string, unknown> };
+  };
+  const beforePreferences = structuredClone(internals.state.desktop_preferences || {});
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected desktop preference commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => store.updateDesktopPreferences('synthetic-desktop-user', {
+        theme: 'quantum-cryostat',
+        compact_dock: true,
+      }),
+      /Injected desktop preference commit failure|Desktop preference update was not committed/
+    );
+    assert.equal(injected, true, 'the primary-file publication failure must be injected');
+    assert.deepEqual(
+      internals.state.desktop_preferences || {},
+      beforePreferences,
+      'uncommitted desktop preferences must be rolled back in memory'
+    );
+    assert.deepEqual(
+      fs.readFileSync(dataFile),
+      beforePrimary,
+      'failed preference persistence must preserve the exact primary bytes'
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
