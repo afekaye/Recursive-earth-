@@ -725,3 +725,52 @@ test('AT-43: failed RECOIN transfer persistence restores balances and ledger ato
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-44: failed hydrated-state persistence restores local state and descendant seals', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'hydration-commit-state.json'),
+    backupRoot: path.join(fixture.root, 'hydration-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      policies: Record<string, unknown>;
+      descendants: Array<Record<string, unknown>>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    commitHydratedState: (nextState: typeof internals.state) => { ok: boolean; error?: string };
+  };
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const candidate: typeof internals.state = JSON.parse(beforeState);
+  candidate.policies.allow_new_descendants = !Boolean(candidate.policies.allow_new_descendants);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected hydration commit rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = internals.commitHydratedState(candidate);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected hydration commit rename failure/);
+    const after: typeof internals.state = JSON.parse(JSON.stringify(internals.state));
+    const before: typeof internals.state = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed hydration must not replace the local in-memory state');
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
