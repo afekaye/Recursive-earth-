@@ -8214,6 +8214,17 @@ export class RecursiveEarthStore {
         continue;
       }
 
+      if (typeof m.actor_id !== 'string' || m.actor_id !== actor.id) {
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: 'rejected_unauthorized',
+          message: 'Offline mutation is bound to a different or unknown account. The queued entry was retained and was not applied.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
+
       if (processedSet.has(txId)) {
         results.push({
           id: m.id,
