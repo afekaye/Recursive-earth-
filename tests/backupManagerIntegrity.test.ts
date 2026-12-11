@@ -733,14 +733,15 @@ test('AT-44: failed hydrated-state persistence restores local state and descenda
     dataFile: path.join(fixture.root, 'hydration-commit-state.json'),
     backupRoot: path.join(fixture.root, 'hydration-commit-backups'),
   });
+  type HydrationTestState = {
+    policies: Record<string, unknown>;
+    descendants: Array<Record<string, unknown>>;
+    audit_logs: Array<{ id: string; event_type: string }>;
+  };
   const internals = store as unknown as {
     dataFile: string;
-    state: {
-      policies: Record<string, unknown>;
-      descendants: Array<Record<string, unknown>>;
-      audit_logs: Array<{ id: string; event_type: string }>;
-    };
-    commitHydratedState: (nextState: typeof internals.state) => { ok: boolean; error?: string };
+    state: HydrationTestState;
+    commitHydratedState: (nextState: HydrationTestState) => { ok: boolean; error?: string };
   };
   const beforeState = JSON.stringify(internals.state);
   const beforePrimary = fs.readFileSync(internals.dataFile);
