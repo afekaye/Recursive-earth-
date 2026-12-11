@@ -241,3 +241,46 @@ test('AT-33: persistence reports blocked writes as false and preserves existing 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-34: failed last-good publication restores the exact primary and shadow bytes', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'paired-commit-state.json'),
+    backupRoot: path.join(fixture.root, 'paired-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    lastGoodFile: string;
+    state: unknown;
+    persistToDisk: () => boolean;
+    lastPersistError: string | null;
+    persistenceBlockedOnCorruption: boolean;
+  };
+  const originalPrimary = fs.readFileSync(internals.dataFile);
+  const originalLastGood = fs.readFileSync(internals.lastGoodFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.lastGoodFile) {
+        injected = true;
+        const error = new Error('Injected .last-good rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const persisted = internals.persistToDisk();
+
+    assert.equal(injected, true, 'failure must occur after primary publication');
+    assert.equal(persisted, false);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), originalPrimary);
+    assert.deepEqual(fs.readFileSync(internals.lastGoodFile), originalLastGood);
+    assert.equal(internals.persistenceBlockedOnCorruption, false);
+    assert.match(internals.lastPersistError || '', /original persistence files were restored/);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
