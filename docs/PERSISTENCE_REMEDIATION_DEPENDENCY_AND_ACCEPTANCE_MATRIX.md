@@ -388,3 +388,54 @@ The common pattern is live-state mutation followed by nested `recordAudit` persi
 Acceptance tests must inject failures at both nested and final persistence boundaries; assert no false success, no remote effect before commit, no orphan linked records, no changed seal/counter/policy published on failure, and fresh-store restart consistency. Include deferred descendant create/evolve with RECOIN enabled and prove that no nested disk write or remote sync escapes the enclosing transaction.
 
 No new RE issue ID or numbered cycle is assigned.
+
+
+## 11. Additional caller audit — connection governance, security state, checkpoints and policy
+
+**Source:** `server/store.ts` at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`, blob `030aee399229c5a0a5975eac80343fec101173f3`. Read-only inspection; no security policy, connection or backup state was changed.
+
+### 11.1 Connection governance and usage accounting
+
+- `createConnectionChannel` inserts a channel and returns `ok: evaluation.allowed` after a void persistence call. For an allowed channel, success is not conditioned on a verified commit; for a blocked evaluation, the blocked channel record is still written to live state.
+- `updateConnectionChannelStatus` mutates Owner-controlled approval/revocation, scopes, expiry and quotas, then calls `recordAudit` (nested persistence and remote audit sync), persists again and returns `ok: true`.
+- `invokeGovernedChannelProbe` persists denial metadata on multiple branches; on an allowed probe it increments `usage_count`, records/syncs audit, persists again and returns `ok: true`. The rate-limit timestamp map is process-local, while the daily usage counter is durable state. Their crash/restart and retry semantics need explicit tests.
+- An audit write can therefore be externally delivered before the final channel status/usage counter generation is verified. Failed counter persistence can produce inaccurate quota accounting or repeatable operations after restart.
+
+**Remedy:** commit channel configuration, revocation, probe outcome, usage counter and audit/outbox as one transaction. Do not authorize/acknowledge an allowed operation until the required durable commit is verified. Preserve the current allowlists, owner approval, expiry, quota and rate-limit rules. Define and test process-restart semantics for the in-memory RPM window.
+
+### 11.2 Security incidents, isolation and IP exceptions
+
+- `recordSecurityIncident` appends a security incident, may apply temporary actor isolation, calls `recordAudit` (which persists and remotely syncs), then calls persistence again and returns the incident and enforcement booleans without a durable receipt.
+- `clearActorIsolation`, `grantIpException` and `revokeIpException` mutate security-sensitive state, use nested audit persistence/remote sync and then perform a second unchecked persistence before returning success.
+- `getActiveActorIsolation` is a read-named method that changes an expired active isolation to inactive and persists without checking the outcome. If that cleanup fails, memory and durable enforcement state can diverge.
+- `updateAntiRePolicy` and `updateEcosystemConfig` similarly mutate security/resource policy, call nested audit persistence/remote sync, then make another unchecked write. A failed final write can leave remotely synced audit ahead of the final policy state.
+
+**Remedy:** incident, isolation, exception and policy state plus durable audit/outbox commit together. Security enforcement must fail closed on indeterminate persistence: never treat a failed revocation/expiry cleanup as proof that durable revocation has committed, and never return success for a grant/release without a verified receipt. Separate pure reads from expiry transitions or make transitions explicit durable commands.
+
+### 11.3 Checkpoint creation and recovery controls
+
+- `createEcosystemCheckpoint` appends a checkpoint, calls `recordAudit` (nested persist/remote sync), persists again and returns success without checking the final checkpoint write. A durable audit may therefore claim checkpoint creation when the checkpoint itself is not durable.
+- `restoreEcosystemCheckpoint` risks are detailed in section 9.3; its audit write is nested before the final unchecked persistence and before success return.
+- `resolveHydrationConflict` can replace a descendant/sector snapshot and update descendant seals/revision, then records/syncs audit and persists again without checking the commit. It needs detached candidate publication and no remote audit before local commit.
+
+**Remedy:** checkpoint payload, displaced archive reference where relevant, seal/revision and audit/outbox must be committed under one recoverable generation. Conflict resolution must publish state and seals only after commit. Preserve displaced archives and rejected remote snapshots for reconciliation.
+
+### 11.4 RECOIN policy, negative/balance operations and sponsorship
+
+- `updateRecoinPolicy` calls `createPreOperationBackup` but ignores its nullable result, then mutates policy, calls nested audit persistence/remote sync, persists again and returns the policy. This is an additional confirmed pre-operation backup gate bypass.
+- `runNegativeSandboxSimulation` and `createBalanceComparison` call `awardVerifiedRecoin` before the simulation/report and its audit are committed. A reward/ledger can therefore persist independently of the report or simulation it represents.
+- `executeNegativeChallenge` can likewise award through the nested RECOIN path before the challenge record and audit are committed.
+- `createSponsorshipRequest` creates a record, calls nested audit persistence/remote sync, persists again and returns success. `updateSponsorshipStatus` persists directly without checking the outcome.
+- `addWillSession`, `updateDesktopPreferences`, `updateSponsorshipStatus` and similar ordinary state writers return or complete after void persistence; they still require the common commit result contract even where no remote effect is currently present.
+
+**Remedy:** enforce a verified backup receipt before RECOIN policy mutation. Bundle policy and audit/outbox in one candidate commit. Reward + qualifying report/simulation/challenge must be atomic and deduplicated. Sponsorship state and audit must commit together; preserve the full-launch sunset restriction. Apply the shared commit contract to remaining ordinary writers.
+
+### 11.5 Read-side lazy initialization
+
+The following read/snapshot paths can create default state in memory when optional collections/configuration are missing: `getEcosystemConfigs`, `getRecoinState`, `getSponsorshipSnapshot`, `getAtomicEarthOverview`, and `listUcreRecords`. A read may therefore alter the canonical in-memory object without an explicit durable initialization result. This can create process/restart divergence and make later writes accidentally include unrelated lazy defaults.
+
+**Remedy:** move defaults into versioned startup migration with backup/commit gating, or provide an explicit idempotent initialization command. Read methods must return a derived view without mutating canonical state.
+
+### 11.6 Acceptance
+
+Inject failure before/after nested audit persistence, before final state persistence, at primary/last-good split, and at remote outbox enqueue/delivery. Verify security policy, channel revocation, usage counts, checkpoint presence, RECOIN policy, reward/report linkage and sponsorship state across a fresh-store restart. Assert no remote audit effect or success response before the matching local commit. No new RE issue ID or numbered cycle is assigned.
