@@ -2858,7 +2858,7 @@ export class RecursiveEarthStore {
           });
           return { ok: false, error: 'Invalid Owner credentials.' };
         }
-        this.recordAudit({
+        const auditResult = this.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'OWNER_SIGNED_IN',
@@ -2868,6 +2868,9 @@ export class RecursiveEarthStore {
           outcome: 'allowed',
           details: 'Verified Original Owner authenticated via environment passcode.',
         });
+        if (!auditResult.persisted) {
+          return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+        }
         return { ok: true, user: this.sanitizeUser(user) };
       }
 
@@ -2891,7 +2894,7 @@ export class RecursiveEarthStore {
         });
         return { ok: false, error: 'Invalid Owner credentials.' };
       }
-      this.recordAudit({
+      const auditResult = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'OWNER_SIGNED_IN',
@@ -2901,6 +2904,9 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: 'Verified Original Owner authenticated.',
       });
+      if (!auditResult.persisted) {
+        return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+      }
       return { ok: true, user: this.sanitizeUser(user) };
     }
 
@@ -2919,7 +2925,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Invalid credentials or account password not yet provisioned by Owner.' };
     }
 
-    this.recordAudit({
+    const auditResult = this.recordAuditDurably({
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'LOVE_SIGNED_IN',
@@ -2929,6 +2935,9 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Authorized user (${user.role}) authenticated.`,
     });
+    if (!auditResult.persisted) {
+      return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+    }
     return { ok: true, user: this.sanitizeUser(user) };
   }
 
@@ -5206,6 +5215,15 @@ export class RecursiveEarthStore {
       void syncAuditLogToSupabase(full);
     }
     return full;
+  }
+
+  /** Commit a standalone security/audit event and expose whether its local write succeeded. */
+  public recordAuditDurably(
+    entry: Omit<AuditLogEntry, 'id' | 'created_at'>
+  ): { audit: AuditLogEntry; persisted: boolean } {
+    this.lastRecordAuditPersisted = true;
+    const audit = this.recordAudit(entry);
+    return { audit, persisted: this.lastRecordAuditPersisted };
   }
 
   private commitHydratedState(nextState: RecursiveEarthState): { ok: boolean; error?: string } {
