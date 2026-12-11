@@ -1732,3 +1732,109 @@ test('AT-68: failed remote hydration-conflict acceptance restores descendant dat
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-69: failed checkpoint creation does not report or retain an uncommitted checkpoint', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'checkpoint-create-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'checkpoint-create-backups') });
+  const internals = store as unknown as {
+    state: { ecosystem_checkpoints?: Array<{ label: string }>; audit_logs: Array<{ event_type: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected checkpoint creation commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.createEcosystemCheckpoint('positive', 'AT-69 synthetic checkpoint', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected checkpoint creation commit failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.equal(internals.state.ecosystem_checkpoints?.some((item) => item.label === 'AT-69 synthetic checkpoint'), false);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-70: failed checkpoint restoration restores state, wallet changes, and descendant seals', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'checkpoint-restore-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'checkpoint-restore-backups') });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ id: string; name: string; ecosystem_face?: 'positive' | 'negative' }>;
+      ecosystem_checkpoints: Array<Record<string, unknown>>;
+      audit_logs: Array<{ event_type: string }>;
+    };
+    descendantSeals: Map<string, unknown>;
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const local = internals.state.descendants[0];
+  assert.ok(local, 'fixture must contain a descendant');
+  const face = local.ecosystem_face || 'positive';
+  const synthetic = { ...structuredClone(local), id: 'at-70-restored-descendant', name: 'Synthetic checkpoint descendant' };
+  const checkpointId = 'at-70-checkpoint';
+  internals.state.ecosystem_checkpoints.unshift({
+    id: checkpointId,
+    ecosystem_face: face,
+    label: 'AT-70 synthetic restore',
+    created_by: owner.email,
+    created_at: new Date().toISOString(),
+    sync_revision: 1,
+    snapshot_summary: { descendants_count: 1, experiments_count: 0, channels_count: 0 },
+    descendant_snapshots: [synthetic],
+  });
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeSeals = new Map(internals.descendantSeals);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected checkpoint restore commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.restoreEcosystemCheckpoint(checkpointId, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected checkpoint restore commit failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed restore must roll back descendants, UCRE, wallets, revisions and checkpoint metadata');
+    assert.equal(internals.state.descendants.some((item) => item.id === synthetic.id), false);
+    assert.deepEqual([...internals.descendantSeals], [...beforeSeals]);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
