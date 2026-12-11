@@ -769,3 +769,56 @@ test('AT-132: offline mutation remains committed and idempotent when only the fi
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-133: expired actor isolation remains active when automatic expiry cannot be durably committed', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-133-expired-isolation';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+        audit_logs: Array<{ event_type: string }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-133@example.invalid',
+      reason: 'Synthetic expired-isolation persistence fixture',
+      isolated_until: new Date(Date.now() - 60_000).toISOString(),
+      strike_count: 2,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'the expired-but-active isolation fixture must be durably seeded');
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.getActiveActorIsolation(actorKey)
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result?.active, true, 'failed expiry persistence must not lift the active restriction');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the expiry persistence failure must remain visible in memory'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${f.dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
