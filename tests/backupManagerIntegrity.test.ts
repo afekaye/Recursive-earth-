@@ -2701,7 +2701,7 @@ test('AT-89: failed descendant evolution restores version history, export policy
 });
 
 
-test('AT-88: failed expired-channel diagnostic persistence restores the prior channel record', () => {
+test('AT-91: failed expired-channel diagnostic persistence restores the prior channel record', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, 'channel-expiry-diagnostic-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-expiry-diagnostic-backups') });
@@ -2737,7 +2737,7 @@ test('AT-88: failed expired-channel diagnostic persistence restores the prior ch
   }
 });
 
-test('AT-89: failed revoked-channel denial commit restores diagnostic state and audit history', () => {
+test('AT-92: failed revoked-channel denial commit restores diagnostic state and audit history', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, 'channel-revoked-diagnostic-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-revoked-diagnostic-backups') });
