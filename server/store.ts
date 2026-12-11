@@ -4812,7 +4812,15 @@ export class RecursiveEarthStore {
         error: this.lastPersistError || 'Connection channel registration was not committed to durable storage.',
       };
     }
-    return { ok: evaluation.allowed, channel, evaluation };
+    return {
+      ok: evaluation.allowed,
+      channel,
+      evaluation,
+      ...(evaluation.persistenceFailed ? {
+        persistenceFailed: true,
+        error: 'Connection channel was safely blocked, but its policy evaluation audit could not be committed.',
+      } : {}),
+    };
   }
 
   public updateConnectionChannelStatus(
