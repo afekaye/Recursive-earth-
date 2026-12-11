@@ -1037,3 +1037,130 @@ test('AT-137: hidden descendant gateway denial reports failed durable audit pers
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-138: remaining connection gateway denials expose durable audit failures', () => {
+  const scenarios = [
+    {
+      name: 'malformed external URI',
+      configure: (_store: RecursiveEarthStore, _state: any, actor: any) => actor,
+      input: {
+        direction: 'internal_to_external',
+        source_kind: 'core_sector',
+        source_id: 'synthetic-source',
+        target_kind: 'external_service',
+        target_id: 'synthetic-target',
+        external_uri: 'http://[malformed',
+      },
+      expected: 'blocked_by_ssrf_guard',
+    },
+    {
+      name: 'hidden sector endpoint',
+      configure: (_store: RecursiveEarthStore, state: any, actor: any) => {
+        const sector = state.sectors.find((item: EcosystemSector) => item.status !== 'archived');
+        sector.access_policy = 'authorized_loves';
+        sector.allowed_user_ids = [];
+        return actor;
+      },
+      input: {
+        direction: 'internal_to_internal',
+        source_kind: 'core_sector',
+        source_id: 'synthetic-hidden-sector',
+        target_kind: 'core_sector',
+        target_id: 'synthetic-target-sector',
+      },
+      expected: 'blocked_by_owner_policy',
+    },
+    {
+      name: 'restricted actor',
+      configure: (_store: RecursiveEarthStore, _state: any, actor: any) => {
+        actor.role = 'restricted';
+        return actor;
+      },
+      input: {
+        direction: 'internal_to_internal',
+        source_kind: 'core_sector',
+        source_id: 'synthetic-source',
+        target_kind: 'core_sector',
+        target_id: 'synthetic-target',
+      },
+      expected: 'blocked_by_user_permission',
+    },
+    {
+      name: 'cross-ecosystem permission',
+      configure: (_store: RecursiveEarthStore, _state: any, actor: any) => {
+        actor.permissions.can_share_external = false;
+        return actor;
+      },
+      input: {
+        direction: 'positive_to_negative',
+        source_kind: 'core_sector',
+        source_id: 'synthetic-positive',
+        target_kind: 'core_sector',
+        target_id: 'synthetic-negative',
+      },
+      expected: 'blocked_by_owner_policy',
+    },
+    {
+      name: 'external relay policy',
+      configure: (_store: RecursiveEarthStore, state: any, actor: any) => {
+        state.policies.allow_external_integrations = true;
+        state.policies.allow_cross_user_sharing = false;
+        actor.permissions.can_share_external = true;
+        return actor;
+      },
+      input: {
+        direction: 'external_to_external',
+        source_kind: 'external_service',
+        source_id: 'synthetic-external-source',
+        target_kind: 'external_service',
+        target_id: 'synthetic-external-target',
+        external_uri: 'https://example.invalid',
+      },
+      expected: 'blocked_by_owner_policy',
+    },
+  ] as const;
+
+  for (const scenario of scenarios) {
+    const root = mkdtempSync(join(tmpdir(), 'recursive-earth-gateway-denial-'));
+    const dataFile = join(root, 'state.json');
+    try {
+      const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+      const users = store.listUsersForOwner();
+      const steward = users.find((user) => user.role === 'steward')!;
+      assert.ok(steward, 'seeded Steward fixture must exist');
+      const internal = store as unknown as {
+        state: {
+          sectors: EcosystemSector[];
+          policies: { allow_external_integrations: boolean; allow_cross_user_sharing: boolean };
+          audit_logs: Array<{ event_type: string }>;
+        };
+      };
+      const actor = scenario.configure(store, internal.state, steward);
+      const beforePrimary = fs.readFileSync(dataFile);
+      const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+      const beforeAudit = structuredClone(internal.state.audit_logs);
+      const attempt = withPrimaryRenameFailure(dataFile, () =>
+        store.evaluateConnectionRequest(scenario.input as any, actor)
+      );
+
+      assert.equal(attempt.injected, true, `${scenario.name}: denial must attempt durable audit`);
+      assert.equal(attempt.result.allowed, false, `${scenario.name}: must remain denied`);
+      assert.equal(attempt.result.decision, scenario.expected, `${scenario.name}: preserve decision classification`);
+      assert.equal(attempt.result.persistenceFailed, true, `${scenario.name}: expose failed audit persistence`);
+      assert.deepEqual(
+        internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+        beforeAudit,
+        `${scenario.name}: failed denial audit must roll back from memory`
+      );
+      assert.ok(
+        internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+        `${scenario.name}: retain in-memory persistence diagnostic`
+      );
+      assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, `${scenario.name}: primary bytes unchanged`);
+      assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, `${scenario.name}: last-good bytes unchanged`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
