@@ -3261,7 +3261,18 @@ test('AT-99: failed security-incident persistence restores incident and audit st
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result.persistenceFailed, true);
     assert.deepEqual(internals.state.security_incidents, beforeState.security_incidents);
-    assert.deepEqual(internals.state.audit_logs, beforeState.audit_logs);
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'failed incident commit must retain its persistence diagnostic'
+    );
+    const auditWithoutFailureDiagnostic = internals.state.audit_logs.filter(
+      (entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'
+    );
+    assert.deepEqual(
+      auditWithoutFailureDiagnostic,
+      beforeState.audit_logs,
+      'failed incident and its success audit must roll back while preserving only the failure diagnostic'
+    );
     assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
