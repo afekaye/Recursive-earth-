@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { RecursiveEarthStore } from '../server/store.ts';
-import { validateOfflineMutationAcknowledgements } from '../src/lib/offlineSync.ts';
+import { requiresOfflineMutationReview, validateOfflineMutationAcknowledgements } from '../src/lib/offlineSync.ts';
 import type {
   OfflineMutation,
   AfekayeSession,
@@ -12,6 +12,14 @@ import type {
   ReverseEngineeringCase,
   UserPermissions,
 } from '../src/types/recursiveEarth.ts';
+
+test('unauthorized offline mutation acknowledgements require manual review rather than automatic retry', () => {
+  assert.equal(requiresOfflineMutationReview('rejected_unauthorized'), true);
+  assert.equal(requiresOfflineMutationReview('conflict_review'), true);
+  assert.equal(requiresOfflineMutationReview('error'), false);
+  assert.equal(requiresOfflineMutationReview('applied'), false);
+  assert.equal(requiresOfflineMutationReview('already_applied_idempotent'), false);
+});
 
 test('offline reconciliation acknowledgements must match every queued mutation exactly once', () => {
   const mutation = (id: string, transactionId: string): OfflineMutation => ({
