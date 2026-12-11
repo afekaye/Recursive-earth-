@@ -3415,7 +3415,7 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot create descendants.' };
     }
@@ -3569,6 +3569,8 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     this.state.descendants.push(descendant);
     this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
@@ -3623,7 +3625,7 @@ export class RecursiveEarthStore {
         dedupeKey: `pos-desc:${descendant.id}`,
         issuance_category: 'positive_intelligence',
         intelligence_pool_id: 'wallet-intel-positive',
-      });
+      }, { skipPersist: true });
     }
 
     this.pushAuditNoPersist(this.state, {
@@ -3636,8 +3638,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created & signed descendant "${descendant.name}" (Gen ${descendant.generation_number}).`,
     });
-    if (!options?.skipPersist) {
-      this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant creation was not committed to durable storage.' };
     }
     void syncDescendantToSupabase(descendant);
     return { ok: true, descendant };
@@ -3648,7 +3653,7 @@ export class RecursiveEarthStore {
     params: { new_version: string; changelog: string; lock_export?: boolean },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3667,6 +3672,8 @@ export class RecursiveEarthStore {
       });
       return { ok: false, error: 'Only the descendant owner or Original Owner can release new versions.' };
     }
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     const now = new Date().toISOString();
     desc.version = params.new_version.trim() || desc.version;
     desc.version_history.unshift({
@@ -3693,8 +3700,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Descendant "${desc.name}" evolved to v${desc.version} (re-signed).`,
     });
-    if (!options?.skipPersist) {
-      this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant evolution was not committed to durable storage.' };
     }
     void syncDescendantToSupabase(desc);
     return { ok: true, descendant: desc };
@@ -6700,7 +6710,7 @@ export class RecursiveEarthStore {
       | 'wallet-intel-balance'
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
-  }): { awardedAmount: number; entry: RecoinLedgerEntry | null; persistenceFailed?: boolean } {
+  }, options?: { skipPersist?: boolean }): { awardedAmount: number; entry: RecoinLedgerEntry | null; persistenceFailed?: boolean } {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
@@ -6793,6 +6803,7 @@ export class RecursiveEarthStore {
     };
     ledger.unshift(entry);
     this.state.recoin_ledger = ledger.slice(0, 300);
+    if (options?.skipPersist) return { awardedAmount: finalAmount, entry };
     if (!this.persistToDisk()) {
       const failureAudit = this.state.audit_logs.find((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED');
       this.state = previousState;
