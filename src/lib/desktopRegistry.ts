@@ -93,6 +93,16 @@ export const DESKTOP_THEMES: Record<DesktopThemeId, DesktopThemeConfig> = {
     accentRing: 'ring-amber-400/40',
     wallpaperUrl: '/src/assets/images/afekaye_monolith_emblem_1795870515323.jpg',
   },
+  'earth-heritage': {
+    id: 'earth-heritage',
+    name: 'EARTH Heritage',
+    description: 'Original forest-green, ivory and gold EARTH identity with a native gradient backdrop',
+    surfaceStyle:
+      'radial-gradient(circle at 18% 18%, rgba(212, 175, 55, 0.18), transparent 42%), radial-gradient(circle at 82% 78%, rgba(245, 240, 220, 0.10), transparent 44%), linear-gradient(155deg, #071B13 0%, #103A29 52%, #14291E 100%)',
+    gridOpacityClass: 'opacity-[0.06]',
+    accentRing: 'ring-amber-300/45',
+    wallpaperUrl: '',
+  },
   'lunar-slate': {
     id: 'lunar-slate',
     name: 'Lunar Horizon',
