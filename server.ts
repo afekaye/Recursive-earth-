@@ -1994,8 +1994,12 @@ async function startServer() {
 
   app.patch('/api/owner/ip-protection/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const updated = store.updateAntiRePolicy(req.body ?? {}, owner);
-    res.json({ policy: updated });
+    const out = store.updateAntiRePolicy(req.body ?? {}, owner);
+    if (!out.ok || !out.policy) {
+      res.status(409).json({ error: out.error || 'Anti-RE policy update was not committed.' });
+      return;
+    }
+    res.json({ policy: out.policy });
   });
 
   app.post('/api/owner/ip-protection/isolations/:key/clear', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
