@@ -467,3 +467,47 @@ test('AT-38: fresh initialization refuses to start when initial state cannot be 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-39: recovery from corrupt primary fails startup if recovered state cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const lastGoodFile = `${dataFile}.last-good`;
+  const corruptBytes = Buffer.from('{ truncated-corrupt-primary');
+  fs.writeFileSync(dataFile, corruptBytes);
+  const originalLastGood = fs.readFileSync(lastGoodFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected recovered-primary rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => new RecursiveEarthStore({
+        dataFile,
+        backupRoot: path.join(fixture.root, 'corrupt-recovery-backups'),
+      }),
+      /Startup recovery after corruption could not be committed to durable storage/
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.existsSync(dataFile), false, 'failed recovery must not leave a partial primary');
+    assert.deepEqual(fs.readFileSync(lastGoodFile), originalLastGood, 'verified .last-good remains unchanged');
+    const quarantineDir = path.join(fixture.root, 'corrupt-recovery-backups', 'quarantine');
+    assert.ok(fs.existsSync(quarantineDir));
+    assert.ok(
+      fs.readdirSync(quarantineDir).some((name) => fs.readFileSync(path.join(quarantineDir, name)).equals(corruptBytes)),
+      'original corrupt bytes remain preserved in quarantine'
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
