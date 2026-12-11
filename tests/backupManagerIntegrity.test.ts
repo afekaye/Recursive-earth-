@@ -1670,3 +1670,65 @@ test('AT-62: failed desktop-preference persistence restores the prior preference
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-68: failed remote hydration-conflict acceptance restores descendant data and its seal', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'hydration-conflict-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'hydration-conflict-backups') });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ id: string; name: string; version: string }>;
+      sync_conflicts: Array<Record<string, unknown>>;
+      audit_logs: Array<{ event_type: string }>;
+    };
+    descendantSeals: Map<string, unknown>;
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const local = internals.state.descendants[0];
+  assert.ok(local, 'fixture must contain a descendant');
+  const originalSeal = internals.descendantSeals.get(local.id);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const conflictId = 'at-68-conflict';
+  internals.state.sync_conflicts.unshift({
+    id: conflictId,
+    entity_type: 'descendant',
+    entity_id: local.id,
+    conflict_kind: 'divergent',
+    resolved: false,
+    remote_snapshot: { ...structuredClone(local), name: 'Remote candidate must not win', version: '99.0.0' },
+  });
+  const stateWithConflict = JSON.stringify(internals.state);
+  const primaryWithConflict = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected conflict resolution commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.resolveHydrationConflict(conflictId, 'accepted_remote', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected conflict resolution commit failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(stateWithConflict);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'uncommitted remote snapshot and conflict resolution must be rolled back');
+    assert.equal(internals.state.descendants.find((item) => item.id === local.id)?.name, local.name);
+    assert.deepEqual(internals.descendantSeals.get(local.id), originalSeal);
+    assert.deepEqual(fs.readFileSync(dataFile), primaryWithConflict);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
