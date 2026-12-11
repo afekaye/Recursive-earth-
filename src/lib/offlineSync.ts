@@ -193,6 +193,83 @@ export function sortOfflineMutations(mutations: OfflineMutation[]): OfflineMutat
   );
 }
 
+export type OfflineReconcileStatus =
+  | 'applied'
+  | 'already_applied_idempotent'
+  | 'conflict_review'
+  | 'rejected_unauthorized'
+  | 'error';
+
+export interface OfflineReconcileResult {
+  id: string;
+  transaction_id?: string;
+  status: OfflineReconcileStatus;
+  message: string;
+  current_revision?: number;
+}
+
+export type OfflineReconcileValidation =
+  | { ok: true; results: OfflineReconcileResult[] }
+  | { ok: false; reason: string };
+
+/**
+ * Validate the complete server acknowledgement before any local queue item is
+ * removed. Partial, duplicate, unexpected, or malformed results fail closed.
+ */
+export function validateOfflineReconcileResults(
+  queued: OfflineMutation[],
+  results: unknown
+): OfflineReconcileValidation {
+  if (!Array.isArray(results)) {
+    return { ok: false, reason: 'Server response did not contain a results array.' };
+  }
+
+  const expectedIds = new Set<string>();
+  for (const mutation of queued) {
+    if (!mutation || typeof mutation.id !== 'string' || !mutation.id.trim() || expectedIds.has(mutation.id)) {
+      return { ok: false, reason: 'Local queue contains a missing or duplicate mutation ID.' };
+    }
+    expectedIds.add(mutation.id);
+  }
+
+  if (results.length !== expectedIds.size) {
+    return { ok: false, reason: 'Server acknowledgement count does not match the queued mutation count.' };
+  }
+
+  const seen = new Set<string>();
+  const allowedStatuses: readonly OfflineReconcileStatus[] = [
+    'applied',
+    'already_applied_idempotent',
+    'conflict_review',
+    'rejected_unauthorized',
+    'error',
+  ];
+
+  for (const raw of results) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: 'Server returned a malformed mutation acknowledgement.' };
+    }
+    const item = raw as Record<string, unknown>;
+    if (
+      typeof item.id !== 'string' ||
+      !expectedIds.has(item.id) ||
+      seen.has(item.id) ||
+      typeof item.status !== 'string' ||
+      !allowedStatuses.includes(item.status as OfflineReconcileStatus) ||
+      typeof item.message !== 'string'
+    ) {
+      return { ok: false, reason: 'Server returned an unknown, duplicate, or malformed mutation acknowledgement.' };
+    }
+    seen.add(item.id);
+  }
+
+  if (seen.size !== expectedIds.size) {
+    return { ok: false, reason: 'Server acknowledgement omitted one or more queued mutations.' };
+  }
+
+  return { ok: true, results: results as OfflineReconcileResult[] };
+}
+
 export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
   try {
     const mutations = await withOfflineDb((db) =>
