@@ -2848,6 +2848,7 @@ test('AT-93: failed offline descendant replay preserves failure diagnostics and 
     );
     assert.equal(injected, true);
     assert.equal(result.results[0]?.status, 'error');
+    assert.equal(result.results[0]?.persistence_failed, true);
     assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
     assert.equal(internals.state.descendants.some((item) => item.name === 'AT-90 offline descendant'), false);
     assert.equal(internals.state.processed_tx_ids?.includes(transactionId) ?? false, false);
