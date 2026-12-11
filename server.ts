@@ -365,7 +365,7 @@ async function startServer() {
       decodedPath.endsWith('.map');
 
     if (isForbiddenSourcePath) {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'source_extraction_attempt',
         severity: 'critical',
         actor_id: null,
@@ -376,7 +376,10 @@ async function startServer() {
         action_taken: 'blocked_403',
         trackAnomaly: true,
       });
-      res.status(403).json({ error: 'Access denied: protected internal artifact.' });
+      res.status(incident.persistenceFailed ? 503 : 403).json({
+        error: 'Access denied: protected internal artifact.',
+        security_incident_persisted: !incident.persistenceFailed,
+      });
       return;
     }
 
@@ -858,7 +861,7 @@ async function startServer() {
     const source = typeof req.body?.source === 'string' ? req.body.source : '';
     const screening = inspectForIpExtractionAttempt(source);
     if (screening.suspicious && user.role !== 'owner') {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'source_extraction_attempt',
         severity: 'critical',
         actor_id: user.id,
@@ -869,7 +872,10 @@ async function startServer() {
         action_taken: 'blocked_403',
         trackAnomaly: true,
       });
-      res.status(403).json({ error: screening.reason || 'Unsafe native runtime pattern blocked.' });
+      res.status(incident.persistenceFailed ? 503 : 403).json({
+        error: screening.reason || 'Unsafe native runtime pattern blocked.',
+        security_incident_persisted: !incident.persistenceFailed,
+      });
       return;
     }
     const result = executeNativeRuntimeValidation(source);
@@ -1372,7 +1378,7 @@ async function startServer() {
     ) {
       const screening = inspectForIpExtractionAttempt(`${title}\n${inputText}`);
       if (screening.suspicious) {
-        store.recordSecurityIncident({
+        const incident = store.recordSecurityIncident({
           category: 'ai_ip_extraction_attempt',
           severity: 'critical',
           actor_id: user.id,
@@ -1383,8 +1389,9 @@ async function startServer() {
           action_taken: 'blocked_403',
           trackAnomaly: true,
         });
-        res.status(403).json({
+        res.status(incident.persistenceFailed ? 503 : 403).json({
           error: screening.reason || 'Blocked by Recursive Earth Anti-IP-Extraction policy.',
+          security_incident_persisted: !incident.persistenceFailed,
         });
         return;
       }
@@ -1416,7 +1423,7 @@ async function startServer() {
           reverseEngineeringNotPermitted ||
           ownerApprovalPermissionMissing
         ) {
-          store.recordSecurityIncident({
+          const incident = store.recordSecurityIncident({
             category: 'source_extraction_attempt',
             severity: 'critical',
             actor_id: user.id,
@@ -1427,8 +1434,9 @@ async function startServer() {
             action_taken: 'blocked_403',
             trackAnomaly: true,
           });
-          res.status(403).json({
+          res.status(incident.persistenceFailed ? 503 : 403).json({
             error: 'Reverse Engineering access denied: the target descendant is not visible, not self-owned for this scope, or has not permitted this operation.',
+            security_incident_persisted: !incident.persistenceFailed,
           });
           return;
         }
@@ -1927,8 +1935,9 @@ async function startServer() {
         res.redirect(302, '/download-project');
         return;
       }
+      let securityIncidentPersisted: boolean | null = null;
       if (bearerToken) {
-        store.recordSecurityIncident({
+        const incident = store.recordSecurityIncident({
           category: 'permission_bypass_attempt',
           severity: 'warning',
           actor_id: null,
@@ -1939,8 +1948,12 @@ async function startServer() {
           action_taken: 'blocked_403',
           trackAnomaly: true,
         });
+        securityIncidentPersisted = !incident.persistenceFailed;
       }
-      res.status(401).json({ error: 'Authentication required. Sign in to Recursive Earth.' });
+      res.status(securityIncidentPersisted === false ? 503 : 401).json({
+        error: 'Authentication required. Sign in to Recursive Earth.',
+        security_incident_persisted: securityIncidentPersisted,
+      });
       return;
     }
 
@@ -1959,11 +1972,13 @@ async function startServer() {
       if (outcome.anomalyTriggeredRateLimit) {
         res.status(429).json({
           error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
+          security_incident_persisted: !outcome.persistenceFailed,
         });
         return;
       }
-      res.status(403).json({
+      res.status(outcome.persistenceFailed ? 503 : 403).json({
         error: 'Access denied: Verified Original Owner authority is strictly required.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
@@ -3195,10 +3210,14 @@ async function startServer() {
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Suspicious API enumeration detected; proportionate temporary throttle applied.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
-    res.status(404).json({ error: 'Requested API endpoint does not exist.' });
+    res.status(outcome.persistenceFailed ? 503 : 404).json({
+      error: 'Requested API endpoint does not exist.',
+      security_incident_persisted: !outcome.persistenceFailed,
+    });
   });
 
   // ---------------------------------------------------------------------------
