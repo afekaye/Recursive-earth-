@@ -8860,10 +8860,11 @@ export class RecursiveEarthStore {
   public registerOwnerPasskeyMeta(
     input: { label: string; rp_id: string },
     owner: EcosystemUser
-  ): { ok: boolean; passkey?: WebAuthnCredentialMeta; error?: string } {
+  ): { ok: boolean; passkey?: WebAuthnCredentialMeta; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may register Owner passkey metadata.' };
     }
+    const previousState = structuredClone(this.state);
     const passkey: WebAuthnCredentialMeta = {
       id: crypto.randomUUID(),
       label: input.label.trim() || 'Owner Face-ID / Hardware Passkey',
@@ -8874,7 +8875,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.owner_passkeys)) this.state.owner_passkeys = [];
     this.state.owner_passkeys.unshift(passkey);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_PASSKEY_META_REGISTERED',
@@ -8884,19 +8885,50 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered WebAuthn device-enclave passkey metadata "${passkey.label}" (zero raw biometric stored).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Owner passkey metadata was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, passkey };
   }
 
-  public removeOwnerPasskeyMeta(id: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
-    const before = (this.state.owner_passkeys || []).length;
-    this.state.owner_passkeys = (this.state.owner_passkeys || []).filter((p) => p.id !== id);
-    if (this.state.owner_passkeys.length !== before) {
-      this.persistToDisk();
-      return true;
+  public removeOwnerPasskeyMeta(
+    id: string,
+    owner: EcosystemUser
+  ): { ok: boolean; error?: string; notFound?: boolean } {
+    if (owner.role !== 'owner') {
+      return { ok: false, error: 'Only the Verified Original Owner may remove Owner passkey metadata.' };
     }
-    return false;
+    const before = (this.state.owner_passkeys || []).length;
+    if (!before || !this.state.owner_passkeys.some((passkey) => passkey.id === id)) {
+      return { ok: false, notFound: true, error: 'Owner passkey metadata not found.' };
+    }
+    const previousState = structuredClone(this.state);
+    this.state.owner_passkeys = this.state.owner_passkeys.filter((passkey) => passkey.id !== id);
+    const audit = this.pushAuditNoPersist(this.state, {
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'OWNER_PASSKEY_META_REMOVED',
+      severity: 'warning',
+      resource_type: 'owner_identity',
+      resource_id: id,
+      outcome: 'allowed',
+      details: 'Owner removed registered passkey metadata; device-enclave credential lifecycle remains external.',
+    });
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Owner passkey metadata removal was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   // ---------------------------------------------------------------------------
