@@ -2814,11 +2814,16 @@ export class RecursiveEarthStore {
     return { ok: true, user: this.sanitizeUser(owner) };
   }
 
-  public authenticateUser(email: string, password: string): { ok: boolean; user?: EcosystemUser; error?: string } {
+  public authenticateUser(email: string, password: string): {
+    ok: boolean;
+    user?: EcosystemUser;
+    error?: string;
+    persistenceFailed?: boolean;
+  } {
     const normalizedEmail = email.trim().toLowerCase();
     const user = this.state.users.find((u) => u.email.toLowerCase() === normalizedEmail);
     if (!user) {
-      this.recordAuditDurably({
+      const failureAudit = this.recordAuditDurably({
         actor_id: null,
         actor_email: normalizedEmail || 'unknown',
         event_type: 'AUTH_FAILED',
@@ -2828,11 +2833,15 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Sign-in attempted for unknown ecosystem account.',
       });
-      return { ok: false, error: 'Invalid credentials.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Invalid credentials.',
+      };
     }
 
     if (user.role === 'suspended') {
-      this.recordAuditDurably({
+      const failureAudit = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'SUSPENDED_LOGIN_BLOCKED',
@@ -2842,7 +2851,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Suspended account attempted sign-in.',
       });
-      return { ok: false, error: 'Account is suspended by Owner policy.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Account is suspended by Owner policy.',
+      };
     }
 
     if (user.role === 'owner') {
@@ -2851,7 +2864,7 @@ export class RecursiveEarthStore {
         const a = Buffer.from(password);
         const b = Buffer.from(envPass);
         if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          this.recordAuditDurably({
+          const failureAudit = this.recordAuditDurably({
             actor_id: user.id,
             actor_email: user.email,
             event_type: 'OWNER_AUTH_FAILED',
@@ -2861,7 +2874,11 @@ export class RecursiveEarthStore {
             outcome: 'denied',
             details: 'Invalid Owner passcode attempt.',
           });
-          return { ok: false, error: 'Invalid Owner credentials.' };
+          return {
+            ok: false,
+            persistenceFailed: !failureAudit.persisted,
+            error: 'Invalid Owner credentials.',
+          };
         }
         const auditResult = this.recordAuditDurably({
           actor_id: user.id,
@@ -2887,7 +2904,7 @@ export class RecursiveEarthStore {
         };
       }
       if (!verifySecret(password, user.password_hash)) {
-        this.recordAuditDurably({
+        const failureAudit = this.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'OWNER_AUTH_FAILED',
@@ -2897,7 +2914,11 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: 'Invalid Owner password attempt.',
         });
-        return { ok: false, error: 'Invalid Owner credentials.' };
+        return {
+          ok: false,
+          persistenceFailed: !failureAudit.persisted,
+          error: 'Invalid Owner credentials.',
+        };
       }
       const auditResult = this.recordAuditDurably({
         actor_id: user.id,
@@ -2917,7 +2938,7 @@ export class RecursiveEarthStore {
 
     // Love / Steward authentication
     if (!user.password_hash || !verifySecret(password, user.password_hash)) {
-      this.recordAuditDurably({
+      const failureAudit = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'LOVE_AUTH_FAILED',
@@ -2927,7 +2948,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Invalid password or credentials not provisioned by Owner.',
       });
-      return { ok: false, error: 'Invalid credentials or account password not yet provisioned by Owner.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Invalid credentials or account password not yet provisioned by Owner.',
+      };
     }
 
     const auditResult = this.recordAuditDurably({
