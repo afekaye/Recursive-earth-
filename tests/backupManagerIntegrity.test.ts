@@ -1491,3 +1491,39 @@ test('AT-52: governed channel probe fails closed when quota usage cannot be dura
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-53: failed ecosystem governance persistence restores the prior runtime and policy configuration', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'ecosystem-governance-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'ecosystem-governance-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: { ecosystem_configs: { positive: Record<string, unknown> } };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const before = structuredClone(internals.state.ecosystem_configs.positive);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected ecosystem governance commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.updateEcosystemConfig('positive', { status: 'paused', allow_destructive_sandbox: true }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected ecosystem governance commit failure/);
+    assert.deepEqual(internals.state.ecosystem_configs.positive, before);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
