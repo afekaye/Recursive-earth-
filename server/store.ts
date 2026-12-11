@@ -6112,6 +6112,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may create ecosystem checkpoints.' };
     }
+    const previousState = structuredClone(this.state);
     const faceDescendants = this.state.descendants
       .filter((d) => (d.ecosystem_face || 'positive') === face)
       .map((d) => JSON.parse(JSON.stringify(d)) as DescendantApp);
@@ -6140,7 +6141,7 @@ export class RecursiveEarthStore {
     if (this.state.ecosystem_checkpoints.length > 30) {
       this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
     }
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ECOSYSTEM_CHECKPOINT_CREATED',
@@ -6150,7 +6151,10 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner created verified checkpoint "${cp.label}" for ${face.toUpperCase()} (rev=${cp.sync_revision}, ${cp.snapshot_summary.descendants_count} descendants).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, error: this.lastPersistError || 'Checkpoint creation was not committed to durable storage.' };
+    }
     return { ok: true, checkpoint: cp };
   }
 
@@ -6346,6 +6350,8 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     let displacedArchiveMeta: DisplacedCheckpointArchiveMeta | undefined;
     if (conflicts.length > 0 && options?.force) {
       const preservedOverrides: Record<string, unknown> = {};
@@ -6445,7 +6451,7 @@ export class RecursiveEarthStore {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     this.state.sync_revisions.descendants = (this.state.sync_revisions.descendants || 1) + 1;
 
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ECOSYSTEM_CHECKPOINT_RESTORED',
@@ -6455,7 +6461,17 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner restored ${cp.ecosystem_face.toUpperCase()} ecosystem from checkpoint "${cp.label}" (rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}) while preserving UCRE, overrides, wallets, and sibling ecosystem.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: this.lastPersistError || 'Checkpoint restoration was not committed to durable storage.',
+      };
+    }
     return {
       ok: true,
       checkpoint: cp,
