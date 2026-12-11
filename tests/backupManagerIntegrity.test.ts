@@ -2958,7 +2958,7 @@ test('AT-95: failed restore-candidate primary write is detected by its explicit 
 });
 
 
-test('AT-95: successful local authentication fails closed when its security audit cannot be persisted', () => {
+test('AT-96: successful local authentication fails closed when its security audit cannot be persisted', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
