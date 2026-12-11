@@ -8860,7 +8860,7 @@ export class RecursiveEarthStore {
       cnc_or_instruction_program: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; ucre?: UcreCreationDna; error?: string; persistenceFailed?: boolean } {
+  ): { ok: boolean; project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna; error?: string; persistenceFailed?: boolean } {
     if (!this.hasAtomicEarthAccess(actor)) {
       throw new Error('ATOMIC-EARTH access requires explicit Owner-granted permission.');
     }
@@ -8965,7 +8965,7 @@ export class RecursiveEarthStore {
     });
     if (!this.persistToDisk()) {
       this.restoreStateAfterFailedPersistence(previousState);
-      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Atomic Earth project was not committed to durable storage.' };
+      return { ok: false, project, twin, ucre, persistenceFailed: true, error: this.lastPersistError || 'Atomic Earth project was not committed to durable storage.' };
     }
     const ucreAudit = this.state.audit_logs.find((entry) => entry.event_type === 'UCRE_DNA_REGISTERED' && entry.resource_id === ucre.id);
     if (ucreAudit) void syncAuditLogToSupabase(ucreAudit);
