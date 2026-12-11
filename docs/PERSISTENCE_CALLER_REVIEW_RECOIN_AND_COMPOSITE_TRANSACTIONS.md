@@ -45,6 +45,27 @@ The method validates access, destination type, frozen state and transferable ear
 
 Existing policy checks must remain unchanged. In particular, this review does not authorize peer-to-peer transfers, new issuance, external redemption, or activation of any RECOIN capability.
 
+
+### 2.4 Ledger retention silently removes accounting and anti-gaming evidence
+
+Both `awardVerifiedRecoin()` and `awardLoginCoin()` prepend a ledger entry and then replace `this.state.recoin_ledger` with `slice(0, 300)`. No archival or immutable-history operation accompanies that truncation in either method. `transferRecoin()`, by contrast, appends a transfer entry without the same 300-entry truncation, so ledger retention is inconsistent across transaction types.
+
+The same stored ledger is used by `awardVerifiedRecoin()` to:
+- Detect a prior `dedupeKey` / `event_id`.
+- Compute the recipient's daily awarded total for the daily cap.
+
+The same stored ledger is also used by `getRecoinState()` to calculate aggregate balances from retained `awarded` entries. Its 80-entry return slice is only a display window; the separate 300-entry mutation-time truncation is the history-loss concern.
+
+**Conditional consequences after more than 300 award entries:**
+- An older same-day entry can fall out of the ledger used for daily-cap calculation, so the cap can undercount actual daily issuance.
+- An older dedupe key can disappear, so a repeated event may no longer be recognized as a duplicate.
+- Aggregate balances derived from retained ledger entries can understate historical awards.
+- The user-facing ledger is not a complete accounting history even if the remaining 300 entries are internally valid.
+
+This is a source-confirmed retention behavior, not evidence that the threshold was reached or that a real balance was misstated. Do not increase the cap arbitrarily or delete/rewrite any existing history.
+
+**Required resolution:** preserve an append-only, generation-committed ledger or a separately durable archival ledger with verifiable totals; maintain a durable unique idempotency index and daily aggregate counters that are not derived from a truncated display window; provide bounded pagination for readers; reconcile wallet balances against the full authoritative ledger and explicit issuance/transfer semantics. Retention or archival policy must be approved and measured before implementation.
+
 ## 3. Compound workflow split-commit paths
 
 ### 3.1 LOVE contribution / ULVEES
@@ -136,13 +157,13 @@ Use synthetic wallets and users only. These tests are protocol models, not execu
 | R-11 | Offline mutation commit fails at primary or last-good boundary | Mutation is not acknowledged; previous committed state is authoritative after restart |
 | R-12 | Final offline batch audit commit fails | Response distinguishes applied mutation receipts from audit failure; no false all-success claim |
 | R-13 | Passkey metadata commit fails | No successful registration/removal response; prior durable metadata remains authoritative |
-| R-14 | Remote audit adapter observes aggregate commit | Zero remote calls before local commit; post-commit outbox delivery is idempotent |
+| R-14 | Remote audit adapter observes aggregate commit | Zero remote calls before local commit; post-commit outbox delivery is idempotent |\n| R-15 | More than 300 award entries exist; an old dedupe key and daily total are queried | Accounting and anti-gaming decisions use full authoritative history/aggregate indexes, not a truncated display window |\n| R-16 | Ledger pagination is requested | Page size is bounded while cumulative totals and idempotency evidence remain complete |
 
 ## 6. Resolution register and blockers
 
 | Work item | Root cause | Remedy | Current disposition |
 |---|---|---|---|
-| RECOIN award/transfer durability | Void persistence result; live balance and ledger mutation before unchecked write | Candidate transaction for wallet, ledger, audit and idempotency receipt | Source-confirmed; no production fix |
+| RECOIN ledger history and anti-gaming retention | Award paths truncate persisted ledger history to 300 entries without an archival/index mechanism; dedupe, daily caps and derived balances depend on retained entries | Append-only/archived ledger plus durable idempotency and daily aggregates; bounded display pagination | Source-confirmed retention gap; no production fix |\n| RECOIN award/transfer durability | Void persistence result; live balance and ledger mutation before unchecked write | Candidate transaction for wallet, ledger, audit and idempotency receipt | Source-confirmed; no production fix |
 | LOVE/ULVEES split commit | Inner award helper commits separately from parent contribution records | Candidate-only child helper and one aggregate commit | Source-confirmed; no production fix |
 | UCRE/Atomic Earth split commit | UCRE helper persists before project/twin parent records | One aggregate UCRE/project/twin transaction | Source-confirmed; no production fix |
 | Checkpoint restore commit | Live state/seals mutated before unchecked commit; displaced archive is a separate artifact | Detached candidate, archive receipt and recovery ledger | Source-confirmed; no production fix |
