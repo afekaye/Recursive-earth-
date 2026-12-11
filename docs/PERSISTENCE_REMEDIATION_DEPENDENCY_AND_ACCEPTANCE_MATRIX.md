@@ -215,6 +215,7 @@ Implement these cases once at the shared adapter/transaction layer and reuse the
 
 | Existing finding / work item | Root cause class | Remedy location | Current disposition |
 |---|---|---|---|
+| Creation lifecycle and RECOIN policy backup gates | Owner quarantine/restore and RECOIN policy changes ignore nullable pre-operation backup results before unchecked persistence | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E/F; W1/W3/W5 | Source-confirmed; no production fix |
 | Descendant and GAME-SECTOR governance persistence | Descendant access/export/share policy and game-module active/paused/locked state mutate before unchecked commit; descendant sync follows the unchecked write | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E; W5/I-02/I-05/I-06 | Source-confirmed conditional failure paths; no production fix |
 | Session revocation / password-change invalidation | Logout acknowledges unchecked SID persistence; credential change does not advance an auth generation or revoke existing sessions | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #147 synthetic auth-ledger model; PR #148 section E; W1/W5/I-11 | Source-confirmed; synthetic model only; independent durable authority and real-store tests outstanding |
 | RE-092 / RE-354 backup failure ignored by callers | Backup result not enforced consistently | PR #146; W1/W3/W5 | Source-confirmed; design/test plan only |
