@@ -2163,3 +2163,47 @@ test('AT-77: failed sponsorship request creation restores records and its succes
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-78: failed creation lifecycle commit restores overrides and descendant security state', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'creation-lifecycle-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'creation-lifecycle-backups') });
+  const internals = store as unknown as {
+    state: { descendants: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  // The mandatory pre-operation backup has independent coverage; isolate the lifecycle commit here.
+  internals.createPreOperationBackup = () => ({ id: 'at-78-pre-operation-backup' });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const descendant = internals.state.descendants[0];
+  assert.ok(descendant, 'fixture must contain a descendant');
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected creation lifecycle commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.updateCreationLifecycle(descendant.id, 'quarantine', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed lifecycle update must restore overrides and protected descendant state');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
