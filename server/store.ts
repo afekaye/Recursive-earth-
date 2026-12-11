@@ -3829,7 +3829,7 @@ export class RecursiveEarthStore {
 
     const integrity = this.verifyDescendantIntegrity(desc.id);
     if (this.getAntiRePolicy().require_signed_descendants && integrity.tampered) {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
@@ -3841,7 +3841,10 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        error: `Export blocked: "${desc.name}" failed cryptographic manifest integrity verification.`,
+        persistenceFailed: incident.persistenceFailed === true,
+        error: incident.persistenceFailed
+          ? 'Export remains blocked: manifest tampering was detected, but its critical security incident could not be durably recorded.'
+          : `Export blocked: "${desc.name}" failed cryptographic manifest integrity verification.`,
       };
     }
 
@@ -3996,7 +3999,7 @@ export class RecursiveEarthStore {
 
     const integrity = this.verifyDescendantIntegrity(desc.id);
     if (this.getAntiRePolicy().require_signed_descendants && integrity.tampered) {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
@@ -4008,7 +4011,10 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        error: `Containment Integrity Alert: "${desc.name}" failed cryptographic signature verification.`,
+        persistenceFailed: incident.persistenceFailed === true,
+        error: incident.persistenceFailed
+          ? 'Launch remains blocked: manifest tampering was detected, but its critical security incident could not be durably recorded.'
+          : `Containment Integrity Alert: "${desc.name}" failed cryptographic signature verification.`,
       };
     }
 
@@ -9769,7 +9775,7 @@ export class RecursiveEarthStore {
     let restoreAuditHistory: AuditLogEntry[] = [];
 
     try {
-      this.recordAudit({
+      const approvalAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_APPROVED',
@@ -9779,6 +9785,14 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner explicitly approved live state restoration from verified encrypted backup ${staged.backupId}.`,
       });
+      if (!approvalAudit.persisted) {
+        persistenceFailure = true;
+        return {
+          ok: false,
+          persistenceFailed: true,
+          error: 'Aborted restoration because the Owner approval audit could not be committed to durable storage.',
+        };
+      }
 
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
