@@ -6385,6 +6385,7 @@ export class RecursiveEarthStore {
     displaced_archive?: DisplacedCheckpointArchiveMeta;
     status_code?: 400 | 403 | 404 | 409;
     error?: string;
+    persistenceFailed?: boolean;
   } {
     if (owner.role !== 'owner') {
       return {
@@ -6515,7 +6516,7 @@ export class RecursiveEarthStore {
     };
 
     if (conflicts.length > 0 && !options?.force) {
-      this.recordAuditDurably({
+      const refusalAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_RESTORE_REFUSED',
@@ -6528,13 +6529,14 @@ export class RecursiveEarthStore {
       return {
         ok: false,
         status_code: 409,
+        persistenceFailed: !refusalAudit.persisted,
         conflict_report: conflictReport,
         error: `Checkpoint restore refused: ${conflicts.length} lineage/revision conflict(s) would delete post-checkpoint descendants or downgrade newer version_history. Review conflict_report or supply explicit Founder force authorization.`,
       };
     }
 
     if (options?.force && options.confirm_phrase !== 'CONFIRM FORCE CHECKPOINT RESTORE') {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -6546,7 +6548,8 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        status_code: 400,
+        status_code: denialAudit.persisted ? 400 : 409,
+        persistenceFailed: !denialAudit.persisted,
         conflict_report: conflictReport,
         error: 'Explicit confirmation phrase "CONFIRM FORCE CHECKPOINT RESTORE" is required to override lineage conflict guards.',
       };
@@ -6587,7 +6590,7 @@ export class RecursiveEarthStore {
         conflictReport,
       });
       if (!archiveRes.ok || !archiveRes.meta) {
-        this.recordAuditDurably({
+        const archiveFailureAudit = this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -6600,6 +6603,7 @@ export class RecursiveEarthStore {
         return {
           ok: false,
           status_code: 409,
+          persistenceFailed: !archiveFailureAudit.persisted,
           conflict_report: conflictReport,
           error: `Forced checkpoint restore aborted because displaced records could not be archived cleanly: ${archiveRes.error || 'archive error'}`,
         };
