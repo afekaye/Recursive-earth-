@@ -180,6 +180,9 @@ export async function loadOfflineSnapshot<T>(key: string): Promise<OfflineSnapsh
 }
 
 export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise<void> {
+  if (typeof mutation.actor_id !== 'string' || !mutation.actor_id.trim()) {
+    throw new Error('Offline mutations must be bound to the authenticated authoring account.');
+  }
   await withOfflineDb((db) =>
     writeStore(db, STORE_QUEUE, (store) => {
       store.put(mutation);
