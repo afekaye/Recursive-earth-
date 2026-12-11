@@ -157,13 +157,16 @@ Use synthetic wallets and users only. These tests are protocol models, not execu
 | R-11 | Offline mutation commit fails at primary or last-good boundary | Mutation is not acknowledged; previous committed state is authoritative after restart |
 | R-12 | Final offline batch audit commit fails | Response distinguishes applied mutation receipts from audit failure; no false all-success claim |
 | R-13 | Passkey metadata commit fails | No successful registration/removal response; prior durable metadata remains authoritative |
-| R-14 | Remote audit adapter observes aggregate commit | Zero remote calls before local commit; post-commit outbox delivery is idempotent |\n| R-15 | More than 300 award entries exist; an old dedupe key and daily total are queried | Accounting and anti-gaming decisions use full authoritative history/aggregate indexes, not a truncated display window |\n| R-16 | Ledger pagination is requested | Page size is bounded while cumulative totals and idempotency evidence remain complete |
+| R-14 | Remote audit adapter observes aggregate commit | Zero remote calls before local commit; post-commit outbox delivery is idempotent |
+| R-15 | More than 300 award entries exist; an old dedupe key and daily total are queried | Accounting and anti-gaming decisions use full authoritative history/aggregate indexes, not a truncated display window |
+| R-16 | Ledger pagination is requested | Page size is bounded while cumulative totals and idempotency evidence remain complete |
 
 ## 6. Resolution register and blockers
 
 | Work item | Root cause | Remedy | Current disposition |
 |---|---|---|---|
-| RECOIN ledger history and anti-gaming retention | Award paths truncate persisted ledger history to 300 entries without an archival/index mechanism; dedupe, daily caps and derived balances depend on retained entries | Append-only/archived ledger plus durable idempotency and daily aggregates; bounded display pagination | Source-confirmed retention gap; no production fix |\n| RECOIN award/transfer durability | Void persistence result; live balance and ledger mutation before unchecked write | Candidate transaction for wallet, ledger, audit and idempotency receipt | Source-confirmed; no production fix |
+| RECOIN ledger history and anti-gaming retention | Award paths truncate persisted ledger history to 300 entries without an archival/index mechanism; dedupe, daily caps and derived balances depend on retained entries | Append-only/archived ledger plus durable idempotency and daily aggregates; bounded display pagination | Source-confirmed retention gap; no production fix |
+| RECOIN award/transfer durability | Void persistence result; live balance and ledger mutation before unchecked write | Candidate transaction for wallet, ledger, audit and idempotency receipt | Source-confirmed; no production fix |
 | LOVE/ULVEES split commit | Inner award helper commits separately from parent contribution records | Candidate-only child helper and one aggregate commit | Source-confirmed; no production fix |
 | UCRE/Atomic Earth split commit | UCRE helper persists before project/twin parent records | One aggregate UCRE/project/twin transaction | Source-confirmed; no production fix |
 | Checkpoint restore commit | Live state/seals mutated before unchecked commit; displaced archive is a separate artifact | Detached candidate, archive receipt and recovery ledger | Source-confirmed; no production fix |
