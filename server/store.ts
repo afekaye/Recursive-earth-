@@ -9865,7 +9865,7 @@ export class RecursiveEarthStore {
       };
     } catch (err) {
       // Phase 4: Roll back primary disk file (if modified) and in-memory state while protecting .last-good
-      this.state = previousState;
+      this.state = structuredClone(previousState);
       this.persistenceBlockedOnCorruption = previousBlockedFlag;
       this.descendantSeals.clear();
       for (const d of this.state.descendants) {
@@ -9920,17 +9920,37 @@ export class RecursiveEarthStore {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
         this.lastPersistError = previousPersistError;
         this.lastPersistAt = previousPersistAt;
-        // The exact rollback snapshot is now restored in memory and on disk.
-        // Commit the failure audit from that snapshot; the durable wrapper only
-        // synchronizes it remotely after the local write succeeds.
+        // Keep the approval and pre-operation backup records in the rollback
+        // history, then commit the failure event from that state. The durable
+        // wrapper only synchronizes remotely after the local write succeeds.
+        const rollbackAuditMap = new Map<string, AuditLogEntry>();
+        for (const entry of this.state.audit_logs || []) rollbackAuditMap.set(entry.id, entry);
+        for (const entry of restoreAuditHistory) rollbackAuditMap.set(entry.id, entry);
+        this.state.audit_logs = Array.from(rollbackAuditMap.values()).sort((a, b) =>
+          a.created_at < b.created_at ? 1 : -1
+        );
         const failureAudit = this.recordAuditDurably(failureAuditEntry);
-        if (!failureAudit.persisted) persistenceFailure = true;
+        if (!failureAudit.persisted) {
+          // If the failure event itself cannot be committed, restore the exact
+          // pre-operation memory snapshot and retain only the local diagnostic.
+          const diagnostic = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+          this.state = previousState;
+          if (diagnostic && !this.state.audit_logs.some((entry) => entry.id === diagnostic.id)) {
+            this.state.audit_logs.unshift(diagnostic);
+          }
+          persistenceFailure = true;
+        }
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
         persistenceFailure = true;
         // Disk state is uncertain: retain local evidence only and never publish
         // an uncommitted failure audit to the remote audit sink.
+        for (const entry of restoreAuditHistory) {
+          if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
+            this.state.audit_logs.push(entry);
+          }
+        }
         this.pushAuditNoPersist(this.state, failureAuditEntry);
       }
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
