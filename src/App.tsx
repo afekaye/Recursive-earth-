@@ -10,6 +10,7 @@ import {
   saveOfflineSnapshot,
   updateOfflineMutation,
   validateOfflineMutationAcknowledgements,
+  requiresOfflineMutationReview,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -488,7 +489,7 @@ export default function App() {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
             await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
+          } else if (requiresOfflineMutationReview(item.status)) {
             hasConflict = true;
             if (orig) {
               await updateOfflineMutation({
