@@ -1514,9 +1514,13 @@ async function startServer() {
     // durable-commit failure at HTTP level while preserving every per-item result
     // so clients can retain and retry only the affected offline queue entries.
     const persistenceFailed = out.results.some((result) => result.persistence_failed === true);
+    const auditWarning = out.audit_persisted === false
+      ? 'Offline mutations were committed, but the reconciliation summary audit could not be persisted. Do not replay already acknowledged mutations; review the audit warning.'
+      : undefined;
     res.status(persistenceFailed ? 409 : 200).json({
       ...out,
       persistence_failed: persistenceFailed,
+      audit_warning: auditWarning,
     });
   });
 

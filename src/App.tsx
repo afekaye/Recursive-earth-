@@ -467,6 +467,8 @@ export default function App() {
             current_revision?: number;
           }[];
           current_revision?: number;
+          audit_persisted?: boolean;
+          audit_warning?: string;
         }>('/api/sync/reconcile', {
           method: 'POST',
           body: { mutations: queued },
@@ -511,7 +513,7 @@ export default function App() {
           }
         }
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
-        setSyncBanner(summary);
+        setSyncBanner([summary, res.audit_warning].filter(Boolean).join(' | '));
       }
       await refreshOfflineQueue();
       await loadEcosystem();
