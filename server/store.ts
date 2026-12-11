@@ -7185,7 +7185,7 @@ export class RecursiveEarthStore {
       notes: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string; persistenceFailed?: boolean } {
     if (!this.hasOsIntelligenceAccess(actor)) {
       return { ok: false, error: 'OS Intelligence access requires explicit Owner-granted permission.' };
     }
@@ -7207,9 +7207,10 @@ export class RecursiveEarthStore {
       last_verified_at: now,
       notes: input.notes.trim() || 'Least-privilege sandboxed interoperability profile.',
     };
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.os_profiles)) this.state.os_profiles = [];
     this.state.os_profiles.unshift(profile);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'OS_PROFILE_REGISTERED',
@@ -7219,7 +7220,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered ${profile.architecture_kind} OS profile "${profile.name}" (status=${profile.status}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'OS profile registration was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, profile };
   }
 
@@ -7227,14 +7236,15 @@ export class RecursiveEarthStore {
     id: string,
     status: OsInteroperabilityProfile['status'],
     owner: EcosystemUser
-  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const profile = (this.state.os_profiles || []).find((p) => p.id === id);
     if (!profile) return { ok: false, error: 'OS profile not found.' };
+    const previousState = structuredClone(this.state);
     profile.status = status;
     profile.owner_approved = status === 'authorized';
     profile.last_verified_at = new Date().toISOString();
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OS_PROFILE_STATUS_UPDATED',
@@ -7244,7 +7254,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner set OS profile "${profile.name}" status=${status}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'OS profile governance was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, profile };
   }
 
