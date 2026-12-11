@@ -3108,6 +3108,9 @@ export class RecursiveEarthStore {
     if (!prePolicyBackup) {
       throw new Error('Global policy update aborted because the mandatory pre-operation backup failed.');
     }
+    // Global policy changes affect platform-wide authority and must not be
+    // acknowledged or synchronized until their local state commit is durable.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     this.state.policies = {
       ...this.state.policies,
       ...patch,
@@ -3119,7 +3122,7 @@ export class RecursiveEarthStore {
       ...hw,
       status: this.state.policies.allow_quantum_hardware_connectors ? 'authorized_ready' : 'policy_blocked',
     }));
-    this.recordAudit({
+    const policyAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GLOBAL_POLICY_UPDATED',
@@ -3129,7 +3132,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated global ecosystem policies (release=${this.state.policies.architecture_release_channel}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Global policy update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(policyAudit);
     void syncPoliciesToSupabase(this.state.policies);
     return this.state.policies;
   }
