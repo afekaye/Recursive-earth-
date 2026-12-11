@@ -123,6 +123,7 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | S-20 | GAME-SECTOR module pause/lock fails to commit | No success response; module remains denied in-process while unresolved; restart does not silently publish an old allow state |
 | S-21 | Creation-registry quarantine/retire or OS-profile revoke fails mandatory pre-operation backup | No related mutation; previous state remains unchanged; no success response |
 | S-22 | RECOIN policy tightening or disablement fails mandatory pre-operation backup or commit | No policy mutation or success response; previous durable policy remains authoritative; no reward/issuance side effect is enabled by an uncommitted candidate |
+| S-23 | Governed channel usage counter commit fails after an allowed probe | Probe result must not claim a durable quota increment; counter and audit receipt must be committed together; retries must not double-count or lose the usage event |
 
 ### Minimum independent verification
 
