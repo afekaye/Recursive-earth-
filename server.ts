@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { validateOfflineReconcileBatch } from './server/offlineReconcileValidation.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -1420,13 +1421,19 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/sync/reconcile', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const { mutations } = req.body ?? {};
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ error: 'mutations array is required.' });
+    const validation = validateOfflineReconcileBatch(req.body?.mutations);
+    if (!validation.ok) {
+      res.status(validation.error.status).json({
+        error: validation.error.message,
+        code: validation.error.code,
+        ...(validation.error.index !== undefined ? { index: validation.error.index } : {}),
+        ...(validation.error.mutation_id ? { mutation_id: validation.error.mutation_id } : {}),
+      });
       return;
     }
 
-    const out = store.reconcileOfflineMutations(mutations, user);
+    // Complete-batch validation runs before any store operation; invalid batches are atomic rejects.
+    const out = store.reconcileOfflineMutations(validation.mutations as any[], user);
     res.json(out);
   });
 
