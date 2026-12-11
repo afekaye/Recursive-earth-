@@ -1146,3 +1146,47 @@ test('AT-51: failed IP exception revocation restores the prior access exception'
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-52: failed Anti-RE policy update restores the prior security policy', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'anti-re-policy-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'anti-re-policy-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      anti_re_policy: Record<string, unknown>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected Anti-RE policy commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.updateAntiRePolicy({ require_signed_descendants: false }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected Anti-RE policy commit failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'security policy and success audit must roll back together');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
