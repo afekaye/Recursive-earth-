@@ -4222,7 +4222,7 @@ export class RecursiveEarthStore {
           host.startsWith('192.168.') ||
           /^172\.(1[6-9]|2\d|3[01])\./.test(host);
         if (!['https:', 'http:'].includes(parsed.protocol) || isUnsafeHost) {
-          this.recordAudit({
+          this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'CONNECTION_SSRF_BLOCKED',
@@ -4331,7 +4331,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.source_kind === 'descendant_app' && !checkDescendantIsolation(input.source_id, 'Source')) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4351,7 +4351,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.target_kind === 'descendant_app' && !checkDescendantIsolation(input.target_id, 'Target')) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4395,7 +4395,7 @@ export class RecursiveEarthStore {
     if (involvesExternal) {
       enforced.push(`Owner External Integrations Policy (${policies.allow_external_integrations ? 'enabled' : 'disabled'})`);
       if (!policies.allow_external_integrations && actor.role !== 'owner') {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4414,7 +4414,7 @@ export class RecursiveEarthStore {
         };
       }
       if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
