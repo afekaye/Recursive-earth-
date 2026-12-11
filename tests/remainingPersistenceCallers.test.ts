@@ -634,3 +634,76 @@ test('AT-130: failed actor-isolation release reports persistence conflict and ke
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-131: offline reconciliation preserves per-item outcomes when one mutation fails and a later mutation commits', () => {
+  const f = fixture();
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; name: string }>;
+        ucre_records: Array<{ creation_id: string }>;
+        processed_tx_ids: string[];
+        sync_revisions: { descendants: number };
+      };
+    };
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const beforeDescendantIds = new Set(internals.state.descendants.map((item) => item.id));
+
+    const mutations = [
+      {
+        id: 'at-131-first',
+        transaction_id: 'at-131-first',
+        endpoint: '/api/descendants',
+        method: 'POST',
+        base_revision: baseRevision,
+        payload: { name: 'AT-131 failed first item', purpose: 'Must remain queued after failed commit.' },
+      },
+      {
+        id: 'at-131-second',
+        transaction_id: 'at-131-second',
+        endpoint: '/api/descendants',
+        method: 'POST',
+        base_revision: baseRevision,
+        payload: { name: 'AT-131 committed second item', purpose: 'Must commit independently after the first failure.' },
+      },
+    ];
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === f.dataFile) {
+        injected = true;
+        const error = new Error('Injected one-item offline persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const out = f.store.reconcileOfflineMutations(mutations as never, owner);
+
+    assert.equal(injected, true, 'the first mutation must encounter the injected primary-write failure');
+    assert.equal(out.results.length, 2, 'the batch must retain one result per submitted mutation');
+    assert.equal(out.results[0].transaction_id, 'at-131-first');
+    assert.equal(out.results[0].status, 'error');
+    assert.equal(out.results[0].persistence_failed, true);
+    assert.equal(out.results[1].transaction_id, 'at-131-second');
+    assert.equal(out.results[1].status, 'applied');
+    assert.equal(out.results[1].persistence_failed, undefined);
+
+    const descendants = internals.state.descendants;
+    assert.equal(descendants.some((item) => item.name === 'AT-131 failed first item'), false);
+    const committed = descendants.find((item) => item.name === 'AT-131 committed second item');
+    assert.ok(committed, 'the later independent mutation must remain committed');
+    assert.equal(descendants.filter((item) => !beforeDescendantIds.has(item.id)).length, 1);
+    assert.equal(internals.state.ucre_records.some((item) => item.creation_id === committed.id), true);
+    assert.equal(internals.state.processed_tx_ids.includes('at-131-first'), false, 'failed transaction must remain retryable');
+    assert.equal(internals.state.processed_tx_ids.includes('at-131-second'), true, 'committed transaction must be idempotently recorded');
+    assert.equal(out.current_revision, baseRevision + 1, 'only the committed mutation may advance the revision');
+    assert.ok(fs.existsSync(f.dataFile), 'the successful later mutation must leave a durable primary file');
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
