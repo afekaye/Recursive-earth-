@@ -5240,9 +5240,25 @@ export class RecursiveEarthStore {
   public recordAuditDurably(
     entry: Omit<AuditLogEntry, 'id' | 'created_at'>
   ): { audit: AuditLogEntry; persisted: boolean } {
+    const previousState = structuredClone(this.state);
     this.lastRecordAuditPersisted = true;
     const audit = this.recordAudit(entry);
-    return { audit, persisted: this.lastRecordAuditPersisted };
+    const persisted = this.lastRecordAuditPersisted;
+    if (!persisted) {
+      // A durable-only audit (for example, successful authentication) must not
+      // linger in memory after its commit fails and later hitchhike on an
+      // unrelated successful write. Preserve only the explicit failure diagnostic.
+      const failureAudit = this.state.audit_logs.find(
+        (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      this.lastRecordAuditPersisted = false;
+    }
+    return { audit, persisted };
   }
 
   private commitHydratedState(nextState: RecursiveEarthState): { ok: boolean; error?: string } {
