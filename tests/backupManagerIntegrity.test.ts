@@ -3363,3 +3363,67 @@ test('AT-9001: SSRF denial remains enforced and failed denial audit is rolled ba
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-9002: direct-ID export denial remains enforced when its security audit cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'descendant-denial-backups') });
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string; resource_id?: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const steward = store.listUsersForOwner().find((user) => user.role === 'steward')!;
+  const created = store.createDescendant({
+    name: 'AT-9002 owner-only export fixture',
+    purpose: 'Verify denied direct-ID export audit rollback.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'owner_only',
+    permissions: {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: ['owner-private-test-resource'],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const beforePrimary = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.attemptDescendantExport(created.descendant!.id, steward),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false, 'a failed denial audit must never turn a denied export into an allowed export');
+    assert.match(attempt.result.error || '', /access denied/i);
+    assert.equal(
+      internals.state.audit_logs.some((entry) =>
+        entry.event_type === 'PROTECTED_EXPORT_BLOCKED' && entry.resource_id === created.descendant!.id
+      ),
+      false,
+      'a denial audit that failed its durable commit must not remain in mutable state',
+    );
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+
+    assert.equal(store.addQuantumExperiment({
+      id: 'at-9002-follow-up-experiment',
+      created_at: new Date().toISOString(),
+    } as never), true);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.equal(
+      persisted.audit_logs.some((entry: { event_type: string; resource_id?: string }) =>
+        entry.event_type === 'PROTECTED_EXPORT_BLOCKED' && entry.resource_id === created.descendant!.id
+      ),
+      false,
+      'a later unrelated successful commit must not publish the failed denial audit',
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
