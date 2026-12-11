@@ -205,6 +205,103 @@ test('non-Owner descendant creation requires visibility of the target sector', (
 });
 
 
+
+test('non-Owner descendant creation requires visibility of the parent before forking', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-parent-visibility-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[]; policies: { allow_new_descendants: boolean } };
+    };
+    assert.ok(internal.state.sectors.length >= 2, 'two seeded sectors are required for isolated parent and target scopes');
+    const hiddenSector = internal.state.sectors[0];
+    const targetSector = internal.state.sectors[1];
+    hiddenSector.status = 'active';
+    hiddenSector.access_policy = 'authorized_loves';
+    hiddenSector.allowed_user_ids = [owner.id];
+    targetSector.status = 'active';
+    targetSector.access_policy = 'authorized_loves';
+    targetSector.allowed_user_ids = [owner.id, steward.id];
+    internal.state.policies.allow_new_descendants = true;
+
+    const parent: DescendantApp = {
+      id: 'hidden-parent-fork-regression',
+      slug: 'hidden-parent-fork-regression',
+      name: 'Hidden Parent Fork Regression',
+      purpose: 'Regression fixture for direct-ID parent visibility enforcement.',
+      owner_id: owner.id,
+      owner_name: owner.display_name,
+      sector_id: hiddenSector.id,
+      parent_descendant_id: null,
+      lineage_path: ['Recursive Earth', 'Hidden Parent'],
+      generation_number: 1,
+      version: '1.0.0',
+      version_history: [],
+      access_policy: 'sector_scoped',
+      permissions: {
+        allow_fork: true,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      export_locked: true,
+      blueprint_spec: { runtime: 'isolated-test', modules: [], security_invariants: [] },
+      created_at: new Date(0).toISOString(),
+      updated_at: new Date(0).toISOString(),
+    };
+    internal.state.descendants.push(parent);
+
+    const params = {
+      name: 'Parent Visibility Child',
+      purpose: 'Verify parent visibility is enforced before lineage derivation.',
+      sector_id: targetSector.id,
+      parent_descendant_id: parent.id,
+      access_policy: 'authorized_loves' as const,
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-test',
+      modules: ['ParentVisibilityTest'],
+    };
+
+    const hiddenParentDenied = store.createDescendant(params, steward);
+    assert.equal(hiddenParentDenied.ok, false, 'a direct parent ID must not bypass hidden sector-scoped parent visibility');
+    assert.match(hiddenParentDenied.error || '', /do not have access.*parent/i);
+
+    hiddenSector.allowed_user_ids = [owner.id, steward.id];
+    parent.permissions.allow_fork = false;
+    const forkDisabledDenied = store.createDescendant(params, steward);
+    assert.equal(forkDisabledDenied.ok, false, 'a visible parent must still enforce its explicit fork permission');
+    assert.match(forkDisabledDenied.error || '', /does not permit.*forking/i);
+
+    parent.permissions.allow_fork = true;
+    const visibleForkAllowed = store.createDescendant(params, steward);
+    assert.equal(visibleForkAllowed.ok, true, 'a visible parent that permits forking may be used by an authorized Steward');
+
+    hiddenSector.allowed_user_ids = [owner.id];
+    parent.permissions.allow_fork = false;
+    const ownerAuthorityPreserved = store.createDescendant(params, owner);
+    assert.equal(ownerAuthorityPreserved.ok, true, 'Owner authority to derive from a hidden parent must remain intact');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('governed connection probes enforce user, sector, descendant, and action allowlists', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-channel-scope-'));
   try {
