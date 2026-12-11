@@ -2576,11 +2576,11 @@ export class RecursiveEarthStore {
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
     try {
       const serialized = JSON.stringify(targetState, null, 2);
@@ -2590,6 +2590,7 @@ export class RecursiveEarthStore {
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       this.lastPersistError = msg;
@@ -2606,6 +2607,7 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      return false;
     }
   }
 
@@ -4854,8 +4856,12 @@ export class RecursiveEarthStore {
     };
     this.state.audit_logs.unshift(full);
     this.enforceAuditRetentionWithArchival(this.state);
-    this.persistToDisk();
-    void syncAuditLogToSupabase(full);
+    // Never publish an audit event remotely before its local state write succeeds.
+    // A later successful state commit can still include this in-memory audit entry.
+    const persisted = this.persistToDisk();
+    if (persisted) {
+      void syncAuditLogToSupabase(full);
+    }
     return full;
   }
 
