@@ -781,7 +781,13 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
       targetState?: unknown,
       options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
     ) => boolean;
-    const internalStore = store as unknown as { persistToDisk: PersistHook };
+    const internalStore = store as unknown as {
+      persistToDisk: PersistHook;
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    // Isolate the primary-write/last-good rollback phase from mandatory pre-operation
+    // backup creation and its audit commit, which have separate failure-injection coverage.
+    internalStore.createPreOperationBackup = () => ({ id: 'at-restore-rollback-pre-backup' });
     const originalPersistToDisk = internalStore.persistToDisk;
     let injectedFailure = false;
     internalStore.persistToDisk = function (targetState, options) {
