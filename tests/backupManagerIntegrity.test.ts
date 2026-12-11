@@ -884,3 +884,64 @@ test('AT-46: failed verified RECOIN issuance restores wallet balances and ledger
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-39: failed user provisioning is rolled back and cannot report success', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'provision-commit-state.json');
+  const store = new RecursiveEarthStore({
+    dataFile,
+    backupRoot: path.join(fixture.root, 'provision-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      users: Array<{ role: string; id: string; email: string; permissions: Record<string, boolean> }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected provisioning primary rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.createLoveUser({
+      email: 'rollback-provision@example.invalid',
+      display_name: 'Rollback Provision Test',
+      role: 'love',
+      clearance_tier: 1,
+      password: 'test-password-123',
+      permissions: owner.permissions as never,
+      actor: owner as never,
+    });
+
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected provisioning primary rename failure/);
+    const after: typeof internals.state = JSON.parse(JSON.stringify(internals.state));
+    const before: typeof internals.state = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'user, wallet, and success audit must be rolled back together');
+    assert.equal(internals.state.users.some((user) => user.email === 'rollback-provision@example.invalid'), false);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
