@@ -511,3 +511,150 @@ test('AT-39: recovery from corrupt primary fails startup if recovered state cann
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-40: failed Owner claim persistence rolls back credentials and claim state', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'owner-claim-state.json'),
+    backupRoot: path.join(fixture.root, 'owner-claim-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: { owner_email: string; owner_claimed: boolean; users: Array<{ role: string; id: string; email: string; password_hash: string }> };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  const oldSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+  const oldPasscode = process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+  let injected = false;
+  process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = 'test-claim-secret-with-32-chars-minimum';
+  delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected owner claim rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.claimOwnerPassword(internals.state.owner_email, 'StrongTestPassword123!', 'test-claim-secret-with-32-chars-minimum');
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected owner claim rename failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    before.audit_logs = before.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.equal(internals.state.owner_claimed, false);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    if (oldSecret === undefined) delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    else process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = oldSecret;
+    if (oldPasscode === undefined) delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    else process.env.RECURSIVE_EARTH_OWNER_PASSCODE = oldPasscode;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-41: failed sector governance persistence rolls back the sector mutation', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'sector-commit-state.json'),
+    backupRoot: path.join(fixture.root, 'sector-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: { sectors: Array<{ id: string; governance_notes: string }>; users: Array<{ role: string; id: string; email: string }> };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  const sector = internals.state.sectors[0];
+  assert.ok(owner && sector);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected sector rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    assert.throws(
+      () => store.updateSector(sector.id, { governance_notes: 'uncommitted change' }, owner as never),
+      /Injected sector rename failure/
+    );
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-42: failed RECOIN policy persistence rolls back all policy fields', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'recoin-policy-state.json'),
+    backupRoot: path.join(fixture.root, 'recoin-policy-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: { recoin_policy: Record<string, unknown>; users: Array<{ role: string; id: string; email: string }> };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected RECOIN policy rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    assert.throws(
+      () => store.updateRecoinPolicy({ enabled: false }, owner as never),
+      /Injected RECOIN policy rename failure/
+    );
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
