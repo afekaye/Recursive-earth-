@@ -2818,7 +2818,7 @@ export class RecursiveEarthStore {
     const normalizedEmail = email.trim().toLowerCase();
     const user = this.state.users.find((u) => u.email.toLowerCase() === normalizedEmail);
     if (!user) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: null,
         actor_email: normalizedEmail || 'unknown',
         event_type: 'AUTH_FAILED',
@@ -2832,7 +2832,7 @@ export class RecursiveEarthStore {
     }
 
     if (user.role === 'suspended') {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'SUSPENDED_LOGIN_BLOCKED',
@@ -2851,7 +2851,7 @@ export class RecursiveEarthStore {
         const a = Buffer.from(password);
         const b = Buffer.from(envPass);
         if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          this.recordAudit({
+          this.recordAuditDurably({
             actor_id: user.id,
             actor_email: user.email,
             event_type: 'OWNER_AUTH_FAILED',
@@ -2887,7 +2887,7 @@ export class RecursiveEarthStore {
         };
       }
       if (!verifySecret(password, user.password_hash)) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'OWNER_AUTH_FAILED',
@@ -2917,7 +2917,7 @@ export class RecursiveEarthStore {
 
     // Love / Steward authentication
     if (!user.password_hash || !verifySecret(password, user.password_hash)) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'LOVE_AUTH_FAILED',
