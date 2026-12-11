@@ -4325,9 +4325,25 @@ export class RecursiveEarthStore {
       'Server-side Connection Governance Gateway',
       'No independent descendant public endpoints',
     ];
+    // Persist gateway denials without ever weakening the fail-closed decision.
+    const persistDenial = (resourceId: string, details: string, severity: 'warning' | 'critical' = 'warning'): boolean => {
+      const audit = this.recordAuditDurably({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'CONNECTION_GOVERNANCE_DENIED',
+        severity,
+        resource_type: 'connection_gateway',
+        resource_id: resourceId,
+        outcome: 'denied',
+        details: details.slice(0, 1000),
+      });
+      return audit.persisted;
+    };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
+      const persisted = persistDenial('actor', 'Denied Connection Governance Gateway access for a restricted or suspended account.');
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_user_permission',
         reasons: ['Restricted accounts cannot use the Connection Governance Gateway.'],
         enforced_controls: ['Restricted/Suspended role boundary'],
@@ -4369,8 +4385,10 @@ export class RecursiveEarthStore {
           };
         }
       } catch {
+        const persisted = persistDenial(input.target_id, `Blocked malformed external endpoint URI on ${input.direction}.`, 'critical');
         return {
           allowed: false,
+          persistenceFailed: !persisted,
           decision: 'blocked_by_ssrf_guard',
           reasons: ['External endpoint must be a valid https:// URL.'],
           enforced_controls: [...enforced, 'URL syntax validator'],
@@ -4439,8 +4457,10 @@ export class RecursiveEarthStore {
     };
 
     if (input.source_kind === 'core_sector' && !checkSectorAccess(input.source_id, 'Source')) {
+      const persisted = persistDenial(input.source_id, `Denied ${input.direction}: ${reasons[0]}`);
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons,
         enforced_controls: enforced,
@@ -4449,8 +4469,10 @@ export class RecursiveEarthStore {
     }
 
     if (input.target_kind === 'core_sector' && !checkSectorAccess(input.target_id, 'Target')) {
+      const persisted = persistDenial(input.target_id, `Denied ${input.direction}: ${reasons[0]}`);
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons,
         enforced_controls: enforced,
@@ -4511,8 +4533,10 @@ export class RecursiveEarthStore {
     if (isCrossEcosystem) {
       enforced.push('Cross-ecosystem POSITIVE ↔ NEGATIVE non-leakage boundary');
       if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
+        const persisted = persistDenial(input.target_id, `Denied ${input.direction}: cross-ecosystem bridge requires explicit Owner approval and governance clearance.`);
         return {
           allowed: false,
+          persistenceFailed: !persisted,
           decision: 'blocked_by_owner_policy',
           reasons: [
             'Cross-ecosystem POSITIVE ↔ NEGATIVE bridges require explicit Owner approval & governance clearance.',
@@ -4567,8 +4591,10 @@ export class RecursiveEarthStore {
     }
 
     if (input.direction === 'external_to_external' && !policies.allow_cross_user_sharing && actor.role !== 'owner') {
+      const persisted = persistDenial(input.target_id, 'Blocked external-to-external federated relay because Owner cross-sharing policy is disabled.');
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons: ['External-to-external federated relay requires Owner cross-sharing & integration approval.'],
         enforced_controls: [...enforced, 'Cross-external platform relay lock'],
