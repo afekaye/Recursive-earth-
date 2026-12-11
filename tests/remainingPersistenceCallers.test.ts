@@ -338,6 +338,7 @@ test('AT-122: corruption-blocked offline reconciliation explicitly classifies pe
     internals.persistenceBlockedOnCorruption = true;
     const out = f.store.reconcileOfflineMutations([{
       id: 'at-122-blocked',
+      actor_id: actor.id,
       transaction_id: 'at-122-blocked',
       endpoint: '/api/descendants',
       method: 'POST',
@@ -655,6 +656,7 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
     const mutations = [
       {
         id: 'at-131-first',
+        actor_id: owner.id,
         transaction_id: 'at-131-first',
         endpoint: '/api/descendants',
         method: 'POST',
@@ -663,6 +665,7 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
       },
       {
         id: 'at-131-second',
+        actor_id: owner.id,
         transaction_id: 'at-131-second',
         endpoint: '/api/descendants',
         method: 'POST',
@@ -724,6 +727,7 @@ test('AT-132: offline mutation remains committed and idempotent when only the fi
     const baseRevision = f.store.getCurrentDescendantSyncRevision();
     const mutation = {
       id: 'at-132-audit-boundary',
+      actor_id: owner.id,
       transaction_id: 'at-132-audit-boundary',
       endpoint: '/api/descendants',
       method: 'POST',
@@ -770,7 +774,54 @@ test('AT-132: offline mutation remains committed and idempotent when only the fi
   }
 });
 
-test('AT-133: expired actor isolation remains active when automatic expiry cannot be durably committed', () => {
+test('AT-133: offline reconciliation rejects mutations authored by another or unknown account', () => {
+  const f = fixture();
+  try {
+    const users = f.store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'Owner and Steward fixtures must exist');
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const internals = f.store as unknown as {
+      state: { descendants: Array<{ id: string; name: string }>; processed_tx_ids: string[] };
+    };
+    const beforeCount = internals.state.descendants.length;
+    const mutations = [
+      {
+        id: 'at-133-foreign-actor',
+        actor_id: steward.id,
+        transaction_id: 'at-133-foreign-actor',
+        endpoint: '/api/descendants',
+        method: 'POST',
+        base_revision: baseRevision,
+        payload: { name: 'Must not inherit Owner session' },
+      },
+      {
+        id: 'at-133-legacy-unbound',
+        transaction_id: 'at-133-legacy-unbound',
+        endpoint: '/api/descendants',
+        method: 'POST',
+        base_revision: baseRevision,
+        payload: { name: 'Legacy unbound mutation must be retained' },
+      },
+    ];
+
+    const out = f.store.reconcileOfflineMutations(mutations as never, owner);
+    assert.equal(out.results.length, 2, 'each submitted queue entry must receive an outcome');
+    assert.equal(out.results[0].status, 'rejected_unauthorized');
+    assert.match(out.results[0].message, /different or unknown account/i);
+    assert.equal(out.results[1].status, 'rejected_unauthorized');
+    assert.match(out.results[1].message, /different or unknown account/i);
+    assert.equal(internals.state.descendants.length, beforeCount, 'neither mutation may execute with Owner authority');
+    assert.equal(internals.state.processed_tx_ids.includes('at-133-foreign-actor'), false);
+    assert.equal(internals.state.processed_tx_ids.includes('at-133-legacy-unbound'), false);
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), baseRevision, 'rejected mutations must not advance the sync revision');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-134: expired actor isolation remains active when automatic expiry cannot be durably committed', () => {
   const f = fixture();
   try {
     const actorKey = 'at-133-expired-isolation';
