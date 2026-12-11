@@ -30,7 +30,8 @@ PR #147 exercises parts of this protocol synthetically. It does not exercise Rec
 | I-07 | Startup migration, first-install initialization and recovery use explicit outcomes; only a verified committed generation permits writable service. | I-01, I-03, I-04 | Server readiness and write routes |
 | I-08 | Backup archive and audit archive readers use bounded, single-open/identity-stable reads and validate metadata/payload relationships. | Actual measurements; format contracts | Restore, recovery and archive-list success responses |
 | I-09 | Audit archive is inventoried and recovered as a separate durable domain; a state-only backup is not represented as complete audit-history protection. | I-08; lifecycle manifest/generation protocol | Backup completeness claims and restore readiness |
-| I-10 | Real-store fault injection proves the invariants against isolated temporary storage and synthetic state. | I-01 through I-09 as applicable | Any production remediation proposal |\n| I-11 | Session revocation and credential changes use a durable authentication authority; token verification enforces SID revocation and per-user auth generation across restart. | I-01, I-04 and an independently durable revocation/auth-generation authority | Logout or credential-change success |
+| I-10 | Real-store fault injection proves the invariants against isolated temporary storage and synthetic state. | I-01 through I-09 as applicable | Any production remediation proposal |
+| I-11 | Session revocation and credential changes use a durable authentication authority; token verification enforces SID revocation and per-user auth generation across restart. | I-01, I-04 and an independently durable revocation/auth-generation authority | Logout or credential-change success |
 
 Dependency order:
 
@@ -135,10 +136,11 @@ Migrate one caller family at a time to the shared primitive. Do not retain route
 
 | Order | Caller family | Atomic unit | Required post-commit work |
 |---:|---|---|---|
-| 0 | Session revocation / credential change | SID tombstone or per-user auth-generation change, credential state where applicable, matching audit and outbox | Logout/password-change success only after durable auth commit; invalidate prior tokens according to policy |\n| 1 | Owner claim / credential lifecycle | Owner credential, claim state, matching audit and outbox | Profile sync/session issuance only after commit |
+| 0 | Session revocation / credential change | SID tombstone or per-user auth-generation change, credential state where applicable, matching audit and outbox | Logout/password-change success only after durable auth commit; invalidate prior tokens according to policy |
+| 1 | Owner claim / credential lifecycle | Owner credential, claim state, matching audit and outbox | Profile sync/session issuance only after commit |
 | 2 | Audit/security events | Audit event, retention/index transition and outbox | Remote audit delivery |
 | 3 | Supabase hydration | Validated merged state, conflict records, audit and outbox | Publish seals/state, then permitted outbound sync |
-| 4 | RECOIN and financial ledger writers | Source debit, destination credit, transaction/ledger entry, audit and idempotency receipt | Separately authorized downstream notification |
+| 4 | RECOIN and financial ledger writers | Source debit, destination credit, transaction/ledger entry, audit and idempotency receipt | Separately authorized downstream notification |\n| 5 | Composite domain workflows (LOVE/ULVEES, UCRE/Atomic Earth, checkpoint restore, offline reconciliation, passkey metadata) | All related child/parent records, lineage/revision/seals where applicable, audit and idempotency receipt | Publish the aggregate only after one verified commit; reconcile preserved external archive artifacts explicitly |
 | 5 | Checkpoint/encrypted restore | Fully validated restored generation and displaced-record evidence | Publish restored state after verified commit |
 | 6 | Offline reconciliation | Batch mutations, revision and processed transaction receipts | Acknowledge only committed mutations |
 | 7 | Governance/security policy and remaining ordinary mutations | Each domain mutation plus required audit | Dependent integrations after commit |
@@ -191,7 +193,8 @@ Implement these cases once at the shared adapter/transaction layer and reuse the
 
 | Fault boundary | Required common assertion | Caller-specific assertion |
 |---|---|---|
-| Required pre-operation backup fails | No protected mutation or dependent effect | Owner claim, migration, restore and hydration remain blocked |\n| Session revocation authority commit fails | No successful logout acknowledgement; keep current-process deny overlay; expose recovery/independent-authority requirement | A fresh process must reject the SID only if a separate durable revocation authority committed; do not claim this from an uncommitted local tombstone |
+| Required pre-operation backup fails | No protected mutation or dependent effect | Owner claim, migration, restore and hydration remain blocked |
+| RECOIN or composite aggregate commit fails | No partial wallet, ledger, LOVE/ULVEES, UCRE/project/twin or passkey metadata publication | One candidate generation; idempotent retry; no dependent remote effect before commit |\n| Session revocation authority commit fails | No successful logout acknowledgement; keep current-process deny overlay; expose recovery/independent-authority requirement | A fresh process must reject the SID only if a separate durable revocation authority committed; do not claim this from an uncommitted local tombstone |
 | Backup exists but receipt/checksum/structure fails | Backup rejected; no success | Existing Owner credentials/state remain unchanged |
 | Candidate serialization fails | Prior committed state remains authoritative | No audit/outbox entry for an uncommitted mutation |
 | Generation open/write/flush fails | Explicit not-committed or indeterminate; no publication | API reports retryable recovery condition |
@@ -210,12 +213,13 @@ Implement these cases once at the shared adapter/transaction layer and reuse the
 
 | Existing finding / work item | Root cause class | Remedy location | Current disposition |
 |---|---|---|---|
-| Session revocation / password-change invalidation | Logout acknowledges unchecked SID persistence; credential change does not advance an auth generation or revoke existing sessions | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #147 synthetic auth-ledger model; PR #148 section E; W1/W5/I-11 | Source-confirmed; synthetic model only; independent durable authority and real-store tests outstanding |\n| RE-092 / RE-354 backup failure ignored by callers | Backup result not enforced consistently | PR #146; W1/W3/W5 | Source-confirmed; design/test plan only |
+| Session revocation / password-change invalidation | Logout acknowledges unchecked SID persistence; credential change does not advance an auth generation or revoke existing sessions | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #147 synthetic auth-ledger model; PR #148 section E; W1/W5/I-11 | Source-confirmed; synthetic model only; independent durable authority and real-store tests outstanding |
+| RE-092 / RE-354 backup failure ignored by callers | Backup result not enforced consistently | PR #146; W1/W3/W5 | Source-confirmed; design/test plan only |
 | RE-255 Owner claim durability | Live credential mutation and success/remote sync without verified commit | PR #146; PR #148 Owner tests; W4/W5 | Source-confirmed; no production fix |
 | RE-256 corrupt recovery commit | Recovery candidate returned after unchecked persistence | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
 | RE-257 missing-primary initialization | Fresh state may be returned after unchecked persistence | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
 | RE-258 swallowed persistence failure | Void persistence API and mutable side-channel error | PR #146; PR #147 synthetic model; W1/W4/W5 | Source-confirmed; synthetic model only |
-| Audit archive read-path integrity | Unbounded index/chunk reads, separate hash/parse opens, success-shaped partial results | PR #146 archive section 13; W7 | Source-confirmed; design only |
+| RECOIN award/transfer and composite workflow split commits | Wallet/ledger and parent-child records persisted through nested helper calls and unchecked writes | PERSISTENCE_CALLER_REVIEW_RECOIN_AND_COMPOSITE_TRANSACTIONS.md; PR #147 synthetic aggregate model; PR #148 section D/W5 | Source-confirmed conditional failure paths; no production fix |\n| Audit archive read-path integrity | Unbounded index/chunk reads, separate hash/parse opens, success-shaped partial results | PR #146 archive section 13; W7 | Source-confirmed; design only |
 | Startup migration backup gate | Backup failure caught while migration persistence continues | PR #146 archive section 14; W6 | Source-confirmed; no production fix |
 | Audit archive backup/recovery coverage | Separate archive domain omitted from state backup/recovery | PR #146 archive section 15; W7 | Coverage gap confirmed; no live data loss established |
 | Compressed archive allocation and TOCTOU | Full compressed read and verify/reopen sequence | PR #120 candidate; PR #146 archive design; W2 | Partial candidate only; input bound/single-open/measurement unresolved |
