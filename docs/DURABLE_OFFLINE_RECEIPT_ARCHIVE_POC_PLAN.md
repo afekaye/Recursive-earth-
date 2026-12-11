@@ -1,0 +1,121 @@
+# Durable Offline Receipt Archive — Isolated POC Design
+
+Status: design checkpoint only; not production integration.
+Parent: PR #156, head `a5c571d0fa4ac76e54875fe5ef20cfe9b8d82db7`.
+Scope: synthetic archive protocol and failure-injection qualification. No live store, queue, RECOIN ledger, database, Supabase, backup, permission, protected root, or descendant is modified.
+
+## 1. Problem and invariants
+
+The durable `offline_tx_receipts` map in PR #156 fixes replay after eviction from the 2,000-ID hot window, but it is still embedded in the main JSON state and grows without bound. The archive must bound resident memory without forgetting transaction identities.
+
+Required invariants:
+
+1. A receipt is acknowledged only after its durable commit point is independently readable.
+2. Transaction identity is immutable: transaction ID binds actor, endpoint, method, base revision, and canonical request fingerprint.
+3. Exact historical replay returns the original committed outcome; any identity mismatch returns `conflict_review`.
+4. Compaction changes physical layout, never logical receipt membership or identity.
+5. An incomplete, corrupt, missing, or unverifiable archive fails closed for reconciliation; it must not be interpreted as an empty archive.
+6. A bounded hot cache is an optimization only. A cache miss always consults the durable index/archive.
+7. Backup and restore include the manifest, every referenced segment, sequence/checkpoint metadata, and integrity anchors as one verified set.
+8. No archive format change is connected to production until Owner-approved migration, recovery, concurrency, and rollback qualification.
+
+## 2. Proposed storage model
+
+### A. Bounded hot lookup cache
+
+- LRU cache with a configurable hard entry and byte limit.
+- Cache values are immutable receipt summaries.
+- Cache eviction never deletes durable records.
+- Metrics expose hit, miss, archive lookup, corruption, and cache-eviction counts without exposing payloads or secrets.
+
+### B. Immutable receipt segments
+
+- Append-only, immutable segment files with monotonically increasing logical sequence ranges.
+- Each record contains transaction ID, actor ID, request fingerprint, base revision, endpoint, method, committed timestamp, resulting revision, and an outcome reference.
+- Segment metadata contains format version, record count, first/last sequence, previous-segment digest, and segment digest.
+- Segment records are canonicalized and validated on read. Duplicate transaction IDs with different fingerprints are archive corruption, not last-write-wins.
+- Exact transaction lookup must use a disk-backed index or bounded-memory scan strategy; loading all historical IDs into an unbounded Map is prohibited.
+
+### C. Atomic manifest and compaction
+
+- The manifest is the authoritative committed-segment set and records generation, format version, sequence high-water mark, segment hashes, and prior-manifest digest.
+- Publish new segment bytes to a unique temporary file; flush file contents; rename to immutable segment name; flush containing directory where supported.
+- Publish a new manifest via temporary file, file flush, atomic rename, and directory flush.
+- The commit acknowledgement boundary is after the new manifest is read back and verified.
+- Compaction writes a new immutable compacted segment while all old segments remain intact. Only after the replacement manifest is durably published and verified may obsolete segments be considered for garbage collection.
+- A crash before manifest publication leaves an unreferenced orphan; it is never silently treated as committed. Recovery validates and quarantines or safely removes an orphan only under an explicit recovery rule.
+- A crash after manifest publication but before response is an ambiguous client outcome; retry with the same transaction ID must discover the committed receipt and return idempotent success.
+
+### D. Synchronization outbox
+
+Local durable mutation and its receipt must have one authoritative commit boundary. External Supabase synchronization is a separate retryable outbox item created in that same local commit. A crash after local commit but before remote sync must leave a durable pending outbox record. Remote sync must be idempotent and must never cause a second local mutation.
+
+This POC must not claim that a receipt archive alone makes the existing state mutation atomic. Production integration requires a transaction/journal boundary covering mutation, receipt, revision, and sync-outbox intent.
+
+## 3. Failure-injection matrix
+
+| ID | Injection point | Required invariant |
+|---|---|---|
+| RAR-01 | Short write while creating segment | No manifest reference; no success acknowledgement |
+| RAR-02 | File flush/fsync failure | Commit fails closed; prior manifest remains valid |
+| RAR-03 | Rename failure before segment publication | Temporary file is ignored/quarantined; no receipt acknowledged |
+| RAR-04 | Crash after segment rename, before manifest | Orphan is not reported as committed; retry commits at most once |
+| RAR-05 | Manifest temporary write failure | Prior manifest and segments remain readable |
+| RAR-06 | Manifest flush/fsync failure | Prior manifest remains authoritative |
+| RAR-07 | Manifest rename failure | No false success; prior generation remains authoritative |
+| RAR-08 | Crash after manifest rename, before response | Restart finds receipt; exact retry is idempotent |
+| RAR-09 | Directory fsync unsupported | Only explicitly recognized platform limitation is recorded; other errors fail closed |
+| RAR-10 | Compaction crash before replacement manifest | All old segments remain authoritative |
+| RAR-11 | Compaction crash after replacement manifest | New segment is authoritative; old segments may remain as harmless garbage |
+| RAR-12 | Disk full during compaction | No old segment is deleted; old manifest remains usable |
+| RAR-13 | Segment digest mismatch | Archive marked unhealthy; reconciliation blocked |
+| RAR-14 | Manifest tampering or generation rollback | Integrity verification fails; no empty-ledger fallback |
+| RAR-15 | Missing referenced segment | Archive marked incomplete; restore/replay blocked |
+| RAR-16 | Duplicate ID with changed fingerprint across segments | Integrity conflict; never last-write-wins |
+| RAR-17 | Exact ID/fingerprint after compaction | Original committed receipt is returned |
+| RAR-18 | Same ID with changed actor/payload/endpoint/method/base revision | `conflict_review`; no mutation |
+| RAR-19 | More records than hot-cache capacity | Cache remains bounded; evicted receipt remains discoverable on disk |
+| RAR-20 | Backup omits a referenced segment | Backup verification rejects the set |
+| RAR-21 | Backup manifest/segment bytes modified | Hash-chain verification rejects the set |
+| RAR-22 | Restore from older generation | Reconciliation fences writes until archive generation is reconciled; no history rollback |
+| RAR-23 | Crash after local mutation+receipt commit before remote sync | Pending sync outbox survives restart and retries idempotently |
+| RAR-24 | Concurrent writers attempt same ID | Exactly one identity wins; other request receives exact replay or conflict |
+| RAR-25 | Process restart during recovery | Recovery is repeatable and idempotent; no segment is silently dropped |
+
+## 4. Test implementation sequence
+
+1. Implement a filesystem-backed synthetic adapter in a test-only module. Do not import it from `server/store.ts` or production routes.
+2. Inject filesystem operations through a narrow adapter interface (`write`, `flushFile`, `rename`, `flushDirectory`, `read`, `list`, `remove`). Tests must inject failures deterministically at each boundary.
+3. Test each failure point against both disk state and externally observable result; checking only thrown errors is insufficient.
+4. Restart a fresh archive instance after every crash simulation and verify manifest generation, segment hashes, receipt lookup, and retry outcome.
+5. Run compaction with failures before and after manifest publication; prove old data remains available until the new generation is authoritative.
+6. Exercise backup/restore against complete, missing, corrupted, and stale-generation archives.
+7. Run bounded-cache tests with a small cache limit and a large synthetic receipt set; assert cache size and byte usage never exceed configured bounds while historical lookup remains exact.
+8. Add a test-only CI command and require exact-head test, server/test TypeScript, canonical TypeScript, and production build results before treating the POC as qualified.
+
+## 5. Acceptance gates
+
+- Zero lost acknowledged receipts across all crash points.
+- Zero duplicate mutation application across retry/restart/compaction.
+- Zero false idempotent acknowledgements for a changed request identity.
+- No unbounded in-memory receipt map or full-history materialization.
+- Corrupt or incomplete history never degrades to an empty ledger.
+- Compaction and restore preserve the full logical receipt set and monotonic generation.
+- Remote sync intent survives the local-commit/remote-sync crash window.
+- Test results are tied to the exact commit and independently inspected.
+- Production integration, schema changes, SQL/Supabase changes, deployment, and release remain separately Owner-approval gated.
+
+## 6. Explicit unresolved engineering decisions
+
+Before implementing a production format, compare:
+- embedded transactional index (e.g. SQLite) versus immutable segments plus a disk-backed index;
+- cross-process writer fencing and OS-level locking semantics on supported platforms;
+- key management and authenticated integrity anchors for manifests;
+- retention/legal deletion requirements versus permanent replay identity;
+- migration treatment for legacy IDs already evicted before structured receipts existed.
+
+Do not solve these by silently expiring transaction IDs. If a retention policy is ever required, it must define an explicit replay horizon and a separate cryptographic or server-authoritative tombstone mechanism; it cannot be represented as ordinary receipt deletion.
+
+## 7. Safety boundary
+
+This document is an isolated design artifact. PR #156 remains the verified draft baseline. This branch must remain draft and unmerged. No production state, live offline queue, wallet, ledger, SQL/Supabase, backup, permissions, canonical roots, `re_descendants`, deployment, or release may be changed by this work.
