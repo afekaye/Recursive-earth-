@@ -89,6 +89,20 @@ This is a useful interim safeguard, but it is not the final contract:
 
 **Required resolution:** metadata changes and their audit/outbox records must use the shared verified commit protocol. Keep biometric/private authenticator material outside the server as the existing design intends.
 
+
+### 3.6 Route-level success propagation
+
+The reviewed `server.ts` baseline exposes these store methods through authenticated routes:
+
+- Both local and Supabase-fallback login flows call `awardLoginCoin()` and include its returned object in the successful login response. The login response does not gate on a durable RECOIN award receipt.
+- The RECOIN transfer route calls `transferRecoin()`; if `out.ok` is true it returns the route success response. The store's current `ok: true` is not tied to a verified commit.
+- The LOVE contribution route returns the contribution result when `out.ok` is true. It has no independent durable-commit verification.
+- Atomic Earth project creation returns the project/twin/UCRE result from the store method; the route does not verify a common aggregate commit.
+- Owner passkey POST/DELETE routes trust the store metadata methods' success values.
+- Checkpoint restore returns success when the store method returns `ok: true`, which currently follows an unchecked `persistToDisk()`.
+
+These routes make the source-level store contract observable at the API boundary. They do not prove any real endpoint request experienced a write failure.
+
 ## 4. Shared remediation requirements
 
 These findings must use the common transaction contract in `PERSISTENCE_REMEDIATION_DEPENDENCY_AND_ACCEPTANCE_MATRIX.md`, not route-specific patches.
