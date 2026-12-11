@@ -801,7 +801,7 @@ async function startServer() {
       return;
     }
     const out = store.executeInterDescendantBridgeCall(sourceId, targetId, requestedAction, user);
-    res.status(out.ok ? 200 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
   });
 
   // Server-Side Native Language (RENL) Safe Execution & Telemetry Boundaries
