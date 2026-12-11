@@ -60,7 +60,7 @@ const CORE: ArtDirection = {
 };
 
 const GROUP_ART: Record<SectorCatalogueEntry['group'], ArtDirection> = {
-  'Core ecosystem': CORE,
+  'Core ecosystem': { ...CORE, image: undefined },
   'Medical & life sciences': {
     icon: HeartPulse,
     label: 'Life sciences',
@@ -83,7 +83,7 @@ const GROUP_ART: Record<SectorCatalogueEntry['group'], ArtDirection> = {
 
 const SECTOR_ART: Record<string, ArtDirection> = {
   'core-governance': { ...CORE, icon: ShieldCheck, label: 'Sovereign governance' },
-  'descendant-forge': { ...CORE, icon: GitBranch, label: 'Generational lineage' },
+  'descendant-forge': { ...CORE, icon: GitBranch, label: 'Generational lineage', image: undefined },
   'quantum-solver': {
     icon: Atom,
     label: 'Quantum lattice',
@@ -162,14 +162,14 @@ export const SectorCatalogueVisual: React.FC<{ entry: SectorCatalogueEntry }> = 
           alt=""
           loading="lazy"
           decoding="async"
-          className="absolute inset-0 -z-20 h-full w-full object-cover opacity-55"
+          className="absolute inset-0 z-0 h-full w-full object-cover opacity-55"
         />
       )}
-      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-slate-950/90 via-slate-950/40 to-slate-950/15" />
-      <div className="absolute -right-5 -top-12 h-36 w-36 rounded-full border border-white/10" />
-      <div className="absolute -right-1 -top-6 h-24 w-24 rounded-full border border-white/10" />
-      <div className="absolute bottom-0 left-0 h-px w-full bg-gradient-to-r from-transparent via-white/30 to-transparent" />
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="absolute inset-0 z-10 bg-gradient-to-r from-slate-950/90 via-slate-950/40 to-slate-950/15" />
+      <div className="absolute z-10 -right-5 -top-12 h-36 w-36 rounded-full border border-white/10" />
+      <div className="absolute z-10 -right-1 -top-6 h-24 w-24 rounded-full border border-white/10" />
+      <div className="absolute z-10 bottom-0 left-0 h-px w-full bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+      <div className="relative z-20 flex min-w-0 items-center gap-3">
         <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-slate-950/55 shadow-lg backdrop-blur-sm ${art.accent}`}>
           <Icon className="h-6 w-6" strokeWidth={1.6} />
         </div>
@@ -178,7 +178,7 @@ export const SectorCatalogueVisual: React.FC<{ entry: SectorCatalogueEntry }> = 
           <div className={`mt-1 truncate text-xs font-semibold tracking-wide ${art.accent}`}>{art.label}</div>
         </div>
       </div>
-      <div className="hidden text-[9px] font-mono uppercase tracking-[0.18em] text-white/35 sm:block">RE / {entry.id}</div>
+      <div className="relative z-20 hidden text-[9px] font-mono uppercase tracking-[0.18em] text-white/35 sm:block">RE / {entry.id}</div>
     </div>
   );
 };
