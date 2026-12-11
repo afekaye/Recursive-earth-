@@ -653,8 +653,14 @@ async function startServer() {
 
   app.patch('/api/desktop/preferences', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const updated = store.updateDesktopPreferences(user.id, req.body ?? {});
-    res.json({ desktop_preferences: updated });
+    try {
+      const updated = store.updateDesktopPreferences(user.id, req.body ?? {});
+      res.json({ desktop_preferences: updated });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Desktop preferences were not committed to durable storage.',
+      });
+    }
   });
 
   app.get('/api/system/telemetry', requireAuth, requireOwner, (_req: AuthenticatedRequest, res) => {
