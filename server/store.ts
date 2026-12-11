@@ -1941,7 +1941,7 @@ export class RecursiveEarthStore {
       return manifest;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown backup creation error';
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: null,
         actor_email: actorEmail,
         event_type: 'BACKUP_CREATE_FAILED',
@@ -6434,7 +6434,7 @@ export class RecursiveEarthStore {
     };
 
     if (conflicts.length > 0 && !options?.force) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_RESTORE_REFUSED',
@@ -6453,7 +6453,7 @@ export class RecursiveEarthStore {
     }
 
     if (options?.force && options.confirm_phrase !== 'CONFIRM FORCE CHECKPOINT RESTORE') {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -6506,7 +6506,7 @@ export class RecursiveEarthStore {
         conflictReport,
       });
       if (!archiveRes.ok || !archiveRes.meta) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -7653,7 +7653,7 @@ export class RecursiveEarthStore {
     const previousState = structuredClone(this.state);
     const { launch_governance } = this.getSponsorshipSnapshot();
     if (launch_governance.status === 'full_launch_operational' || launch_governance.sunset_triggered) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'SPONSORSHIP_REQUEST_BLOCKED_SUNSET',
@@ -9674,7 +9674,7 @@ export class RecursiveEarthStore {
     this.pruneExpiredStagedImports();
     const staged = this.stagedEncryptedImports.get(stageId);
     if (!staged) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_FAILED',
@@ -9730,7 +9730,7 @@ export class RecursiveEarthStore {
         `confirmEncryptedBackupRestore(${staged.backupId})`
       );
       if (!preRestoreBackup) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'BACKUP_RESTORE_FAILED',
