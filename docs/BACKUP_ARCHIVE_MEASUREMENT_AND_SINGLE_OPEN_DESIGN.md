@@ -377,3 +377,47 @@ Source locations in the same main-baseline blob:
 6. Keep this scope independent of compressed backup limits and displaced-checkpoint archive verification.
 
 These are source-confirmed adjacent risks, not new numbered RE IDs or accepted-cycle entries. Their priority and remediation should be tracked in the existing archive/persistence review until the canonical issue ledger is reconciled.
+
+
+## 12. Audit archival ordering and failure semantics — source-confirmed
+
+Read-only caller audit at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`:
+
+- `server/store.ts` `enforceAuditRetentionWithArchival` (around lines 1850–1880) partitions `audit_logs` into the first 500 entries and overflow. It calls `archiveOverflowAuditEntries`; it assigns the retained 500-entry array only when the archive function returns `ok: true`. On a reported archive failure it leaves the full active array intact and reports `archivedOk: false`.
+- `pushAuditNoPersist` calls the retention helper but ignores its returned status. On archive failure this does not itself truncate the audit array, which is loss-preserving, but callers receive no indication that archival failed and the active audit array may continue growing beyond 500.
+- `recordAudit` (around lines 4831–4842) pushes the new entry, invokes retention, calls `persistToDisk()`, then starts `syncAuditLogToSupabase(full)` without checking the retention result or persistence result. Persistence failure and external ordering are covered by the separate persistence remediation contract; they must be fixed as part of the same caller gate, not treated as solved by archive verification.
+- `archiveOverflowAuditEntries` writes a uniquely named chunk, hashes it, reopens and parses it for count verification, then writes and hashes the updated index. It returns success only after those steps. The caller then truncates overflow from the candidate active state and subsequently persists the state.
+- `atomicWriteFile` fsyncs the temporary file before rename and attempts a directory fsync, but the directory fsync is explicitly best-effort and swallowed when unsupported. Thus source inspection does not establish a portable guarantee that the rename's directory entry survives sudden power loss on every supported filesystem.
+
+### Failure classification
+
+| Failure point | Observed consequence | Resolution |
+|---|---|---|
+| Chunk write/read-back/hash/parse fails | Archive function returns failure; caller retains overflow in active audit state | Preserve fail-closed behavior; add injected tests and surface failure to caller |
+| Index write/hash fails after chunk succeeds | Caller retains active overflow; a complete but unindexed chunk may remain orphaned | Add orphan detection/reconciliation; never prune orphan files automatically |
+| Index succeeds but active-state persistence fails | Archive index contains the entries while prior active state may still contain them; duplicates can exist across archive and active state | Make state + archival transition recoverable/idempotent with a stable batch ID and durable transition journal; do not claim one atomic transaction across two independent files |
+| Process/power loss around rename and directory flush | File contents were fsynced, but directory-entry durability is host/filesystem dependent | Test supported filesystems; document actual durability contract; require platform-specific directory flush or explicit weaker guarantee |
+| Archive failure is ignored by `pushAuditNoPersist` or `recordAudit` | Active log can grow beyond retention target without a clear failure result to higher-level caller | Return structured retention result; block success where policy requires archival; preserve full log while blocked |
+| Persistence failure after `recordAudit` | Audit may be in memory or archive while API/remote sync behavior can still proceed | Apply persistence contract: verified local commit before success or outbound sync |
+
+### Critical distinction
+
+The inspected code does **not** show an unconditional truncation of active audit entries when `archiveOverflowAuditEntries` returns failure: the primary retention helper keeps the full array. The concrete risk is instead split archival/state commits, orphaned or duplicated archive records, ignored archival status, and unbounded active-log growth during repeated archive failures. Do not describe this as proven audit-entry loss without additional evidence.
+
+### Required fault-injection acceptance tests
+
+1. Fail chunk temp write, file fsync, rename, read-back open, hash, JSON parse, count validation, index temp write, index fsync, index rename, and index hash independently.
+2. At every failure point, assert every overflow entry remains present in active state or is discoverable in a valid indexed archive; no entry may disappear.
+3. Simulate archive-index success followed by active-state persistence failure and process restart; assert no loss and deterministic duplicate reconciliation by entry ID.
+4. Simulate orphan chunk creation before index publication; assert it is detected and preserved, not silently treated as indexed or automatically deleted.
+5. Simulate more than 25 subsequent chunks after a failed state commit; verify deduplication/reconciliation does not rely solely on the most recent 25 chunks.
+6. Force archive failure repeatedly; assert active log remains lossless, retention failure is surfaced, and storage growth is observable and bounded by an explicit operational policy (without deleting audit history).
+7. Assert external audit sync and success responses occur only after the required local state/archive transition is durably committed.
+8. Run crash/power-loss tests on each supported filesystem/OS; distinguish file-content fsync from directory-entry durability.
+
+### Resolution status
+
+- Safe immediate production fix: not authorized under the existing no-production-change boundary.
+- Actionable alternative: implement a recoverable archival transition using stable batch/entry IDs, explicit chunk and index commit receipts, orphan reconciliation, idempotent replay, and a structured retention result; integrate with the existing verified-persistence gate.
+- Approval/dependency: Owner approval for production changes; real deployment filesystem/OS matrix and failure-injection environment required.
+- Acceptance: all tests above pass, zero lost audit IDs across every injected failure/restart, deterministic duplicate reconciliation, explicit archive-failure status, and no external sync before verified local commit.
