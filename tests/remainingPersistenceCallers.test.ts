@@ -882,6 +882,46 @@ test('AT-133: offline reconciliation rejects mutations authored by another or un
   }
 });
 
+test('AT-135: an evicted offline transaction ID cannot bypass the stale base-revision conflict guard', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; name: string }>;
+        processed_tx_ids: string[];
+        sync_revisions: { descendants: number };
+      };
+    };
+    const beforeCount = internals.state.descendants.length;
+    const originalTransactionId = 'at-135-evicted-transaction';
+    internals.state.sync_revisions.descendants = 2505;
+    internals.state.processed_tx_ids = Array.from({ length: 2000 }, (_, index) => `at-135-retained-${index}`);
+    assert.equal(internals.state.processed_tx_ids.includes(originalTransactionId), false);
+
+    const out = f.store.reconcileOfflineMutations([{
+      id: 'at-135-replayed-queue-entry',
+      actor_id: owner.id,
+      transaction_id: originalTransactionId,
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: 5,
+      payload: { name: 'AT-135 stale replay must not create a duplicate' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-135 stale replay',
+    }], owner);
+
+    assert.equal(out.results.length, 1);
+    assert.equal(out.results[0].status, 'conflict_review');
+    assert.match(out.results[0].message, /Revision conflict/);
+    assert.equal(internals.state.descendants.length, beforeCount);
+    assert.equal(internals.state.processed_tx_ids.includes(originalTransactionId), false);
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), 2505);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('AT-134: expired actor isolation remains active when automatic expiry cannot be durably committed', () => {
   const f = fixture();
   try {
