@@ -212,3 +212,55 @@ The reviewed `server/backupManager.ts` has four relevant full-file read sites in
 | 377 | Manifest directory entry read | This reads a manifest JSON file rather than a gzip archive; still add a small manifest byte ceiling and regular-file/symlink policy, but do not misclassify it as a compressed archive read |
 
 This inventory is limited to the fetched PR #120 file and the listed patterns. Before implementation, search the complete repository for every backup/archive gzip consumer and confirm no additional paths bypass the shared reader.
+
+
+## 10. Focused high-risk method review
+
+A focused read of the complete enclosing method boundaries at the same PR #124 source head confirms the following priority details. These are method-level observations, not claims about every downstream route.
+
+### Owner claim — `claimOwnerPassword`
+
+- Mutates the live Owner password hash and `owner_claimed` flag.
+- Calls `recordAudit`, then calls `persistToDisk` again.
+- Starts `syncProfileToSupabase` fire-and-forget and returns `ok: true`.
+- Neither the direct persist call nor the audit helper exposes a verified durable commit result.
+- **Remedy:** one candidate transaction containing credential and audit changes; commit and verify; only then publish state, issue a session/response and enqueue profile sync. Persistence failure must leave the prior claim state authoritative.
+
+### Audit — `recordAudit`
+
+- Mutates the live audit array and enforces retention before calling persistence.
+- Starts `syncAuditLogToSupabase` fire-and-forget regardless of persistence result.
+- **Remedy:** stage audit in the same transaction as the triggering operation, or use a separately committed audit transaction with explicit failure semantics. Remote audit delivery must be queued only after local commit.
+
+### Supabase hydration — `hydrateAndSyncSupabase`
+
+- Creates a pre-sync backup and aborts if backup creation returns null.
+- When a remote snapshot exists, calls `mergeHydratedStateSafely(this.state, remote)`, assigns the result to `this.state`, clears/rebuilds descendant seals, and only then calls `persistToDisk()`.
+- Continues with remote write-back after that call without checking a commit result.
+- **Remedy:** merge into a detached candidate, validate and commit it; only then publish state/seals and begin outbound synchronization. If commit is failed or indeterminate, retain the old state and enter recovery-required mode.
+
+### Offline reconciliation — `reconcileOfflineMutations`
+
+- This path has a partial safeguard absent from many other callers: it snapshots state before descendant create/evolve operations, persists after adding the processed transaction ID, and checks `lastPersistError`; on error it restores the in-memory snapshot and rebuilds seals.
+- The current approach still depends on a mutable side-channel error field and per-branch rollback. It does not establish a general transaction result for all possible batch mutations or process-crash boundaries.
+- **Remedy:** preserve the existing idempotency behavior but move batch candidate state, revision changes and processed transaction receipts into a single verified commit. Return per-mutation `applied` only after commit; leave failed/uncommitted mutations retryable.
+
+### RECOIN transfer — `transferRecoin`
+
+- Mutates source and destination wallet balances and appends a ledger record before calling `recordAudit`.
+- `recordAudit` itself attempts persistence and remote audit sync; the transfer then calls `persistToDisk()` again and returns `ok: true` without checking a structured result.
+- **Remedy:** ledger debit, credit, transfer event and audit record must be one atomic idempotent candidate transaction. Do not report success or permit downstream effects until the transaction receipt is verified. This finding is about durability/atomicity, not authorization to activate transfers or change RECOIN policy.
+
+### Checkpoint restore — `restoreEcosystemCheckpoint`
+
+- The method contains lineage/conflict checks and requires a pre-operation backup before proceeding.
+- It also calls audit helpers on refusal/force-denial paths, which means audit persistence behavior is part of the restore operation's observable outcome.
+- **Remedy:** retain all lineage protections and explicit Owner confirmation. Build the complete restored candidate without mutating live state; commit it as a distinct verified generation; preserve the pre-restore state and all displaced records. A failed commit must not publish the candidate or return success.
+
+### Encrypted backup restore — `confirmEncryptedBackupRestore`
+
+- This method has a more developed staged restore protocol: it snapshots in-memory state and exact primary/last-good bytes, validates the staged payload, writes the candidate primary, independently checks its digest and structural counts, and only then promotes last-good and in-memory state.
+- It still uses the void `persistToDisk` method plus the mutable `lastPersistError` field, and its rollback/exception paths require full fault-injection validation. It also emits remote audit synchronization through audit helpers; remote effects must be reconciled with the final restore commit outcome.
+- **Remedy:** retain the staged restore's independent verification and byte-preservation protections, but express each phase through an explicit commit state machine with crash-recovery tests. Do not replace this path with a simpler unverified write.
+
+**Priority ordering for the first implementation slice:** Owner claim and authentication; `recordAudit`/audit outbox; Supabase hydration; RECOIN transfer and all financial ledger writers; checkpoint/encrypted restore; offline reconciliation; governance/security policy; remaining ordinary mutations. Existing authorization and lineage checks must remain intact.
