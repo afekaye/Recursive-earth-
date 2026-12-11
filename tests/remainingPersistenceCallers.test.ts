@@ -295,3 +295,36 @@ test('AT-120: BALANCE evaluation rolls back report and reward state when durable
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-121: RECOIN transfer reports persistence conflict and rolls back both wallets and ledger', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    f.store.updateRecoinPolicy({ enabled: true }, owner);
+    const seed = f.store.awardVerifiedRecoin({
+      recipient: owner,
+      amount: 40,
+      reason: 'AT-121 verified synthetic seed',
+      verified_source_type: 'test',
+      verified_source_id: 'at-121-seed',
+      dedupeKey: 'at-121-seed',
+    });
+    assert.equal(seed.awardedAmount, 40);
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeWallets = structuredClone(internals.state.recoin_wallets || []);
+    const beforeLedger = structuredClone(internals.state.recoin_ledger || []);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () =>
+      f.store.transferRecoin({ to_wallet_id: 'wallet-treasury', amount: 10, note: 'AT-121 synthetic' }, owner)
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.deepEqual(internals.state.recoin_wallets || [], beforeWallets);
+    assert.deepEqual(internals.state.recoin_ledger || [], beforeLedger);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
