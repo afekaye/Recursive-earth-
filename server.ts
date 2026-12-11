@@ -1788,7 +1788,7 @@ async function startServer() {
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : 200;
     const out = store.listArchivedAuditLogs(owner, limit);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.json(out);
@@ -2605,7 +2605,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ community: out.community });
@@ -2622,7 +2622,7 @@ async function startServer() {
       body.scope === 'governed_external_notice' ? 'governed_external_notice' : 'internal_network';
     const out = store.postSocialMessage(body.community_id, body.content, scope, user);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ message: out.message });
@@ -2634,7 +2634,7 @@ async function startServer() {
     const moderated = req.body?.moderated === true;
     const out = store.moderateSocialMessage(id, moderated, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'Message not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true });
@@ -2700,7 +2700,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
@@ -2720,7 +2720,7 @@ async function startServer() {
     const status = validStatuses.includes(req.body?.status) ? req.body.status : 'paused_by_sunset';
     const out = store.updateSponsorshipStatus(id, status, owner);
     if (!out.ok) {
-      res.status(out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
       return;
     }
     res.json({ record: out.record });
