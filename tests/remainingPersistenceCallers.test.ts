@@ -262,17 +262,32 @@ test('AT-120: BALANCE evaluation rolls back report and reward state when durable
     const beforeDisk = fs.readFileSync(f.dataFile);
     const beforeReports = ((internals.state.balance_reports as unknown[]) || []).length;
     const beforeWallets = structuredClone(internals.state.recoin_wallets || []);
-    const attempt = withPrimaryRenameFailure(f.dataFile, () =>
-      f.store.createBalanceComparison(
-        { title: 'AT-120 synthetic', topic: 'Persistence rollback', evaluation_scope: 'individual' },
-        owner
-      )
-    );
-    assert.equal(attempt.injected, true);
-    assert.throws(
-      () => attempt.result,
-      (error: unknown) => Boolean((error as { persistenceFailed?: boolean }).persistenceFailed)
-    );
+    let injected = false;
+    let caught: unknown;
+    const originalRename = fs.renameSync;
+    try {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+        if (!injected && String(newPath) === f.dataFile) {
+          injected = true;
+          const error = new Error('Injected BALANCE persistence failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalRename(oldPath, newPath);
+      }) as typeof fs.renameSync;
+      try {
+        f.store.createBalanceComparison(
+          { title: 'AT-120 synthetic', topic: 'Persistence rollback', evaluation_scope: 'individual' },
+          owner
+        );
+      } catch (error) {
+        caught = error;
+      }
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    }
+    assert.equal(injected, true);
+    assert.equal(Boolean((caught as { persistenceFailed?: boolean } | undefined)?.persistenceFailed), true);
     assert.equal(((internals.state.balance_reports as unknown[]) || []).length, beforeReports);
     assert.deepEqual(internals.state.recoin_wallets || [], beforeWallets);
     assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
