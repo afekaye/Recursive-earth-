@@ -1466,11 +1466,13 @@ test('AT-66: governed channel probe fails closed when quota usage cannot be dura
   const before = structuredClone(channel);
   const originalRename = fs.renameSync;
   let injected = false;
+  let injectedAttempts = 0;
 
   try {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && String(newPath) === dataFile) {
+      if (String(newPath) === dataFile) {
         injected = true;
+        injectedAttempts += 1;
         const error = new Error('Injected channel quota commit failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
@@ -1480,6 +1482,7 @@ test('AT-66: governed channel probe fails closed when quota usage cannot be dura
 
     const result = store.invokeGovernedChannelProbe(channelId, 'read', owner);
     assert.equal(injected, true);
+    assert.ok(injectedAttempts >= 1, 'persistent failure must reach the primary commit path');
     assert.equal(result.ok, false, 'a probe must not be reported successful without durable quota accounting');
     assert.equal(result.evaluation.allowed, false);
     assert.deepEqual(
