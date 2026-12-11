@@ -44,7 +44,9 @@ The following methods mutate the live state, call recordAudit and/or persistToDi
 
 | Method | Security-sensitive effect | Failure consequence after restart |
 |---|---|---|
+| createLoveUser | Creates user identity, password hash, permissions and wallet, then records audit and starts Supabase profile sync after unchecked persistence | New identity/permissions may be reported as provisioned and synced while local state remains uncommitted |
 | updateUserGovernance | Role, clearance, permissions and password hash | Role/permission restriction or credential change may revert; the method also starts profile sync after unchecked persistence |
+| updateSector | Changes sector status, access policy and governance notes; ignores nullable pre-operation backup and starts Supabase sector sync after unchecked persistence | A sector restriction can revert or remote/local sector policy can diverge |
 | updatePolicies | Global access, external integration, sharing, commercialization and hardware policy; hardware profile statuses are also changed | A restrictive policy may revert; the method starts Supabase policy sync regardless of local commit result |
 | updateAntiRePolicy | Source/IP protection, signed-descendant, anomaly rate-limit, isolation and extraction policy | A protection setting may revert |
 | revokeIpException | Marks a time-bound IP/source inspection exception revoked | An unexpired exception may become active again |
@@ -59,7 +61,9 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 ## 2. Additional route-level observations
 
 - POST /api/auth/logout clears the archive cookie even though server-side revocation has no success/failure result. Cookie clearing is not equivalent to invalidating a copied bearer token.
+- POST /api/owner/users returns HTTP 201 whenever createLoveUser reports ok; it does not independently verify identity, wallet and audit commit.
 - PATCH /api/owner/users/:id returns the updated user whenever updateUserGovernance reports ok; it does not independently verify persistence.
+- PATCH /api/sectors/:id (Owner governance) trusts updateSector's returned sector and does not verify the local commit before remote sync.
 - PATCH /api/owner/policies returns the new policies and hardware profiles immediately after updatePolicies.
 - PATCH /api/owner/ip-protection/policy returns the updated policy immediately.
 - DELETE /api/owner/ip-protection/exceptions/:id returns HTTP 200 when revokeIpException returns true, which is currently independent of persistence success.
@@ -127,6 +131,8 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | S-21 | Creation-registry quarantine/retire or OS-profile revoke fails mandatory pre-operation backup | No related mutation; previous state remains unchanged; no success response |
 | S-22 | RECOIN policy tightening or disablement fails mandatory pre-operation backup or commit | No policy mutation or success response; previous durable policy remains authoritative; no reward/issuance side effect is enabled by an uncommitted candidate |
 | S-23 | Governed channel usage counter commit fails after an allowed probe | Probe result must not claim a durable quota increment; counter and audit receipt must be committed together; retries must not double-count or lose the usage event |
+| S-24 | New user identity/wallet commit fails | No HTTP 201 or Supabase profile sync; no partial local identity, wallet or audit record |
+| S-25 | Sector access-policy restriction fails pre-operation backup or state commit | No success response or Supabase sector sync; previous durable access policy remains authoritative |
 
 ### Minimum independent verification
 
