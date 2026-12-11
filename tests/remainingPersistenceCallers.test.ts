@@ -240,7 +240,7 @@ test('AT-119: desktop preference update throws and restores prior state on local
       }) as typeof fs.renameSync;
       assert.throws(
         () => f.store.updateDesktopPreferences(user.id, { theme: 'afekaye-amber' }),
-        /committed to durable storage/
+        /Injected desktop preference persistence failure/
       );
     } finally {
       (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
