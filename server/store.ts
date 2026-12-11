@@ -6958,7 +6958,7 @@ export class RecursiveEarthStore {
       parent_module_id?: string | null;
     },
     actor: EcosystemUser
-  ): { ok: boolean; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied for your account.' };
     }
@@ -6996,9 +6996,10 @@ export class RecursiveEarthStore {
       created_at: now,
       updated_at: now,
     };
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.game_modules)) this.state.game_modules = [];
     this.state.game_modules.unshift(mod);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GAME_MODULE_CREATED',
@@ -7008,7 +7009,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created contained GAME-SECTOR module "${mod.name}" (${mod.genre}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game module creation was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, module: mod };
   }
 
@@ -7018,7 +7027,7 @@ export class RecursiveEarthStore {
     turnsCompleted: number,
     outcome: GameSessionRecord['outcome'],
     actor: EcosystemUser
-  ): { ok: boolean; session?: GameSessionRecord; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; session?: GameSessionRecord; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied.' };
     }
@@ -7043,6 +7052,7 @@ export class RecursiveEarthStore {
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
+    const previousState = structuredClone(this.state);
     const cleanScore = Math.max(0, Math.min(100000, Math.round(score)));
     const cleanTurns = Math.max(1, Math.min(500, Math.round(turnsCompleted)));
     mod.plays_count += 1;
@@ -7063,7 +7073,7 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.game_sessions)) this.state.game_sessions = [];
     this.state.game_sessions.unshift(session);
     this.state.game_sessions = this.state.game_sessions.slice(0, 100);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GAME_SESSION_RECORDED',
@@ -7073,7 +7083,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Recorded ${outcome} in "${mod.name}" (score=${cleanScore}, turns=${cleanTurns}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game play was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, session, module: mod };
   }
 
@@ -7081,16 +7099,17 @@ export class RecursiveEarthStore {
     moduleId: string,
     patch: { status?: GameSectorModule['status']; access_policy?: GameSectorModule['access_policy'] },
     owner: EcosystemUser
-  ): { ok: boolean; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may govern GAME-SECTOR modules.' };
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    const previousState = structuredClone(this.state);
     if (patch.status) mod.status = patch.status;
     if (patch.access_policy) mod.access_policy = patch.access_policy;
     mod.updated_at = new Date().toISOString();
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'GAME_MODULE_GOVERNED',
@@ -7100,7 +7119,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated GAME-SECTOR module "${mod.name}" (status=${mod.status}, policy=${mod.access_policy}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game module governance was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, module: mod };
   }
 
