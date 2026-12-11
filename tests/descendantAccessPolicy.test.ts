@@ -293,6 +293,29 @@ test('non-Owner descendant creation requires visibility of the parent before for
     const visibleForkAllowed = store.createDescendant(params, steward);
     assert.equal(visibleForkAllowed.ok, true, 'a visible parent that permits forking may be used by an authorized Steward');
 
+    const creatorOwnedOwnerOnlyParent = {
+      ...parent,
+      id: 'creator-owned-owner-only-parent',
+      slug: 'creator-owned-owner-only-parent',
+      name: 'Creator-Owned Owner-Only Parent',
+      owner_id: steward.id,
+      owner_name: steward.display_name,
+      sector_id: targetSector.id,
+      access_policy: 'owner_only' as const,
+      permissions: { ...parent.permissions, allow_fork: true },
+    };
+    internal.state.descendants.push(creatorOwnedOwnerOnlyParent);
+    const ownerOnlyCreatorForkDenied = store.createDescendant(
+      { ...params, parent_descendant_id: creatorOwnedOwnerOnlyParent.id },
+      steward
+    );
+    assert.equal(
+      ownerOnlyCreatorForkDenied.ok,
+      false,
+      'a creator must not fork its own Owner-only parent by supplying its direct ID'
+    );
+    assert.match(ownerOnlyCreatorForkDenied.error || '', /do not have access.*parent/i);
+
     hiddenSector.allowed_user_ids = [owner.id];
     parent.permissions.allow_fork = false;
     const ownerAuthorityPreserved = store.createDescendant(params, owner);
