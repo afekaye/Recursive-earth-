@@ -498,3 +498,37 @@ test('AT-126: external-sharing permission denial remains fail-closed when its au
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-127: failed session revocation preserves active session state and recovery files', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as {
+      state: {
+        revoked_session_ids: string[];
+        audit_logs: Array<{ event_type: string }>;
+      };
+    };
+    const sid = 'at-127-session-revocation';
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.revokeSession(sid));
+
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.equal(attempt.result, false, 'revocation must report that it was not committed');
+    assert.equal(f.store.isSessionRevoked(sid), false, 'a failed revocation must not revoke the session in memory');
+    assert.equal(internals.state.revoked_session_ids.includes(sid), false);
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the persistence failure diagnostic must remain visible'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${f.dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
