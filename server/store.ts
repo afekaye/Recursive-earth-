@@ -6461,12 +6461,14 @@ export class RecursiveEarthStore {
       | 'wallet-intel-balance'
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
-  }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
+  }): { awardedAmount: number; entry: RecoinLedgerEntry | null; persistenceFailed?: boolean } {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const policy = this.getRecoinState().policy;
     if (!policy.enabled || params.amount <= 0) {
+      this.state = previousState;
       return { awardedAmount: 0, entry: null };
     }
     const now = new Date();
@@ -6552,7 +6554,15 @@ export class RecursiveEarthStore {
     };
     ledger.unshift(entry);
     this.state.recoin_ledger = ledger.slice(0, 300);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return { awardedAmount: 0, entry: null, persistenceFailed: true };
+    }
     return { awardedAmount: finalAmount, entry };
   }
 
