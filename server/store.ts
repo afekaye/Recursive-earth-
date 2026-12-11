@@ -2619,6 +2619,8 @@ export class RecursiveEarthStore {
 
     let primarySnapshot: FileSnapshot | null = null;
     let lastGoodSnapshot: FileSnapshot | null = null;
+    let primaryWriteAttempted = false;
+    let lastGoodWriteAttempted = false;
     try {
       // Capture both recovery files before changing either one. Non-regular targets
       // are rejected up front rather than risking an incomplete rollback.
@@ -2628,8 +2630,10 @@ export class RecursiveEarthStore {
       }
 
       const serialized = JSON.stringify(targetState, null, 2);
+      primaryWriteAttempted = true;
       atomicWriteFile(this.dataFile, serialized);
       if (!options?.skipLastGood) {
+        lastGoodWriteAttempted = true;
         atomicWriteFile(this.lastGoodFile, serialized);
       }
       this.lastPersistAt = new Date().toISOString();
@@ -2639,8 +2643,8 @@ export class RecursiveEarthStore {
       const originalMessage = err instanceof Error ? err.message : 'Atomic persistence write failed.';
       let rollbackError: string | null = null;
       try {
-        if (primarySnapshot) restoreFile(this.dataFile, primarySnapshot);
-        if (lastGoodSnapshot) restoreFile(this.lastGoodFile, lastGoodSnapshot);
+        if (primaryWriteAttempted && primarySnapshot) restoreFile(this.dataFile, primarySnapshot);
+        if (lastGoodWriteAttempted && lastGoodSnapshot) restoreFile(this.lastGoodFile, lastGoodSnapshot);
       } catch (rollbackErr) {
         rollbackError = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
         this.persistenceBlockedOnCorruption = true;
