@@ -2611,6 +2611,7 @@ test('AT-88: failed descendant creation rolls back lineage, UCRE, wallet, RECOIN
   const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
   const beforeState = JSON.stringify(internals.state);
   const beforePrimary = fs.readFileSync(path.join(fixture.root, '.recursive-earth-state.json'));
+  const beforeLastGood = fs.readFileSync(path.join(fixture.root, '.recursive-earth-state.json.last-good'));
   const beforeSeals = new Map(internals.descendantSeals);
   try {
     const { result, injected } = withPrimaryRenameFailure(
@@ -2643,6 +2644,7 @@ test('AT-88: failed descendant creation rolls back lineage, UCRE, wallet, RECOIN
     assert.deepEqual(after, before, 'failed descendant creation must not retain lineage, UCRE, wallet or RECOIN changes');
     assert.deepEqual(internals.descendantSeals, beforeSeals, 'failed descendant creation must restore signed-seal registry');
     assert.deepEqual(fs.readFileSync(path.join(fixture.root, '.recursive-earth-state.json')), beforePrimary);
+    assert.deepEqual(fs.readFileSync(path.join(fixture.root, '.recursive-earth-state.json.last-good')), beforeLastGood);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -2679,6 +2681,7 @@ test('AT-89: failed descendant evolution restores version history, export policy
     assert.ok(created.descendant);
     const beforeState = JSON.stringify(internals.state);
     const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
     const beforeSeals = new Map(internals.descendantSeals);
     const { result, injected } = withPrimaryRenameFailure(dataFile, () => store.evolveDescendantVersion(
       created.descendant!.id,
@@ -2695,6 +2698,7 @@ test('AT-89: failed descendant evolution restores version history, export policy
     assert.deepEqual(after, before, 'failed version evolution must not retain version or export-policy changes');
     assert.deepEqual(internals.descendantSeals, beforeSeals, 'failed version evolution must restore the prior signature');
     assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
