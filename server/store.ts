@@ -8306,7 +8306,7 @@ export class RecursiveEarthStore {
       severity?: NegativeChallengeRecord['severity'];
     },
     actor: EcosystemUser
-  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string } {
+  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE challenges.' };
     }
@@ -8332,6 +8332,7 @@ export class RecursiveEarthStore {
           c.challenge_thesis.toLowerCase() === thesis.toLowerCase()
       );
 
+    const previousState = structuredClone(this.state);
     const id = crypto.randomUUID();
     let recoinAwarded = 0;
     if (!isManufactured) {
@@ -8344,7 +8345,7 @@ export class RecursiveEarthStore {
         dedupeKey: `neg-chal:${id}`,
         issuance_category: 'negative_intelligence',
         intelligence_pool_id: 'wallet-intel-negative',
-      });
+      }, { skipPersist: true });
       recoinAwarded = rewardOut.awardedAmount;
     }
 
@@ -8381,7 +8382,7 @@ export class RecursiveEarthStore {
     this.state.negative_challenges.unshift(challenge);
     this.state.negative_challenges = this.state.negative_challenges.slice(0, 60);
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: isManufactured ? 'NEGATIVE_CHALLENGE_REJECTED' : 'NEGATIVE_CHALLENGE_RECORDED',
@@ -8391,7 +8392,11 @@ export class RecursiveEarthStore {
       outcome: isManufactured ? 'denied' : 'allowed',
       details: `NEGATIVE Rebellious Challenger evaluated "${challenge.target_title}" (status=${challenge.manufactured_risk_check}, recoin=${recoinAwarded}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'NEGATIVE challenge was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, challenge };
   }
 
@@ -8539,6 +8544,7 @@ export class RecursiveEarthStore {
     value_item?: UniversalValueRegistryItem;
     ulvees_record?: UlveesExchangeRecord;
     error?: string;
+    persistenceFailed?: boolean;
   } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
@@ -8552,6 +8558,7 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const contribId = crypto.randomUUID();
     const valId = crypto.randomUUID();
@@ -8568,7 +8575,7 @@ export class RecursiveEarthStore {
       verified_source_id: contribId,
       dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
       issuance_category: 'love_contribution',
-    });
+    }, { skipPersist: true });
 
     const valueItem: UniversalValueRegistryItem = {
       id: valId,
@@ -8633,7 +8640,7 @@ export class RecursiveEarthStore {
     this.state.value_registry.unshift(valueItem);
     this.state.ulvees_exchanges.unshift(ulveesRecord);
     this.state.love_contributions.unshift(contribution);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ULVEES_LOVE_VALUATION',
@@ -8643,7 +8650,11 @@ export class RecursiveEarthStore {
       outcome: recoinOut.awardedAmount > 0 ? 'allowed' : 'recorded',
       details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'LOVE contribution was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord };
   }
 
