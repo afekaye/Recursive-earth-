@@ -3776,7 +3776,7 @@ export class RecursiveEarthStore {
     const isDescOwner = desc.owner_id === actor.id;
 
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3786,12 +3786,16 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Blocked direct-ID export because the descendant is not visible under the actor’s access policy.',
       });
-      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Access denied: this descendant is not available to your account.',
+      };
     }
 
     if (!isOwner) {
       if (desc.access_policy === 'owner_only') {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3801,7 +3805,11 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: `Blocked export of owner-only descendant "${desc.name}".`,
         });
-        return { ok: false, error: 'Access denied: Owner-only descendant cannot be exported.' };
+        return {
+          ok: false,
+          persistenceFailed: !denialAudit.persisted,
+          error: 'Access denied: Owner-only descendant cannot be exported.',
+        };
       }
       if (
         desc.export_locked ||
@@ -3809,7 +3817,7 @@ export class RecursiveEarthStore {
         !this.state.policies.allow_protected_exports ||
         (!isDescOwner && actor.permissions.can_export_protected !== true)
       ) {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3821,6 +3829,7 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: !denialAudit.persisted,
           error:
             'Export blocked by server security policy: Protected resources are export-locked or lack Owner export clearance.',
         };
@@ -3963,7 +3972,7 @@ export class RecursiveEarthStore {
       };
     }
     if (!isOwner && desc.access_policy === 'owner_only') {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3975,13 +3984,14 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !denialAudit.persisted,
         error: `Access denied: "${desc.name}" is restricted to Original Owner authority.`,
       };
     }
 
     const sector = this.state.sectors.find((s) => s.id === desc.sector_id) || null;
     if (!isOwner && sector && sector.access_policy === 'owner_only') {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_SECTOR_BLOCKED',
@@ -3993,6 +4003,7 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !denialAudit.persisted,
         error: `Host sector "${sector.name}" is restricted to Owner-only access.`,
       };
     }
@@ -5595,7 +5606,7 @@ export class RecursiveEarthStore {
         actor.role === 'owner' ||
         this.hasActiveIpException(actor.id, 'descendant_manifest', targetDesc.id);
       if (!hasException) {
-        this.recordSecurityIncident({
+        const incident = this.recordSecurityIncident({
           category: 'inter_descendant_leak_blocked',
           severity: 'critical',
           actor_id: actor.id,
@@ -5607,6 +5618,7 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: incident.persistenceFailed === true,
           error:
             'Inter-descendant source code, compiler, and private library inspection is strictly prohibited without an explicit Owner exception.',
         };
@@ -5624,7 +5636,7 @@ export class RecursiveEarthStore {
     );
 
     if (!approvedChannel && actor.role !== 'owner') {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'inter_descendant_leak_blocked',
         severity: 'warning',
         actor_id: actor.id,
@@ -5636,6 +5648,7 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: incident.persistenceFailed === true,
         error: 'Inter-descendant interface requires an explicit Owner-approved internal governance channel.',
       };
     }
