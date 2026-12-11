@@ -4888,10 +4888,12 @@ export class RecursiveEarthStore {
       return { ok: false, channel: ch, evaluation: baseEval };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousRequestTimestamps = [...(this.channelRequestTimestamps.get(ch.id) || [])];
     ch.usage_count = used + 1;
     ch.last_connected_at = now;
     ch.last_error = null;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'CONNECTION_GATEWAY_EXECUTED',
@@ -4901,7 +4903,23 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Verified ${requestedAction} boundary check on "${ch.name}" (${ch.usage_count}/${quota}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      if (previousRequestTimestamps.length) this.channelRequestTimestamps.set(ch.id, previousRequestTimestamps);
+      else this.channelRequestTimestamps.delete(ch.id);
+      return {
+        ok: false,
+        channel: this.state.connection_channels.find((item) => item.id === channelId),
+        evaluation: {
+          ...baseEval,
+          allowed: false,
+          decision: 'blocked_by_expiration_or_quota',
+          reasons: ['The connection operation was not committed to durable storage; retry safely.'],
+          enforced_controls: [...baseEval.enforced_controls, 'Durable usage accounting'],
+        },
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, channel: ch, evaluation: baseEval };
   }
 
