@@ -8228,8 +8228,10 @@ export class RecursiveEarthStore {
       lifecycle_stage?: CreationLifecycleStage;
       physical_validation_required?: boolean;
     },
-    actor: EcosystemUser
+    actor: EcosystemUser,
+    options?: { skipPersist?: boolean }
   ): UcreCreationDna {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const id = `ucre-${crypto.randomUUID().slice(0, 8)}`;
     const parent = input.parent_ucre_id
@@ -8277,7 +8279,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.ucre_records)) this.state.ucre_records = [];
     this.state.ucre_records.unshift(record);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'UCRE_DNA_REGISTERED',
@@ -8287,7 +8289,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered UCRE Creation DNA "${record.creation_title}" (${record.domain_classification}, stage=${record.lifecycle_stage}, hash=${record.provenance_hash}).`,
     });
-    this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'UCRE record was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
+    if (!options?.skipPersist) void syncAuditLogToSupabase(audit);
     return record;
   }
 
@@ -8851,10 +8860,11 @@ export class RecursiveEarthStore {
       cnc_or_instruction_program: string;
     },
     actor: EcosystemUser
-  ): { project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna } {
+  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; ucre?: UcreCreationDna; error?: string; persistenceFailed?: boolean } {
     if (!this.hasAtomicEarthAccess(actor)) {
       throw new Error('ATOMIC-EARTH access requires explicit Owner-granted permission.');
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const projId = crypto.randomUUID();
     const twinId = crypto.randomUUID();
@@ -8875,7 +8885,8 @@ export class RecursiveEarthStore {
         lifecycle_stage: 'designed',
         physical_validation_required: true,
       },
-      actor
+      actor,
+      { skipPersist: true }
     );
 
     const project: AtomicCreationProject = {
@@ -8942,7 +8953,7 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.digital_twins)) this.state.digital_twins = [];
     this.state.atomic_projects.unshift(project);
     this.state.digital_twins.unshift(twin);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ATOMIC_PROJECT_CREATED',
@@ -8952,8 +8963,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created Atomic Earth project "${project.title}" (scale=${project.scale_level}, stage=designed, physical_hardware=false).`,
     });
-    this.persistToDisk();
-    return { project, twin, ucre };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Atomic Earth project was not committed to durable storage.' };
+    }
+    const ucreAudit = this.state.audit_logs.find((entry) => entry.event_type === 'UCRE_DNA_REGISTERED' && entry.resource_id === ucre.id);
+    if (ucreAudit) void syncAuditLogToSupabase(ucreAudit);
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, project, twin, ucre };
   }
 
   public advanceAtomicLifecycle(
