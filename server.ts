@@ -858,6 +858,13 @@ async function startServer() {
       action_taken: 'logged',
       trackAnomaly: false,
     });
+    if (recorded.persistenceFailed) {
+      res.status(409).json({
+        recorded: false,
+        error: 'Security telemetry could not be committed to durable storage.',
+      });
+      return;
+    }
     res.status(201).json({ recorded: true, incident_id: recorded.incident.id });
   });
 
