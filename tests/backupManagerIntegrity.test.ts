@@ -1842,3 +1842,126 @@ test('AT-70: failed checkpoint restoration restores state, wallet changes, and d
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-71: failed descendant creation rolls back lineage, UCRE, wallet, reward ledger and seal state', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'descendant-create-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'descendant-create-backups') });
+  const internals = store as unknown as {
+    state: {
+      sectors: Array<{ id: string }>;
+      descendants: Array<{ id: string }>;
+      ucre_records: Array<{ creation_id: string }>;
+      recoin_wallets: Array<{ id: string; balance: number }>;
+      recoin_ledger: Array<{ id: string }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    descendantSeals: Map<string, unknown>;
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const sector = internals.state.sectors[0];
+  assert.ok(sector, 'fixture must contain a sector');
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeSeals = new Map(internals.descendantSeals);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected descendant creation commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.createDescendant({
+      name: 'AT-71 synthetic descendant',
+      purpose: 'Isolated persistence rollback coverage.',
+      sector_id: sector.id,
+      ecosystem_face: 'positive',
+      access_policy: 'owner_only',
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-test-runtime',
+      modules: ['CoreIdentity'],
+    }, owner);
+
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed descendant creation must roll back its dependent local records');
+    assert.deepEqual([...internals.descendantSeals], [...beforeSeals]);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-72: failed descendant evolution restores version history, revision and signed manifest', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'descendant-evolve-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'descendant-evolve-backups') });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ id: string; version: string; version_history: unknown[] }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    descendantSeals: Map<string, unknown>;
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const descendant = internals.state.descendants[0];
+  assert.ok(descendant, 'fixture must contain a descendant');
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeSeals = new Map(internals.descendantSeals);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected descendant evolution commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.evolveDescendantVersion(descendant.id, {
+      new_version: '99.0.0',
+      changelog: 'Synthetic failed evolution.',
+      lock_export: true,
+    }, owner);
+
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed evolution must not retain version, permission or revision changes');
+    assert.deepEqual([...internals.descendantSeals], [...beforeSeals]);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
