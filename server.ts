@@ -2472,7 +2472,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ module: out.module });
@@ -2488,7 +2488,7 @@ async function startServer() {
       : 'completed';
     const out = store.recordGamePlay(id, score, turns, outcome, user);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ session: out.session, module: out.module });
@@ -2505,7 +2505,7 @@ async function startServer() {
       : undefined;
     const out = store.updateGameModuleGovernance(id, { status, access_policy }, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'Game module not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ module: out.module });
