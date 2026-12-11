@@ -8179,7 +8179,7 @@ export class RecursiveEarthStore {
           if (!committed) {
             // Roll back in-memory state if atomic disk write failed so client queue retains mutation safely
             const persistMsg = this.lastPersistError;
-            this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
+            this.restoreStateAfterFailedPersistence(JSON.parse(snapshotBeforeJson) as RecursiveEarthState);
             this.descendantSeals.clear();
             for (const d of this.state.descendants) {
               this.descendantSeals.set(d.id, signDescendantManifest(d));
