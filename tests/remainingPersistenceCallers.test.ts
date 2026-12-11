@@ -582,3 +582,55 @@ test('AT-129: failed IP-exception revocation reports persistence conflict and re
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-130: failed actor-isolation release reports persistence conflict and keeps isolation active', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const actorKey = 'at-130-isolated-actor';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+        audit_logs: Array<{ event_type: string }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-130@example.invalid',
+      reason: 'Synthetic persistence rollback fixture',
+      isolated_until: new Date(Date.now() + 60_000).toISOString(),
+      strike_count: 1,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'active isolation fixture must be durably seeded');
+
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.clearActorIsolation(actorKey, owner)
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true, 'release must explicitly classify local persistence failure');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, true, 'failed release must retain the active isolation');
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'last-good state must remain byte-for-byte unchanged');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
