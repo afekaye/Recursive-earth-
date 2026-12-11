@@ -2469,3 +2469,51 @@ test('AT-84: failed value asset registration throws a persistence failure and re
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-85: failed standalone UCRE registration throws a persistence failure and restores Creation DNA', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'ucre-record-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'ucre-record-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected UCRE record commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    assert.throws(() => store.createUcreRecord({
+      creation_title: 'AT-85 synthetic UCRE',
+      creation_type: 'synthetic_test',
+      domain_classification: 'digital',
+      purpose: 'Isolated persistence rollback coverage.',
+      structure: 'Test structure',
+      components: ['component-a'],
+      relationships: [],
+      dependencies: [],
+      inputs: [],
+      outputs: [],
+      lifecycle_stage: 'designed',
+      physical_validation_required: false,
+    }, owner), (error: Error & { persistenceFailed?: boolean }) => error.persistenceFailed === true);
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
