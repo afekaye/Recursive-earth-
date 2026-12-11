@@ -3513,7 +3513,6 @@ export class RecursiveEarthStore {
       }
       if (
         actor.role !== 'owner' &&
-        parent.owner_id !== actor.id &&
         !this.listDescendantsForUser(actor).some((visible) => visible.id === parent.id)
       ) {
         this.recordAuditDurably({
