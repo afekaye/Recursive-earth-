@@ -1100,6 +1100,15 @@ test('AT-136: offline replay returns its original durable receipt after restart 
         .some((item) => item.name === 'AT-136 altered payload'),
       false,
     );
+
+    const steward = reopened.listUsersForOwner().find((user) => user.role === 'steward')!;
+    const crossAccountReuse = reopened.reconcileOfflineMutations([{
+      ...mutation,
+      actor_id: steward.id,
+    }], steward);
+    assert.equal(crossAccountReuse.results[0]?.status, 'rejected_unauthorized');
+    assert.match(crossAccountReuse.results[0]?.message || '', /different account/i);
+    assert.equal(crossAccountReuse.results[0]?.receipt, undefined, 'a receipt must never cross account boundaries');
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
