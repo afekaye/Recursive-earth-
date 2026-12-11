@@ -1253,3 +1253,95 @@ test('AT-53: failed Owner isolation release preserves the active security restri
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-54: failed Owner passkey metadata registration is rolled back', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'owner-passkey-register-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'owner-passkey-register-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      owner_passkeys: Array<{ id: string; label: string }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected Owner passkey registration failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.registerOwnerPasskeyMeta({ label: 'AT-54 device', rp_id: 'recursive.earth' }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    assert.match(result.error || '', /Injected Owner passkey registration failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed metadata registration and success audit must roll back');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-55: failed Owner passkey metadata removal restores the prior metadata', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'owner-passkey-remove-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'owner-passkey-remove-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      owner_passkeys: Array<{ id: string; label: string }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const registered = store.registerOwnerPasskeyMeta({ label: 'AT-55 setup', rp_id: 'recursive.earth' }, owner);
+  assert.equal(registered.ok, true);
+  const passkeyId = registered.passkey!.id;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected Owner passkey removal failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.removeOwnerPasskeyMeta(passkeyId, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected Owner passkey removal failure/);
+    assert.ok(internals.state.owner_passkeys.some((passkey) => passkey.id === passkeyId));
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed metadata removal must restore original metadata and omit success audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
