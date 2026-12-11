@@ -49,6 +49,7 @@ The following methods mutate the live state, call recordAudit and/or persistToDi
 | updateSector | Changes sector status, access policy and governance notes; ignores nullable pre-operation backup and starts Supabase sector sync after unchecked persistence | A sector restriction can revert or remote/local sector policy can diverge |
 | updatePolicies | Global access, external integration, sharing, commercialization and hardware policy; hardware profile statuses are also changed | A restrictive policy may revert; the method starts Supabase policy sync regardless of local commit result |
 | updateAntiRePolicy | Source/IP protection, signed-descendant, anomaly rate-limit, isolation and extraction policy | A protection setting may revert |
+| updateEcosystemConfig | Owner pauses/isolates/reactivates POSITIVE or NEGATIVE face and changes quotas, autonomous-experiment and destructive-sandbox policy | An isolation/pause or restrictive sandbox policy may revert after restart despite an ok result |
 | revokeIpException | Marks a time-bound IP/source inspection exception revoked | An unexpired exception may become active again |
 | updateConnectionChannelStatus | Revokes, blocks or suspends a governed connection channel | A previously approved channel may become approved again |
 | updateOsProfileStatus | Revokes or changes authorization/Owner approval for an OS interoperability profile | A previously authorized profile may become authorized again |
@@ -74,6 +75,7 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 - Owner RECOIN policy updates similarly ignore the pre-operation backup result and return the updated policy after unchecked persistence.
 - PATCH /api/owner/creation-registry/:sourceId returns success after updateCreationLifecycle even though its pre-operation backup result and final persistence result are unchecked.
 - PATCH /api/owner/recoin/policy returns the policy immediately after the unchecked backup and persistence calls.
+- PATCH /api/owner/ecosystems/:face returns the updated face configuration after unchecked persistence; isolation/pause state is not verified.
 - POST /api/governance/connections/:id/probe returns HTTP 200 for an allowed probe after the unchecked usage_count write.
 
 The exact routes should be rechecked if their source revision changes; this document is anchored to the source baseline above.
@@ -133,6 +135,7 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | S-23 | Governed channel usage counter commit fails after an allowed probe | Probe result must not claim a durable quota increment; counter and audit receipt must be committed together; retries must not double-count or lose the usage event |
 | S-24 | New user identity/wallet commit fails | No HTTP 201 or Supabase profile sync; no partial local identity, wallet or audit record |
 | S-25 | Sector access-policy restriction fails pre-operation backup or state commit | No success response or Supabase sector sync; previous durable access policy remains authoritative |
+| S-26 | Ecosystem face isolation/pause or destructive-sandbox restriction fails to commit | No success response; apply a deny overlay while unresolved; restart must not silently reactivate a face or destructive capability from stale state |
 
 ### Minimum independent verification
 
