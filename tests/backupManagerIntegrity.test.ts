@@ -3003,3 +3003,48 @@ test('AT-96: successful local authentication fails closed when its security audi
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-97: protected policy mutation aborts when its pre-operation backup audit cannot be durably committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({
+    dataFile,
+    backupRoot: path.join(fixture.root, 'pre-operation-audit-backups'),
+  });
+  const internals = store as unknown as {
+    state: { policies: Record<string, unknown>; audit_logs: Array<{ event_type: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforePolicies = structuredClone(internals.state.policies);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected pre-operation audit persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => store.updatePolicies({ allow_new_descendants: false }, owner),
+      /mandatory pre-operation backup failed/
+    );
+    assert.equal(injected, true);
+    assert.deepEqual(internals.state.policies, beforePolicies, 'policy mutation must not proceed without a durable backup audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'failed backup audit must not change the primary state bytes');
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the persistence failure diagnostic must remain visible in memory'
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
