@@ -2855,3 +2855,57 @@ test('AT-93: failed offline descendant replay preserves failure diagnostics and 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-94: failed offline descendant replay remains rejected after reopening the store', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const backupRoot = path.join(fixture.root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ name: string }>;
+      audit_logs: Array<{ event_type: string }>;
+      processed_tx_ids?: string[];
+      sync_revisions: { descendants: number };
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const transactionId = 'at-94-offline-descendant-transaction';
+  const mutation = [{
+    id: 'at-94-offline-mutation',
+    transaction_id: transactionId,
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'AT-94 offline descendant', purpose: 'Restart recovery failure injection test.' },
+    base_revision: internals.state.sync_revisions.descendants,
+  }] as unknown as Parameters<RecursiveEarthStore['reconcileOfflineMutations']>[0];
+
+  try {
+    const { result, injected } = withPrimaryRenameFailure(
+      dataFile,
+      () => store.reconcileOfflineMutations(mutation, owner),
+    );
+    assert.equal(injected, true);
+    assert.equal(result.results[0]?.status, 'error');
+
+    const reopened = new RecursiveEarthStore({ dataFile, backupRoot });
+    const reopenedState = (reopened as unknown as { state: typeof internals.state }).state;
+    assert.ok(
+      reopenedState.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the durable failure diagnostic must survive process/store reconstruction',
+    );
+    assert.equal(
+      reopenedState.descendants.some((item) => item.name === 'AT-94 offline descendant'),
+      false,
+      'the uncommitted descendant must not appear after reopening',
+    );
+    assert.equal(
+      reopenedState.processed_tx_ids?.includes(transactionId) ?? false,
+      false,
+      'the rejected transaction must remain eligible for explicit retry/reconciliation',
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
