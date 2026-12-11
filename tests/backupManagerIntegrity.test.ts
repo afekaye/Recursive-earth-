@@ -3144,3 +3144,45 @@ test('AT-98: contained descendant launch is withheld when its success audit cann
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-95: failed standalone audit cannot hitchhike on a later successful state commit', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'standalone-audit-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'standalone-audit-backups') });
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string; details?: string }> };
+  };
+  const beforePrimary = fs.readFileSync(dataFile);
+  const auditDetails = 'AT-95 synthetic standalone durable audit';
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.recordAuditDurably({
+        actor_id: null,
+        actor_email: 'synthetic@test.invalid',
+        event_type: 'AT95_SYNTHETIC_DURABLE_AUDIT',
+        severity: 'info',
+        resource_type: 'test',
+        resource_id: 'at-95',
+        outcome: 'allowed',
+        details: auditDetails,
+      })
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.persisted, false);
+    assert.ok(!internals.state.audit_logs.some((entry) => entry.details === auditDetails),
+      'failed standalone audit must be removed from memory');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary,
+      'failed standalone audit must not alter the primary state bytes');
+
+    const later = store.addQuantumExperiment({
+      id: 'at-95-follow-up-experiment',
+      created_at: new Date().toISOString(),
+    } as never);
+    assert.equal(later, true, 'subsequent independent state mutation should still be possible');
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.ok(!persisted.audit_logs.some((entry: { details?: string }) => entry.details === auditDetails),
+      'a later successful commit must not accidentally publish the failed standalone audit');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
