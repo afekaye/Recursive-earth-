@@ -2450,7 +2450,11 @@ export class RecursiveEarthStore {
               { cause: err }
             );
           }
-          this.persistToDisk(parsed);
+          if (!this.persistToDisk(parsed)) {
+            throw new Error(
+              `Startup migration could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+            );
+          }
         } else if (!fs.existsSync(this.lastGoodFile)) {
           try {
             atomicWriteFile(this.lastGoodFile, raw);
@@ -2564,12 +2568,20 @@ export class RecursiveEarthStore {
         quarantined_file: null,
         details: `Restored missing primary state from ${recoveredMissing.source}${recoveredMissing.backupId ? ` (${recoveredMissing.backupId})` : ''}.`,
       };
-      this.persistToDisk(recState);
+      if (!this.persistToDisk(recState)) {
+        throw new Error(
+          `Startup recovery could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+        );
+      }
       return recState;
     }
 
     const fresh = createInitialState();
-    this.persistToDisk(fresh);
+    if (!this.persistToDisk(fresh)) {
+      throw new Error(
+        `Initial state could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+      );
+    }
     return fresh;
   }
 
