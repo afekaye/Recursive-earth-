@@ -2909,3 +2909,49 @@ test('AT-94: failed offline descendant replay remains rejected after reopening t
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-95: failed restore-candidate primary write is detected by its explicit commit result and preserves both recovery files', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const lastGoodFile = `${dataFile}.last-good`;
+  const internals = fixture as unknown as { state: Record<string, unknown> };
+  const store = new RecursiveEarthStore({
+    dataFile,
+    backupRoot: path.join(fixture.root, 'restore-candidate-backups'),
+  });
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeLastGood = fs.readFileSync(lastGoodFile);
+  const candidate = structuredClone(internals.state);
+  (candidate as Record<string, unknown>).owner_email = 'restore-candidate@example.invalid';
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected restore-candidate primary write failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const committed = (store as unknown as {
+      persistToDisk: (state: unknown, options: { skipLastGood: boolean; allowRestoreCommit: boolean }) => boolean;
+    }).persistToDisk(candidate, { skipLastGood: true, allowRestoreCommit: true });
+
+    assert.equal(injected, true);
+    assert.equal(committed, false, 'failed restore candidate must be detected from the commit result');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'failed candidate must not replace primary state');
+    assert.deepEqual(fs.readFileSync(lastGoodFile), beforeLastGood, '.last-good must remain untouched during phase one');
+    assert.match(
+      (store as unknown as { lastPersistError: string | null }).lastPersistError || '',
+      /Injected restore-candidate primary write failure/
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
