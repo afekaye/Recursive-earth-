@@ -1824,7 +1824,7 @@ async function startServer() {
       owner,
     });
     if (!out.ok || !out.result) {
-      res.status(400).json({
+      res.status(out.persistenceFailed ? 409 : 400).json({
         error: out.error || 'Encrypted backup restoration failed.',
         status: store.getBackupStatusSnapshot(),
       });
