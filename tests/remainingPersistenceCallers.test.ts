@@ -707,3 +707,65 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-132: offline mutation remains committed and idempotent when only the final reconciliation audit write fails', () => {
+  const f = fixture();
+  const originalRename = fs.renameSync;
+  let primaryRenames = 0;
+  let injected = false;
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; name: string }>;
+        processed_tx_ids: string[];
+      };
+    };
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation = {
+      id: 'at-132-audit-boundary',
+      transaction_id: 'at-132-audit-boundary',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: baseRevision,
+      payload: { name: 'AT-132 durable mutation', purpose: 'The mutation commit must survive a later audit-only failure.' },
+    };
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (String(newPath) === f.dataFile) {
+        primaryRenames += 1;
+        if (primaryRenames === 2) {
+          injected = true;
+          const error = new Error('Injected reconciliation audit persistence failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const first = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(injected, true, 'the failure must target the final audit commit, after the mutation commit');
+    assert.equal(first.results[0].status, 'applied', 'the already-committed mutation must remain reported as applied');
+    assert.equal(first.results[0].persistence_failed, undefined);
+    assert.equal(first.audit_persisted, false, 'the separate final audit failure must be surfaced explicitly');
+    assert.equal(internals.state.processed_tx_ids.includes('at-132-audit-boundary'), true);
+    const committed = internals.state.descendants.filter((item) => item.name === 'AT-132 durable mutation');
+    assert.equal(committed.length, 1, 'the mutation must exist exactly once after the audit-only failure');
+    const committedRevision = f.store.getCurrentDescendantSyncRevision();
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    const replay = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(replay.results[0].status, 'already_applied_idempotent');
+    assert.equal(replay.audit_persisted, true, 'a later replay may safely persist its reconciliation audit');
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), committedRevision);
+    assert.equal(
+      internals.state.descendants.filter((item) => item.name === 'AT-132 durable mutation').length,
+      1,
+      'idempotent replay must not duplicate the committed descendant'
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
