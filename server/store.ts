@@ -5831,7 +5831,12 @@ export class RecursiveEarthStore {
     return { ok: true, exception: record };
   }
 
-  public revokeIpException(exceptionId: string, owner: EcosystemUser): { ok: boolean; error?: string; notFound?: boolean } {
+  public revokeIpException(exceptionId: string, owner: EcosystemUser): {
+    ok: boolean;
+    error?: string;
+    notFound?: boolean;
+    persistenceFailed?: boolean;
+  } {
     if (owner.role !== 'owner') return { ok: false, error: 'Only the Verified Original Owner may revoke IP exceptions.' };
     const found = (this.state.ip_exceptions || []).find((e) => e.id === exceptionId);
     if (!found) return { ok: false, notFound: true, error: 'IP exception not found.' };
@@ -5851,6 +5856,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'IP exception revocation was not committed to durable storage.',
       };
     }
