@@ -11,6 +11,26 @@ import {
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
 
+
+function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { result: T; injected: boolean } {
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected primary persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    return { result: action(), injected };
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+  }
+}
+
 function isolatedBackupState() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-integrity-'));
   const dataFile = path.join(root, '.recursive-earth-state.json');
@@ -1344,4 +1364,85 @@ test('AT-55: failed Owner passkey metadata removal restores the prior metadata',
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
+});
+
+
+test('AT-56: AFEKAYE sessions are not retained or synchronized after local persistence failure', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'afekaye-session-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'afekaye-session-backups') });
+  const internals = store as unknown as { dataFile: string; state: { afekaye_sessions: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> } };
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const session = { id: 'at-56-session', query: 'private investigation', created_at: new Date().toISOString() } as never;
+
+  const attempt = withPrimaryRenameFailure(dataFile, () => store.addAfekayeSession(session));
+  assert.equal(attempt.injected, true);
+  assert.equal(attempt.result, false);
+  assert.equal(internals.state.afekaye_sessions.some((item) => item.id === 'at-56-session'), false);
+  const after = JSON.parse(JSON.stringify(internals.state));
+  const before = JSON.parse(beforeState);
+  after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+  assert.deepEqual(after, before);
+  assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+});
+
+test('AT-57: WILL sessions cannot report success after local persistence failure', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'will-session-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'will-session-backups') });
+  const internals = store as unknown as { dataFile: string; state: { will_sessions: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> } };
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const session = { id: 'at-57-session', query: 'bounded guidance', created_at: new Date().toISOString() } as never;
+
+  const attempt = withPrimaryRenameFailure(dataFile, () => store.addWillSession(session));
+  assert.equal(attempt.injected, true);
+  assert.equal(attempt.result, false);
+  assert.equal(internals.state.will_sessions.some((item) => item.id === 'at-57-session'), false);
+  const after = JSON.parse(JSON.stringify(internals.state));
+  const before = JSON.parse(beforeState);
+  after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+  assert.deepEqual(after, before);
+  assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+});
+
+test('AT-58: reverse-engineering cases are not remotely published after local persistence failure', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 're-case-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 're-case-backups') });
+  const internals = store as unknown as { dataFile: string; state: { reverse_engineering_cases: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> } };
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const record = { id: 'at-58-re-case', title: 'failure injection' } as never;
+
+  const attempt = withPrimaryRenameFailure(dataFile, () => store.addReverseEngineeringCase(record));
+  assert.equal(attempt.injected, true);
+  assert.equal(attempt.result, false);
+  assert.equal(internals.state.reverse_engineering_cases.some((item) => item.id === 'at-58-re-case'), false);
+  const after = JSON.parse(JSON.stringify(internals.state));
+  const before = JSON.parse(beforeState);
+  after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+  assert.deepEqual(after, before);
+  assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+});
+
+test('AT-59: quantum experiments are not remotely published after local persistence failure', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'quantum-experiment-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'quantum-experiment-backups') });
+  const internals = store as unknown as { dataFile: string; state: { quantum_experiments: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> } };
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const record = { id: 'at-59-quantum-experiment', created_at: new Date().toISOString() } as never;
+
+  const attempt = withPrimaryRenameFailure(dataFile, () => store.addQuantumExperiment(record));
+  assert.equal(attempt.injected, true);
+  assert.equal(attempt.result, false);
+  assert.equal(internals.state.quantum_experiments.some((item) => item.id === 'at-59-quantum-experiment'), false);
+  const after = JSON.parse(JSON.stringify(internals.state));
+  const before = JSON.parse(beforeState);
+  after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+  assert.deepEqual(after, before);
+  assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
 });
