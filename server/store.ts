@@ -5183,6 +5183,7 @@ export class RecursiveEarthStore {
       'quantum-cryostat',
       'afekaye-amber',
       'lunar-slate',
+      'earth-heritage',
     ];
     const next: DesktopUserPreferences = {
       theme: patch.theme && validThemes.includes(patch.theme) ? patch.theme : current.theme,
