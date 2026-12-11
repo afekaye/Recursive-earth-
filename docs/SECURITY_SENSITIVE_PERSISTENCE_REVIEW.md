@@ -66,6 +66,8 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 - The connection-channel and OS-profile routes similarly trust their store method's success result.
 - PATCH /api/descendants/:id/policy returns the mutated descendant without verifying a durable commit; the store method also attempts Supabase descendant sync after the unchecked write.
 - The Owner GAME-SECTOR governance route returns the updated module after the unchecked store write.
+- Owner creation-registry lifecycle actions call updateCreationLifecycle; the store ignores the nullable pre-operation backup result, changes related access/governance state and returns success after an unchecked write.
+- Owner RECOIN policy updates similarly ignore the pre-operation backup result and return the updated policy after unchecked persistence.
 
 The exact routes should be rechecked if their source revision changes; this document is anchored to the source baseline above.
 
@@ -119,6 +121,8 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | S-18 | Outbound profile/policy/audit adapter observes calls | Zero remote calls before local verified commit; post-commit delivery is retryable and idempotent |
 | S-19 | Descendant access/export/share policy update fails to commit | No success response or Supabase sync; prior durable policy remains authoritative; descendant seal is not published from an uncommitted candidate |
 | S-20 | GAME-SECTOR module pause/lock fails to commit | No success response; module remains denied in-process while unresolved; restart does not silently publish an old allow state |
+| S-21 | Creation-registry quarantine/retire or OS-profile revoke fails mandatory pre-operation backup | No related mutation; previous state remains unchanged; no success response |
+| S-22 | RECOIN policy tightening or disablement fails mandatory pre-operation backup or commit | No policy mutation or success response; previous durable policy remains authoritative; no reward/issuance side effect is enabled by an uncommitted candidate |
 
 ### Minimum independent verification
 
