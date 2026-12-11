@@ -118,3 +118,55 @@ test('AT-64: GAME-SECTOR governance rolls back on local persistence failure', ()
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-65: OS profile registration rolls back on local persistence failure', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as { state: unknown };
+    const beforeState = structuredClone(internals.state);
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const attempt = injectPrimaryRenameFailure(f.dataFile, () => f.store.registerOsProfile({
+      name: 'AT-65 failure fixture',
+      architecture_kind: 'desktop',
+      os_family: 'Test OS',
+      sandbox_mode: 'strict_container',
+      capabilities: ['read_only_telemetry'],
+      notes: 'Isolated persistence failure test.',
+    }, f.owner));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assertRolledBack(internals.state, beforeState);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-66: OS profile authorization status and Owner approval roll back on local persistence failure', () => {
+  const f = fixture();
+  try {
+    const created = f.store.registerOsProfile({
+      name: 'AT-66 governance fixture',
+      architecture_kind: 'desktop',
+      os_family: 'Test OS',
+      sandbox_mode: 'strict_container',
+      capabilities: ['read_only_telemetry'],
+      notes: 'Isolated persistence failure test.',
+    }, f.owner);
+    assert.equal(created.ok, true);
+    const internals = f.store as unknown as { state: unknown };
+    const beforeState = structuredClone(internals.state);
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const attempt = injectPrimaryRenameFailure(f.dataFile, () =>
+      f.store.updateOsProfileStatus(created.profile!.id, 'revoked', f.owner)
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assertRolledBack(internals.state, beforeState);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
