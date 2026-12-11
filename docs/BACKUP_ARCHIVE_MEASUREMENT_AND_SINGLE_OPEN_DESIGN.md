@@ -553,3 +553,49 @@ In `server/backupManager.ts`:
 **Security/data implications:** a failed safety backup can precede migration writes; recovered state may be served from memory without durable restoration; silent fallback obscures why a newer backup was rejected; verification can alter backup manifest metadata. This inspection does not establish that live production data has been lost.
 
 **Status:** source-confirmed supplemental finding documented; no production code, database, live state, backup files, canonical roots, descendants, credentials, permissions or deployment changed. No new RE ID or accepted cycle number assigned pending canonical ledger reconciliation.
+
+
+## 15. Audit archive lifecycle is outside startup and state-backup recovery — source-confirmed
+
+Read-only cross-reference at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`:
+
+- The store constructor assigns `auditArchiveDir = path.join(backupRoot, 'audit-archive')`, separately from `localBackupDir = path.join(backupRoot, 'local')`.
+- The constructor's startup path calls `loadFromDisk()`, initializes descendant seals and cleans abandoned import staging directories. It does not call `readAuditArchiveSummary`, `readArchivedAuditEntries`, or an audit archive reconciliation/verification routine.
+- The audit archive index and chunks are accessed by retention/append operations and Owner-facing status/list methods. Source search found no startup audit archive integrity scan.
+- `createBackupBundle` serializes only its supplied `state` object into one compressed state archive. Store backup call sites pass `this.state`; they do not pass the separate `auditArchiveDir` or its index/chunk files.
+- `recoverStateFromBackups` receives only `lastGoodFile`, `backupDir` and a state validator. It restores the state object from last-good or compressed state backups; it does not enumerate, verify or restore audit archive chunks.
+- Therefore, the separate audit archive is neither reconciled during startup nor included in the existing state backup/recovery bundle. Its continued availability depends on the separate audit-archive directory surviving independently. This is a coverage gap, not evidence that any live archive has disappeared.
+- The Owner status method reads the index summary, but a status read is not a full chunk verification. The Owner list method attempts chunk reads and, as documented in section 13, can still return `ok: true` with errors.
+
+### Required lifecycle design
+
+1. Define the audit archive as a separately inventoried durable data domain, with explicit ownership, path, format version, retention policy, backup policy and restore policy.
+2. Add a non-mutating startup integrity inventory that validates index metadata and verifies referenced chunks within strict byte/record/time budgets. It must report missing, corrupt, orphaned and unindexed files without modifying or deleting them.
+3. Keep startup available in a clearly marked audit-archive-degraded mode when audit archive integrity is uncertain; do not silently treat the archive as empty or complete. Preserve ordinary application availability only where policy permits and make the degraded state visible to Owner controls.
+4. Include audit archive index and chunk files in a separately versioned backup manifest or a coordinated multi-object backup generation. Record exact file identities, lengths and hashes. Do not imply that a state-only backup protects the audit archive.
+5. Restore the state and audit archive as a coordinated recovery set with a durable generation/commit marker. Verify all components before publishing a restored generation; preserve the prior generation and all rejected files.
+6. If state and audit archive cannot be atomically committed as one filesystem transaction, use a recoverable journal and explicit states (prepared, components verified, committed, recovery required), with idempotent restart reconciliation.
+7. Make archive backup/restore independent of ordinary state retention pruning. Never automatically delete orphaned or unindexed audit chunks as “cleanup”; preserve them for Owner review and reconciliation.
+8. Add test-only crash/restart tests for: archive index missing; one referenced chunk missing; corrupt chunk; orphan chunk; index/chunk generation mismatch; state backup present but audit archive absent; audit archive backup present but state candidate rejected; crash between component writes; and successful coordinated recovery.
+
+### Acceptance criteria and disposition
+
+- Startup detects and reports audit archive health without mutating index/chunk files.
+- A normal state backup cannot be represented as a complete audit-history backup unless the matching audit archive generation is included and verified.
+- Recovery never publishes a mixed state/archive generation as complete.
+- Missing, corrupt, orphaned and unindexed files remain preserved until an explicit, separately authorized repair.
+- Recovery reports exact component and generation outcomes; no silent empty-archive fallback.
+- Tests use synthetic temporary directories and injected filesystem adapters only; no live backup or audit archive is used.
+- Exact implementation commit passes archive, persistence, restart, TypeScript and build checks; independent review verifies zero unintended file deletion or protected-state mutation.
+
+**Root cause:** audit archive storage is a separate directory outside the state object passed to `createBackupBundle`; startup and `recoverStateFromBackups` do not scan or coordinate this data domain.
+
+**Safe immediate production fix:** not authorized under the existing no-production-change boundary.
+
+**Actionable alternative:** implement a separately versioned audit archive backup/recovery component and coordinate it with the persistence recovery journal; begin with synthetic lifecycle/failure tests.
+
+**Dependencies:** Owner approval for production integration; actual backup-host storage inventory; retention and restore policy; supported filesystem durability contract; test adapters and operational resource limits.
+
+**Security/data implications:** audit history outside active `state.audit_logs` is not covered by the existing state backup bundle. A successful state restore alone cannot prove complete audit-history restoration. This is a backup-coverage and recoverability gap, not proof of historical audit loss.
+
+**Status:** source-confirmed supplemental finding documented; no production code, database, live state, backup files, audit archive files, canonical roots, descendants, credentials, permissions or deployment changed. No new RE ID or accepted cycle number assigned pending canonical ledger reconciliation.
