@@ -2814,7 +2814,7 @@ test('AT-90: failed read-permission denial diagnostic restores the channel witho
 });
 
 
-test('AT-90: failed offline descendant replay preserves failure diagnostics and does not mark transaction processed', () => {
+test('AT-93: failed offline descendant replay preserves failure diagnostics and does not mark transaction processed', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
