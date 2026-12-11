@@ -5469,8 +5469,14 @@ export class RecursiveEarthStore {
     const entry = map[actorKey];
     if (!entry || !entry.active) return null;
     if (new Date(entry.isolated_until).getTime() <= Date.now()) {
+      const previousState = structuredClone(this.state);
       entry.active = false;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        // Expiry is not effective until durably committed: retain the active
+        // isolation so a transient disk failure cannot silently lift a restriction.
+        return this.state.actor_isolations?.[actorKey] || entry;
+      }
       return null;
     }
     return entry;
