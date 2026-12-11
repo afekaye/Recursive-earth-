@@ -780,16 +780,17 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     type PersistHook = (
       targetState?: unknown,
       options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-    ) => void;
+    ) => boolean;
     const internalStore = store as unknown as { persistToDisk: PersistHook };
     const originalPersistToDisk = internalStore.persistToDisk;
     let injectedFailure = false;
     internalStore.persistToDisk = function (targetState, options) {
-      originalPersistToDisk.call(store, targetState, options);
+      const persisted = originalPersistToDisk.call(store, targetState, options);
       if (options?.skipLastGood && !injectedFailure) {
         injectedFailure = true;
         throw new Error('Injected failure after primary write and before .last-good promotion.');
       }
+      return persisted;
     };
 
     const restored = store.confirmEncryptedBackupRestore({
