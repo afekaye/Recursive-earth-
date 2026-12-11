@@ -9865,6 +9865,9 @@ export class RecursiveEarthStore {
       };
     } catch (err) {
       // Phase 4: Roll back primary disk file (if modified) and in-memory state while protecting .last-good
+      const persistenceDiagnostics = (this.state.audit_logs || []).filter(
+        (entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
       this.state = structuredClone(previousState);
       this.persistenceBlockedOnCorruption = previousBlockedFlag;
       this.descendantSeals.clear();
@@ -9925,7 +9928,9 @@ export class RecursiveEarthStore {
         // wrapper only synchronizes remotely after the local write succeeds.
         const rollbackAuditMap = new Map<string, AuditLogEntry>();
         for (const entry of this.state.audit_logs || []) rollbackAuditMap.set(entry.id, entry);
-        for (const entry of restoreAuditHistory) rollbackAuditMap.set(entry.id, entry);
+        for (const entry of [...restoreAuditHistory, ...persistenceDiagnostics]) {
+          rollbackAuditMap.set(entry.id, entry);
+        }
         this.state.audit_logs = Array.from(rollbackAuditMap.values()).sort((a, b) =>
           a.created_at < b.created_at ? 1 : -1
         );
@@ -9946,7 +9951,7 @@ export class RecursiveEarthStore {
         persistenceFailure = true;
         // Disk state is uncertain: retain local evidence only and never publish
         // an uncommitted failure audit to the remote audit sink.
-        for (const entry of restoreAuditHistory) {
+        for (const entry of [...restoreAuditHistory, ...persistenceDiagnostics]) {
           if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
             this.state.audit_logs.push(entry);
           }
