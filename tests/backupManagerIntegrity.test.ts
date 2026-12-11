@@ -2289,3 +2289,142 @@ test('AT-80: failed LOVE contribution commit rolls back ULVEES, valuation, walle
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-81: failed Atomic Earth project creation rolls back linked UCRE DNA and digital twin', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'atomic-project-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'atomic-project-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected Atomic Earth project commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.createAtomicProject({
+      title: 'AT-81 synthetic atomic project',
+      scale_level: 'atomic',
+      epistemic_status: 'simulation',
+      atomic_model_summary: 'Synthetic simulation-only project for rollback testing.',
+      materials_spec: ['synthetic material'],
+      safety_constraints: ['No physical hardware'],
+      machine_name: 'Synthetic test rig',
+      bom_items: ['synthetic component'],
+      manufacturing_plan: 'Simulation only.',
+      cnc_or_instruction_program: 'SIMULATED ONLY',
+    }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed project creation must not retain UCRE, project, twin or audit records');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-82: failed Atomic Earth lifecycle commit restores project, UCRE and twin telemetry', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'atomic-lifecycle-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'atomic-lifecycle-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createAtomicProject({
+    title: 'AT-82 synthetic lifecycle project',
+    scale_level: 'atomic',
+    epistemic_status: 'simulation',
+    atomic_model_summary: 'Synthetic lifecycle fixture.',
+    materials_spec: ['synthetic material'],
+    safety_constraints: ['No physical hardware'],
+    machine_name: 'Synthetic lifecycle rig',
+    bom_items: ['synthetic component'],
+    manufacturing_plan: 'Simulation only.',
+    cnc_or_instruction_program: 'SIMULATED ONLY',
+  }, owner);
+  assert.equal(created.ok, true);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected Atomic lifecycle commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.advanceAtomicLifecycle(created.project!.id, 'simulated', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed lifecycle change must restore project, UCRE and digital twin together');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-83: failed reinvestment commit does not retain an uncommitted allocation', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'reinvestment-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'reinvestment-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected reinvestment commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.recordReinvestment({
+      source_creation: 'AT-83 synthetic source',
+      income_units: 100,
+      reinvestment_target: 'Synthetic isolated target',
+      allocation_pct: 25,
+      notes: 'Failure-injection only.',
+    }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
