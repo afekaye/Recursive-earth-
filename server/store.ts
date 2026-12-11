@@ -4434,7 +4434,7 @@ export class RecursiveEarthStore {
       };
     }
 
-    this.recordAudit({
+    const auditResult = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'CONNECTION_GOVERNANCE_EVALUATED',
@@ -4444,6 +4444,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Permitted ${input.direction} route under active Owner governance policies.`,
     });
+    if (!auditResult.persisted) {
+      return {
+        allowed: false,
+        decision: 'blocked_by_persistence',
+        reasons: ['Connection request denied because its security audit could not be committed to durable storage.'],
+        enforced_controls: [...enforced, 'Durable security audit commit required'],
+        evaluated_at: now,
+        persistenceFailed: true,
+      };
+    }
 
     return {
       allowed: true,
