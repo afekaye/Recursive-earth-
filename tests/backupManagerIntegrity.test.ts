@@ -3317,3 +3317,49 @@ test('AT-9000: failed sign-in audit cannot hitchhike on a later successful write
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-9001: SSRF denial remains enforced and failed denial audit is rolled back', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'gateway-denial-backups') });
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string; resource_id?: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforePrimary = fs.readFileSync(dataFile);
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.evaluateConnectionRequest({
+        direction: 'internal_to_external',
+        source_kind: 'core_sector',
+        source_id: 'synthetic-sector',
+        target_kind: 'external_service',
+        target_id: 'synthetic-private-endpoint',
+        external_uri: 'http://127.0.0.1/internal',
+      }, owner),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.allowed, false, 'SSRF policy must deny regardless of audit persistence');
+    assert.equal(attempt.result.decision, 'blocked_by_ssrf_guard');
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'CONNECTION_SSRF_BLOCKED'),
+      false,
+      'failed durable SSRF denial audit must not linger in memory',
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+
+    assert.equal(store.addQuantumExperiment({
+      id: 'at-9001-follow-up-experiment',
+      created_at: new Date().toISOString(),
+    } as never), true);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.equal(
+      persisted.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'CONNECTION_SSRF_BLOCKED'),
+      false,
+      'later independent commits must not publish a failed SSRF denial audit',
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
