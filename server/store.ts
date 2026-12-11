@@ -8107,6 +8107,7 @@ export class RecursiveEarthStore {
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
     }[];
     current_revision: number;
     audit_persisted?: boolean;
@@ -8140,6 +8141,7 @@ export class RecursiveEarthStore {
           message:
             'Offline reconciliation halted: local persistence is blocked pending corruption recovery.',
           current_revision: serverRev,
+          persistence_failed: true,
         });
       }
       return { results, current_revision: serverRev };
@@ -8268,6 +8270,7 @@ export class RecursiveEarthStore {
               status: 'error',
               message: `Persistence failed (${persistMsg}); mutation retained in offline queue without silent data loss.`,
               current_revision: this.state.sync_revisions?.descendants || serverRev,
+              persistence_failed: true,
             });
           } else {
             if (out.descendant) {
