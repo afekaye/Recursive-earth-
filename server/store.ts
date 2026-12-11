@@ -8120,6 +8120,7 @@ export class RecursiveEarthStore {
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
     }[] = [];
 
     if (!Array.isArray(mutations) || mutations.length === 0) {
