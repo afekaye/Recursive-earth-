@@ -4108,7 +4108,7 @@ export class RecursiveEarthStore {
       !isOwner &&
       !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
     ) {
-      const audit = this.pushAuditNoPersist(this.state, {
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_DESCENDANT_POLICY_EDIT',
@@ -4118,7 +4118,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied unauthorized policy edit on descendant "${desc.name}".`,
       });
-      return { ok: false, error: 'Only the Original Owner or creator can alter descendant policies.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Only the Original Owner or creator can alter descendant policies.',
+      };
     }
 
     const previousState = structuredClone(this.state);
