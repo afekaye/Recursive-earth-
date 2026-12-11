@@ -2699,3 +2699,112 @@ test('AT-89: failed descendant evolution restores version history, export policy
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-88: failed expired-channel diagnostic persistence restores the prior channel record', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'channel-expiry-diagnostic-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-expiry-diagnostic-backups') });
+  const internals = store as unknown as { state: { connection_channels: Array<{ id: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const channelId = '70000000-0000-4000-8000-000000000001';
+  const configured = store.updateConnectionChannelStatus(channelId, {
+    status: 'approved',
+    expires_at: new Date(Date.now() - 60_000).toISOString(),
+  }, owner);
+  assert.equal(configured.ok, true);
+  const before = structuredClone(internals.state.connection_channels.find((item) => item.id === channelId));
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected expired-channel diagnostic failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.invokeGovernedChannelProbe(channelId, 'read', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    assert.deepEqual(internals.state.connection_channels.find((item) => item.id === channelId), before);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-89: failed revoked-channel denial commit restores diagnostic state and audit history', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'channel-revoked-diagnostic-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-revoked-diagnostic-backups') });
+  const internals = store as unknown as {
+    state: { connection_channels: Array<{ id: string }>; audit_logs: Array<{ event_type: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const channelId = '70000000-0000-4000-8000-000000000001';
+  assert.equal(store.updateConnectionChannelStatus(channelId, { status: 'revoked' }, owner).ok, true);
+  const beforeState = JSON.stringify(internals.state);
+  const before = structuredClone(internals.state.connection_channels.find((item) => item.id === channelId));
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected revoked-channel diagnostic failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.invokeGovernedChannelProbe(channelId, 'read', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    assert.deepEqual(internals.state.connection_channels.find((item) => item.id === channelId), before);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const prior = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, prior);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-90: failed read-permission denial diagnostic restores the channel without widening access', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'channel-read-denial-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-read-denial-backups') });
+  const internals = store as unknown as { state: { connection_channels: Array<{ id: string; can_read?: boolean }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const channelId = '70000000-0000-4000-8000-000000000001';
+  assert.equal(store.updateConnectionChannelStatus(channelId, { status: 'approved', can_read: false }, owner).ok, true);
+  const before = structuredClone(internals.state.connection_channels.find((item) => item.id === channelId));
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected read-denial diagnostic failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.invokeGovernedChannelProbe(channelId, 'read', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    assert.deepEqual(internals.state.connection_channels.find((item) => item.id === channelId), before);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
