@@ -912,3 +912,61 @@ test('hidden descendant bridge stays denied and rolls back incident state when p
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('unauthorized descendant policy edit stays denied and reports audit persistence failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-policy-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    assert.ok(ownerOnlySector, 'seeded Owner-only sector fixture must exist');
+    const hidden = makePersistenceIsolationDescendant(
+      'hidden-policy-edit-persistence',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.updateDescendantPolicy(hidden.id, { access_policy: 'authorized_loves' }, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'unauthorized edit denial must attempt its durable audit');
+    assert.equal(attempt.result.ok, false, 'hidden descendant policy edit must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'store must expose failed denial-audit persistence');
+    assert.match(attempt.result.error || '', /only the original owner or creator/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must not remain as an uncommitted event'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.equal(hidden.access_policy, 'sector_scoped', 'denied request must not change descendant policy');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
