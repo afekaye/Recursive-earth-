@@ -1,3 +1,11 @@
+import express from 'express';
+
+export const OFFLINE_RECONCILE_REQUEST_LIMIT = '1280kb';
+
+export function createOfflineReconcileJsonParser() {
+  return express.json({ limit: OFFLINE_RECONCILE_REQUEST_LIMIT });
+}
+
 export const OFFLINE_RECONCILE_LIMITS = Object.freeze({
   maxMutations: 50,
   maxMutationBytes: 256 * 1024,
