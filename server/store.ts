@@ -1814,6 +1814,7 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
+  private lastRecordAuditPersisted = true;
   private lastAuditArchivedAt: string | null = null;
   private lastAuditArchiveError: string | null = null;
   private persistenceBlockedOnCorruption = false;
@@ -4674,7 +4675,7 @@ export class RecursiveEarthStore {
     channelId: string,
     requestedAction: 'read' | 'write',
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; persistenceFailed?: boolean } {
     const now = new Date().toISOString();
     const ch = (this.state.connection_channels || []).find((c) => c.id === channelId);
     if (!ch) {
@@ -4881,6 +4882,8 @@ export class RecursiveEarthStore {
     recentHits.push(nowMs);
     this.channelRequestTimestamps.set(ch.id, recentHits);
 
+    const preEvaluationState = structuredClone(this.state);
+    const preEvaluationPersisted = this.lastRecordAuditPersisted;
     const baseEval = this.evaluateConnectionRequest(
       {
         direction: ch.direction,
@@ -4891,6 +4894,21 @@ export class RecursiveEarthStore {
       },
       actor
     );
+    if (this.lastRecordAuditPersisted === false && preEvaluationPersisted !== false) {
+      this.restoreStateAfterFailedPersistence(preEvaluationState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        channel: (this.state.connection_channels || []).find((item) => item.id === channelId),
+        evaluation: {
+          ...baseEval,
+          allowed: false,
+          decision: 'blocked_by_expiration_or_quota',
+          reasons: ['The connection policy evaluation could not be durably audited; operation denied.'],
+          enforced_controls: [...baseEval.enforced_controls, 'Durable policy audit'],
+        },
+      };
+    }
     if (!baseEval.allowed) {
       ch.last_error = baseEval.reasons[0] || 'Policy blocked';
       this.persistToDisk();
@@ -5120,6 +5138,7 @@ export class RecursiveEarthStore {
     // Never publish an audit event remotely before its local state write succeeds.
     // A later successful state commit can still include this in-memory audit entry.
     const persisted = this.persistToDisk();
+    this.lastRecordAuditPersisted = persisted;
     if (persisted) {
       void syncAuditLogToSupabase(full);
     }
@@ -5753,7 +5772,7 @@ export class RecursiveEarthStore {
       >
     >,
     owner: EcosystemUser
-  ): { ok: boolean; config?: EcosystemFaceConfig; error?: string } {
+  ): { ok: boolean; config?: EcosystemFaceConfig; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may reconfigure ecosystem faces.' };
     }
