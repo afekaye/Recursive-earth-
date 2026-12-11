@@ -63,7 +63,7 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 - PATCH /api/owner/policies returns the new policies and hardware profiles immediately after updatePolicies.
 - PATCH /api/owner/ip-protection/policy returns the updated policy immediately.
 - DELETE /api/owner/ip-protection/exceptions/:id returns HTTP 200 when revokeIpException returns true, which is currently independent of persistence success.
-- The connection-channel and OS-profile routes similarly trust their store method's success result.
+- The connection-channel and OS-profile routes similarly trust their store method's success result.\n- PATCH /api/descendants/:id/policy returns the mutated descendant without verifying a durable commit; the store method also attempts Supabase descendant sync after the unchecked write.\n- The Owner GAME-SECTOR governance route returns the updated module after the unchecked store write.
 
 The exact routes should be rechecked if their source revision changes; this document is anchored to the source baseline above.
 
@@ -114,7 +114,7 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | S-15 | Anti-RE policy tightening fails to commit | Immediate in-process enforcement plus recovery-required; no claim of durable protection until verified |
 | S-16 | Temporary isolation incident commit fails | Caller does not report durable isolation; current process denies; recovery/startup behavior is explicit |
 | S-17 | Clear-isolation commit fails | Caller does not report successful clearing; existing restriction remains in force |
-| S-18 | Outbound profile/policy/audit adapter observes calls | Zero remote calls before local verified commit; post-commit delivery is retryable and idempotent |
+| S-18 | Outbound profile/policy/audit adapter observes calls | Zero remote calls before local verified commit; post-commit delivery is retryable and idempotent |\n| S-19 | Descendant access/export/share policy update fails to commit | No success response or Supabase sync; prior durable policy remains authoritative; descendant seal is not published from an uncommitted candidate |\n| S-20 | GAME-SECTOR module pause/lock fails to commit | No success response; module remains denied in-process while unresolved; restart does not silently publish an old allow state |
 
 ### Minimum independent verification
 
@@ -135,7 +135,7 @@ These tests must use synthetic identities/tokens and isolated temporary storage.
 | Session revocation false success | Void persistence API; logout route always returns success | Structured commit result, durable SID tombstone, retryable error, startup integrity gate and targeted restart tests | Source-confirmed; no production fix |
 | Existing sessions survive password change | No auth-version claim or active-session registry; no revocation in updateUserGovernance | Durable per-user auth generation or session registry; commit with credential change | Source-confirmed behavior; policy/remediation design required |
 | Owner security mutations can report success before persistence | Live-state mutation plus unchecked persist; some ignored backup receipts and remote sync | Shared candidate transaction, verified backup receipt and post-commit outbox | Source-confirmed; no production fix |
-| Security restriction rollback after restart | Revocation/restriction state stored only in main state snapshot with unchecked commit | Shared durable generation plus fail-closed recovery | Source-confirmed conditional failure path; no live failure proven |
+| Security restriction rollback after restart | Revocation/restriction state stored only in main state snapshot with unchecked commit | Shared durable generation plus fail-closed recovery | Source-confirmed conditional failure path; no live failure proven |\n| Descendant and GAME-SECTOR policy persistence | Access policy/seal and module governance mutate live state before unchecked persistence; descendant sync follows unchecked commit | Candidate transaction for policy/module, seal, audit and outbox | Source-confirmed; no production fix |
 
 **Dependencies:** the real-store adapter and transaction contract are not yet implemented. PR #147 is synthetic protocol coverage only; PR #148 is a plan. A production-safe fix requires separate Owner approval after the isolated tests and exact source diff are reviewed.
 
