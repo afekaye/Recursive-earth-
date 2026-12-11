@@ -7305,10 +7305,11 @@ export class RecursiveEarthStore {
   public createSocialCommunity(
     input: { name: string; description: string; visibility: SocialCommunity['visibility'] },
     actor: EcosystemUser
-  ): { ok: boolean; community?: SocialCommunity; error?: string } {
+  ): { ok: boolean; community?: SocialCommunity; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot create communities.' };
     }
+    const previousState = structuredClone(this.state);
     const vis =
       input.visibility === 'owner_only' && actor.role !== 'owner'
         ? 'internal_loves'
@@ -7327,7 +7328,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.social_communities)) this.state.social_communities = [];
     this.state.social_communities.unshift(community);
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SOCIAL_COMMUNITY_CREATED',
@@ -7337,7 +7338,10 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created internal social community "${community.name}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social community was not committed to durable storage.' };
+    }
     return { ok: true, community };
   }
 
@@ -7346,7 +7350,7 @@ export class RecursiveEarthStore {
     content: string,
     scope: SocialMessage['scope'],
     actor: EcosystemUser
-  ): { ok: boolean; message?: SocialMessage; error?: string } {
+  ): { ok: boolean; message?: SocialMessage; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot post social messages.' };
     }
@@ -7369,6 +7373,7 @@ export class RecursiveEarthStore {
         };
       }
     }
+    const previousState = structuredClone(this.state);
     const msg: SocialMessage = {
       id: crypto.randomUUID(),
       community_id: allowed.id,
@@ -7383,7 +7388,10 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.social_messages)) this.state.social_messages = [];
     this.state.social_messages.unshift(msg);
     this.state.social_messages = this.state.social_messages.slice(0, 300);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social message was not committed to durable storage.' };
+    }
     return { ok: true, message: msg };
   }
 
@@ -7391,12 +7399,13 @@ export class RecursiveEarthStore {
     msgId: string,
     moderated: boolean,
     owner: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const msg = (this.state.social_messages || []).find((m) => m.id === msgId);
     if (!msg) return { ok: false, error: 'Message not found.' };
+    const previousState = structuredClone(this.state);
     msg.moderated = moderated;
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'SOCIAL_MESSAGE_MODERATED',
@@ -7406,7 +7415,10 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner set moderated=${moderated} on social message.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social moderation was not committed to durable storage.' };
+    }
     return { ok: true };
   }
 
@@ -7433,10 +7445,11 @@ export class RecursiveEarthStore {
     status: EcosystemLaunchStatus,
     notes: string,
     owner: EcosystemUser
-  ): { ok: boolean; launch_governance?: LaunchGovernanceState; paused_count?: number; error?: string } {
+  ): { ok: boolean; launch_governance?: LaunchGovernanceState; paused_count?: number; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may declare ecosystem launch status.' };
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const isFullLaunch = status === 'full_launch_operational';
     const current = this.getSponsorshipSnapshot().launch_governance;
@@ -7460,7 +7473,7 @@ export class RecursiveEarthStore {
           pausedCount++;
         }
       }
-      this.recordAudit({
+      this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'SPONSORSHIP_SUNSET_TRIGGERED',
@@ -7471,7 +7484,7 @@ export class RecursiveEarthStore {
         details: `Full ecosystem launch declared; Sponsorship Sunset Rule active (${pausedCount} outbound requests auto-paused).`,
       });
     } else {
-      this.recordAudit({
+      this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'LAUNCH_STATUS_UPDATED',
@@ -7482,7 +7495,10 @@ export class RecursiveEarthStore {
         details: `Owner updated ecosystem launch phase to ${status}.`,
       });
     }
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Launch governance was not committed to durable storage.' };
+    }
     return { ok: true, launch_governance: next, paused_count: pausedCount };
   }
 
@@ -7495,7 +7511,7 @@ export class RecursiveEarthStore {
       notes?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
+  ): { ok: boolean; record?: SponsorshipRecord; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot manage sponsorship requests.' };
     }
@@ -7505,6 +7521,7 @@ export class RecursiveEarthStore {
     if (this.state.policies.allow_sponsorship_intelligence === false) {
       return { ok: false, error: 'Sponsorship intelligence is disabled by Owner policy.' };
     }
+    const previousState = structuredClone(this.state);
     const { launch_governance } = this.getSponsorshipSnapshot();
     if (launch_governance.status === 'full_launch_operational' || launch_governance.sunset_triggered) {
       this.recordAudit({
@@ -7539,7 +7556,7 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
     this.state.sponsorship_records!.unshift(record);
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SPONSORSHIP_REQUEST_CREATED',
@@ -7549,7 +7566,10 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Prepared pre-launch sponsorship request for "${record.sponsor_name}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Sponsorship request was not committed to durable storage.' };
+    }
     return { ok: true, record };
   }
 
@@ -7557,8 +7577,9 @@ export class RecursiveEarthStore {
     id: string,
     status: SponsorshipRecord['status'],
     owner: EcosystemUser
-  ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
+  ): { ok: boolean; record?: SponsorshipRecord; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const previousState = structuredClone(this.state);
     const { launch_governance, records } = this.getSponsorshipSnapshot();
     const rec = records.find((r) => r.id === id);
     if (!rec) return { ok: false, error: 'Sponsorship record not found.' };
@@ -7573,7 +7594,10 @@ export class RecursiveEarthStore {
     }
     rec.status = status;
     rec.updated_at = new Date().toISOString();
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Sponsorship status was not committed to durable storage.' };
+    }
     return { ok: true, record: rec };
   }
 
