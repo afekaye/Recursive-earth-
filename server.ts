@@ -2897,7 +2897,9 @@ async function startServer() {
     const assetKind: UniversalValueRegistryItem['asset_kind'] = validKinds.includes(body.asset_kind)
       ? body.asset_kind
       : 'creation';
-    const item = store.registerValueAsset(
+    let item: UniversalValueRegistryItem;
+    try {
+      item = store.registerValueAsset(
       {
         title: body.title,
         asset_kind: assetKind,
@@ -2910,7 +2912,12 @@ async function startServer() {
         ucre_id: typeof body.ucre_id === 'string' ? body.ucre_id : null,
       },
       user
-    );
+      );
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      return;
+    }
     res.status(201).json({ item, economy: store.getEconomyOverview(user) });
   });
 
