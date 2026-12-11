@@ -2021,7 +2021,7 @@ async function startServer() {
       },
       owner
     );
-    res.status(out.ok ? 201 : 400).json(out);
+    res.status(out.ok ? 201 : out.persistenceFailed ? 409 : 400).json(out);
   });
 
   app.delete('/api/owner/ip-protection/exceptions/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
