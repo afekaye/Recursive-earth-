@@ -2238,7 +2238,7 @@ async function startServer() {
     }
     const out = store.updateEcosystemConfig(rawFace, req.body ?? {}, owner);
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ config: out.config });
