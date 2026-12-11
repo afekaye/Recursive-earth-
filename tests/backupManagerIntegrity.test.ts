@@ -3502,7 +3502,7 @@ test('AT-9003: checkpoint restore refusal stays enforced when its audit cannot b
 });
 
 
-test('AT-128: failed encrypted restore rolls back audit memory and durably records only the failure', () => {
+test('AT-128: failed encrypted restore keeps memory, disk, and audit history consistent', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-audit-rollback-'));
   const dataFile = path.join(root, '.recursive-earth-state.json');
   const backupRoot = path.join(root, 'backups');
@@ -3567,21 +3567,24 @@ test('AT-128: failed encrypted restore rolls back audit memory and durably recor
     assert.equal(result.ok, false);
     assert.equal(result.persistenceFailed, true);
 
-    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as {
+    const beforeState = JSON.parse(beforePrimary.toString('utf8')) as Record<string, unknown> & {
+      audit_logs: Array<{ event_type: string }>;
+    };
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as Record<string, unknown> & {
       audit_logs: Array<{ event_type: string }>;
     };
     const persistedLastGood = JSON.parse(fs.readFileSync(`${dataFile}.last-good`, 'utf8')) as {
       audit_logs: Array<{ event_type: string }>;
     };
-    assert.ok(
-      persisted.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_FAILED'),
-      'failed restore must be recorded durably after exact rollback'
-    );
-    assert.equal(
-      persisted.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_APPROVED'),
-      false,
-      'aborted restore approval must not remain in the restored audit history'
-    );
+    for (const eventType of ['BACKUP_RESTORE_APPROVED', 'BACKUP_PRE_OP_CREATED', 'BACKUP_RESTORE_FAILED', 'PERSISTENCE_WRITE_FAILED']) {
+      assert.ok(
+        persisted.audit_logs.some((entry) => entry.event_type === eventType),
+        `failed restore must durably preserve ${eventType} evidence`
+      );
+    }
+    const { audit_logs: _beforeAudit, ...beforeData } = beforeState;
+    const { audit_logs: _afterAudit, ...afterData } = persisted;
+    assert.deepEqual(afterData, beforeData, 'failed restore must preserve all non-audit application state');
     assert.deepEqual(internals.state.audit_logs, persisted.audit_logs, 'in-memory audit history must match durable primary state');
     assert.deepEqual(persistedLastGood.audit_logs, persisted.audit_logs, 'last-good must match the durable failed-restore audit state');
     assert.notDeepEqual(fs.readFileSync(dataFile), beforePrimary, 'durable failure audit is committed after rollback');
