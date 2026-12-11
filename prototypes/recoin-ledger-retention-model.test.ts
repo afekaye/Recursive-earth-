@@ -74,7 +74,7 @@ test('full ledger authority retains dedupe and daily-cap evidence beyond 300 rec
   assert.equal(ledger.award({ key: 'original-event', day: '2026-12-11', amount: 150 }, 400), 'awarded');
   for (let i = 0; i < 300; i += 1) {
     assert.equal(
-      ledger.award({ key: `later-${i}`, day: '2026-12-11', amount: 1 }, 400),
+      ledger.award({ key: `later-${i}`, day: '2026-12-11', amount: 1 }, 500),
       'awarded',
     );
   }
