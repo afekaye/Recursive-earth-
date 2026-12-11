@@ -744,7 +744,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.attemptDescendantExport(id, user);
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.payload);
@@ -756,7 +756,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.launchDescendantContained(id, user);
     if (!result.ok) {
-      res.status(result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.launch);
