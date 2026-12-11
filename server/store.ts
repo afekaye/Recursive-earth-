@@ -7743,7 +7743,7 @@ export class RecursiveEarthStore {
     const previousState = structuredClone(this.state);
     const { launch_governance } = this.getSponsorshipSnapshot();
     if (launch_governance.status === 'full_launch_operational' || launch_governance.sunset_triggered) {
-      this.recordAuditDurably({
+      const sunsetAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'SPONSORSHIP_REQUEST_BLOCKED_SUNSET',
@@ -7755,6 +7755,7 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !sunsetAudit.persisted,
         error:
           'Sponsorship Sunset Rule Active: Recursive Earth has declared full ecosystem launch; new sponsorship requests, applications, and solicitations are permanently stopped.',
       };
@@ -9779,7 +9780,7 @@ export class RecursiveEarthStore {
     this.pruneExpiredStagedImports();
     const staged = this.stagedEncryptedImports.get(stageId);
     if (!staged) {
-      this.recordAuditDurably({
+      const missingStageAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_FAILED',
@@ -9789,7 +9790,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Encrypted restore rejected: staged import not found or expired.',
       });
-      return { ok: false, error: 'Staged import session not found or expired. Re-verify the backup file.' };
+      return {
+        ok: false,
+        persistenceFailed: !missingStageAudit.persisted,
+        error: 'Staged import session not found or expired. Re-verify the backup file.',
+      };
     }
     if (expectedBackupId && expectedBackupId !== staged.backupId) {
       return { ok: false, error: 'Expected backup ID does not match staged backup.' };
