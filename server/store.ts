@@ -2974,6 +2974,16 @@ export class RecursiveEarthStore {
     if (this.state.users.some((u) => u.email.toLowerCase() === normalized)) {
       return { ok: false, error: 'A user with this email already exists.' };
     }
+    const preProvisionBackup = this.createPreOperationBackup(
+      'pre_user_governance',
+      params.actor.email,
+      `createLoveUser(${normalized})`
+    );
+    if (!preProvisionBackup) {
+      return { ok: false, error: 'User provisioning aborted because the mandatory pre-operation backup failed.' };
+    }
+
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const now = new Date().toISOString();
     const newUser: StoredUser = {
       id: crypto.randomUUID(),
@@ -2994,7 +3004,7 @@ export class RecursiveEarthStore {
       `${newUser.display_name} (${newUser.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    this.recordAudit({
+    const provisionAudit = this.pushAuditNoPersist(this.state, {
       actor_id: params.actor.id,
       actor_email: params.actor.email,
       event_type: 'LOVE_PROVISIONED',
@@ -3004,7 +3014,19 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner provisioned ${newUser.email} with role ${newUser.role}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'User provisioning was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(provisionAudit);
     void syncProfileToSupabase(this.sanitizeUser(newUser));
     return { ok: true, user: this.sanitizeUser(newUser) };
   }
