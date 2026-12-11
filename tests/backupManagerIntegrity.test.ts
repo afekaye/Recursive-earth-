@@ -1575,3 +1575,47 @@ test('AT-60: failed sector creation restores state and suppresses remote publica
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-61: actor isolation expiry remains active when its durable release write fails', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'isolation-expiry-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'isolation-expiry-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      actor_isolations: Record<string, { active: boolean; isolated_until: string }>;
+      audit_logs: Array<{ event_type: string }>;
+    };
+  };
+  const actorKey = 'synthetic-actor-at-61';
+  internals.state.actor_isolations[actorKey] = {
+    active: true,
+    isolated_until: '2000-01-01T00:00:00.000Z',
+  };
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected isolation expiry commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.getActiveActorIsolation(actorKey);
+    assert.equal(injected, true);
+    assert.ok(result, 'failed durable expiry must not release actor isolation');
+    assert.equal(result.active, true);
+    assert.equal(internals.state.actor_isolations[actorKey].active, true);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
