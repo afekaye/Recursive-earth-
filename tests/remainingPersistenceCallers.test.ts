@@ -70,6 +70,15 @@ test('offline reconciliation acknowledgements must match every queued mutation e
     false,
     'incomplete acknowledgements must preserve the entire batch'
   );
+  const collidingQueue = [mutation('ack-collision-a', 'tx-collision'), mutation('ack-collision-b', 'tx-collision')];
+  assert.equal(
+    validateOfflineMutationAcknowledgements(collidingQueue, [
+      { id: 'ack-collision-a', transaction_id: 'tx-collision', status: 'applied', message: 'applied' },
+      { id: 'ack-collision-b', transaction_id: 'tx-collision', status: 'already_applied_idempotent', message: 'replayed' },
+    ]).valid,
+    false,
+    'distinct queue entries must not share a transaction ID or be silently cleared as idempotent'
+  );
 });
 
 function fixture() {
