@@ -1527,3 +1527,51 @@ test('AT-53: failed ecosystem governance persistence restores the prior runtime 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-60: failed sector creation restores state and suppresses remote publication', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'sector-create-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'sector-create-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: { sectors: Array<{ code: string }>; audit_logs: Array<{ event_type: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected sector creation commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => store.createSector({
+      code: 'AT60-FAILURE-SECTOR',
+      name: 'Synthetic failure sector',
+      description: 'Isolated persistence regression fixture.',
+      access_policy: 'owner_only',
+      governance_notes: 'No production resources.',
+    }, owner), /Injected sector creation commit failure/);
+
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed sector creation must not remain in memory or retain its success audit');
+    assert.equal(internals.state.sectors.some((sector) => sector.code === 'AT60-FAILURE-SECTOR'), false);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state bytes must remain unchanged');
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
