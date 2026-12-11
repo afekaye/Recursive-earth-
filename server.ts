@@ -1473,7 +1473,7 @@ async function startServer() {
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
-    res.json({ ...out, audit_persisted: audit.persisted });
+    res.json(out);
   });
 
   // ---------------------------------------------------------------------------
@@ -1652,7 +1652,7 @@ async function startServer() {
         ? 'Completed non-destructive bi-directional Supabase synchronization.'
         : `Supabase sync checked (configured=${out.status.configured}, connected=${out.status.connected}).`,
     });
-    res.json(out);
+    res.json({ ...out, audit_persisted: audit.persisted });
   });
 
   app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
@@ -2453,7 +2453,7 @@ async function startServer() {
         outcome: 'allowed',
         details: `WILL answered bounded guidance request (${contextScope}) without elevating privileges.`,
       });
-      res.status(201).json({ session });
+      res.status(201).json({ session, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
