@@ -3596,3 +3596,139 @@ test('AT-128: failed encrypted restore keeps memory, disk, and audit history con
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-129: encrypted restore aborts before pre-operation backup when approval audit cannot persist', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-approval-audit-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const backupRoot = path.join(root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string }> };
+    stagedEncryptedImports: Map<string, {
+      stageId: string;
+      backupId: string;
+      stagedDir: string;
+      stagedFilePath: string;
+      payloadSha256: string;
+      expiresAtMs: number;
+      preview: unknown;
+    }>;
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  const beforePrimary = fs.readFileSync(dataFile);
+  const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+  const beforeAudit = structuredClone(internals.state.audit_logs);
+  const stagedDir = path.join(root, 'staged-import');
+  fs.mkdirSync(stagedDir, { recursive: true });
+  const stagedFilePath = path.join(stagedDir, 'payload.json');
+  const stagedRaw = fs.readFileSync(dataFile, 'utf8');
+  fs.writeFileSync(stagedFilePath, stagedRaw);
+  const stageId = 'at-129-staged-restore';
+  internals.stagedEncryptedImports.set(stageId, {
+    stageId,
+    backupId: 'at-129-backup',
+    stagedDir,
+    stagedFilePath,
+    payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
+    expiresAtMs: Date.now() + 60_000,
+    preview: {},
+  });
+  let backupCalled = false;
+  internals.createPreOperationBackup = () => { backupCalled = true; return { id: 'should-not-exist' }; };
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected restore approval audit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.confirmEncryptedBackupRestore({
+      stageId,
+      confirmPhrase: 'CONFIRM RESTORE LIVE STATE',
+      expectedBackupId: 'at-129-backup',
+      owner,
+    });
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    assert.match(result.error || '', /approval audit could not be committed/i);
+    assert.equal(backupCalled, false, 'pre-restore backup must not run before durable approval audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood);
+    assert.deepEqual(
+      internals.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit
+    );
+    assert.equal(fs.existsSync(stagedDir), false, 'staged import must be cleaned after aborted approval');
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-130: tampered descendant export remains blocked and reports failed incident persistence', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createDescendant({
+    name: 'AT-130 tamper fixture',
+    purpose: 'Critical incident persistence result test.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'owner_only',
+    permissions: { allow_fork: false, allow_export: true, allow_reverse_engineering: false, allow_commercialization: false, allow_external_share: false },
+    protected_resources: [],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const internals = store as unknown as { state: { descendants: Array<{ id: string; name: string }> } };
+  internals.state.descendants.find((item) => item.id === created.descendant!.id)!.name += ' tampered';
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () => store.attemptDescendantExport(created.descendant!.id, owner));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.match(attempt.result.error || '', /critical security incident could not be durably recorded/i);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-131: tampered descendant launch remains blocked and reports failed incident persistence', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createDescendant({
+    name: 'AT-131 tamper fixture',
+    purpose: 'Critical incident persistence result test.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'owner_only',
+    permissions: { allow_fork: false, allow_export: false, allow_reverse_engineering: false, allow_commercialization: false, allow_external_share: false },
+    protected_resources: [],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const internals = store as unknown as { state: { descendants: Array<{ id: string; name: string }> } };
+  internals.state.descendants.find((item) => item.id === created.descendant!.id)!.name += ' tampered';
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () => store.launchDescendantContained(created.descendant!.id, owner));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.match(attempt.result.error || '', /critical security incident could not be durably recorded/i);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
