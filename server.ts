@@ -260,11 +260,32 @@ async function startServer() {
   };
 
   const standardJsonParser = express.json({ limit: '10mb' });
+  const reconcileJsonParser = express.json({ limit: '1280kb' });
   const largeImportJsonParser = express.json({ limit: '64mb' });
   app.use((req, res, next) => {
-    const reqPath = req.path.toLowerCase().replace(/\/+$/, '');
+    const reqPath = req.path.toLowerCase().replace(/\\/+$/, '');
     if (req.method === 'POST' && reqPath === '/api/owner/backups/import/preview') {
       next();
+      return;
+    }
+    if (req.method === 'POST' && reqPath === '/api/sync/reconcile') {
+      reconcileJsonParser(req, res, (err?: unknown) => {
+        if (err) {
+          const status =
+            typeof err === 'object' && err !== null && 'status' in err &&
+            (err as { status?: unknown }).status === 413
+              ? 413
+              : 400;
+          res.status(status).json({
+            error: status === 413
+              ? 'Offline reconciliation request exceeds the 1280 KiB request-body limit.'
+              : 'Offline reconciliation request body is invalid JSON.',
+            code: status === 413 ? 'REQUEST_TOO_LARGE' : 'INVALID_JSON',
+          });
+          return;
+        }
+        next();
+      });
       return;
     }
     standardJsonParser(req, res, next);
