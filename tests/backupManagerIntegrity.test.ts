@@ -3297,6 +3297,7 @@ test('AT-9000: failed sign-in audit cannot hitchhike on a later successful write
     );
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result.ok, false, 'unknown-account authentication must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'authentication must expose failed denial-audit persistence');
     assert.equal(attempt.result.error, 'Invalid credentials.', 'retain the generic anti-enumeration response');
     assert.equal(
       internals.state.audit_logs.some((entry) => entry.event_type === 'AUTH_FAILED' && entry.actor_email === 'unknown-at113@test.invalid'),
