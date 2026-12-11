@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
 import { SECTOR_CATALOGUE } from '../src/data/sectorCatalogue';
+import { SectorCatalogueVisual } from '../src/components/SectorCatalogueVisual';
 import { buildDesktopAppRegistry } from '../src/lib/desktopRegistry';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
@@ -72,4 +74,24 @@ test('Medical Sector and healthcare delivery have distinct responsibilities', ()
 test('runtime capabilities and discovery domains remain distinct lifecycle categories', () => {
   assert.ok(SECTOR_CATALOGUE.some((entry) => entry.lifecycle === 'runtime_capability'));
   assert.ok(SECTOR_CATALOGUE.some((entry) => entry.lifecycle === 'discovery_domain'));
+});
+
+test('every catalogue entry resolves to a stable, accessible sector visual treatment', () => {
+  for (const entry of SECTOR_CATALOGUE) {
+    const visual = SectorCatalogueVisual({ entry });
+    assert.ok(React.isValidElement(visual));
+    const props = (visual as React.ReactElement<{ 'data-sector-visual': string; className: string }>).props;
+    assert.equal(props['data-sector-visual'], entry.id);
+    assert.ok(props.className.includes('re-sector-art'));
+    assert.ok(props.className.includes('bg-gradient-to-br'));
+  }
+});
+
+test('verified project artwork is assigned only to matching core and Owner identities', () => {
+  const core = SectorCatalogueVisual({ entry: SECTOR_CATALOGUE.find((entry) => entry.id === 'core-governance')! });
+  const quantum = SectorCatalogueVisual({ entry: SECTOR_CATALOGUE.find((entry) => entry.id === 'quantum-solver')! });
+  const owner = SectorCatalogueVisual({ entry: SECTOR_CATALOGUE.find((entry) => entry.id === 'afekaye')! });
+  assert.ok(JSON.stringify(core).includes('recursive_earth_core_1795870514535.jpg'));
+  assert.ok(JSON.stringify(quantum).includes('quantum_cryostat_lattice_1795870514322.jpg'));
+  assert.ok(JSON.stringify(owner).includes('afekaye_monolith_emblem_1795870515323.jpg'));
 });
