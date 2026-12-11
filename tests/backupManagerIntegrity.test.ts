@@ -3186,3 +3186,50 @@ test('AT-95: failed standalone audit cannot hitchhike on a later successful stat
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+
+test('AT-112: direct connection evaluation fails closed when its allowed-decision audit cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'connection-evaluation-backups') });
+  const internals = store as unknown as {
+    state: {
+      descendants: Array<{ id: string }>;
+      sectors: Array<{ id: string }>;
+      audit_logs: Array<{ event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const descendant = internals.state.descendants[0];
+  const sector = internals.state.sectors[0];
+  assert.ok(descendant, 'fixture must include a descendant');
+  assert.ok(sector, 'fixture must include a sector');
+  const beforeDisk = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.evaluateConnectionRequest({
+        direction: 'internal_to_internal',
+        source_kind: 'descendant_app',
+        source_id: descendant.id,
+        target_kind: 'core_sector',
+        target_id: sector.id,
+      }, owner),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.allowed, false, 'an uncommitted allow-decision audit must not authorize the connection');
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal(attempt.result.decision, 'blocked_by_persistence');
+    assert.match(attempt.result.reasons.join(' '), /security audit could not be committed/i);
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'CONNECTION_GOVERNANCE_EVALUATED'),
+      false,
+      'the uncommitted allow-decision audit must not linger in memory',
+    );
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.deepEqual(fs.readFileSync(dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
