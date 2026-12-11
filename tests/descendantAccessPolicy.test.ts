@@ -465,6 +465,15 @@ test('connection gateway denies a hidden descendant used as the target endpoint'
       attempt.reasons.some((reason) => reason.includes('not visible')),
       'the denial must identify the target descendant visibility boundary'
     );
+
+    const ownerAttempt = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: visibleSector.id,
+      target_kind: 'descendant_app',
+      target_id: hiddenTarget.id,
+    }, owner);
+    assert.equal(ownerAttempt.allowed, true, 'the Original Owner must retain access to an Owner-only descendant target');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
