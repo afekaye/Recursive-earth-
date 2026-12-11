@@ -996,7 +996,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.error === 'Connection channel not found.' ? 404 : 409).json({ error: out.error });
       return;
     }
     res.json({ channel: out.channel });
@@ -2027,8 +2027,8 @@ async function startServer() {
   app.delete('/api/owner/ip-protection/exceptions/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const ok = store.revokeIpException(id, owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.revokeIpException(id, owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   app.post('/api/owner/ip-protection/run-tests', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
