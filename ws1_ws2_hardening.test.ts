@@ -830,6 +830,7 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
 
     assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
     assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
+    assert.equal(restored.persistenceFailed, true, 'restore must distinguish durable-write conflicts from invalid input');
     assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
     assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
     assert.ok(
