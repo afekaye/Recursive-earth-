@@ -146,7 +146,7 @@ const SECTOR_ART: Record<string, ArtDirection> = {
   'vote-application': { icon: Vote, label: 'Participation & transparent outcomes', atmosphere: 'from-indigo-950 via-slate-950 to-blue-950', accent: 'text-indigo-200' },
 };
 
-export const SectorCatalogueVisual: React.FC<{ entry: SectorCatalogueEntry }> = ({ entry }) => {
+export const SectorCatalogueVisual = ({ entry }: { entry: SectorCatalogueEntry }): React.ReactElement => {
   const art = SECTOR_ART[entry.id] ?? GROUP_ART[entry.group];
   const Icon = art.icon;
 
