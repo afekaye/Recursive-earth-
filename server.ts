@@ -1134,7 +1134,7 @@ async function startServer() {
         !policies.allow_quantum_hardware_connectors ||
         user.permissions.can_connect_quantum_hardware !== true
       ) {
-        store.recordAudit({
+        const audit = store.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'QUANTUM_HARDWARE_BLOCKED',
@@ -1147,11 +1147,12 @@ async function startServer() {
         res.status(403).json({
           error:
             'Physical Quantum Hardware connectors are currently blocked by Owner policy. Use Quantum Simulation (Qiskit Aer), Hybrid Loop, or Classical Computation.',
+          audit_persisted: audit.persisted,
         });
         return;
       }
       if (!hasProviderSecret) {
-        store.recordAudit({
+        const audit = store.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'QUANTUM_HARDWARE_NO_PROVIDER_CREDS',
@@ -1164,6 +1165,7 @@ async function startServer() {
         res.status(403).json({
           error:
             'Physical QPU execution requires an Owner-authorized provider credential (IBM Quantum / Braket / IonQ) in server secrets. Simulation is never disguised as physical QPU output.',
+          audit_persisted: audit.persisted,
         });
         return;
       }
@@ -1223,8 +1225,11 @@ async function startServer() {
       created_at: new Date().toISOString(),
     };
 
-    store.addQuantumExperiment(record);
-    store.recordAudit({
+    if (!store.addQuantumExperiment(record)) {
+      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      return;
+    }
+    const audit = store.recordAuditDurably({
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'QUANTUM_EXPERIMENT_EXECUTED',
@@ -1235,7 +1240,7 @@ async function startServer() {
       details: `Executed ${paradigm} (${nQubits} qubits, ${shots} shots, mitigation=${errorMitigation}, hash=${record.reproducibility_hash}).`,
     });
 
-    res.status(201).json({ experiment: record });
+    res.status(201).json({ experiment: record, audit_persisted: audit.persisted });
   });
 
   app.get('/api/quantum/adapters', requireAuth, (_req, res) => {
@@ -1284,7 +1289,7 @@ async function startServer() {
       user.role !== 'owner' &&
       (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
     ) {
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'UNAUTHORIZED_RE_ATTEMPT',
@@ -1294,7 +1299,10 @@ async function startServer() {
         outcome: 'denied',
         details: 'User without Reverse Engineering clearance attempted analysis.',
       });
-      res.status(403).json({ error: 'Reverse Engineering clearance has not been granted to your account.' });
+      res.status(403).json({
+        error: 'Reverse Engineering clearance has not been granted to your account.',
+        audit_persisted: audit.persisted,
+      });
       return;
     }
 
@@ -1436,7 +1444,7 @@ async function startServer() {
         res.status(409).json({ error: 'Reverse-engineering case was not committed to durable local storage.' });
         return;
       }
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'RE_CASE_COMPLETED',
@@ -1447,7 +1455,7 @@ async function startServer() {
         details: `Completed authorized ${analysisType} RE case "${title}" (ref=${authorizationReference}).`,
       });
 
-      res.status(201).json({ case: reCase });
+      res.status(201).json({ case: reCase, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
@@ -1465,7 +1473,7 @@ async function startServer() {
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
-    res.json(out);
+    res.json({ ...out, audit_persisted: audit.persisted });
   });
 
   // ---------------------------------------------------------------------------
@@ -1578,19 +1586,25 @@ async function startServer() {
       res.status(400).json({ error: 'Sector code and name are required.' });
       return;
     }
-    const sector = store.createSector(
-      {
-        code,
-        name,
-        description: typeof description === 'string' ? description : '',
-        access_policy: ['owner_only', 'authorized_loves', 'public_read'].includes(access_policy)
-          ? access_policy
-          : 'authorized_loves',
-        governance_notes: typeof governance_notes === 'string' ? governance_notes : '',
-      },
-      actor
-    );
-    res.status(201).json({ sector });
+    try {
+      const sector = store.createSector(
+        {
+          code,
+          name,
+          description: typeof description === 'string' ? description : '',
+          access_policy: ['owner_only', 'authorized_loves', 'public_read'].includes(access_policy)
+            ? access_policy
+            : 'authorized_loves',
+          governance_notes: typeof governance_notes === 'string' ? governance_notes : '',
+        },
+        actor
+      );
+      res.status(201).json({ sector });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Sector creation was not committed to durable storage.',
+      });
+    }
   });
 
   app.patch('/api/owner/sectors/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -1626,7 +1640,7 @@ async function startServer() {
       });
       return;
     }
-    store.recordAudit({
+    const audit = store.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SUPABASE_SYNC_EXECUTED',
@@ -1919,7 +1933,7 @@ async function startServer() {
 
     try {
       const archive = buildRecursiveEarthProjectZip();
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: resolvedUser.id,
         actor_email: resolvedUser.email,
         event_type: 'PROJECT_ARCHIVE_DOWNLOADED',
@@ -1932,6 +1946,7 @@ async function startServer() {
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${archive.filename}"`);
       res.setHeader('X-Archive-File-Count', String(archive.fileCount));
+      res.setHeader('X-Audit-Persisted', String(audit.persisted));
       res.setHeader('X-Archive-Sha256', archive.sha256);
       res.setHeader('Content-Length', String(archive.buffer.length));
       res.status(200).send(archive.buffer);
@@ -1996,7 +2011,7 @@ async function startServer() {
         res.status(409).json({ error: 'AFEKAYE session was not committed to durable local storage.' });
         return;
       }
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'AFEKAYE_INVESTIGATION',
@@ -2006,7 +2021,7 @@ async function startServer() {
         outcome: 'allowed',
         details: `Owner ran AFEKAYE investigation (${session.sector_focus}, collective=${collectiveAuthorized}, lang=${voiceLang}).`,
       });
-      res.status(201).json({ session });
+      res.status(201).json({ session, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
@@ -2372,7 +2387,7 @@ async function startServer() {
   app.post('/api/will/ask', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasWillAccess(user)) {
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'WILL_ACCESS_DENIED',
@@ -2385,6 +2400,7 @@ async function startServer() {
       res.status(403).json({
         error:
           'WILL Intelligence access denied: explicit Owner authorization is required. Standard love role never auto-elevates privileges.',
+        audit_persisted: audit.persisted,
       });
       return;
     }
@@ -2427,7 +2443,7 @@ async function startServer() {
         res.status(409).json({ error: 'WILL session was not committed to durable local storage.' });
         return;
       }
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'WILL_QUERY_EXECUTED',
