@@ -8287,6 +8287,21 @@ export class RecursiveEarthStore {
     // server revision. Compare against this fixed batch baseline, not the revision
     // incremented by earlier successful mutations in this same batch.
     const reconciliationBaseRevision = this.state.sync_revisions.descendants || 1;
+    // Transaction IDs identify one logical mutation. Reject every entry sharing an ID
+    // before applying any member of that collision group; never treat a second payload
+    // in the same batch as an idempotent replay of the first.
+    const transactionIdCounts = new Map<string, number>();
+    for (const candidate of mutations) {
+      if (!candidate || typeof candidate !== 'object') continue;
+      const candidateId =
+        typeof candidate.transaction_id === 'string' && candidate.transaction_id.trim()
+          ? candidate.transaction_id.trim()
+          : typeof candidate.id === 'string' ? candidate.id.trim() : '';
+      if (candidateId) transactionIdCounts.set(candidateId, (transactionIdCounts.get(candidateId) || 0) + 1);
+    }
+    const duplicateTransactionIds = new Set(
+      [...transactionIdCounts.entries()].filter(([, count]) => count > 1).map(([txId]) => txId)
+    );
 
     for (const m of mutations) {
       const serverRev = this.state.sync_revisions?.descendants || 1;
@@ -8308,6 +8323,17 @@ export class RecursiveEarthStore {
           transaction_id: '',
           status: 'error',
           message: 'Offline mutation is missing a non-empty transaction_id.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
+
+      if (duplicateTransactionIds.has(txId)) {
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: 'conflict_review',
+          message: 'Duplicate transaction_id appears more than once in this reconciliation batch. All entries sharing this ID were rejected before mutation; review the queue identities.',
           current_revision: serverRev,
         });
         continue;
