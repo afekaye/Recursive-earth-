@@ -480,6 +480,10 @@ async function startServer() {
       return;
     }
     const result = store.authenticateUser(email, password);
+    if (!result.ok && result.error?.includes('audit could not be committed to durable storage')) {
+      res.status(409).json({ error: result.error });
+      return;
+    }
     if (result.ok && result.user) {
       const sid = crypto.randomUUID();
       const token = signSessionToken({
