@@ -4883,7 +4883,7 @@ export class RecursiveEarthStore {
     this.channelRequestTimestamps.set(ch.id, recentHits);
 
     const preEvaluationState = structuredClone(this.state);
-    const preEvaluationPersisted = this.lastRecordAuditPersisted;
+    this.lastRecordAuditPersisted = true;
     const baseEval = this.evaluateConnectionRequest(
       {
         direction: ch.direction,
@@ -4894,7 +4894,7 @@ export class RecursiveEarthStore {
       },
       actor
     );
-    if (this.lastRecordAuditPersisted === false && preEvaluationPersisted !== false) {
+    if (this.lastRecordAuditPersisted === false) {
       this.restoreStateAfterFailedPersistence(preEvaluationState);
       return {
         ok: false,
@@ -5138,7 +5138,7 @@ export class RecursiveEarthStore {
     // Never publish an audit event remotely before its local state write succeeds.
     // A later successful state commit can still include this in-memory audit entry.
     const persisted = this.persistToDisk();
-    this.lastRecordAuditPersisted = persisted;
+    this.lastRecordAuditPersisted = this.lastRecordAuditPersisted && persisted;
     if (persisted) {
       void syncAuditLogToSupabase(full);
     }
