@@ -934,3 +934,73 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-135: failed Owner connection-channel update reports persistence failure and preserves approval state', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const sector = f.store.listSectorsForUser(owner)[0];
+    assert.ok(sector, 'fixture must provide an Owner-visible sector');
+    const registered = f.store.registerConnectionChannel({
+      name: 'AT-135 persistence boundary',
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: sector.id,
+      source_label: sector.name,
+      target_kind: 'core_sector',
+      target_id: sector.id,
+      target_label: sector.name,
+      data_scope: 'Metadata-only synthetic test',
+      can_read: true,
+      can_write: false,
+    }, owner);
+    assert.ok(registered.channel, 'synthetic channel must be created before failure injection');
+    const channelId = registered.channel.id;
+    const internals = f.store as unknown as {
+      state: {
+        connection_channels: Array<{
+          id: string;
+          status: string;
+          owner_approved: boolean;
+          revoked_at: string | null;
+        }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const before = structuredClone(internals.state.connection_channels.find((channel) => channel.id === channelId)!);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.updateConnectionChannelStatus(channelId, { status: 'revoked' }, owner)
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true, 'store outcome must explicitly identify the durable-write failure');
+    assert.equal(attempt.result.error?.length! > 0, true);
+    assert.deepEqual(
+      internals.state.connection_channels.find((channel) => channel.id === channelId),
+      before,
+      'failed revocation must restore the previous channel approval and status'
+    );
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'CONNECTION_CHANNEL_REVOKED' && entry.resource_id === channelId),
+      false,
+      'uncommitted revocation audit must not remain in the state'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary file must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${f.dataFile}.last-good`),
+      beforeLastGood,
+      'last-good file must remain byte-for-byte unchanged'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
