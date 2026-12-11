@@ -2766,10 +2766,11 @@ export class RecursiveEarthStore {
     if (!preClaimBackup) {
       return { ok: false, error: 'Owner claim aborted because the mandatory pre-operation backup failed.' };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     owner.password_hash = hashSecret(password);
     owner.updated_at = new Date().toISOString();
     this.state.owner_claimed = true;
-    this.recordAudit({
+    const claimAudit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_AUTHORITY_CLAIMED',
@@ -2779,7 +2780,19 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: 'Original Owner claimed first-run scrypt authentication credentials.',
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Owner claim was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(claimAudit);
     void syncProfileToSupabase(this.sanitizeUser(owner));
     return { ok: true, user: this.sanitizeUser(owner) };
   }
@@ -3231,8 +3244,9 @@ export class RecursiveEarthStore {
     if (!preSectorBackup) {
       throw new Error('Sector update aborted because the mandatory pre-operation backup failed.');
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     Object.assign(sector, patch, { updated_at: new Date().toISOString() });
-    this.recordAudit({
+    const sectorAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SECTOR_GOVERNANCE_UPDATED',
@@ -3242,9 +3256,19 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated sector ${sector.code}: status=${sector.status}, policy=${sector.access_policy}.`,
     });
-    this.persistToDisk();
-    void syncSectorToSupabase(sector);
-    return sector;
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Sector update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(sectorAudit);
+    const committedSector = this.state.sectors.find((item) => item.id === sectorId);
+    if (committedSector) void syncSectorToSupabase(committedSector);
+    return committedSector || null;
   }
 
   public hasActiveIpException(
@@ -6321,8 +6345,9 @@ export class RecursiveEarthStore {
           : current.require_owner_approval_above,
       updated_at: new Date().toISOString(),
     };
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     this.state.recoin_policy = next;
-    this.recordAudit({
+    const recoinPolicyAudit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'RECOIN_POLICY_UPDATED',
@@ -6332,8 +6357,17 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
     });
-    this.persistToDisk();
-    return next;
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'RECOIN policy update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(recoinPolicyAudit);
+    return this.state.recoin_policy;
   }
 
   private ensureWallet(
