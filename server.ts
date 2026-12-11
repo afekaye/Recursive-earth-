@@ -1523,8 +1523,14 @@ async function startServer() {
     if (typeof body.architecture_release_channel === 'string' && body.architecture_release_channel.trim()) {
       allowedPatch.architecture_release_channel = body.architecture_release_channel.trim();
     }
-    const updated = store.updatePolicies(allowedPatch, actor);
-    res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
+    try {
+      const updated = store.updatePolicies(allowedPatch, actor);
+      res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Global policy update was blocked.',
+      });
+    }
   });
 
   app.post('/api/owner/sectors', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -1552,12 +1558,18 @@ async function startServer() {
   app.patch('/api/owner/sectors/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const updated = store.updateSector(id, req.body ?? {}, actor);
-    if (!updated) {
-      res.status(404).json({ error: 'Sector not found.' });
-      return;
+    try {
+      const updated = store.updateSector(id, req.body ?? {}, actor);
+      if (!updated) {
+        res.status(404).json({ error: 'Sector not found.' });
+        return;
+      }
+      res.json({ sector: updated });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Sector update was blocked.',
+      });
     }
-    res.json({ sector: updated });
   });
 
   app.get('/api/owner/supabase-status', requireAuth, requireOwner, async (_req, res) => {
@@ -1568,6 +1580,10 @@ async function startServer() {
   app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
+    if (out.backupFailed) {
+      res.status(409).json({ error: out.error || 'Supabase hydration was blocked by backup verification.' });
+      return;
+    }
     store.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
@@ -2275,8 +2291,14 @@ async function startServer() {
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+      res.json({ policy, recoin_state: store.getRecoinState() });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'RECOIN policy update was blocked.',
+      });
+    }
   });
 
   // ---------------------------------------------------------------------------
