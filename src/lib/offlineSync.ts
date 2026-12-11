@@ -179,6 +179,62 @@ export async function loadOfflineSnapshot<T>(key: string): Promise<OfflineSnapsh
   }
 }
 
+export function validateOfflineMutationAcknowledgements(
+  mutations: readonly OfflineMutation[],
+  results: unknown
+): { valid: boolean; error?: string } {
+  if (!Array.isArray(results)) {
+    return { valid: false, error: 'The server returned no valid reconciliation result list. All queued changes were retained.' };
+  }
+  const expectedById = new Map<string, string>();
+  for (const mutation of mutations) {
+    if (!mutation.id || expectedById.has(mutation.id)) {
+      return { valid: false, error: 'The local queue contains missing or duplicate mutation IDs. No queue entries were cleared.' };
+    }
+    expectedById.set(mutation.id, mutation.transaction_id?.trim() || mutation.id);
+  }
+  if (results.length !== expectedById.size) {
+    return { valid: false, error: 'The server acknowledgement count does not match the submitted batch. All queued changes were retained.' };
+  }
+
+  const seen = new Set<string>();
+  const allowedStatuses = new Set([
+    'applied',
+    'already_applied_idempotent',
+    'conflict_review',
+    'rejected_unauthorized',
+    'error',
+  ]);
+  for (const result of results) {
+    if (!result || typeof result !== 'object') {
+      return { valid: false, error: 'The server returned a malformed mutation acknowledgement. All queued changes were retained.' };
+    }
+    const item = result as Record<string, unknown>;
+    if (
+      typeof item.id !== 'string' ||
+      typeof item.transaction_id !== 'string' ||
+      typeof item.status !== 'string' ||
+      !allowedStatuses.has(item.status) ||
+      typeof item.message !== 'string'
+    ) {
+      return { valid: false, error: 'The server returned an incomplete mutation acknowledgement. All queued changes were retained.' };
+    }
+    if (seen.has(item.id)) {
+      return { valid: false, error: 'The server returned duplicate mutation acknowledgements. All queued changes were retained.' };
+    }
+    const expectedTransactionId = expectedById.get(item.id);
+    if (expectedTransactionId === undefined || expectedTransactionId !== item.transaction_id) {
+      return { valid: false, error: 'The server acknowledgement does not match the queued mutation identity. All queued changes were retained.' };
+    }
+    seen.add(item.id);
+  }
+
+  if (seen.size !== expectedById.size) {
+    return { valid: false, error: 'The server omitted one or more mutation acknowledgements. All queued changes were retained.' };
+  }
+  return { valid: true };
+}
+
 export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise<void> {
   if (typeof mutation.actor_id !== 'string' || !mutation.actor_id.trim()) {
     throw new Error('Offline mutations must be bound to the authenticated authoring account.');
