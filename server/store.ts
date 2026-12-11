@@ -3454,7 +3454,7 @@ export class RecursiveEarthStore {
     if (actor.role !== 'owner') {
       const visibleSector = this.listSectorsForUser(actor).some((sector) => sector.id === params.sector_id);
       if (!visibleSector) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'DESCENDANT_CREATE_SECTOR_ACCESS_DENIED',
@@ -3472,7 +3472,7 @@ export class RecursiveEarthStore {
     }
 
     if (!this.state.policies.allow_new_descendants && actor.role !== 'owner') {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_BLOCKED',
@@ -3485,7 +3485,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Descendant creation is locked by Owner policy.' };
     }
     if (actor.role !== 'owner' && actor.permissions.can_create_descendant !== true) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_DENIED',
@@ -3512,7 +3512,7 @@ export class RecursiveEarthStore {
       }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
         if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
-          this.recordAudit({
+          this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'UNAUTHORIZED_FORK_ATTEMPT',
@@ -3686,7 +3686,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
     }
     if (actor.role !== 'owner' && desc.owner_id !== actor.id) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_EVOLUTION_ATTEMPT',
@@ -3752,7 +3752,7 @@ export class RecursiveEarthStore {
     const isDescOwner = desc.owner_id === actor.id;
 
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3767,7 +3767,7 @@ export class RecursiveEarthStore {
 
     if (!isOwner) {
       if (desc.access_policy === 'owner_only') {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3785,7 +3785,7 @@ export class RecursiveEarthStore {
         !this.state.policies.allow_protected_exports ||
         (!isDescOwner && actor.permissions.can_export_protected !== true)
       ) {
-        this.recordAudit({
+        this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3919,7 +3919,7 @@ export class RecursiveEarthStore {
     const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
     const isCreator = desc.owner_id === actor.id;
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3932,7 +3932,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
     }
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3950,7 +3950,7 @@ export class RecursiveEarthStore {
 
     const sector = this.state.sectors.find((s) => s.id === desc.sector_id) || null;
     if (!isOwner && sector && sector.access_policy === 'owner_only') {
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_SECTOR_BLOCKED',
