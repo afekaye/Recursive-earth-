@@ -1923,7 +1923,7 @@ export class RecursiveEarthStore {
         reason: `Automatic pre-operation safety backup before ${actionDescription}.`,
         preOperationAction: actionDescription,
       });
-      this.recordAudit({
+      const auditResult = this.recordAuditDurably({
         actor_id: null,
         actor_email: actorEmail,
         event_type: 'BACKUP_PRE_OP_CREATED',
@@ -1933,6 +1933,11 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Created pre-operation backup ${manifest.id} before ${actionDescription} (${manifest.compressed_bytes}B gzip).`,
       });
+      if (!auditResult.persisted) {
+        // The backup artifact alone is not enough to authorize a protected
+        // mutation: its creation record must also be committed locally.
+        return null;
+      }
       return manifest;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown backup creation error';
