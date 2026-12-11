@@ -358,6 +358,71 @@ test('owner-only descendants remain inaccessible to their non-Owner creator', ()
   }
 });
 
+test('owner-only descendants cannot be evolved or have policy changed by their non-Owner creator', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-only-mutations-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible host sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const descendant = makePersistenceIsolationDescendant(
+      'owner-only-mutation-isolation-regression',
+      steward,
+      sector.id
+    );
+    descendant.access_policy = 'owner_only';
+    internal.state.descendants.push(descendant);
+
+    const deniedEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Unauthorized owner-only mutation attempt.' },
+      steward
+    );
+    assert.equal(deniedEvolution.ok, false, 'creator must not evolve an Owner-only descendant by direct ID');
+    assert.equal(descendant.version, '1.0.0', 'denied evolution must not change the version');
+
+    const deniedPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      steward
+    );
+    assert.equal(deniedPolicyChange.ok, false, 'creator must not lift Owner-only policy by direct ID');
+    assert.equal(descendant.access_policy, 'owner_only', 'denied policy update must preserve Owner-only restriction');
+
+    const ownerEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Owner-authorized version release.' },
+      owner
+    );
+    assert.equal(ownerEvolution.ok, true, 'Original Owner must retain version-evolution authority');
+
+    const ownerPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      owner
+    );
+    assert.equal(ownerPolicyChange.ok, true, 'Original Owner must retain policy-management authority');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('governed connection probes enforce user, sector, descendant, and action allowlists', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-channel-scope-'));
   try {
