@@ -1802,7 +1802,7 @@ test('AT-70: failed checkpoint restoration restores state, wallet changes, and d
     created_at: new Date().toISOString(),
     sync_revision: 1,
     snapshot_summary: { descendants_count: 1, experiments_count: 0, channels_count: 0 },
-    descendant_snapshots: [synthetic],
+    descendant_snapshots: [...internals.state.descendants.filter((item) => (item.ecosystem_face || 'positive') === face).map((item) => structuredClone(item)), synthetic],
   });
   const beforeState = JSON.stringify(internals.state);
   const beforePrimary = fs.readFileSync(dataFile);
