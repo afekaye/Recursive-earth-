@@ -1498,7 +1498,16 @@ async function startServer() {
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
-    res.json(out);
+    // A batch may contain successfully applied and rejected entries. Surface a
+    // durable-commit failure at HTTP level while preserving every per-item result
+    // so clients can retain and retry only the affected offline queue entries.
+    const persistenceFailed = out.results.some(
+      (result) => result.status === 'error' && result.message.startsWith('Persistence failed (')
+    );
+    res.status(persistenceFailed ? 409 : 200).json({
+      ...out,
+      persistence_failed: persistenceFailed,
+    });
   });
 
   // ---------------------------------------------------------------------------
