@@ -397,3 +397,73 @@ test('AT-36: failed global-policy persistence rolls back policy and hardware cap
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-37: startup migration aborts when migrated state cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const candidate = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  candidate.owner_email = 'invalid-owner-email';
+  const originalBytes = Buffer.from(JSON.stringify(candidate, null, 2));
+  fs.writeFileSync(dataFile, originalBytes);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected startup migration rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => new RecursiveEarthStore({
+        dataFile,
+        backupRoot: path.join(fixture.root, 'migration-commit-backups'),
+      }),
+      /Startup migration could not be committed to durable storage/
+    );
+    assert.equal(injected, true);
+    assert.deepEqual(fs.readFileSync(dataFile), originalBytes);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-38: fresh initialization refuses to start when initial state cannot be persisted', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-fresh-init-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected initial-state rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => new RecursiveEarthStore({
+        dataFile,
+        backupRoot: path.join(root, 'fresh-init-backups'),
+      }),
+      /Initial state could not be committed to durable storage/
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.existsSync(dataFile), false, 'failed initialization must not leave a partial primary state');
+    assert.equal(fs.existsSync(`${dataFile}.last-good`), false);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
