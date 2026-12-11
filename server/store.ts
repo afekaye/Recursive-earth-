@@ -5209,7 +5209,8 @@ export class RecursiveEarthStore {
   public updateAntiRePolicy(
     patch: Partial<AntiReverseEngineeringPolicy>,
     actor: EcosystemUser
-  ): AntiReverseEngineeringPolicy {
+  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string } {
+    const previousState = structuredClone(this.state);
     const current = this.getAntiRePolicy();
     const next: AntiReverseEngineeringPolicy = {
       lock_native_language_internals:
@@ -5247,7 +5248,7 @@ export class RecursiveEarthStore {
       updated_at: new Date().toISOString(),
     };
     this.state.anti_re_policy = next;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ANTI_RE_POLICY_UPDATED',
@@ -5257,8 +5258,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated Anti-RE policy (signed=${next.require_signed_descendants}, lockInternals=${next.lock_native_language_internals}, rateLimit=${next.enable_anomaly_rate_limiting}).`,
     });
-    this.persistToDisk();
-    return next;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Anti-RE policy update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, policy: next };
   }
 
   public verifyDescendantIntegrity(descendantId: string): DescendantIntegrityCheck {
