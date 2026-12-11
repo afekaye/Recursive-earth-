@@ -321,3 +321,35 @@ Also measure peak RSS, CPU time, wall time and temp disk high-water for small/me
 - [ ] Owner explicitly approves production implementation, separately from this design.
 
 **Current disposition:** measurement procedure and implementation/test design are documented; production size limits remain intentionally unset; no production code or backup data has been changed. No new cycle number or RE issue ID is assigned by this supplemental document.
+
+
+## 10. Source-confirmed archive consumer inventory
+
+Read-only source inspected: `server/backupManager.ts` at main baseline
+`b26e12c1ec15377759ac540bac60be9c15c77473`, blob
+`9d104e748da7a49322f725c874537427a22600b8` (1,786 lines).
+
+| Consumer | Source location | Current behavior | Required design treatment |
+|---|---:|---|---|
+| `verifyBackupRestorability` | 370–490; archive read 455; decompression 475 | Reads full archive with `readFileSync`, hashes the Buffer, then `gunzipSync` without an output ceiling | Replace with one bounded descriptor-backed verification pipeline; enforce compressed and plaintext limits before accepting the candidate |
+| `readVerifiedBackupState` | 648–657 | Calls the verifier, then reopens manifest and archive and decompresses again | Must consume the same verified byte stream/result; do not reopen the pathname after verification |
+| `archiveDisplacedCheckpointRecords` | 1709–1753 | Creates compressed Buffer, writes it, hashes by path, then reopens and fully decompresses for read-back verification | Separate archive format and contract; use bounded descriptor-backed read-back verification, but do not assume backup-manifest schema |
+
+### Confirmed race and resource implications
+
+- The restore function's second manifest/archive read is a distinct pathname resolution after verification. A replacement between those operations can cause restored bytes to differ from verified bytes.
+- Both backup verification and displaced-checkpoint read-back currently materialize the compressed archive as a Buffer. The former also materializes the complete decompressed payload without a visible output ceiling at this baseline.
+- The displaced-checkpoint writer already holds the serialized and compressed payload in memory before writing. Its read-back check adds another full archive read and decompressed copy; the appropriate write-path budget must account for both the payload construction peak and the read-back peak.
+- `recoverStateFromBackups` invokes `readVerifiedBackupState` (call at approximately line 696), so fixing only the verifier is insufficient: the second read in the restore function must be removed.
+- Other `readFileSync` uses in this module include audit archive index/chunk JSON and last-good state. They are not gzip backup archive consumers and should be audited under their own size/schema contracts rather than silently folded into this change.
+
+### Required independent acceptance tests for these consumers
+
+1. Backup verification opens the archive once; restore consumes the exact verified bytes without another pathname open.
+2. Replacing the archive pathname after descriptor open does not change the bytes processed; the reader operates on the original opened object.
+3. Oversized compressed input is rejected before payload allocation/read; truncated gzip, CRC corruption, compressed digest mismatch, and plaintext overflow all fail closed.
+4. Displaced-checkpoint read-back rejects truncated/corrupt/oversized data and never reports `ok` until digest, decompression, JSON structure, and record-count checks all pass.
+5. Tests prove no candidate state or displaced-record success result is published on any failure.
+6. Test-only instrumentation asserts the expected open count and records peak buffered bytes; do not infer these properties from a passing happy-path test.
+
+This inventory is source evidence only. No production code or archive files were changed, and no numeric production limit is selected here.
