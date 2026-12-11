@@ -10,6 +10,7 @@ import {
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { hashSecret } from '../server/security.ts';
 
 
 function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { result: T; injected: boolean } {
@@ -2952,6 +2953,50 @@ test('AT-95: failed restore-candidate primary write is detected by its explicit 
     );
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-95: successful local authentication fails closed when its security audit cannot be persisted', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'backups') });
+  const internals = store as unknown as {
+    state: {
+      users: Array<{ email: string; role: string; password_hash: string | null }>;
+      audit_logs: Array<{ event_type: string }>;
+    };
+  };
+  const owner = internals.state.users.find((user) => user.role === 'owner')!;
+  owner.password_hash = hashSecret('AT-95 synthetic owner password');
+  const beforeDisk = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(
+      dataFile,
+      () => store.authenticateUser(owner.email, 'AT-95 synthetic owner password'),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false, 'authentication must not succeed without a durable success audit');
+    assert.match(attempt.result.error || '', /audit could not be committed to durable storage/i);
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the in-memory failure diagnostic must remain visible to the active process',
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), beforeDisk, 'failed audit commit must not alter the prior durable state');
+
+    const reopened = new RecursiveEarthStore({
+      dataFile,
+      backupRoot: path.join(fixture.root, 'backups'),
+    });
+    const reopenedAudit = (reopened as unknown as { state: typeof internals.state }).state.audit_logs;
+    assert.equal(
+      reopenedAudit.some((entry) => entry.event_type === 'OWNER_SIGNED_IN'),
+      false,
+      'a successful-authentication audit must not appear after a failed durable commit',
+    );
+  } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
