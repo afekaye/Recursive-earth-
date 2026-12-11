@@ -1147,3 +1147,73 @@ test('AT-137: connection channel registration propagates a failed policy audit w
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-138: governed connection probe rolls back usage accounting when its final durable commit fails', () => {
+  const f = fixture();
+  const originalRename = fs.renameSync;
+  let primaryRenames = 0;
+  let injected = false;
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const sector = f.store.listSectorsForUser(owner)[0];
+    assert.ok(sector, 'fixture must provide an Owner-visible sector');
+    const registered = f.store.registerConnectionChannel({
+      name: 'AT-138 usage transaction',
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: sector.id,
+      source_label: sector.name,
+      target_kind: 'core_sector',
+      target_id: sector.id,
+      target_label: sector.name,
+      data_scope: 'Read-only synthetic probe',
+      can_read: true,
+      can_write: false,
+      allowed_actions: ['read_metadata'],
+      rate_limit_rpm: 600,
+    }, owner);
+    assert.ok(registered.channel);
+    const channelId = registered.channel.id;
+    const internals = f.store as unknown as {
+      state: {
+        connection_channels: Array<{ id: string; usage_count: number; last_connected_at: string | null }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const before = structuredClone(internals.state.connection_channels.find((item) => item.id === channelId)!);
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (String(newPath) === f.dataFile) {
+        primaryRenames += 1;
+        if (primaryRenames === 2) {
+          injected = true;
+          const error = new Error('Injected connection usage commit failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const out = f.store.invokeGovernedChannelProbe(channelId, 'read', owner);
+    assert.equal(injected, true, 'the second primary write must target usage accounting after policy evaluation audit');
+    assert.equal(out.ok, false);
+    assert.equal(out.persistenceFailed, true);
+    const after = internals.state.connection_channels.find((item) => item.id === channelId)!;
+    assert.equal(after.usage_count, before.usage_count, 'failed usage commit must not consume durable quota');
+    assert.equal(after.last_connected_at, before.last_connected_at, 'failed usage commit must restore last-connected metadata');
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'CONNECTION_GATEWAY_EXECUTED' && entry.resource_id === channelId),
+      false,
+      'uncommitted execution audit must be rolled back',
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'CONNECTION_GOVERNANCE_EVALUATED' && entry.resource_id === sector.id + '->' + sector.id),
+      'the independently committed policy-evaluation audit remains intact',
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
