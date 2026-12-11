@@ -215,6 +215,7 @@ Implement these cases once at the shared adapter/transaction layer and reuse the
 
 | Existing finding / work item | Root cause class | Remedy location | Current disposition |
 |---|---|---|---|
+| Ecosystem isolation and destructive-sandbox governance | POSITIVE/NEGATIVE face pause/isolation and autonomous/destructive policy mutate before unchecked commit | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E; W5/I-02/I-05 | Source-confirmed; no production fix |
 | Owner user provisioning and sector policy persistence | User/password/wallet creation and sector access policy can be reported/synced before verified local commit | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E; W1/W3/W5/I-02/I-06 | Source-confirmed conditional failure paths; no production fix |
 | Governed channel quota persistence | Allowed connection probe increments usage_count before unchecked commit; per-minute timestamps are process-local | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E; W5/I-02/I-05 | Source-confirmed; durable quota semantics and real-store tests outstanding |
 | Creation lifecycle and RECOIN policy backup gates | Owner quarantine/restore and RECOIN policy changes ignore nullable pre-operation backup results before unchecked persistence | SECURITY_SENSITIVE_PERSISTENCE_REVIEW.md; PR #148 section E/F; W1/W3/W5 | Source-confirmed; no production fix |
