@@ -228,3 +228,13 @@ Do not combine these stages into one large patch. Do not merge or deploy without
 - **Outbox delivery crash windows:** protocol-level synthetic model exists in PR #147; real store integration remains outstanding.
 
 No new RE issue ID or numbered cycle is assigned by this supplemental plan.
+
+### L. Connection governance, security state, checkpoints and remaining callers
+
+- Channel creation/update/revocation/probes: inject persistence failure after configuration changes, before and after usage-counter increment, and between audit and final state writes. Verify no allowed operation is acknowledged without commit; revocation/expiry remains fail-closed; usage counts and retry outcomes remain correct after restart. Include process restart for the in-memory RPM limiter.
+- Security incident and IP exception paths: inject failures in incident persistence, temporary isolation application, isolation release, exception grant/revoke and Anti-RE/face policy update. Verify durable enforcement and audit agree; no failed revocation is treated as committed.
+- Checkpoint creation and hydration-conflict resolution: fail after audit commit but before checkpoint/state commit. Verify no success-shaped response and no published seal/revision change; preserve displaced archives and conflict evidence.
+- RECOIN policy update: fail pre-operation backup creation and assert zero policy mutation; fail final commit and assert no remote audit sync. Negative sandbox, BALANCE report and negative challenge: fail aggregate commit after nested reward construction and assert no orphan reward.
+- Sponsorship create/status and WILL session / desktop preference writes: verify common commit result semantics and correct full-launch sunset enforcement.
+- Read-side initialization: call each lazy default getter/list method with absent optional state; assert it is pure, or that an explicit versioned startup migration durably commits defaults before writable operation.
+- Use isolated temporary directories and synthetic records only. Do not touch production channel grants, IP exceptions, security incidents, RECOIN policy, sponsorship records, checkpoints or Owner settings.
