@@ -454,6 +454,12 @@ async function startServer() {
         action_taken: 'logged',
         trackAnomaly: true,
       });
+      if (failedClaim.persistenceFailed) {
+        res.status(409).json({
+          error: 'Owner claim was rejected, but its security incident could not be committed to durable storage.',
+        });
+        return;
+      }
       if (failedClaim.anomalyTriggeredRateLimit || failedClaim.temporaryIsolationApplied) {
         res.status(429).json({ error: 'Too many failed Owner claim attempts. Try again later.' });
         return;
@@ -570,6 +576,12 @@ async function startServer() {
       action_taken: 'logged',
       trackAnomaly: true,
     });
+    if (failedSignIn.persistenceFailed) {
+      res.status(409).json({
+        error: 'Sign-in was rejected, but its security incident could not be committed to durable storage.',
+      });
+      return;
+    }
     if (failedSignIn.anomalyTriggeredRateLimit || failedSignIn.temporaryIsolationApplied) {
       res.status(429).json({ error: 'Too many failed sign-in attempts. Try again later.' });
       return;
