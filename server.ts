@@ -2554,7 +2554,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ profile: out.profile });
@@ -2568,7 +2568,7 @@ async function startServer() {
       : 'revoked';
     const out = store.updateOsProfileStatus(id, status, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'OS profile not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ profile: out.profile });
