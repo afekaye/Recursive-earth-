@@ -7881,7 +7881,7 @@ export class RecursiveEarthStore {
     sourceId: string,
     action: 'pause' | 'retire' | 'restore' | 'quarantine',
     owner: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may modify Creation Registry lifecycles.' };
     }
@@ -7893,6 +7893,7 @@ export class RecursiveEarthStore {
     if (!preLifecycleBackup) {
       return { ok: false, error: 'Creation lifecycle update aborted because the mandatory pre-operation backup failed.' };
     }
+    const previousState = structuredClone(this.state);
     if (!this.state.creation_overrides) this.state.creation_overrides = {};
     const now = new Date().toISOString();
     const map: Record<
@@ -7940,7 +7941,7 @@ export class RecursiveEarthStore {
       desc.updated_at = now;
     }
 
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: `CREATION_${action.toUpperCase()}`,
@@ -7950,7 +7951,10 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner changed creation ${sourceId} lifecycle to ${next.status} (${next.lifecycle_state}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Creation lifecycle update was not committed to durable storage.' };
+    }
     return { ok: true };
   }
 
