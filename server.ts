@@ -1705,6 +1705,7 @@ async function startServer() {
     }
     res.status(201).json({
       backup: out.backup,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1720,6 +1721,7 @@ async function startServer() {
     res.json({
       ok: out.ok,
       report: out.report,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1738,6 +1740,7 @@ async function startServer() {
     res.json({
       filename: out.filename,
       bundle: out.bundle,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1773,6 +1776,7 @@ async function startServer() {
         res.status(out.busy ? 429 : 400).json({
           error: out.error || 'Encrypted backup decryption or validation failed.',
           verification: out.verification || null,
+          audit_persisted: out.audit_persisted === true,
           status: store.getBackupStatusSnapshot(),
         });
         return;
@@ -1780,6 +1784,7 @@ async function startServer() {
       res.json({
         ok: true,
         preview: out.preview,
+        audit_persisted: out.audit_persisted === true,
         status: store.getBackupStatusSnapshot(),
       });
     }
