@@ -214,3 +214,30 @@ test('AT-32: startup migration leaves the original state bytes unchanged when pr
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-33: persistence reports blocked writes as false and preserves existing state bytes', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(fixture.root, 'persistence-contract-state.json'),
+      backupRoot: path.join(fixture.root, 'persistence-contract-backups'),
+    });
+    const internals = store as unknown as {
+      dataFile: string;
+      state: unknown;
+      persistenceBlockedOnCorruption: boolean;
+      lastPersistError: string | null;
+      persistToDisk: () => boolean;
+    };
+    const before = fs.readFileSync(internals.dataFile);
+    internals.persistenceBlockedOnCorruption = true;
+
+    const persisted = internals.persistToDisk();
+
+    assert.equal(persisted, false);
+    assert.match(internals.lastPersistError || '', /blocked to protect unrecovered quarantined state/);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
