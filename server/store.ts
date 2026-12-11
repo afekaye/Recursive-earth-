@@ -4049,7 +4049,7 @@ export class RecursiveEarthStore {
     desc.updated_at = new Date().toISOString();
     this.descendantSeals.set(desc.id, signDescendantManifest(desc));
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_POLICY_UPDATED',
@@ -8946,12 +8946,12 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only the Verified Original Owner may remove Owner passkey metadata.' };
     }
-    const before = (this.state.owner_passkeys || []).length;
-    if (!before || !this.state.owner_passkeys.some((passkey) => passkey.id === id)) {
+    const currentPasskeys = this.state.owner_passkeys || [];
+    if (!currentPasskeys.length || !currentPasskeys.some((passkey) => passkey.id === id)) {
       return { ok: false, notFound: true, error: 'Owner passkey metadata not found.' };
     }
     const previousState = structuredClone(this.state);
-    this.state.owner_passkeys = this.state.owner_passkeys.filter((passkey) => passkey.id !== id);
+    this.state.owner_passkeys = currentPasskeys.filter((passkey) => passkey.id !== id);
     const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
