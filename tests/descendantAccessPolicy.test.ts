@@ -1058,8 +1058,9 @@ test('AT-138: remaining connection gateway denials expose durable audit failures
       name: 'hidden sector endpoint',
       configure: (_store: RecursiveEarthStore, state: any, actor: any) => {
         const sector = state.sectors.find((item: EcosystemSector) => item.status !== 'archived');
+        sector.id = 'synthetic-hidden-sector';
         sector.access_policy = 'authorized_loves';
-        sector.allowed_user_ids = [];
+        sector.allowed_user_ids = ['owner-only-fixture'];
         return actor;
       },
       input: {
@@ -1088,7 +1089,16 @@ test('AT-138: remaining connection gateway denials expose durable audit failures
     },
     {
       name: 'cross-ecosystem permission',
-      configure: (_store: RecursiveEarthStore, _state: any, actor: any) => {
+      configure: (_store: RecursiveEarthStore, state: any, actor: any) => {
+        const source = state.sectors[0];
+        const target = state.sectors[1];
+        assert.ok(source && target, 'seeded positive and negative sector fixtures must exist');
+        source.id = 'synthetic-positive';
+        target.id = 'synthetic-negative';
+        for (const sector of [source, target]) {
+          sector.access_policy = 'authorized_loves';
+          sector.allowed_user_ids = [actor.id];
+        }
         actor.permissions.can_share_external = false;
         return actor;
       },
