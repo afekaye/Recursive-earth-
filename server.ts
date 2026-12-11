@@ -3056,7 +3056,7 @@ async function startServer() {
       owner
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ passkey: out.passkey });
@@ -3065,8 +3065,8 @@ async function startServer() {
   app.delete('/api/owner/passkeys/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const ok = store.removeOwnerPasskeyMeta(id, owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.removeOwnerPasskeyMeta(id, owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   // Unmatched API 404 Handler + Enumeration Detection (Runs BEFORE Vite/Static SPA fallback)
