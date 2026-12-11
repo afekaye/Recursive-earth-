@@ -945,3 +945,56 @@ test('AT-39: failed user provisioning is rolled back and cannot report success',
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-47: session revocation rolls back in-memory authorization when durable persistence fails', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(fixture.root, 'session-revocation-state.json'),
+      backupRoot: path.join(fixture.root, 'session-revocation-backups'),
+    });
+    const internals = store as unknown as {
+      dataFile: string;
+      lastGoodFile: string;
+      state: { revoked_session_ids: string[]; audit_logs: Array<{ id: string; event_type: string }> };
+    };
+    const sessionId = 'session-failure-injection';
+    const primaryBefore = fs.readFileSync(internals.dataFile);
+    const lastGoodBefore = fs.readFileSync(internals.lastGoodFile);
+
+    // Force a pre-publication failure while capturing the paired recovery files.
+    fs.rmSync(internals.lastGoodFile);
+    fs.mkdirSync(internals.lastGoodFile);
+
+    assert.equal(store.revokeSession(sessionId), false);
+    assert.equal(store.isSessionRevoked(sessionId), false, 'failed revocation must not remain active in memory');
+    assert.ok(
+      internals.state.audit_logs.some((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'failed persistence must retain its diagnostic audit'
+    );
+    assert.deepEqual(fs.readFileSync(internals.dataFile), primaryBefore, 'primary state bytes must remain unchanged');
+    assert.ok(fs.statSync(internals.lastGoodFile).isDirectory(), 'injected last-good obstruction must remain untouched');
+    assert.equal(lastGoodBefore.length > 0, true);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-48: successful session revocation survives store restart and is idempotent', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const dataFile = path.join(fixture.root, 'session-revocation-success-state.json');
+    const backupRoot = path.join(fixture.root, 'session-revocation-success-backups');
+    const store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const sessionId = 'session-durable-revocation';
+
+    assert.equal(store.revokeSession(sessionId), true);
+    assert.equal(store.revokeSession(sessionId), true, 'repeating an existing revocation should be idempotent');
+
+    const reopened = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.equal(reopened.isSessionRevoked(sessionId), true, 'revocation must survive reopening the store');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
