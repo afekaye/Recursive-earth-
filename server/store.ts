@@ -3919,7 +3919,7 @@ export class RecursiveEarthStore {
     const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
     const isCreator = desc.owner_id === actor.id;
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3929,7 +3929,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Blocked direct-ID launch because the descendant is not visible under the actor’s access policy.',
       });
-      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Access denied: this descendant is not available to your account.',
+      };
     }
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
       this.recordAuditDurably({
@@ -5534,7 +5538,7 @@ export class RecursiveEarthStore {
     if (actor.role !== 'owner') {
       const visibleDescendantIds = new Set(this.listDescendantsForUser(actor).map((item) => item.id));
       if (!visibleDescendantIds.has(sourceDescId) || !visibleDescendantIds.has(targetDescId)) {
-        this.recordSecurityIncident({
+        const incident = this.recordSecurityIncident({
           category: 'inter_descendant_leak_blocked',
           severity: 'warning',
           actor_id: actor.id,
@@ -5544,7 +5548,11 @@ export class RecursiveEarthStore {
           details: 'Blocked direct-ID bridge request because one or both descendants are not visible to the actor.',
           action_taken: 'blocked_403',
         });
-        return { ok: false, error: 'Access denied: one or both descendants are not available to your account.' };
+        return {
+          ok: false,
+          persistenceFailed: incident.persistenceFailed === true,
+          error: 'Access denied: one or both descendants are not available to your account.',
+        };
       }
     }
 
