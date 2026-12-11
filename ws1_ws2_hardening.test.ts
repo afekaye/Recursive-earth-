@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,38 +38,59 @@ test('WS-1: protected specifications are never placed in public static serving',
   assert.equal(fs.existsSync(publicSpecsDir), false, 'public/assets/aistudio must not exist');
 });
 
+function assertGitDoesNotTrack(relativePath: string): void {
+  assert.throws(
+    () => execFileSync('git', ['ls-files', '--error-unmatch', '--', relativePath], {
+      cwd: PROJECT_ROOT,
+      stdio: 'ignore',
+    }),
+    `Sensitive local asset must not be tracked by Git: ${relativePath}`
+  );
+}
+
 const protectedSpecsDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
-test(
-  'WS-1: protected specifications remain intact in the local protected backup',
-  { skip: !fs.existsSync(protectedSpecsDir) ? 'Local protected specification backups are intentionally not stored in GitHub CI.' : false },
-  () => {
-    const spec1 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
-    const spec2 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
-    assert.equal(fs.existsSync(spec1), true);
-    assert.equal(fs.existsSync(spec2), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec1)),
-      '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
-    );
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec2)),
-      '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
-    );
+test('WS-1: protected specification backups retain their integrity without entering Git', () => {
+  const specNames = [
+    'Paste_November_30__2026_-_4_47PM_604b5e9f',
+    'Paste_November_30__2026_-_5_14PM_0d6579b3',
+  ];
+  const expectedHashes = [
+    '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b',
+    '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc',
+  ];
+
+  for (let i = 0; i < specNames.length; i++) {
+    const relativePath = path.posix.join('backups', 'protected-specs', 'aistudio', specNames[i]);
+    const absolutePath = path.join(PROJECT_ROOT, ...relativePath.split('/'));
+    if (fs.existsSync(absolutePath)) {
+      assert.equal(
+        sha256Hex(fs.readFileSync(absolutePath)),
+        expectedHashes[i],
+        `Local protected specification has changed unexpectedly: ${relativePath}`
+      );
+    } else {
+      // CI intentionally has no copy of the private local backup. Verify that the
+      // expected asset is not tracked rather than silently skipping the test.
+      assertGitDoesNotTrack(relativePath);
+    }
   }
-);
+});
 
 const protectedKeystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
-test(
-  'WS-1: local debug.keystore remains protected in place',
-  { skip: !fs.existsSync(protectedKeystorePath) ? 'Local signing keystore is intentionally not stored in GitHub CI.' : false },
-  () => {
-    assert.equal(fs.existsSync(protectedKeystorePath), true);
+test('WS-1: local debug.keystore retains its expected hash and is never tracked', () => {
+  const relativePath = 'debug.keystore';
+  if (fs.existsSync(protectedKeystorePath)) {
     assert.equal(
       sha256Hex(fs.readFileSync(protectedKeystorePath)),
-      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
+      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e',
+      'Local signing keystore must remain byte-for-byte intact'
     );
+  } else {
+    // The signing key is intentionally supplied only to the owner's local
+    // environment; CI verifies that no copy is committed to the repository.
+    assertGitDoesNotTrack(relativePath);
   }
-);
+});
 
 test('WS-1: project ZIP archive excludes keystores, specs, state, backups, and secret env files', () => {
   const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
