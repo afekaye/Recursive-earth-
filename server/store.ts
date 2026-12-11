@@ -5005,6 +5005,33 @@ export class RecursiveEarthStore {
     return full;
   }
 
+  private commitHydratedState(nextState: RecursiveEarthState): { ok: boolean; error?: string } {
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    this.state = nextState;
+    this.descendantSeals.clear();
+    for (const descendant of this.state.descendants) {
+      this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
+    }
+
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      this.descendantSeals.clear();
+      for (const descendant of this.state.descendants) {
+        this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Hydrated state was not committed to durable storage.',
+      };
+    }
+    return { ok: true };
+  }
+
   public async getSupabaseStatus(): Promise<SupabaseStatusReport> {
     return probeSupabaseStatus();
   }
@@ -5012,6 +5039,7 @@ export class RecursiveEarthStore {
   public async hydrateAndSyncSupabase(): Promise<{
     status: SupabaseStatusReport;
     backupFailed?: boolean;
+    persistenceFailed?: boolean;
     error?: string;
     mergedCounts: Record<string, number>;
     rejectedRemoteCounts?: Record<string, number>;
@@ -5056,16 +5084,11 @@ export class RecursiveEarthStore {
       conflictsDetected = mergeOut.conflicts.length;
 
       this.enforceAuditRetentionWithArchival(mergeOut.nextState);
-      this.state = mergeOut.nextState;
-      this.descendantSeals.clear();
-      for (const d of this.state.descendants) {
-        this.descendantSeals.set(d.id, signDescendantManifest(d));
-      }
 
       if (conflictsDetected > 0) {
-        this.pushAuditNoPersist(this.state, {
+        this.pushAuditNoPersist(mergeOut.nextState, {
           actor_id: null,
-          actor_email: this.state.owner_email || resolveValidOwnerEmail(),
+          actor_email: mergeOut.nextState.owner_email || resolveValidOwnerEmail(),
           event_type: 'SUPABASE_HYDRATION_CONFLICTS_DETECTED',
           severity: 'warning',
           resource_type: 'sync',
@@ -5075,7 +5098,17 @@ export class RecursiveEarthStore {
         });
       }
 
-      this.persistToDisk();
+      const commit = this.commitHydratedState(mergeOut.nextState);
+      if (!commit.ok) {
+        return {
+          status,
+          mergedCounts: {},
+          rejectedRemoteCounts,
+          conflictsDetected,
+          persistenceFailed: true,
+          error: commit.error || 'Supabase hydration stopped because local persistence failed.',
+        };
+      }
     }
 
     // 2. Non-destructively ensure local records not yet in Supabase exist remotely (ignoreDuplicates = true)
