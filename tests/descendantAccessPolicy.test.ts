@@ -819,9 +819,14 @@ test('hidden descendant launch stays denied and reports audit persistence failur
     assert.ok(sector, 'seeded sector fixture must exist');
     sector.status = 'active';
     sector.access_policy = 'authorized_loves';
-    sector.allowed_user_ids = [owner.id];
+    sector.allowed_user_ids = [owner.id, steward.id];
     const hidden = makePersistenceIsolationDescendant('hidden-launch-persistence', owner, sector.id);
+    hidden.access_policy = 'owner_only';
     internal.state.descendants.push(hidden);
+    assert.equal(store.listSectorsForUser(steward).some((item) => item.id === sector.id), true,
+      'the containing sector must be visible to isolate descendant-level Owner-only denial');
+    assert.equal(store.listDescendantsForUser(owner).some((item) => item.id === hidden.id), true,
+      'the Original Owner must retain visibility of the Owner-only descendant');
 
     const beforePrimary = fs.readFileSync(dataFile);
     const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
@@ -874,10 +879,18 @@ test('hidden descendant bridge stays denied and rolls back incident state when p
     assert.ok(sector, 'seeded sector fixture must exist');
     sector.status = 'active';
     sector.access_policy = 'authorized_loves';
-    sector.allowed_user_ids = [owner.id];
+    sector.allowed_user_ids = [owner.id, steward.id];
     const source = makePersistenceIsolationDescendant('hidden-bridge-source-persistence', owner, sector.id);
     const target = makePersistenceIsolationDescendant('hidden-bridge-target-persistence', owner, sector.id);
+    source.access_policy = 'owner_only';
+    target.access_policy = 'owner_only';
     internal.state.descendants.push(source, target);
+    assert.equal(store.listSectorsForUser(steward).some((item) => item.id === sector.id), true,
+      'the containing sector must be visible to isolate descendant-level Owner-only denial');
+    assert.equal(store.listDescendantsForUser(owner).some((item) => item.id === source.id), true,
+      'the Original Owner must retain visibility of the Owner-only source');
+    assert.equal(store.listDescendantsForUser(owner).some((item) => item.id === target.id), true,
+      'the Original Owner must retain visibility of the Owner-only target');
 
     const beforePrimary = fs.readFileSync(dataFile);
     const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
