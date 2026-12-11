@@ -99,6 +99,26 @@ class SessionAuthorityModel {
     }
   }
 
+  async retireExpiredRevocations(now: number): Promise<CommitResult> {
+    const candidate = this.ledger.read();
+    const retained = candidate.revoked.filter((entry) => entry.expiresAt > now);
+    if (retained.length === candidate.revoked.length) {
+      return { status: 'committed', generation: candidate.generation };
+    }
+    candidate.revoked = retained;
+    candidate.generation += 1;
+    try {
+      this.ledger.commit(candidate);
+      this.snapshot = candidate;
+      return { status: 'committed', generation: candidate.generation };
+    } catch (error) {
+      return {
+        status: 'not_committed',
+        error: error instanceof Error ? error.message : 'unknown',
+      };
+    }
+  }
+
   async changePassword(uid: string, newPasswordHash: string): Promise<CommitResult> {
     const candidate = this.ledger.read();
     candidate.passwordHashes[uid] = newPasswordHash;
@@ -188,14 +208,17 @@ test('failed password change preserves the previous credential and auth generati
   assert.equal(authority.verify(existingClaims, 1_000), true);
 });
 
-test('revocation tombstones can be retired only after the associated token expiry', async () => {
+test('revocation tombstones are retained until token expiry, then can be retired durably', async () => {
   const ledger = new AuthLedgerAdapter();
   const authority = new SessionAuthorityModel(ledger);
   const claims = authority.issueClaims('sid-expiring', 'userA', 5_000);
   await authority.revokeSession(claims.sid, claims.exp);
 
-  const stored = ledger.read();
-  const live = stored.revoked.filter((entry) => entry.expiresAt > 5_001);
-  assert.equal(live.length, 0);
-  assert.equal(authority.verify(claims, 5_001), false);
+  await authority.retireExpiredRevocations(4_999);
+  assert.equal(ledger.read().revoked.length, 1);
+
+  const retired = await authority.retireExpiredRevocations(5_000);
+  assert.equal(retired.status, 'committed');
+  assert.equal(ledger.read().revoked.length, 0);
+  assert.equal(authority.verify(claims, 5_000), false);
 });
