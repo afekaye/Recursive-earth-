@@ -927,7 +927,7 @@ async function startServer() {
       },
       user
     );
-    res.json({ evaluation });
+    res.status(evaluation.persistenceFailed ? 409 : 200).json({ evaluation });
   });
 
   app.post('/api/governance/connections', requireAuth, (req: AuthenticatedRequest, res) => {
