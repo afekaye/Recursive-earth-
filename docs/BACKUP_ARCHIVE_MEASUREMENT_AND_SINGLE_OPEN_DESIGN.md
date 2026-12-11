@@ -421,3 +421,57 @@ The inspected code does **not** show an unconditional truncation of active audit
 - Actionable alternative: implement a recoverable archival transition using stable batch/entry IDs, explicit chunk and index commit receipts, orphan reconciliation, idempotent replay, and a structured retention result; integrate with the existing verified-persistence gate.
 - Approval/dependency: Owner approval for production changes; real deployment filesystem/OS matrix and failure-injection environment required.
 - Acceptance: all tests above pass, zero lost audit IDs across every injected failure/restart, deterministic duplicate reconciliation, explicit archive-failure status, and no external sync before verified local commit.
+
+
+## 13. Audit archive read-path integrity and partial-result semantics — source-confirmed
+
+Read-only inspection at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`:
+
+- `readAuditArchiveIndex` reads the complete index without a byte ceiling. Its structural checks establish only the expected format string and that `chunks` is an array. It does not validate each chunk metadata object, unique chunk IDs/filenames, safe integer entry counts, digest syntax, timestamps, aggregate totals, or a maximum chunk count.
+- `readArchivedAuditEntries` iterates newest-first. It checks that the filename is a basename, checks existence, hashes the chunk by pathname, then separately reopens the same pathname and parses the complete JSON document. The hash and parsed bytes are therefore not guaranteed to be the same file contents. The requested result limit bounds returned entries, not bytes read or JSON parsing.
+- After parsing, the reader accepts `payload.entries` when it is an array, but does not establish that the payload chunk ID matches index metadata, that payload count matches metadata and actual entries, or that every entry has a valid audit-entry shape and unique ID.
+- Missing files and digest mismatches are appended to an `errors` array and iteration continues. Other parse/index errors are caught and appended. Already collected entries are returned alongside errors.
+- `RecursiveEarthStore.listArchivedAuditLogs` checks the supplied Owner role, then always returns `ok: true` for the reader result, even when `readRes.errors` is non-empty.
+- `GET /api/owner/audit-archive` returns HTTP 403 only when `out.ok` is false. Since archive-read errors do not make `out.ok` false, the route responds with HTTP 200 and a success-shaped response containing a possibly incomplete `entries` array and an `errors` array.
+
+### Failure and integrity classification
+
+| Condition | Current observable behavior | Required behavior |
+|---|---|---|
+| Missing indexed chunk | Error appended; remaining chunks may still be returned; store says `ok: true` | Explicit partial/incomplete status; never label the archive read complete |
+| Digest mismatch | Error appended and chunk skipped; partial entries may be returned with `ok: true` | Fail the affected archive read or return an explicit, typed partial result with integrity failure |
+| Malformed JSON in a chunk | Exception caught by outer reader; accumulated entries may remain in result with error; store says `ok: true` | Explicit parse-failure status; no ambiguous success |
+| Malformed index JSON/structure | Reader catches error and returns an error; store still says `ok: true` | Explicit index-invalid status; do not present empty/partial data as a complete archive |
+| Invalid metadata or payload shape | Most fields/shapes are not fully checked; malformed records may enter returned entries | Strict schema, cross-field, ID and count validation before entries are exposed |
+| File replacement between hash and parse | Hash may describe one file while parsed bytes come from a later pathname resolution | Open once; hash and parse the same descriptor-backed bytes |
+| Oversized index/chunk | Full file read and parse occur before any byte/record budget | Enforce index, per-chunk, cumulative byte and parse-work limits before allocation/parse |
+
+### Sequenced remediation
+
+1. **Define explicit read outcomes.** Replace the boolean-only success contract with a discriminated result such as `complete`, `partial_integrity_failure`, `invalid_index`, `invalid_chunk`, `resource_limit`, and `io_error`. Preserve per-chunk diagnostics and never map a non-empty error list to unqualified success.
+2. **Validate index before traversal.** Bound index bytes and chunk count; validate exact metadata schema, safe integer counts, digest format, timestamps, unique chunk IDs and filenames, basename/path containment, and consistency between aggregate total and chunk metadata. Reject the index as a whole when its integrity cannot be established.
+3. **Use one-open chunk verification.** Open each chunk once with no-follow/regular-file checks where supported; enforce descriptor size limits; hash and parse the same bytes/descriptor. Document platform-specific guarantees and mutation detection.
+4. **Validate payload against metadata.** Require expected format/version, matching chunk ID, matching declared and actual entry count, valid audit-entry schema, and explicit duplicate-ID handling. Do not expose malformed entries.
+5. **Bound total work.** Apply index-size, chunk-count, per-chunk byte, cumulative byte, record-count and parsing limits. A caller's `limit` controls returned entries only; it must not be mistaken for a file-read or parse-work bound.
+6. **Propagate truthful status through store and HTTP.** Owner authorization remains separate. Return a typed integrity/partial result and an appropriate non-success HTTP status (for example 503 for unavailable storage or 409/422 for integrity-invalid data, selected consistently by API contract). Do not return HTTP 200 with `ok: true` when the archive is incomplete or invalid. If partial results are deliberately supported, label them explicitly and include per-chunk completeness metadata.
+7. **Preserve evidence and recovery options.** Never auto-delete missing, corrupt, orphaned or unindexed archive files. Provide a read-only reconciliation report mapping index metadata, actual files, digests and entry IDs before any Owner-approved repair.
+
+### Independent acceptance tests
+
+1. Index: oversized bytes, excessive chunk count, malformed JSON, wrong format, invalid metadata types, unsafe filenames, duplicate chunk IDs/filenames, invalid digest, negative/fractional counts, and aggregate-count mismatch are rejected with typed outcomes.
+2. Chunk: missing, truncated, malformed JSON, wrong chunk ID, wrong entry count, invalid entry schema, duplicate entry IDs, and digest mismatch never produce a complete-success result.
+3. Race: atomically replace a chunk pathname after open; prove hash and parse use the same opened object and replacement bytes are never accepted.
+4. Resource bounds: oversized sparse chunk and many individually valid chunks are rejected before unbounded read/parse work; measured bytes and records remain within configured limits.
+5. Partial-result semantics: corrupt one chunk among valid chunks; assert the API does not return unqualified HTTP 200/`ok: true`. If an explicit partial mode is adopted, assert completeness is false and the exact skipped chunk/error is surfaced.
+6. Regression: a fully valid multi-chunk archive returns the expected newest-first entries, respects the output limit, and reports complete integrity status.
+7. Authorization: non-Owner remains denied independently of archive-integrity status; Owner receives precise integrity diagnostics without privileged repair side effects.
+
+### Resolution status
+
+- **Root cause:** reader validation and resource bounds are incomplete; hash and parse are separate pathname reads; store/API erase the distinction between complete and partial reads by always returning `ok: true` after Owner authorization.
+- **Safe immediate fix:** not authorized under the current no-production-change boundary.
+- **Actionable alternative:** implement the sequenced read contract above behind isolated file adapters; test only synthetic archive directories.
+- **Dependencies/approval:** Owner approval for production code changes; agree API status semantics and operational size/record limits; test supported filesystems.
+- **Security/data implications:** an Owner may receive incomplete or unverified audit history while the response looks successful; unbounded JSON input can consume memory/CPU; a pathname race weakens the meaning of the digest check. This is an integrity/availability issue, not proof that audit records have been deleted.
+- **Acceptance:** all seven test groups pass on the exact implementation commit; zero malformed entries exposed; no unqualified success on incomplete archives; bounded measured read/parse work; no archive files modified or pruned during tests.
+- **Status:** source-confirmed supplemental finding documented; no production code, database, backup, canonical root, descendant, credential, permission or deployment changes. No new RE ID or accepted cycle number assigned pending canonical ledger reconciliation.
