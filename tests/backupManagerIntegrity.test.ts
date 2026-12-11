@@ -1446,3 +1446,48 @@ test('AT-59: quantum experiments are not remotely published after local persiste
   assert.deepEqual(after, before);
   assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
 });
+
+
+test('AT-52: governed channel probe fails closed when quota usage cannot be durably committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'channel-probe-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'channel-probe-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      connection_channels: Array<{ id: string; usage_count?: number; last_connected_at?: string | null }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const channelId = '70000000-0000-4000-8000-000000000001';
+  const channel = internals.state.connection_channels.find((item) => item.id === channelId)!;
+  assert.ok(channel);
+  const before = structuredClone(channel);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected channel quota commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.invokeGovernedChannelProbe(channelId, 'read', owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false, 'a probe must not be reported successful without durable quota accounting');
+    assert.equal(result.evaluation.allowed, false);
+    assert.deepEqual(
+      internals.state.connection_channels.find((item) => item.id === channelId),
+      before,
+      'failed probe must roll back usage counters and last-connected timestamp'
+    );
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
