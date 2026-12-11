@@ -5784,6 +5784,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Ecosystem configuration was not committed to durable storage.',
       };
     }
