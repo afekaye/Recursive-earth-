@@ -328,3 +328,29 @@ test('AT-121: RECOIN transfer reports persistence conflict and rolls back both w
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-122: corruption-blocked offline reconciliation explicitly classifies persistence failure', () => {
+  const f = fixture();
+  try {
+    const actor = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as { persistenceBlockedOnCorruption: boolean };
+    internals.persistenceBlockedOnCorruption = true;
+    const out = f.store.reconcileOfflineMutations([{
+      id: 'at-122-blocked',
+      transaction_id: 'at-122-blocked',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: f.store.getCurrentDescendantSyncRevision(),
+      payload: { name: 'AT-122 synthetic' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-122 synthetic',
+    }], actor);
+    assert.equal(out.results.length, 1);
+    assert.equal(out.results[0].status, 'error');
+    assert.equal(out.results[0].persistence_failed, true);
+    assert.match(out.results[0].message, /persistence is blocked pending corruption recovery/);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
