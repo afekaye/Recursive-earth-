@@ -334,3 +334,57 @@ Residual issues to resolve before calling it fully verified:
 - Passkey metadata: failed registration/removal commit does not return success; removal creates a durable audit event; no raw biometric data enters the server state.
 
 No new RE issue ID or numbered cycle is assigned. All tests use synthetic state and isolated temporary directories.
+
+
+## 10. Additional caller audit — descendants, OS, game, social and creation aggregates
+
+**Source:** `server/store.ts` at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`, blob `030aee399229c5a0a5975eac80343fec101173f3`. Read-only diagnosis only; no live mutation was performed.
+
+### 10.1 Descendant creation, evolution and policy changes
+
+- `createDescendant` mutates the live descendant list, signed-seal map, descendant sync revision, UCRE registry and descendant wallet. For POSITIVE creations it calls `awardVerifiedRecoin`, which independently mutates wallets/ledger and calls `persistToDisk`. It then appends the creation audit, calls `persistToDisk` again unless `skipPersist`, starts `syncDescendantToSupabase` unconditionally, and returns success without checking a durable commit.
+- The nested RECOIN award remains active even when `createDescendant(..., { skipPersist: true })` is used by offline reconciliation. That means a supposedly deferred mutation can still perform an independent disk write before the offline transaction receipt is committed. The unconditional descendant Supabase sync can also run before the outer reconciliation commit.
+- `evolveDescendantVersion` mutates the live descendant, version history, revision and seal; it conditionally skips persistence but still starts Supabase descendant sync unconditionally. The offline replay path therefore does not fully suppress remote effects.
+- `updateDescendantPolicy` mutates the live descendant and seal, calls `recordAudit` (which persists and syncs the audit remotely), then persists again and starts descendant sync. The first audit write/remote effect can precede the final policy persistence.
+
+**Remedy:** all three methods must operate on a detached candidate and return a structured commit receipt. The skip/deferred mode must suppress every nested persistence and remote effect, not just the final direct write. Bundle descendant, UCRE, wallet, ledger, seal/revision, audit and replay receipt changes in the same transaction. Publish seals and send outbound sync only after commit; use a durable outbox. Preserve current lineage, policy and authorization checks.
+
+### 10.2 OS and GAME-SECTOR mutations
+
+- `registerOsProfile` and `updateOsProfileStatus` mutate live profile state, call `recordAudit` (nested persistence plus remote audit sync), then call `persistToDisk` again and return success without checking the final write.
+- `createGameModule`, `recordGamePlay`, and `updateGameModuleGovernance` similarly mutate module/session/counter state, call `recordAudit`, persist again and return success-shaped results. A failure after the nested audit write can leave the audit and business state describing different commit generations.
+- `updateCreationLifecycle` can also mutate a game module, OS profile or descendant policy after ignoring the mandatory backup result (already recorded in section 9.5); these cross-domain updates must share one candidate transaction.
+
+**Remedy:** profile/module/session/counter/policy and audit/outbox updates commit as one candidate generation. For governed channel and usage-counter cases, preserve idempotency and retry semantics. A failed commit must not publish a changed seal, status, play count or successful API response.
+
+### 10.3 Social community and message mutations
+
+- `createSocialCommunity` mutates the community list, calls `recordAudit` (which persists and remotely syncs), then persists a second time before returning success.
+- `postSocialMessage` mutates the message list and returns success after a void persistence call; no operation-local commit receipt is checked.
+- `moderateSocialMessage` changes moderation state, records an audit through the nested persist/remote-sync path, persists again and returns success.
+- No external social delivery was performed or inferred from these methods; this finding concerns local state/audit ordering and success semantics.
+
+**Remedy:** community/message/moderation state and its audit/outbox entry share one transaction. External bridge delivery, if separately authorized in future, must be a post-commit outbox effect and must not be inferred from local message creation.
+
+### 10.4 UCRE and Atomic Earth linked records
+
+- `createUcreRecord` appends UCRE DNA, calls `recordAudit` (persist plus remote audit sync), then persists again and returns the record without checking either durable outcome.
+- `createAtomicProject` first calls `createUcreRecord`, which can independently persist and publish its audit, and only afterward creates the linked Atomic project and digital twin and persists them. A later failure can leave an orphan UCRE record or audit without the project/twin aggregate.
+- `advanceAtomicLifecycle` mutates the project, linked UCRE lifecycle/testing fields and digital-twin state/telemetry, calls nested audit persistence/sync, persists again and returns success. `recordReinvestment` follows the same nested audit + final persist pattern.
+- `listUcreRecords` may seed the UCRE registry in live state when it is empty, despite being a read/list method; that seed mutation is not committed by the method. This is a separate read-side mutation concern and should be made explicit/idempotent at initialization or returned as a non-mutating view.
+
+**Remedy:** UCRE/project/twin/reinvestment records and provenance/audit data must be one candidate-state transaction. Creation must not commit a UCRE parent record separately from its linked project/twin. Lifecycle updates must publish all linked records together. Read paths should not silently mutate canonical state.
+
+### 10.5 Launch and sponsorship governance aggregate
+
+`declareLaunchStatus` mutates launch governance and, for full launch, pauses eligible sponsorship records. It then calls `recordAudit` (persist and remote audit sync), performs another persistence call and returns `ok: true` without checking that final commit. The audit can therefore be remotely delivered before the complete launch/sunset aggregate is durable.
+
+**Remedy:** launch status, sponsorship sunset updates and audit/outbox entry must commit atomically. Preserve the full-launch sunset rule; suppress remote delivery until the local aggregate commit is verified.
+
+### 10.6 Shared defect pattern and acceptance
+
+The common pattern is live-state mutation followed by nested `recordAudit` persistence/remote sync and then a second unchecked persistence. In deferred/offline flows, `skipPersist` does not suppress nested award writes or Supabase syncs. This is not a separate issue ID per method; it is a caller-migration expansion of the existing persistence transaction/outbox findings.
+
+Acceptance tests must inject failures at both nested and final persistence boundaries; assert no false success, no remote effect before commit, no orphan linked records, no changed seal/counter/policy published on failure, and fresh-store restart consistency. Include deferred descendant create/evolve with RECOIN enabled and prove that no nested disk write or remote sync escapes the enclosing transaction.
+
+No new RE issue ID or numbered cycle is assigned.
