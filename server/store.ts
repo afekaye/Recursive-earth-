@@ -8308,6 +8308,13 @@ export class RecursiveEarthStore {
     const amount = Math.round(Number(input.amount) || 0);
     if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
 
+    // Wallet creation and transfer are one transaction: even validation rejection
+    // must not leave an implicit wallet initialization behind.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    const rejectTransfer = (error: string): { ok: false; error: string } => {
+      this.state = previousState;
+      return { ok: false, error };
+    };
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
       'user',
@@ -8316,32 +8323,25 @@ export class RecursiveEarthStore {
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
-    if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
-    if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    if (!toWallet) return rejectTransfer('Destination wallet not found.');
+    if (toWallet.id === fromWallet.id) return rejectTransfer('Source and destination wallets cannot be the same.');
     if (toWallet.owner_type === 'user') {
-      return {
-        ok: false,
-        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
-      };
+      return rejectTransfer('Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.');
     }
     if (toWallet.owner_type === 'treasury') {
       if (toWallet.id !== 'wallet-treasury') {
-        return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
+        return rejectTransfer('Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.');
       }
     } else if (actor.role !== 'owner') {
-      return {
-        ok: false,
-        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
-      };
+      return rejectTransfer('Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.');
     }
-    if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
+    if (fromWallet.frozen || toWallet.frozen) return rejectTransfer('Wallet is frozen by Owner governance.');
 
     // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
     if (fromWallet.earned_balance < amount) {
-      return {
-        ok: false,
-        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`,
-      };
+      return rejectTransfer(
+        `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`
+      );
     }
 
     const now = new Date().toISOString();
@@ -8367,7 +8367,7 @@ export class RecursiveEarthStore {
       status: 'awarded',
       created_at: now,
     });
-    this.recordAudit({
+    const transferAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'RECOIN_WALLET_TRANSFER',
@@ -8377,7 +8377,19 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'RECOIN transfer was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(transferAudit);
     return { ok: true };
   }
 
