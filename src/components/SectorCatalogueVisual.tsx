@@ -153,7 +153,7 @@ export const SectorCatalogueVisual: React.FC<{ entry: SectorCatalogueEntry }> = 
   return (
     <div
       aria-hidden="true"
-      className={`relative isolate flex h-28 items-end justify-between overflow-hidden bg-gradient-to-br ${art.atmosphere} px-4 py-3 sm:h-32`}
+      className={`re-sector-art relative isolate flex h-28 items-end justify-between overflow-hidden bg-gradient-to-br ${art.atmosphere} px-4 py-3 sm:h-32`}
       data-sector-visual={entry.id}
     >
       {art.image && (
