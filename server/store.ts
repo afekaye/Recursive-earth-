@@ -8372,7 +8372,15 @@ export class RecursiveEarthStore {
 
       if (processedSet.has(txId)) {
         const receipt = this.state.processed_tx_receipts?.find((item) => item.transaction_id === txId);
-        if (receipt && receipt.request_fingerprint !== offlineMutationFingerprint(m)) {
+        if (receipt && receipt.actor_id !== actor.id) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'rejected_unauthorized',
+            message: 'Transaction ID is already bound to a different account; its receipt cannot be disclosed or reused.',
+            current_revision: serverRev,
+          });
+        } else if (receipt && receipt.request_fingerprint !== offlineMutationFingerprint(m)) {
           results.push({
             id: m.id,
             transaction_id: txId,
