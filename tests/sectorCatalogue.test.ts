@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
 import { SECTOR_CATALOGUE } from '../src/data/sectorCatalogue';
 import { SectorCatalogueVisual } from '../src/components/SectorCatalogueVisual';
 import { buildDesktopAppRegistry } from '../src/lib/desktopRegistry';
@@ -78,9 +79,11 @@ test('runtime capabilities and discovery domains remain distinct lifecycle categ
 test('every catalogue entry resolves to a stable, accessible sector visual treatment', () => {
   for (const entry of SECTOR_CATALOGUE) {
     const visual = SectorCatalogueVisual({ entry });
-    assert.equal(visual.props['data-sector-visual'], entry.id);
-    assert.ok(String(visual.props.className).includes('re-sector-art'));
-    assert.ok(String(visual.props.className).includes('bg-gradient-to-br'));
+    assert.ok(React.isValidElement(visual));
+    const props = (visual as React.ReactElement<{ 'data-sector-visual': string; className: string }>).props;
+    assert.equal(props['data-sector-visual'], entry.id);
+    assert.ok(props.className.includes('re-sector-art'));
+    assert.ok(props.className.includes('bg-gradient-to-br'));
   }
 });
 
