@@ -4289,7 +4289,7 @@ export class RecursiveEarthStore {
           host.startsWith('192.168.') ||
           /^172\.(1[6-9]|2\d|3[01])\./.test(host);
         if (!['https:', 'http:'].includes(parsed.protocol) || isUnsafeHost) {
-          this.recordAuditDurably({
+          const denialAudit = this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'CONNECTION_SSRF_BLOCKED',
@@ -4301,6 +4301,7 @@ export class RecursiveEarthStore {
           });
           return {
             allowed: false,
+            persistenceFailed: !denialAudit.persisted,
             decision: 'blocked_by_ssrf_guard',
             reasons: ['Target endpoint violates HTTPS / private-network SSRF boundary rules.'],
             enforced_controls: [...enforced, 'SSRF private/loopback address guard'],
@@ -4398,7 +4399,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.source_kind === 'descendant_app' && !checkDescendantIsolation(input.source_id, 'Source')) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4410,6 +4411,7 @@ export class RecursiveEarthStore {
       });
       return {
         allowed: false,
+        persistenceFailed: !denialAudit.persisted,
         decision: 'blocked_by_descendant_isolation',
         reasons,
         enforced_controls: enforced,
@@ -4418,7 +4420,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.target_kind === 'descendant_app' && !checkDescendantIsolation(input.target_id, 'Target')) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4430,6 +4432,7 @@ export class RecursiveEarthStore {
       });
       return {
         allowed: false,
+        persistenceFailed: !denialAudit.persisted,
         decision: 'blocked_by_descendant_isolation',
         reasons,
         enforced_controls: enforced,
@@ -4462,7 +4465,7 @@ export class RecursiveEarthStore {
     if (involvesExternal) {
       enforced.push(`Owner External Integrations Policy (${policies.allow_external_integrations ? 'enabled' : 'disabled'})`);
       if (!policies.allow_external_integrations && actor.role !== 'owner') {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4474,6 +4477,7 @@ export class RecursiveEarthStore {
         });
         return {
           allowed: false,
+          persistenceFailed: !denialAudit.persisted,
           decision: 'blocked_by_owner_policy',
           reasons: ['Owner global policy currently disables external integrations.'],
           enforced_controls: enforced,
@@ -4481,7 +4485,7 @@ export class RecursiveEarthStore {
         };
       }
       if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4493,6 +4497,7 @@ export class RecursiveEarthStore {
         });
         return {
           allowed: false,
+          persistenceFailed: !denialAudit.persisted,
           decision: 'blocked_by_user_permission',
           reasons: ['Your account lacks Owner-granted can_share_external permission.'],
           enforced_controls: enforced,
