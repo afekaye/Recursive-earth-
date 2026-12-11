@@ -163,6 +163,18 @@ interface RecursiveEarthState {
   sponsorship_records?: SponsorshipRecord[];
   sync_revisions?: Record<string, number>;
   processed_tx_ids?: string[];
+  /** Durable request-identity receipts; unlike processed_tx_ids this ledger is not truncated. */
+  offline_tx_receipts?: Record<
+    string,
+    {
+      actor_id: string;
+      request_fingerprint: string;
+      base_revision: number;
+      endpoint: string;
+      method: string;
+      committed_at: string;
+    }
+  >;
   creation_overrides?: Record<
     string,
     {
@@ -1316,6 +1328,7 @@ function createInitialState(): RecursiveEarthState {
     sponsorship_records: createDefaultSponsorshipRecords(now, ownerEmail),
     sync_revisions: { descendants: 1 },
     processed_tx_ids: [],
+    offline_tx_receipts: {},
     creation_overrides: {},
     ucre_records: [],
     negative_challenges: [],
@@ -2402,6 +2415,10 @@ export class RecursiveEarthStore {
           }
           if (!Array.isArray(parsed.processed_tx_ids)) {
             parsed.processed_tx_ids = [];
+            dirty = true;
+          }
+          if (!parsed.offline_tx_receipts || typeof parsed.offline_tx_receipts !== 'object' || Array.isArray(parsed.offline_tx_receipts)) {
+            parsed.offline_tx_receipts = {};
             dirty = true;
           }
           if (!parsed.creation_overrides) {
@@ -8230,6 +8247,7 @@ export class RecursiveEarthStore {
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
+    if (!this.state.offline_tx_receipts || typeof this.state.offline_tx_receipts !== 'object') this.state.offline_tx_receipts = {};
     const results: {
       id: string;
       transaction_id: string;
@@ -8306,12 +8324,47 @@ export class RecursiveEarthStore {
         continue;
       }
 
+      const canonicalizeForReceipt = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(canonicalizeForReceipt);
+        if (value && typeof value === 'object') {
+          return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>)
+              .sort(([left], [right]) => left.localeCompare(right))
+              .map(([key, nested]) => [key, canonicalizeForReceipt(nested)])
+          );
+        }
+        return value;
+      };
+      const requestFingerprint = sha256Hex(JSON.stringify({
+        actor_id: actor.id,
+        endpoint: m.endpoint,
+        method: m.method,
+        base_revision: m.base_revision,
+        payload: canonicalizeForReceipt(m.payload),
+      }));
+      const priorReceipt = this.state.offline_tx_receipts?.[txId];
+      if (priorReceipt) {
+        const sameRequest = priorReceipt.actor_id === actor.id && priorReceipt.request_fingerprint === requestFingerprint;
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: sameRequest ? 'already_applied_idempotent' : 'conflict_review',
+          message: sameRequest
+            ? 'The exact transaction request was already committed (durable receipt verified).'
+            : 'This transaction ID is already bound to a different actor or request fingerprint. Review required; no mutation was applied.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
+
+      // Backward compatibility for transaction IDs committed before durable request
+      // receipts were introduced. New commits always receive a fingerprinted receipt.
       if (processedSet.has(txId)) {
         results.push({
           id: m.id,
           transaction_id: txId,
           status: 'already_applied_idempotent',
-          message: 'Mutation already applied previously (idempotent replay prevented duplicate).',
+          message: 'Mutation is present in the legacy processed-ID window; request fingerprint is unavailable for this historical receipt.',
           current_revision: serverRev,
         });
         continue;
@@ -8382,6 +8435,14 @@ export class RecursiveEarthStore {
           }
           this.state.processed_tx_ids.unshift(txId);
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
+          this.state.offline_tx_receipts![txId] = {
+            actor_id: actor.id,
+            request_fingerprint: requestFingerprint,
+            base_revision: m.base_revision!,
+            endpoint: m.endpoint,
+            method: m.method,
+            committed_at: new Date().toISOString(),
+          };
           const committed = this.persistToDisk();
 
           if (!committed) {
