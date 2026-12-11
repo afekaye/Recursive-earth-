@@ -2313,7 +2313,7 @@ async function startServer() {
     }
     const out = store.updateCreationLifecycle(sourceId, action, owner);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true, entries: store.listCreationRegistry(owner) });
