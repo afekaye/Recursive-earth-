@@ -2915,7 +2915,7 @@ test('AT-94: failed offline descendant replay remains rejected after reopening t
 });
 
 
-test('AT-96: failed restore-candidate primary write is detected by its explicit commit result and preserves both recovery files', () => {
+test('AT-98: failed restore-candidate primary write is detected by its explicit commit result and preserves both recovery files', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const lastGoodFile = `${dataFile}.last-good`;
