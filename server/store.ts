@@ -6563,20 +6563,21 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(user)) {
       return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    const rejectLoginReward = (reason: string) => {
+      this.state = previousState;
+      return { awarded: false, amount: 0, reason };
+    };
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
-      return { awarded: false, amount: 0, reason: 'RECOIN login reward disabled by policy.' };
+      return rejectLoginReward('RECOIN login reward disabled by policy.');
     }
     if (!Array.isArray(this.state.awarded_login_session_ids)) {
       this.state.awarded_login_session_ids = [];
     }
     if (this.state.awarded_login_session_ids.includes(sessionId)) {
-      return {
-        awarded: false,
-        amount: 0,
-        reason: 'Login Coin already awarded for this authorized session (idempotent guard).',
-      };
+      return rejectLoginReward('Login Coin already awarded for this authorized session (idempotent guard).');
     }
 
     if (!this.state.login_award_timestamps) {
@@ -6587,11 +6588,9 @@ export class RecursiveEarthStore {
     if (lastIso && cooldownMs > 0) {
       const elapsed = Date.now() - new Date(lastIso).getTime();
       if (elapsed < cooldownMs) {
-        return {
-          awarded: false,
-          amount: 0,
-          reason: `Login Coin cooldown active (${policy.login_cooldown_minutes}m anti-farming guard).`,
-        };
+        return rejectLoginReward(
+          `Login Coin cooldown active (${policy.login_cooldown_minutes}m anti-farming guard).`
+        );
       }
     }
 
@@ -6603,7 +6602,7 @@ export class RecursiveEarthStore {
       policy.generosity_allocation_per_user ?? 100000
     );
     if (userWallet.frozen) {
-      return { awarded: false, amount: 0, reason: 'Wallet is frozen by Owner governance.' };
+      return rejectLoginReward('Wallet is frozen by Owner governance.');
     }
 
     const now = new Date().toISOString();
@@ -6632,7 +6631,7 @@ export class RecursiveEarthStore {
     this.state.awarded_login_session_ids.unshift(sessionId);
     this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
     this.state.login_award_timestamps[user.id] = now;
-    this.recordAudit({
+    const loginRewardAudit = this.pushAuditNoPersist(this.state, {
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'LOGIN_COIN_AWARDED',
@@ -6642,7 +6641,21 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        awarded: false,
+        amount: 0,
+        reason: this.lastPersistError || 'Login Coin was not committed to durable storage.',
+        entry: null,
+      };
+    }
+    void syncAuditLogToSupabase(loginRewardAudit);
     return {
       awarded: true,
       amount: rewardAmount,
