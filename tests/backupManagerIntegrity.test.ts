@@ -114,3 +114,81 @@ test('AT-28: backup archive digest is SHA-256 and the generated identifier is un
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-29: global policy mutation is blocked when mandatory backup creation fails', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(fixture.root, 'policy-state.json'),
+      backupRoot: path.join(fixture.root, 'policy-backups'),
+    });
+    const internals = store as unknown as {
+      state: { policies: Record<string, unknown>; users: Array<{ role: string; id: string; email: string }> };
+      createPreOperationBackup: (...args: unknown[]) => null;
+    };
+    internals.createPreOperationBackup = () => null;
+    const owner = internals.state.users.find((user) => user.role === 'owner');
+    assert.ok(owner);
+    const before = JSON.stringify(internals.state);
+    assert.throws(
+      () => store.updatePolicies({ allow_new_descendants: false }, owner as never),
+      /mandatory pre-operation backup failed/
+    );
+    assert.equal(JSON.stringify(internals.state), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-30: user governance mutation is rejected before changing permissions when backup fails', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(fixture.root, 'governance-state.json'),
+      backupRoot: path.join(fixture.root, 'governance-backups'),
+    });
+    const internals = store as unknown as {
+      state: { users: Array<{ role: string; id: string; email: string; permissions: Record<string, boolean> }> };
+      createPreOperationBackup: (...args: unknown[]) => null;
+    };
+    internals.createPreOperationBackup = () => null;
+    const owner = internals.state.users.find((user) => user.role === 'owner');
+    const target = internals.state.users.find((user) => user.role !== 'owner');
+    assert.ok(owner && target);
+    const before = JSON.stringify(internals.state);
+    const result = store.updateUserGovernance(
+      target.id,
+      { permissions: { can_share_external: true } },
+      owner as never
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /mandatory pre-operation backup failed/);
+    assert.equal(JSON.stringify(internals.state), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-31: creation lifecycle mutation is rejected before applying overrides when backup fails', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(fixture.root, 'lifecycle-state.json'),
+      backupRoot: path.join(fixture.root, 'lifecycle-backups'),
+    });
+    const internals = store as unknown as {
+      state: { users: Array<{ role: string; id: string; email: string }>; creation_overrides?: Record<string, unknown> };
+      createPreOperationBackup: (...args: unknown[]) => null;
+    };
+    internals.createPreOperationBackup = () => null;
+    const owner = internals.state.users.find((user) => user.role === 'owner');
+    assert.ok(owner);
+    const before = JSON.stringify(internals.state);
+    const result = store.updateCreationLifecycle('test-source', 'pause', owner as never);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /mandatory pre-operation backup failed/);
+    assert.equal(JSON.stringify(internals.state), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
