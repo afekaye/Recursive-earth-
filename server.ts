@@ -584,9 +584,13 @@ async function startServer() {
       action_taken: 'logged',
       trackAnomaly: true,
     });
-    if (failedSignIn.persistenceFailed) {
+    if (failedSignIn.persistenceFailed || result.persistenceFailed) {
       res.status(409).json({
-        error: 'Sign-in was rejected, but its security incident could not be committed to durable storage.',
+        error: result.persistenceFailed
+          ? 'Sign-in was rejected, but its authentication audit could not be committed to durable storage.'
+          : 'Sign-in was rejected, but its security incident could not be committed to durable storage.',
+        security_incident_persisted: !failedSignIn.persistenceFailed,
+        authentication_audit_persisted: !result.persistenceFailed,
       });
       return;
     }
