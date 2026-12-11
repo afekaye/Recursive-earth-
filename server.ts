@@ -56,6 +56,7 @@ import type {
   ReverseEngineeringType,
   SocialMessage,
   SponsorshipRecord,
+  UcreCreationDna,
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
 
