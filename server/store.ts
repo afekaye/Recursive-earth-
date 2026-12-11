@@ -4710,7 +4710,7 @@ export class RecursiveEarthStore {
       allowed_descendant_ids?: string[];
     },
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; error?: string } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; error?: string; persistenceFailed?: boolean } {
     if (actor.role !== 'owner') {
       return { ok: false, error: 'Only the Verified Original Owner may approve, modify, or revoke gateway channels.' };
     }
@@ -4763,6 +4763,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Connection channel update was not committed to durable storage.',
       };
     }
