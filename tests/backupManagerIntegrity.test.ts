@@ -3048,3 +3048,94 @@ test('AT-97: protected policy mutation aborts when its pre-operation backup audi
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-97: descendant export is withheld when its success audit cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const backupRoot = path.join(fixture.root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createDescendant({
+    name: 'AT-97 export audit fixture',
+    purpose: 'Isolated export audit persistence test.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'owner_only',
+    permissions: {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: [],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const beforeDisk = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(
+      dataFile,
+      () => store.attemptDescendantExport(created.descendant!.id, owner),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.match(attempt.result.error || '', /security audit could not be committed/i);
+    assert.deepEqual(fs.readFileSync(dataFile), beforeDisk);
+
+    const reopened = new RecursiveEarthStore({ dataFile, backupRoot });
+    const audit = (reopened as unknown as { state: { audit_logs: Array<{ event_type: string }> } }).state.audit_logs;
+    assert.equal(audit.some((entry) => entry.event_type === 'DESCENDANT_EXPORTED'), false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-98: contained descendant launch is withheld when its success audit cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const backupRoot = path.join(fixture.root, 'backups');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createDescendant({
+    name: 'AT-98 launch audit fixture',
+    purpose: 'Isolated launch audit persistence test.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'owner_only',
+    permissions: {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: [],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const beforeDisk = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(
+      dataFile,
+      () => store.launchDescendantContained(created.descendant!.id, owner),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.match(attempt.result.error || '', /security audit could not be committed/i);
+    assert.deepEqual(fs.readFileSync(dataFile), beforeDisk);
+
+    const reopened = new RecursiveEarthStore({ dataFile, backupRoot });
+    const audit = (reopened as unknown as { state: { audit_logs: Array<{ event_type: string }> } }).state.audit_logs;
+    assert.equal(audit.some((entry) => entry.event_type === 'DESCENDANT_CONTAINED_LAUNCH'), false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
