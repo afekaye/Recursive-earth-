@@ -3731,7 +3731,7 @@ export class RecursiveEarthStore {
   public attemptDescendantExport(
     descendantId: string,
     actor: EcosystemUser
-  ): { ok: boolean; payload?: Record<string, unknown>; error?: string } {
+  ): { ok: boolean; payload?: Record<string, unknown>; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3811,7 +3811,7 @@ export class RecursiveEarthStore {
       };
     }
 
-    this.recordAudit({
+    const exportAudit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_EXPORTED',
@@ -3821,6 +3821,13 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Authorized manifest export for "${desc.name}" v${desc.version}.`,
     });
+    if (!exportAudit.persisted) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Descendant export was blocked because its security audit could not be committed to durable storage.',
+      };
+    }
     return {
       ok: true,
       payload: {
@@ -3893,7 +3900,7 @@ export class RecursiveEarthStore {
   public launchDescendantContained(
     descendantId: string,
     actor: EcosystemUser
-  ): { ok: boolean; launch?: DescendantRuntimeLaunch; error?: string } {
+  ): { ok: boolean; launch?: DescendantRuntimeLaunch; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) {
       return { ok: false, error: 'Descendant application not found.' };
@@ -3973,7 +3980,7 @@ export class RecursiveEarthStore {
         (c.target_kind === 'descendant_app' && c.target_id === desc.id)
     );
 
-    this.recordAudit({
+    const launchAudit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_CONTAINED_LAUNCH',
@@ -3983,6 +3990,13 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Launched contained workspace for "${desc.name}" v${desc.version} inside Recursive Earth Desktop.`,
     });
+    if (!launchAudit.persisted) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Contained descendant launch was blocked because its security audit could not be committed to durable storage.',
+      };
+    }
 
     return {
       ok: true,
