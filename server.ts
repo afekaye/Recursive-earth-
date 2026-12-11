@@ -698,7 +698,7 @@ async function startServer() {
     );
 
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
       return;
     }
     res.status(201).json({ descendant: result.descendant });
@@ -722,7 +722,7 @@ async function startServer() {
       user
     );
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
       return;
     }
     res.json({ descendant: result.descendant });
