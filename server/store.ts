@@ -3403,12 +3403,13 @@ export class RecursiveEarthStore {
     const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return this.state.descendants
       .filter((d) => {
+        // Owner-only is an authority boundary, not merely a visibility default:
+        // creators must not regain access through the self-owned shortcut.
+        if (d.access_policy === 'owner_only') return false;
         if (user.role === 'restricted') {
-          if (d.access_policy === 'owner_only') return false;
           return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
         }
         if (d.owner_id === user.id) return true;
-        if (d.access_policy === 'owner_only') return false;
         if (d.access_policy === 'sector_scoped') {
           // Sector-scoped descendants inherit the complete sector visibility
           // decision, including archived/owner-only status and allowed_user_ids.
@@ -3955,7 +3956,7 @@ export class RecursiveEarthStore {
         error: 'Access denied: this descendant is not available to your account.',
       };
     }
-    if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
+    if (!isOwner && desc.access_policy === 'owner_only') {
       this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
