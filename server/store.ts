@@ -5411,12 +5411,19 @@ export class RecursiveEarthStore {
     return entry;
   }
 
-  public clearActorIsolation(actorKey: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
+  public clearActorIsolation(
+    actorKey: string,
+    owner: EcosystemUser
+  ): { ok: boolean; error?: string; notFound?: boolean } {
+    if (owner.role !== 'owner') {
+      return { ok: false, error: 'Only the Verified Original Owner may clear actor isolation.' };
+    }
     const map = this.state.actor_isolations || {};
-    if (!map[actorKey]) return false;
+    if (!map[actorKey]) return { ok: false, notFound: true, error: 'Actor isolation not found.' };
+
+    const previousState = structuredClone(this.state);
     map[actorKey].active = false;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ACTOR_ISOLATION_RELEASED',
@@ -5426,8 +5433,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner cleared temporary isolation for actor key ${actorKey}.`,
     });
-    this.persistToDisk();
-    return true;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Actor isolation release was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   public recordSecurityIncident(params: {
