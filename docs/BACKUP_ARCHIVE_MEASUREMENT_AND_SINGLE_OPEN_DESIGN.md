@@ -179,6 +179,41 @@ The archive size ceiling must be constrained by both legitimate workload and the
 
 Do not equate the compressed archive cap with the plaintext cap. Do not assume the encrypted-import 128 MiB plaintext constant is automatically the correct archive-restore limit; it belongs to a different code path and main currently has no corresponding archive decompression ceiling.
 
+
+### Read-only Linux host snapshot commands
+
+Run on the same host/container that performs backup verification and restore. These commands inspect resource limits and current usage only; they do not change cgroups, process limits, files or backup contents.
+
+```bash
+printf '%s\\n' '--- runtime ---'
+node --version
+uname -a
+
+printf '%s\\n' '--- process memory (replace PID with the Recursive Earth server PID) ---'
+PID='<server-pid>'
+ps -o pid,rss,vsz,%cpu,%mem,etime,cmd -p "$PID"
+grep -E '^(VmRSS|VmHWM|VmSize|Threads):' "/proc/$PID/status"
+
+printf '%s\\n' '--- cgroup v2 memory ---'
+if [ -r /sys/fs/cgroup/memory.max ]; then
+  cat /sys/fs/cgroup/memory.max
+  cat /sys/fs/cgroup/memory.current
+  cat /sys/fs/cgroup/memory.peak 2>/dev/null || true
+fi
+
+printf '%s\\n' '--- cgroup v1 memory (if applicable) ---'
+for f in /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.usage_in_bytes; do
+  if [ -r "$f" ]; then printf '%s: ' "$f"; cat "$f"; fi
+done
+
+printf '%s\\n' '--- filesystem capacity for configured restore staging volume ---'
+df -B1 -P '<restore-staging-directory>'
+```
+
+For a container, record both the container cgroup limit and the host-level context; do not treat host free memory as the container's available budget. For a non-Linux host, collect the equivalent process/container memory limit, high-water RSS, filesystem quota and runtime version using the platform's native read-only tools.
+
+The snapshot above is only a point-in-time baseline. To measure restore cost, run the approved synthetic benchmark in an isolated staging environment and sample process RSS, cgroup memory, CPU time and staging-volume free space during each restore. Do not benchmark by repeatedly restoring or rewriting production backups. Record the workload identity, archive fixture size, concurrency and runtime version with each measurement.
+
 ### Budget derivation rule
 
 Choose limits only after these measurements exist:
