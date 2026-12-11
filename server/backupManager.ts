@@ -25,6 +25,8 @@ import type {
 const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 const MAX_MANUAL_BACKUPS = 50;
 const MAX_PREOP_BACKUPS = 80;
+export const MAX_BACKUP_COMPRESSED_BYTES = 64 * 1024 * 1024;
+export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -76,8 +78,22 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
       } finally {
         fs.closeSync(dirFd);
       }
-    } catch {
-      // Directory fsync is unsupported on some platforms/containers
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const unsupportedDirectorySyncCodes = new Set([
+        'EINVAL',
+        'ENOTSUP',
+        'EOPNOTSUPP',
+        'EBADF',
+        'EISDIR',
+      ]);
+      if (!unsupportedDirectorySyncCodes.has(code || '')) {
+        throw new Error(
+          `Directory durability sync failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err }
+        );
+      }
+      // Explicitly recognized unsupported directory-fsync platforms remain usable.
     }
   } catch (err) {
     if (fd !== null) {
@@ -339,8 +355,38 @@ export function createBackupBundle(params: {
     last_verification: null,
   };
 
-  atomicWriteFile(path.join(backupDir, archiveFilename), gzBuf);
-  atomicWriteFile(path.join(backupDir, `${id}.manifest.json`), JSON.stringify(manifest, null, 2));
+  if (gzBuf.length > MAX_BACKUP_COMPRESSED_BYTES || rawBuf.length > MAX_BACKUP_PLAINTEXT_BYTES) {
+    throw new Error(
+      `Backup exceeds configured size limits (compressed=${gzBuf.length}, plaintext=${rawBuf.length}).`
+    );
+  }
+
+  const archivePath = path.join(backupDir, archiveFilename);
+  const manifestPath = path.join(backupDir, `${id}.manifest.json`);
+  atomicWriteFile(archivePath, gzBuf);
+  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+
+  // A backup is not publishable and retention must not run until the exact
+  // on-disk archive + manifest pair has passed the independent restore verifier.
+  const verification = verifyBackupRestorability(id, backupDir);
+  if (!verification.valid_and_recoverable) {
+    throw new Error(
+      `New backup ${id} failed read-back verification: ${verification.errors.join('; ') || 'unknown verification failure'}`
+    );
+  }
+
+  manifest.last_verified_at = verification.verified_at;
+  manifest.last_verification = verification;
+  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+
+  const publishedVerification = verifyBackupRestorability(id, backupDir);
+  if (!publishedVerification.valid_and_recoverable) {
+    throw new Error(
+      `New backup ${id} failed post-manifest publication verification: ${publishedVerification.errors.join('; ') || 'unknown verification failure'}`
+    );
+  }
+
+  // Retention is deliberately last: a failed publication cannot prune recovery points.
   pruneBackups(backupDir);
   return manifest;
 }
@@ -419,7 +465,13 @@ export function verifyBackupRestorability(
       parsedManifest.id !== backupId ||
       !parsedManifest.archive_filename ||
       !parsedManifest.archive_sha256 ||
-      !parsedManifest.state_sha256
+      !parsedManifest.state_sha256 ||
+      !Number.isSafeInteger(parsedManifest.raw_bytes) ||
+      parsedManifest.raw_bytes < 0 ||
+      parsedManifest.raw_bytes > MAX_BACKUP_PLAINTEXT_BYTES ||
+      !Number.isSafeInteger(parsedManifest.compressed_bytes) ||
+      parsedManifest.compressed_bytes < 0 ||
+      parsedManifest.compressed_bytes > MAX_BACKUP_COMPRESSED_BYTES
     ) {
       throw new Error('Manifest sidecar is missing required checksum or archive fields.');
     }
@@ -452,9 +504,16 @@ export function verifyBackupRestorability(
         detail: `Archive ${safeArchiveName} present on disk.`,
       });
 
-      gzBuf = fs.readFileSync(archivePath);
-      const actualArchiveSha = sha256Hex(gzBuf);
-      if (actualArchiveSha === manifest.archive_sha256) {
+      const archiveStat = fs.statSync(archivePath);
+      if (archiveStat.size > MAX_BACKUP_COMPRESSED_BYTES) {
+        const msg = `Archive exceeds compressed-size limit (${archiveStat.size} bytes).`;
+        errors.push(msg);
+        checks.push({ name: 'archive_size_limit', passed: false, detail: msg });
+      } else {
+        gzBuf = fs.readFileSync(archivePath);
+      }
+      const actualArchiveSha = gzBuf ? sha256Hex(gzBuf) : '';
+      if (gzBuf && actualArchiveSha === manifest.archive_sha256) {
         archiveChecksumOk = true;
         checks.push({
           name: 'archive_sha256',
@@ -472,7 +531,12 @@ export function verifyBackupRestorability(
   let rawBuf: Buffer | null = null;
   if (gzBuf && archiveChecksumOk) {
     try {
-      rawBuf = zlib.gunzipSync(gzBuf);
+      rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+      if (rawBuf.length !== manifest.raw_bytes) {
+        throw new Error(
+          `Decompressed byte count mismatch: expected ${manifest.raw_bytes}, got ${rawBuf.length}.`
+        );
+      }
       decompressOk = true;
       checks.push({
         name: 'gzip_decompress',
