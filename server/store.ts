@@ -3456,7 +3456,7 @@ export class RecursiveEarthStore {
     if (actor.role !== 'owner') {
       const visibleSector = this.listSectorsForUser(actor).some((sector) => sector.id === params.sector_id);
       if (!visibleSector) {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'DESCENDANT_CREATE_SECTOR_ACCESS_DENIED',
@@ -3468,13 +3468,14 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: !denialAudit.persisted,
           error: 'You do not have access to create descendants in the selected sector.',
         };
       }
     }
 
     if (!this.state.policies.allow_new_descendants && actor.role !== 'owner') {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_BLOCKED',
@@ -3484,10 +3485,14 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Global policy currently disallows new descendant creation by non-owners.',
       });
-      return { ok: false, error: 'Descendant creation is locked by Owner policy.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Descendant creation is locked by Owner policy.',
+      };
     }
     if (actor.role !== 'owner' && actor.permissions.can_create_descendant !== true) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_DENIED',
@@ -3497,7 +3502,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'User lacks can_create_descendant permission.',
       });
-      return { ok: false, error: 'You do not have permission to create descendant applications.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'You do not have permission to create descendant applications.',
+      };
     }
 
     let generation = 1;
@@ -3516,7 +3525,7 @@ export class RecursiveEarthStore {
         actor.role !== 'owner' &&
         !this.listDescendantsForUser(actor).some((visible) => visible.id === parent.id)
       ) {
-        this.recordAuditDurably({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'DESCENDANT_PARENT_VISIBILITY_DENIED',
@@ -3528,12 +3537,13 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: !denialAudit.persisted,
           error: 'You do not have access to derive a descendant from the selected parent.',
         };
       }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
         if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
-          this.recordAuditDurably({
+          const denialAudit = this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'UNAUTHORIZED_FORK_ATTEMPT',
@@ -3545,6 +3555,7 @@ export class RecursiveEarthStore {
           });
           return {
             ok: false,
+            persistenceFailed: !denialAudit.persisted,
             error: `Permission denied: "${parent.name}" does not permit unauthorized forking or derivation.`,
           };
         }
@@ -3710,7 +3721,7 @@ export class RecursiveEarthStore {
       actor.role !== 'owner' &&
       !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
     ) {
-      this.recordAuditDurably({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_EVOLUTION_ATTEMPT',
@@ -3720,7 +3731,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied unauthorized version evolution on "${desc.name}".`,
       });
-      return { ok: false, error: 'Only the descendant owner or Original Owner can release new versions.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Only the descendant owner or Original Owner can release new versions.',
+      };
     }
     const previousState = structuredClone(this.state);
     const previousSeals = new Map(this.descendantSeals);
