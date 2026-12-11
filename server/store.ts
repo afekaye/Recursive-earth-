@@ -7328,7 +7328,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.social_communities)) this.state.social_communities = [];
     this.state.social_communities.unshift(community);
-    this.pushAuditNoPersist(this.state, {
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SOCIAL_COMMUNITY_CREATED',
@@ -7342,6 +7342,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social community was not committed to durable storage.' };
     }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, community };
   }
 
@@ -7405,7 +7406,7 @@ export class RecursiveEarthStore {
     if (!msg) return { ok: false, error: 'Message not found.' };
     const previousState = structuredClone(this.state);
     msg.moderated = moderated;
-    this.pushAuditNoPersist(this.state, {
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'SOCIAL_MESSAGE_MODERATED',
@@ -7419,6 +7420,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social moderation was not committed to durable storage.' };
     }
+    void syncAuditLogToSupabase(audit);
     return { ok: true };
   }
 
@@ -7464,6 +7466,7 @@ export class RecursiveEarthStore {
     this.state.launch_governance = next;
 
     let pausedCount = 0;
+    let audit: AuditLogEntry;
     if (isFullLaunch) {
       for (const rec of this.state.sponsorship_records || []) {
         if (rec.status === 'draft' || rec.status === 'pending_outbound') {
@@ -7473,7 +7476,7 @@ export class RecursiveEarthStore {
           pausedCount++;
         }
       }
-      this.pushAuditNoPersist(this.state, {
+      audit = this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'SPONSORSHIP_SUNSET_TRIGGERED',
@@ -7484,7 +7487,7 @@ export class RecursiveEarthStore {
         details: `Full ecosystem launch declared; Sponsorship Sunset Rule active (${pausedCount} outbound requests auto-paused).`,
       });
     } else {
-      this.pushAuditNoPersist(this.state, {
+      audit = this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'LAUNCH_STATUS_UPDATED',
@@ -7499,6 +7502,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Launch governance was not committed to durable storage.' };
     }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, launch_governance: next, paused_count: pausedCount };
   }
 
@@ -7556,7 +7560,7 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
     this.state.sponsorship_records!.unshift(record);
-    this.pushAuditNoPersist(this.state, {
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SPONSORSHIP_REQUEST_CREATED',
@@ -7570,6 +7574,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Sponsorship request was not committed to durable storage.' };
     }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, record };
   }
 
@@ -7941,7 +7946,7 @@ export class RecursiveEarthStore {
       desc.updated_at = now;
     }
 
-    this.pushAuditNoPersist(this.state, {
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: `CREATION_${action.toUpperCase()}`,
@@ -7955,6 +7960,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Creation lifecycle update was not committed to durable storage.' };
     }
+    void syncAuditLogToSupabase(audit);
     return { ok: true };
   }
 
