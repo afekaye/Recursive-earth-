@@ -3427,3 +3427,75 @@ test('AT-9002: direct-ID export denial remains enforced when its security audit 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-9003: checkpoint restore refusal stays enforced when its audit cannot be committed', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'checkpoint-denial-backups') });
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string; resource_id?: string }> };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const created = store.createDescendant({
+    name: 'AT-9003 checkpoint anchor',
+    purpose: 'Create a monotonic lineage conflict for refusal testing.',
+    sector_id: '20000000-0000-4000-8000-000000000004',
+    ecosystem_face: 'positive',
+    access_policy: 'authorized_loves',
+    permissions: {
+      allow_fork: true,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: [],
+    runtime: 'isolated-test-runtime',
+    modules: ['CoreIdentity'],
+  }, owner);
+  assert.equal(created.ok, true);
+  const checkpoint = store.createEcosystemCheckpoint('positive', 'AT-9003 before evolution', owner);
+  assert.equal(checkpoint.ok, true);
+  const evolved = store.evolveDescendantVersion(created.descendant!.id, {
+    new_version: '2.0.0',
+    changelog: 'Create a post-checkpoint version conflict.',
+  }, owner);
+  assert.equal(evolved.ok, true);
+  const beforePrimary = fs.readFileSync(dataFile);
+
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.restoreEcosystemCheckpoint(checkpoint.checkpoint!.id, owner),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false, 'checkpoint conflict must remain denied');
+    assert.equal(attempt.result.status_code, 409);
+    assert.equal(
+      internals.state.audit_logs.some((entry) =>
+        entry.event_type === 'ECOSYSTEM_CHECKPOINT_RESTORE_REFUSED' &&
+        entry.resource_id === checkpoint.checkpoint!.id
+      ),
+      false,
+      'failed durable refusal audit must not linger in memory',
+    );
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+
+    assert.equal(store.addQuantumExperiment({
+      id: 'at-9003-follow-up-experiment',
+      created_at: new Date().toISOString(),
+    } as never), true);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.equal(
+      persisted.audit_logs.some((entry: { event_type: string; resource_id?: string }) =>
+        entry.event_type === 'ECOSYSTEM_CHECKPOINT_RESTORE_REFUSED' &&
+        entry.resource_id === checkpoint.checkpoint!.id
+      ),
+      false,
+      'later unrelated commits must not publish the failed checkpoint refusal audit',
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
