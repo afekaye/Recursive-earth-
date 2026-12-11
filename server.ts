@@ -1540,7 +1540,7 @@ async function startServer() {
       actor,
     });
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ user: out.user });
@@ -1551,7 +1551,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.updateUserGovernance(id, req.body ?? {}, actor);
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ user: out.user });
@@ -2301,7 +2301,7 @@ async function startServer() {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
       const out = store.createEcosystemCheckpoint(rawFace, label, owner);
       if (!out.ok) {
-        res.status(400).json({ error: out.error });
+        res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
         return;
       }
       res.status(201).json({ checkpoint: out.checkpoint });
