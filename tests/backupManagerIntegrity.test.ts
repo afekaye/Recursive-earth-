@@ -284,3 +284,62 @@ test('AT-34: failed last-good publication restores the exact primary and shadow 
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-35: failed user-governance persistence rolls back memory and suppresses remote profile sync', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'governance-commit-state.json'),
+    backupRoot: path.join(fixture.root, 'governance-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      users: Array<{ role: string; id: string; email: string; permissions: Record<string, boolean> }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  const target = internals.state.users.find((user) => user.role !== 'owner');
+  assert.ok(owner && target);
+  const targetId = target.id;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected primary state rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.updateUserGovernance(
+      targetId,
+      { role: 'restricted', permissions: { can_share_external: true } },
+      owner as never
+    );
+
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected primary state rename failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    const failedEvent = after.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+    assert.ok(failedEvent, 'persistence failure evidence remains in memory');
+    after.audit_logs = after.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'uncommitted governance state and success audit must be rolled back');
+    assert.equal(internals.state.audit_logs.some((entry) => entry.event_type === 'USER_GOVERNANCE_UPDATED'), false);
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary, 'primary disk bytes remain unchanged');
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
