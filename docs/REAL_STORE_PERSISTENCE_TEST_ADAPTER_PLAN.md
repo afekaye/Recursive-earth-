@@ -154,7 +154,7 @@ Guardrails:
 - Owner passkey metadata registration/removal: inject persistence failure and assert no success result; removal must have a durable audit event. Confirm tests never use raw biometric material and metadata operations are not treated as WebAuthn enrollment.
 
 
-### F. Composite aggregate workflows and RECOIN issuance
+### J. Composite aggregate workflows and RECOIN issuance
 
 Use synthetic state and a single test transaction. Preserve all current Owner, policy, freeze, anti-gaming, dedupe and peer-transfer restrictions.
 
@@ -168,6 +168,17 @@ Use synthetic state and a single test transaction. Preserve all current Owner, p
 - Owner passkey metadata registration/removal: failure must not return success or alter the durable metadata list.
 - Simulate more than 300 award entries and prove that an old dedupe key and same-day amount remain visible to the authoritative accounting/index even when a reader requests a bounded page. Test a 300-entry legacy window that would otherwise drop this evidence.
 - Use only synthetic wallet IDs, synthetic actors, synthetic checkpoints and temporary directories. Do not enable issuance/transfers, access real balances or use real backups/credentials.
+
+
+### K. Descendant, OS, game, social, UCRE and launch-governance callers
+
+- Descendant create/evolve/policy: inject failure in nested RECOIN award, nested audit write, final state write and outbox enqueue. For offline `skipPersist` create/evolve, assert that nested awards do not write independently and no Supabase sync occurs before the outer mutation plus replay receipt commits. Assert descendant seals/revisions, UCRE and wallets remain consistent after restart.
+- Descendant policy and OS/game governance: verify changed access/export policy, seal, OS profile status, game module status, plays count and sessions are committed with their audit/outbox event as one unit. A nested audit commit followed by final state failure must not yield success or a remote audit delivery for an uncommitted aggregate.
+- Social community/message/moderation: inject persistence failures and assert no success-shaped result; moderation and community audit state must agree. Verify local message creation does not imply an external bridge send.
+- UCRE/Atomic Earth: inject failure after UCRE construction but before project/twin commit; assert no orphan UCRE is published. Lifecycle advance must commit project, UCRE and twin telemetry together. Reinvestment and provenance/audit data must be committed atomically.
+- Launch/sponsorship sunset: inject failure after sponsorship records are paused but before the complete launch-governance commit; assert the published state remains the previous generation and no remote audit event is delivered.
+- Read-side UCRE initialization: call the list path against an empty synthetic registry and assert it does not silently mutate canonical state; if seeding is retained, it must be an explicit idempotent initialization transaction.
+- Use synthetic IDs, actors, wallets, communities, modules, projects and temporary directories only. Do not modify real descendants, Owner policy, launch status, RECOIN balances or external bridge settings.
 
 ## 5. Crash and durability boundaries
 
