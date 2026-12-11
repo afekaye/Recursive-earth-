@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
+import { getSupabaseSessionRevocationId } from './server/security.ts';
 
 // Isolate module-level singleton store completely inside os.tmpdir() BEFORE importing store.ts
 const singletonSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-ws12-singleton-'));
@@ -814,4 +815,16 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('WS-3: Supabase session revocation identifiers are stable, token-specific, and non-reversible', () => {
+  const firstToken = 'verified-supabase-access-token-A';
+  const sameToken = 'verified-supabase-access-token-A';
+  const nextToken = 'verified-supabase-access-token-B';
+  const firstId = getSupabaseSessionRevocationId(firstToken);
+
+  assert.equal(firstId, getSupabaseSessionRevocationId(sameToken));
+  assert.notEqual(firstId, getSupabaseSessionRevocationId(nextToken));
+  assert.match(firstId, /^sb_token_[a-f0-9]{64}$/);
+  assert.equal(firstId.includes(firstToken), false, 'revocation identifier must not expose bearer token material');
 });
