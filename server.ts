@@ -1580,8 +1580,12 @@ async function startServer() {
   app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
-    if (out.backupFailed) {
-      res.status(409).json({ error: out.error || 'Supabase hydration was blocked by backup verification.' });
+    if (out.backupFailed || out.persistenceFailed) {
+      res.status(409).json({
+        error: out.error || 'Supabase hydration was blocked by backup or local persistence verification.',
+        backup_failed: out.backupFailed === true,
+        persistence_failed: out.persistenceFailed === true,
+      });
       return;
     }
     store.recordAudit({
