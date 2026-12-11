@@ -5649,7 +5649,7 @@ export class RecursiveEarthStore {
   public clearActorIsolation(
     actorKey: string,
     owner: EcosystemUser
-  ): { ok: boolean; error?: string; notFound?: boolean } {
+  ): { ok: boolean; error?: string; notFound?: boolean; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only the Verified Original Owner may clear actor isolation.' };
     }
@@ -5672,6 +5672,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Actor isolation release was not committed to durable storage.',
       };
     }
