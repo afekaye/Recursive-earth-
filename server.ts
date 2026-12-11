@@ -1079,7 +1079,10 @@ async function startServer() {
       created_at: new Date().toISOString(),
     };
 
-    store.addQuantumExperiment(record);
+    if (!store.addQuantumExperiment(record)) {
+      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      return;
+    }
     res.status(201).json({ experiment: record, gateway_evaluation: gwEval });
   });
 
@@ -1411,7 +1414,10 @@ async function startServer() {
         created_at: new Date().toISOString(),
       };
 
-      store.addReverseEngineeringCase(reCase);
+      if (!store.addReverseEngineeringCase(reCase)) {
+        res.status(409).json({ error: 'Reverse-engineering case was not committed to durable local storage.' });
+        return;
+      }
       store.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
@@ -1968,7 +1974,10 @@ async function startServer() {
         structured_analysis: analysis,
         created_at: new Date().toISOString(),
       };
-      store.addAfekayeSession(session);
+      if (!store.addAfekayeSession(session)) {
+        res.status(409).json({ error: 'AFEKAYE session was not committed to durable local storage.' });
+        return;
+      }
       store.recordAudit({
         actor_id: owner.id,
         actor_email: owner.email,
@@ -2396,7 +2405,10 @@ async function startServer() {
         safety_boundaries_applied: result.safety_boundaries_applied,
         created_at: new Date().toISOString(),
       };
-      store.addWillSession(session);
+      if (!store.addWillSession(session)) {
+        res.status(409).json({ error: 'WILL session was not committed to durable local storage.' });
+        return;
+      }
       store.recordAudit({
         actor_id: user.id,
         actor_email: user.email,
