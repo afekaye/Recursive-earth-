@@ -1047,3 +1047,60 @@ test('AT-135: failed Owner connection-channel update reports persistence failure
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-136: offline replay returns its original durable receipt after restart and rejects transaction-ID payload reuse', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation: OfflineMutation = {
+      id: 'at-136-receipt',
+      actor_id: owner.id,
+      transaction_id: 'at-136-receipt',
+      base_revision: baseRevision,
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: { name: 'AT-136 receipt-backed descendant', purpose: 'Receipt restart verification.' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-136 receipt',
+    };
+
+    const first = f.store.reconcileOfflineMutations([mutation], owner);
+    assert.equal(first.results[0]?.status, 'applied');
+    assert.equal(first.results[0]?.receipt?.transaction_id, mutation.transaction_id);
+    assert.equal(first.results[0]?.receipt?.request_fingerprint.length, 64);
+    assert.equal(first.results[0]?.receipt?.message, first.results[0]?.message);
+
+    const reopened = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    });
+    const reopenedOwner = reopened.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const replay = reopened.reconcileOfflineMutations([mutation], reopenedOwner);
+    assert.equal(replay.results[0]?.status, 'already_applied_idempotent');
+    assert.equal(replay.results[0]?.receipt?.message, first.results[0]?.message);
+    assert.equal(replay.results[0]?.current_revision, first.results[0]?.current_revision);
+    assert.equal(
+      (reopened as unknown as { state: { descendants: Array<{ name: string }> } }).state.descendants
+        .filter((item) => item.name === 'AT-136 receipt-backed descendant').length,
+      1,
+      'replay after restart must not duplicate the committed mutation',
+    );
+
+    const altered = {
+      ...mutation,
+      payload: { name: 'AT-136 altered payload', purpose: 'Reusing an applied transaction ID must be rejected.' },
+    };
+    const reused = reopened.reconcileOfflineMutations([altered], reopenedOwner);
+    assert.equal(reused.results[0]?.status, 'conflict_review');
+    assert.match(reused.results[0]?.message || '', /different request payload/i);
+    assert.equal(
+      (reopened as unknown as { state: { descendants: Array<{ name: string }> } }).state.descendants
+        .some((item) => item.name === 'AT-136 altered payload'),
+      false,
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
