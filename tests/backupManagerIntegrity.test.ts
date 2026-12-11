@@ -3278,3 +3278,42 @@ test('AT-99: failed security-incident persistence restores incident and audit st
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-113: failed sign-in audit cannot hitchhike on a later successful write after persistence failure', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'auth-denial-backups') });
+  const internals = store as unknown as {
+    state: { audit_logs: Array<{ event_type: string; actor_email?: string }> };
+  };
+  const beforePrimary = fs.readFileSync(dataFile);
+  try {
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.authenticateUser('unknown-at113@test.invalid', 'synthetic-invalid-password'),
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false, 'unknown-account authentication must remain denied');
+    assert.equal(attempt.result.error, 'Invalid credentials.', 'retain the generic anti-enumeration response');
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'AUTH_FAILED' && entry.actor_email === 'unknown-at113@test.invalid'),
+      false,
+      'a failed durable denial audit must be removed from mutable in-memory state',
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+
+    assert.equal(store.addQuantumExperiment({
+      id: 'at-113-follow-up-experiment',
+      created_at: new Date().toISOString(),
+    } as never), true);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.equal(
+      persisted.audit_logs.some((entry: { event_type: string; actor_email?: string }) =>
+        entry.event_type === 'AUTH_FAILED' && entry.actor_email === 'unknown-at113@test.invalid'),
+      false,
+      'a later unrelated successful commit must not publish the failed denial audit',
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
