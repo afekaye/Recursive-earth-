@@ -11,6 +11,9 @@ test('reconciliation JSON parser rejects oversized request bodies before route h
   app.post('/api/sync/reconcile', createOfflineReconcileJsonParser(), (_req, res) => {
     res.status(200).json({ reachedRoute: true });
   });
+  app.use((error: { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(error.status === 413 ? 413 : 400).json({ rejected: true });
+  });
   const server = app.listen(0, '127.0.0.1');
   try {
     await new Promise<void>((resolve, reject) => {
