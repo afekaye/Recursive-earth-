@@ -354,3 +354,96 @@ test('AT-122: corruption-blocked offline reconciliation explicitly classifies pe
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-123: Atomic Earth project creation rolls back linked project, digital twin, UCRE and success audit together', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((entry) => entry.role === 'owner')!;
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeProjects = structuredClone(internals.state.atomic_projects || []);
+    const beforeTwins = structuredClone(internals.state.digital_twins || []);
+    const beforeUcre = structuredClone(internals.state.ucre_records || []);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.createAtomicProject({
+      title: 'AT-123 synthetic atomic project',
+      scale_level: 'human',
+      epistemic_status: 'simulation',
+      atomic_model_summary: 'Synthetic failure-injection fixture only.',
+      materials_spec: ['synthetic material'],
+      safety_constraints: ['simulation only'],
+      machine_name: 'AT-123 synthetic machine',
+      bom_items: ['synthetic component'],
+      manufacturing_plan: 'Synthetic plan; no physical manufacturing.',
+      cnc_or_instruction_program: 'SIMULATION_ONLY',
+    }, owner));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.deepEqual(internals.state.atomic_projects || [], beforeProjects);
+    assert.deepEqual(internals.state.digital_twins || [], beforeTwins);
+    assert.deepEqual(internals.state.ucre_records || [], beforeUcre);
+    assert.equal(
+      (internals.state.audit_logs as Array<{ event_type: string; resource_id?: string }>).some(
+        (entry) => entry.event_type === 'ATOMIC_PROJECT_CREATED' && entry.resource_id === attempt.result.project.id
+      ),
+      false,
+      'uncommitted project success audit must not survive rollback'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-124: Atomic Earth lifecycle failure restores project, UCRE and digital-twin progression as one unit', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((entry) => entry.role === 'owner')!;
+    const created = f.store.createAtomicProject({
+      title: 'AT-124 synthetic lifecycle project',
+      scale_level: 'human',
+      epistemic_status: 'simulation',
+      atomic_model_summary: 'Synthetic lifecycle failure-injection fixture only.',
+      materials_spec: ['synthetic material'],
+      safety_constraints: ['simulation only'],
+      machine_name: 'AT-124 synthetic machine',
+      bom_items: ['synthetic component'],
+      manufacturing_plan: 'Synthetic plan; no physical manufacturing.',
+      cnc_or_instruction_program: 'SIMULATION_ONLY',
+    }, owner);
+    assert.equal(created.ok, true);
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeProject = structuredClone(
+      (internals.state.atomic_projects as Array<{ id: string }>).find((entry) => entry.id === created.project.id)
+    );
+    const beforeTwin = structuredClone(
+      (internals.state.digital_twins as Array<{ id: string }>).find((entry) => entry.id === created.twin.id)
+    );
+    const beforeUcre = structuredClone(
+      (internals.state.ucre_records as Array<{ id: string }>).find((entry) => entry.id === created.ucre.id)
+    );
+    const attempt = withPrimaryRenameFailure(f.dataFile, () =>
+      f.store.advanceAtomicLifecycle(created.project.id, 'simulated', owner)
+    );
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.deepEqual(
+      (internals.state.atomic_projects as Array<{ id: string }>).find((entry) => entry.id === created.project.id),
+      beforeProject
+    );
+    assert.deepEqual(
+      (internals.state.digital_twins as Array<{ id: string }>).find((entry) => entry.id === created.twin.id),
+      beforeTwin
+    );
+    assert.deepEqual(
+      (internals.state.ucre_records as Array<{ id: string }>).find((entry) => entry.id === created.ucre.id),
+      beforeUcre
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
