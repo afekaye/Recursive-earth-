@@ -4685,7 +4685,7 @@ export class RecursiveEarthStore {
     channelId: string,
     requestedAction: 'read' | 'write',
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; persistenceFailed?: boolean } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; persistenceFailed?: boolean; error?: string } {
     const now = new Date().toISOString();
     const ch = (this.state.connection_channels || []).find((c) => c.id === channelId);
     if (!ch) {
@@ -4778,8 +4778,9 @@ export class RecursiveEarthStore {
     }
 
     if (ch.status !== 'approved' || !ch.owner_approved || ch.revoked_at) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Channel is ${ch.status}; Owner approval required.`;
-      this.recordAudit({
+      const audit = this.pushAuditNoPersist(this.state, {
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_PROBE_DENIED',
@@ -4789,7 +4790,13 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied ${requestedAction} via "${ch.name}": status=${ch.status}.`,
       });
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Connection denial diagnostic was not committed to durable storage.', evaluation: {
+          allowed: false, decision: 'blocked_by_channel_revocation', reasons: ['Channel is not Owner-approved.'], enforced_controls: ['Owner approval & revocation gate'], evaluated_at: now,
+        } };
+      }
+      void syncAuditLogToSupabase(audit);
       return {
         ok: false,
         channel: ch,
@@ -4804,8 +4811,12 @@ export class RecursiveEarthStore {
     }
 
     if (ch.expires_at && new Date(ch.expires_at).getTime() < Date.now()) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Temporary permission expired.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Expired-channel diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Channel permission grant has expired.'], enforced_controls: ['Permission expiration timer'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4822,8 +4833,12 @@ export class RecursiveEarthStore {
     const used = ch.usage_count ?? 0;
     const quota = ch.daily_usage_quota ?? 500;
     if (used >= quota) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Daily quota reached (${used}/${quota}).`;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Quota diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Daily usage quota exhausted.'], enforced_controls: ['Rate & usage quota limiter'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4838,8 +4853,12 @@ export class RecursiveEarthStore {
     }
 
     if (requestedAction === 'read' && ch.can_read === false) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Read action denied on write-only channel.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Read-denial diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_user_permission', reasons: ['Channel read is disabled.'], enforced_controls: ['Minimum least-privilege read/write scope'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4854,8 +4873,12 @@ export class RecursiveEarthStore {
     }
 
     if (requestedAction === 'write' && ch.can_write === false) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Write action denied on read-only channel.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Write-denial diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_user_permission', reasons: ['Channel write is disabled.'], enforced_controls: ['Minimum least-privilege read/write scope'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4875,8 +4898,12 @@ export class RecursiveEarthStore {
       (ts) => nowMs - ts < 60_000
     );
     if (recentHits.length >= rpmLimit) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Rate limit exceeded (${recentHits.length}/${rpmLimit} RPM).`;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Rate-limit diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Per-minute rate limit exceeded.'], enforced_controls: ['Sliding 60s RPM rate limiter'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4920,8 +4947,12 @@ export class RecursiveEarthStore {
       };
     }
     if (!baseEval.allowed) {
+      const previousState = structuredClone(this.state);
       ch.last_error = baseEval.reasons[0] || 'Policy blocked';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Policy-denial diagnostic was not committed.', channel: (this.state.connection_channels || []).find((item) => item.id === channelId), evaluation: baseEval };
+      }
       return { ok: false, channel: ch, evaluation: baseEval };
     }
 
