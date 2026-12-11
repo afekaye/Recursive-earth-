@@ -122,3 +122,93 @@ No production rollout, merge, database change, backup rewrite/pruning, credentia
 - **PR #124:** pre-operation backup gates are useful and tested, but the persistence commit contract, complete caller matrix, recovery gating and side-effect ordering remain open.
 - **PR #120:** output decompression limit is useful, but compressed-input allocation and same-open-object verification remain open.
 - **Cycle/ledger:** this document does not create a new numbered cycle or RE issue ID and does not change the canonical 500-cycle acceptance count.
+
+
+## 8. Source-derived persistence caller inventory (PR #124 exact head)
+
+The following is a mechanical first-pass grouping of the 71 direct `this.persistToDisk(...)` calls in `server/store.ts` at `e8809a30dca2cffd4d4e2eee88bb8663aa069fac`. Counts are direct call statements grouped by their enclosing method; they are not a count of unique vulnerabilities. Each group still requires review of the complete method, its callers and side effects.
+
+| Enclosing method | Direct calls | Initial review priority |
+|---|---:|---|
+| `createPreOperationBackup` | 1 | High: failure-audit persistence must not recurse or conceal backup failure |
+| `loadFromDisk` | 4 | Critical: recovery, migration and fresh-state startup must not serve uncommitted state |
+| `claimOwnerPassword` | 1 | Critical: Owner claim and profile sync require verified commit |
+| `revokeSession` | 1 | High: session revocation must not report durable success on failed write |
+| `createLoveUser` | 1 | High: account creation and downstream notifications/sync |
+| `updateUserGovernance` | 1 | Critical: Owner-controlled role/permission changes |
+| `updatePolicies` | 1 | Critical: policy changes and integrations |
+| `createSector` | 1 | High: sector registry mutation |
+| `updateSector` | 1 | High: sector lifecycle/governance |
+| `createDescendant` | 1 | Critical: protected descendant lineage and registry integrity |
+| `evolveDescendantVersion` | 1 | High: version lineage and release state |
+| `addReverseEngineeringCase` | 1 | High: clearance/case records |
+| `addQuantumExperiment` | 1 | Medium: experiment record durability |
+| `addAfekayeSession` | 1 | High: owner-only session record |
+| `updateDescendantPolicy` | 1 | Critical: descendant permissions/policy |
+| `registerConnectionChannel` | 1 | High: integration registry |
+| `updateConnectionChannelStatus` | 1 | High: integration activation/deactivation |
+| `invokeGovernedChannelProbe` | 8 | Critical: repeated persistence points around governed external probes; inspect each branch and network ordering |
+| `updateDesktopPreferences` | 1 | Medium: user preference durability |
+| `resolveHydrationConflict` | 1 | High: reconciliation and conflict-resolution integrity |
+| `recordAudit` | 1 | Critical: audit append plus remote audit sync ordering |
+| `hydrateAndSyncSupabase` | 1 | Critical: publish candidate state and remote write-back only after verified commit |
+| `updateAntiRePolicy` | 1 | Critical: security policy changes |
+| `getActiveActorIsolation` | 1 | High: method name suggests read path; verify why it persists and whether access mutates state |
+| `clearActorIsolation` | 1 | Critical: security isolation release |
+| `recordSecurityIncident` | 1 | High: incident evidence must be durably recorded |
+| `grantIpException` | 1 | Critical: network access exception |
+| `revokeIpException` | 1 | Critical: network access revocation |
+| `updateEcosystemConfig` | 1 | High: ecosystem configuration |
+| `runNegativeSandboxSimulation` | 1 | Medium: simulation result durability |
+| `createBalanceComparison` | 1 | Medium: comparison record durability |
+| `createEcosystemCheckpoint` | 1 | High: checkpoint metadata and state identity |
+| `restoreEcosystemCheckpoint` | 1 | Critical: restore candidate must be verified before publish |
+| `updateRecoinPolicy` | 1 | Critical: financial policy integrity; no issuance/transfer authorization implied |
+| `awardVerifiedRecoin` | 1 | Critical: financial ledger mutation and idempotency |
+| `awardLoginCoin` | 1 | Critical: financial reward and replay protection |
+| `addWillSession` | 1 | Medium: session record |
+| `createGameModule` | 1 | Medium: module registry |
+| `recordGamePlay` | 1 | Medium: gameplay event durability |
+| `updateGameModuleGovernance` | 1 | High: module governance |
+| `registerOsProfile` | 1 | High: OS profile registry |
+| `updateOsProfileStatus` | 1 | High: OS profile lifecycle |
+| `createSocialCommunity` | 1 | Medium: community registry |
+| `postSocialMessage` | 1 | High: user content and moderation/sync ordering |
+| `moderateSocialMessage` | 1 | High: moderation decision durability |
+| `declareLaunchStatus` | 1 | Critical: release/launch state |
+| `createSponsorshipRequest` | 1 | Medium: sponsorship workflow record |
+| `updateSponsorshipStatus` | 1 | High: sponsorship decision and downstream effects |
+| `updateCreationLifecycle` | 1 | Critical: creation lifecycle and irreversible-looking state transitions |
+| `reconcileOfflineMutations` | 1 | Critical: replay/idempotency and acknowledgement ordering |
+| `createUcreRecord` | 1 | High: creation registry record |
+| `executeNegativeChallenge` | 1 | High: governed challenge execution and result |
+| `submitLoveContribution` | 1 | High: contribution record and possible downstream accounting |
+| `registerValueAsset` | 1 | High: asset registry |
+| `transferRecoin` | 1 | Critical: transfer atomicity, ledger and idempotency |
+| `createAtomicProject` | 1 | Medium: project registry |
+| `advanceAtomicLifecycle` | 1 | High: lifecycle transition |
+| `recordReinvestment` | 1 | Critical: financial/accounting record |
+| `registerOwnerPasskeyMeta` | 1 | Critical: authentication metadata |
+| `removeOwnerPasskeyMeta` | 1 | Critical: authentication metadata removal |
+| `confirmEncryptedBackupRestore` | 1 | Critical: restore confirmation and commit gating |
+
+**Inventory caveats and required next pass**
+
+- The 71 count is source-derived and reconciles to the enclosing-method counts above (including eight calls in `invokeGovernedChannelProbe` and four in `loadFromDisk`).
+- This grouping does not prove that every listed method has a persistence bug. It identifies the full direct-call review surface.
+- The next pass must inspect each method's mutation point, return type, all return branches, audit staging, awaited and fire-and-forget remote effects, queue acknowledgements, route response mapping and recovery behavior.
+- Indirect persistence through helpers (for example, methods that call `recordAudit()`) is not represented by this direct-call count and must be separately mapped to avoid double-counting.
+- Prioritize Owner/authentication, permissions, descendants, financial/RECOIN, offline replay, restore/recovery and all network-connected paths before ordinary preference or simulation records.
+
+## 9. Source-derived archive read inventory (PR #120 exact head)
+
+The reviewed `server/backupManager.ts` has four relevant full-file read sites in the archive-processing area:
+
+| Approx. source line | Consumer | Risk / required action |
+|---:|---|---|
+| 475 | `verifyBackupRestorability` | Full compressed archive is allocated before the plaintext output cap; replace with the shared bounded descriptor reader |
+| 693 | `readVerifiedBackupState` | Restore reads archive separately after verification; consume one verified stream/open file object |
+| 1792 | `archiveDisplacedCheckpointRecords` | Full read before bounded decompression; use the same shared reader and limits |
+| 377 | Manifest directory entry read | This reads a manifest JSON file rather than a gzip archive; still add a small manifest byte ceiling and regular-file/symlink policy, but do not misclassify it as a compressed archive read |
+
+This inventory is limited to the fetched PR #120 file and the listed patterns. Before implementation, search the complete repository for every backup/archive gzip consumer and confirm no additional paths bypass the shared reader.
