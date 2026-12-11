@@ -4894,7 +4894,7 @@ export class RecursiveEarthStore {
       },
       actor
     );
-    if (this.lastRecordAuditPersisted === false) {
+    if (!Boolean(this.lastRecordAuditPersisted)) {
       this.restoreStateAfterFailedPersistence(preEvaluationState);
       return {
         ok: false,
@@ -4937,7 +4937,7 @@ export class RecursiveEarthStore {
       return {
         ok: false,
         persistenceFailed: true,
-        channel: this.state.connection_channels.find((item) => item.id === channelId),
+        channel: (this.state.connection_channels || []).find((item) => item.id === channelId),
         evaluation: {
           ...baseEval,
           allowed: false,
