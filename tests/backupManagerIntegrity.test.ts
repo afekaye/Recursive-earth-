@@ -2517,3 +2517,82 @@ test('AT-85: failed standalone UCRE registration throws a persistence failure an
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-86: failed NEGATIVE sandbox commit rolls back simulation and verified reward', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'negative-sandbox-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'negative-sandbox-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected NEGATIVE sandbox commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.runNegativeSandboxSimulation({
+      scenario_type: 'failure_cascade',
+      title: 'AT-86 isolated sandbox',
+      target_model: 'Synthetic recovery model',
+    }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed sandbox run must not retain simulation or reward records');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-87: failed BALANCE evaluation commit throws and restores report, wallet and ledger', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'balance-evaluation-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'balance-evaluation-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected BALANCE evaluation commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    assert.throws(() => store.createBalanceComparison({
+      title: 'AT-87 synthetic balance evaluation',
+      topic: 'Atomic persistence rollback',
+      evaluation_scope: 'ecosystem',
+    }, owner), (error: Error & { persistenceFailed?: boolean }) => error.persistenceFailed === true);
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed BALANCE evaluation must not retain report or reward records');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
