@@ -5514,7 +5514,7 @@ export class RecursiveEarthStore {
       hours_valid: number;
     },
     owner: EcosystemUser
-  ): { ok: boolean; exception?: IpResearchException; error?: string } {
+  ): { ok: boolean; exception?: IpResearchException; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may grant IP exceptions.' };
     }
@@ -5555,6 +5555,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'IP exception grant was not committed to durable storage.',
       };
     }
