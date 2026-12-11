@@ -5495,7 +5495,9 @@ export class RecursiveEarthStore {
     incident: SecurityIncidentRecord;
     anomalyTriggeredRateLimit: boolean;
     temporaryIsolationApplied: boolean;
+    persistenceFailed?: boolean;
   } {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const incident: SecurityIncidentRecord = {
       id: crypto.randomUUID(),
@@ -5549,7 +5551,7 @@ export class RecursiveEarthStore {
       }
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: params.actor_id,
       actor_email: params.actor_email,
       event_type: `SEC_${params.category.toUpperCase()}`,
@@ -5560,7 +5562,16 @@ export class RecursiveEarthStore {
       details: `${params.details} (action=${params.action_taken})`,
     });
 
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        incident,
+        anomalyTriggeredRateLimit,
+        temporaryIsolationApplied: false,
+        persistenceFailed: true,
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { incident, anomalyTriggeredRateLimit, temporaryIsolationApplied };
   }
 
