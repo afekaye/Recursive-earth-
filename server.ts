@@ -1788,7 +1788,7 @@ async function startServer() {
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : 200;
     const out = store.listArchivedAuditLogs(owner, limit);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(403).json({ error: out.error });
       return;
     }
     res.json(out);
