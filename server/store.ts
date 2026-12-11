@@ -8977,7 +8977,7 @@ export class RecursiveEarthStore {
     projectId: string,
     nextStage: CreationLifecycleStage,
     actor: EcosystemUser
-  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; error?: string } {
+  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; error?: string; persistenceFailed?: boolean } {
     const order: CreationLifecycleStage[] = [
       'concept',
       'designed',
@@ -9010,6 +9010,7 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     project.lifecycle_stage = nextStage;
     if (nextStage === 'validated' || nextStage === 'production') {
@@ -9047,7 +9048,7 @@ export class RecursiveEarthStore {
       twin.updated_at = now;
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ATOMIC_LIFECYCLE_ADVANCED',
@@ -9057,7 +9058,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Advanced Atomic Earth project "${project.title}" to lifecycle stage "${nextStage}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Atomic lifecycle change was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, project, twin };
   }
 
@@ -9070,7 +9075,7 @@ export class RecursiveEarthStore {
       notes: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; record?: ReinvestmentRecord; error?: string } {
+  ): { ok: boolean; record?: ReinvestmentRecord; error?: string; persistenceFailed?: boolean } {
     if (!this.hasAtomicEarthAccess(actor)) {
       return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
     }
@@ -9089,6 +9094,7 @@ export class RecursiveEarthStore {
     if (!input.source_creation.trim() || !input.reinvestment_target.trim()) {
       return { ok: false, error: 'source_creation and reinvestment_target are required.' };
     }
+    const previousState = structuredClone(this.state);
     const rec: ReinvestmentRecord = {
       id: crypto.randomUUID(),
       source_creation: input.source_creation.trim(),
@@ -9103,7 +9109,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.reinvestments)) this.state.reinvestments = [];
     this.state.reinvestments.unshift(rec);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'REINVESTMENT_RECORDED',
@@ -9113,7 +9119,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Recorded reinvestment (${units} units, ${pct}% -> ${rec.reinvestment_target}, owner_approved=${rec.owner_approved}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Reinvestment record was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, record: rec };
   }
 
