@@ -1,0 +1,158 @@
+# Real-Store Persistence Fault-Injection Plan
+
+**Status:** design-only, isolated from production.  
+**Source baseline reviewed:** `main` at `b26e12c1ec15377759ac540bac60be9c15c77473`.  
+**Reviewed source blob:** `server/store.ts` blob `030aee399229c5a0a5975eac80343fec101173f3`.  
+**Related work:** PR #124 (persistence hardening), PR #146 (remediation contract), PR #147 (synthetic protocol and outbox models).
+
+## 1. Purpose and limits
+
+The synthetic models in PR #147 establish useful protocol invariants, but they do not execute `RecursiveEarthStore`, its filesystem writes, backup creation, or Supabase effects. This plan defines the next safe verification layer: instantiate the real store against isolated temporary paths, inject deterministic failures through narrow test-only adapters, and assert that real methods do not report success or publish side effects after failed persistence.
+
+This document does not implement or authorize production changes. No live state, database, backup, canonical root, descendant, Owner credential, RECOIN balance, or external integration is to be touched by these tests.
+
+## 2. Source observations confirmed on the reviewed main revision
+
+### 2.1 Existing test isolation seam
+
+`RecursiveEarthStore` already accepts constructor options `{ dataFile?, backupRoot? }`. The constructor resolves these paths, derives the last-good path, loads state from disk, rebuilds descendant seals, and cleans abandoned staging directories. This provides a practical basis for temporary-directory tests, but does not by itself provide deterministic failure injection.
+
+### 2.2 Persistence contract is currently implicit
+
+`persistToDisk(targetState, options)` returns `void`. It serializes the target, atomically writes the primary file, then writes the last-good file unless skipped. It updates `lastPersistAt` and clears `lastPersistError` after both writes. Its catch path records an error and emits a non-persisted audit event, but does not propagate a structured commit result to callers.
+
+The primary and last-good writes are separate operations. A failure during the second write can leave the primary and last-good generations divergent. A caught failure is observable only through mutable internal status, not through the method's return contract.
+
+### 2.3 Owner claim ordering
+
+`claimOwnerPassword`:
+1. Validates environment passcode policy, unclaimed state, configured claim secret, timing-safe secret equality, Owner email, password length, and Owner profile.
+2. Calls `createPreOperationBackup` but does not check its nullable result.
+3. Mutates the live Owner profile password hash and `owner_claimed`.
+4. Calls `recordAudit`.
+5. Calls `persistToDisk` again.
+6. Starts `syncProfileToSupabase` without awaiting it.
+7. Returns `{ ok: true }`.
+
+`recordAudit` itself mutates the live audit array, calls `persistToDisk`, starts `syncAuditLogToSupabase` without awaiting it, and returns the event. Thus Owner claim and audit currently have nested persistence and external-effect paths. A correct fix must preserve all claim validation and security behavior while making the Owner credential and its audit event one durable transaction.
+
+### 2.4 Backup helper has its own side effects
+
+`createPreOperationBackup` writes a backup bundle, then calls `recordAudit` to record backup creation. If backup creation throws, it calls `recordAudit` for the failure and returns `null`. Because audit recording itself persists and may sync remotely, this helper is not a side-effect-free boolean gate. Tests must distinguish backup artifact creation, backup audit persistence, and the protected operation's commit.
+
+Callers that require a pre-operation backup must stop before mutating protected state when the backup result is null or unverified. The failure audit must not accidentally imply that the protected operation proceeded.
+
+### 2.5 Supabase hydration ordering
+
+`hydrateAndSyncSupabase` probes status and fetches a remote snapshot. When a snapshot exists, it calls `createPreOperationBackup` but does not check the result, computes `mergeHydratedStateSafely`, assigns the merged candidate directly to `this.state`, rebuilds descendant seals, appends conflict audit entries, and calls `persistToDisk`. It then iterates through local users, policies, sectors, descendants, cases, experiments, sessions, and audit logs for outbound Supabase synchronization.
+
+The key invariant for a future fix: merge into detached candidate state; verify the pre-operation backup; durably commit the candidate; publish the candidate and rebuild seals only after commit; only then schedule outbound remote synchronization. On failed or indeterminate commit, retain the previous in-memory state and suppress all dependent outbound writes.
+
+### 2.6 RECOIN transfer ordering
+
+`transferRecoin` validates access, amount, destination, wallet type, frozen status, and transferable earned balance. It calls `ensureWallet`, mutates source and destination balances, appends a transfer ledger entry, calls `recordAudit`, calls `persistToDisk` again, and returns success.
+
+The existing restrictions on peer-to-peer transfers, Owner-only destinations, frozen wallets, and earned-vs-generosity balances must remain unchanged. The durability fix must make debit, credit, transfer ledger entry, and audit record one atomic, idempotent state transaction. These tests must use synthetic wallet fixtures only; they must not issue or transfer real RECOIN.
+
+## 3. Required test-only adapter design
+
+The existing constructor path options should remain supported without behavior changes. If deterministic injection cannot be achieved cleanly with temporary directories alone, introduce a narrowly scoped internal dependency bundle for tests only:
+
+- **Filesystem persistence adapter:** atomic-write, read, rename/replace, flush/sync and existence operations used by the store. Production defaults must call the current implementations. Tests may fail a selected operation by path and ordinal call.
+- **Backup adapter:** create and verify backup bundles; allow a deterministic backup failure or corrupted receipt result without touching the user's backup directory.
+- **Remote-effect adapter:** profile/audit/policy/sector/descendant and other Supabase sync functions. Production defaults call the existing functions. Tests record calls and can reject or pause them.
+- **Clock/ID seam only if required:** deterministic timestamps and IDs for assertions; production defaults remain cryptographically/randomly generated as today.
+
+Guardrails:
+- Do not expose adapter selection through HTTP routes, client payloads, environment variables, normal Owner settings, or runtime feature flags.
+- Keep test adapter types internal to server test modules or a clearly test-only factory. Do not permit caller-controlled filesystem paths, backup destinations, remote functions, or identities.
+- Tests must assert that production defaults are used when no test adapter is supplied.
+- No adapter may bypass Owner authorization or alter policy decisions.
+- Avoid broad refactors to the persistence implementation before baseline fault tests exist.
+
+## 4. Real-store test matrix
+
+### A. Owner claim
+
+| Injected condition | Required observable result |
+|---|---|
+| Pre-operation backup creation fails | Claim is denied; Owner hash and claimed flag unchanged; no profile sync |
+| Backup artifact succeeds but backup receipt/verification fails | Claim denied; state unchanged; no profile sync |
+| Primary state write fails | Claim not successful; prior state remains authoritative; no profile sync |
+| Last-good write fails after primary write | Explicit not-committed or indeterminate result; no success response; no profile sync; restart enters defined recovery path |
+| Audit staging/commit fails | Owner credential and claim flag do not partially commit |
+| Process restart after a confirmed commit | Owner claim and matching audit event both present exactly once |
+| Retry after uncertain outcome | Idempotent claim handling; never create duplicate claim audit or silently overwrite credentials |
+
+### B. Audit and outbox
+
+- Failed local audit commit must not trigger remote audit sync.
+- Successful local commit must durably enqueue remote audit delivery.
+- Simulate remote acceptance followed by acknowledgement failure; retry uses the same stable event ID/idempotency key.
+- Repeated retry must not duplicate receiver-side event.
+- Audit retention/archive failure must preserve the original audit history and report a blocked operation where policy requires archival.
+
+### C. Supabase hydration
+
+- Pre-sync backup failure leaves local state, seals, and remote rows untouched.
+- Merge validation failure leaves local state and seals untouched.
+- Primary or last-good commit failure leaves the previous in-memory state authoritative.
+- No outbound profile/policy/sector/descendant/case/experiment/session/audit calls occur before verified local commit.
+- Successful merge publishes state and rebuilt seals only after durable commit.
+- Restart after success restores the exact committed merge; restart after failure restores the previous committed state.
+
+### D. RECOIN transfer (synthetic fixtures only)
+
+- All existing permission, destination, freeze, and balance restrictions remain unchanged.
+- Inject failure at each persistence stage; source debit, destination credit, ledger entry, and audit entry must either all commit or none commit.
+- Retry with the same transaction idempotency key must not debit or credit twice.
+- No real wallets, balances, transfers, issuance, or Supabase data are used.
+
+## 5. Crash and durability boundaries
+
+Test separately:
+1. Failure before any bytes are written.
+2. Failure after a temporary generation is written but before its durable flush.
+3. Failure after generation durability but before commit pointer update.
+4. Failure while writing or flushing the commit pointer.
+5. Crash after pointer durability but before in-memory publication.
+6. Crash after local commit but before remote delivery.
+7. Remote acceptance followed by lost acknowledgement.
+8. Crash after acknowledgement is received but before its durable local record.
+
+The real adapter must model the filesystem guarantees actually supported by the platform. An in-memory fake can validate ordering but cannot prove power-loss durability, directory-entry fsync semantics, hardware write-cache behavior, or cross-platform atomic replacement. Those require platform-specific integration tests and documented limitations.
+
+## 6. Acceptance criteria
+
+A real-store test slice is acceptable only when:
+- All tests use isolated temporary directories and synthetic data.
+- The previous committed state remains readable after every pre-commit failure.
+- No public method reports success unless its required durable commit has been verified.
+- No dependent remote effect occurs before local commit; committed remote work is durably queued.
+- An indeterminate commit forces a recovery-required/read-only state until verified recovery.
+- Owner claim, audit and RECOIN ledger invariants are preserved without weakening authorization.
+- Tests cover primary/last-good split writes, backup failures, recovery, retries and restart.
+- Existing repository tests, both TypeScript checks and production build pass on the exact tested commit.
+- A reviewer inspects the diff and confirms that only test adapters and tests changed in the first integration slice.
+
+## 7. Implementation sequence and approval gates
+
+1. **Read-only baseline (safe):** add no production code; inspect the current constructor, write helpers, backup creation and remote sync imports. This document records the baseline observations above.
+2. **Test harness (approval required before source edits):** implement temporary-directory fixtures and narrow internal adapters; add tests only.
+3. **Owner claim + audit fix (separate approval required):** design and implement one candidate-state transaction with durable audit/outbox commit. Preserve claim-secret checks and existing Owner identity.
+4. **Hydration fix (separate approval required):** candidate merge, verified commit, state publication and remote effect ordering.
+5. **RECOIN transaction fix (separate approval required):** atomic synthetic-tested ledger transaction; no issuance/transfer activation.
+6. **Archive reader hardening (separate approval required):** separate workstream; determine compressed-input ceiling from measured legitimate backups before selecting a limit.
+
+Do not combine these stages into one large patch. Do not merge or deploy without explicit Owner authorization.
+
+## 8. Resolution register updates
+
+- **Persistence success can be falsely reported:** source-confirmed; concrete remedy and acceptance tests defined; production fix not implemented.
+- **Owner claim can mutate and sync after failed persistence:** source-confirmed ordering risk; remediation test matrix defined; production fix not implemented.
+- **Backup failure can be ignored by protected callers:** source-confirmed nullable backup result and ignored call results in reviewed methods; production fix not implemented.
+- **Hydration can publish candidate state and perform remote writes without verified commit:** source-confirmed; remediation tests defined; production fix not implemented.
+- **RECOIN transfer can split wallet/ledger/audit durability:** source-confirmed; synthetic-only test plan defined; production fix not implemented.
+- **Outbox delivery crash windows:** protocol-level synthetic model exists in PR #147; real store integration remains outstanding.
+
+No new RE issue ID or numbered cycle is assigned by this supplemental plan.
