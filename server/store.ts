@@ -3261,8 +3261,9 @@ export class RecursiveEarthStore {
       governance_notes: input.governance_notes.trim(),
       updated_at: now,
     };
+    const previousState = structuredClone(this.state);
     this.state.sectors.push(sector);
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SECTOR_CREATED',
@@ -3272,7 +3273,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner established new sector ${sector.code} (${sector.access_policy}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Sector creation was not committed to durable storage.');
+    }
     void syncSectorToSupabase(sector);
     return sector;
   }
