@@ -572,6 +572,55 @@ test('WS-2.3: duplicate transaction IDs in one batch are rejected before any col
   }
 });
 
+test('WS-2.3: final reconciliation audit failure is surfaced without undoing committed mutations', () => {
+  const { dir, dataFile, backupRoot, store, owner } = createIsolatedStore('re-ws2-offline-audit-');
+  try {
+    const startRevision = store.getCurrentDescendantSyncRevision();
+    const transactionId = `tx-audit-warning-${crypto.randomUUID()}`;
+    const internals = store as unknown as {
+      state: { audit_logs: Array<{ event_type: string }> };
+      persistToDisk: () => boolean;
+    };
+    const originalPersist = internals.persistToDisk.bind(store);
+    internals.persistToDisk = (() => {
+      if (internals.state.audit_logs[0]?.event_type === 'OFFLINE_SYNC_RECONCILED') return false;
+      return originalPersist();
+    }) as typeof internals.persistToDisk;
+
+    const output = store.reconcileOfflineMutations(
+      [{
+        id: 'mut-audit-warning', actor_id: owner.id, transaction_id: transactionId,
+        base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Committed Despite Summary Audit Failure', purpose: 'Verify audit warning semantics.' },
+        created_at: new Date().toISOString(), label: 'Audit warning test',
+      }],
+      owner
+    );
+
+    assert.equal(output.results[0].status, 'applied', 'the independently committed mutation remains applied');
+    assert.equal(output.results[0].persistence_failed, undefined, 'the mutation commit itself succeeded');
+    assert.equal(output.audit_persisted, false, 'the final batch audit failure is reported separately');
+
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.ok(
+      reloaded.listDescendantsForUser(owner).some((item) => item.name === 'Committed Despite Summary Audit Failure'),
+      'the committed descendant must survive reload despite the final summary audit failure'
+    );
+    const replay = reloaded.reconcileOfflineMutations(
+      [{
+        id: 'mut-audit-warning-replay', actor_id: owner.id, transaction_id: transactionId,
+        base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Committed Despite Summary Audit Failure', purpose: 'Verify audit warning semantics.' },
+        created_at: new Date().toISOString(), label: 'Exact replay',
+      }],
+      owner
+    );
+    assert.equal(replay.results[0].status, 'already_applied_idempotent', 'the durable receipt prevents unsafe replay');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('WS-2.3: offline queued descendant evolution is replayed through the server authorization path', () => {
   const { dir, store, owner } = createIsolatedStore('re-ws2-offline-evolve-');
   try {
