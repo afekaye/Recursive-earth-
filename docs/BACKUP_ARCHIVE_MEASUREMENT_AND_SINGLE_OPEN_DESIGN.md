@@ -475,3 +475,81 @@ Read-only inspection at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`
 - **Security/data implications:** an Owner may receive incomplete or unverified audit history while the response looks successful; unbounded JSON input can consume memory/CPU; a pathname race weakens the meaning of the digest check. This is an integrity/availability issue, not proof that audit records have been deleted.
 - **Acceptance:** all seven test groups pass on the exact implementation commit; zero malformed entries exposed; no unqualified success on incomplete archives; bounded measured read/parse work; no archive files modified or pruned during tests.
 - **Status:** source-confirmed supplemental finding documented; no production code, database, backup, canonical root, descendant, credential, permission or deployment changes. No new RE ID or accepted cycle number assigned pending canonical ledger reconciliation.
+
+
+## 14. Startup recovery, migration backup gates and recovery evidence — source-confirmed
+
+Read-only inspection at main baseline `b26e12c1ec15377759ac540bac60be9c15c77473`:
+
+### 14.1 Startup migration does not enforce its pre-migration backup gate
+
+In `server/store.ts` `loadFromDisk` (approximately lines 1941–2460):
+
+- A valid primary state is parsed and migrated in memory. If any backfill changes are needed, startup attempts `createBackupBundle` with trigger `pre_startup_migration` before writing the migrated state.
+- The backup attempt is inside a `try/catch`. On failure, the catch appends a `BACKUP_CREATE_FAILED` audit event to the candidate state, but execution continues.
+- The loader then calls `persistToDisk(parsed)` regardless of whether the required pre-migration backup succeeded.
+- `persistToDisk` returns `void` and records write failure in mutable `lastPersistError`; the loader does not inspect a commit result before returning the migrated state.
+
+**Impact:** the code does not enforce “backup first, migration second.” A failed pre-migration backup does not prevent startup from writing the migrated state. This is a confirmed backup-gate bypass, not proof that a particular user's migration has already lost data.
+
+### 14.2 Recovery returns candidate state even if restoring it to primary storage fails
+
+For a corrupt existing primary:
+
+- The loader attempts to quarantine the corrupt primary, then calls `recoverStateFromBackups`.
+- If a candidate is returned, it adds recovery audit entries and a recovery event, calls `persistToDisk(recState)`, and returns `recState` without checking whether primary and last-good writes succeeded.
+- If no candidate is found, the loader does set `persistenceBlockedOnCorruption` and returns an emergency in-memory seed without overwriting the unrecovered corrupt state.
+
+For a missing primary:
+
+- The loader attempts last-good/backup recovery.
+- If a candidate is returned, it calls `persistToDisk(recState)` and returns it without checking the persistence outcome.
+- If no candidate is returned, it creates an initial state, calls `persistToDisk(fresh)`, and returns it without checking the persistence outcome. Unlike the corrupt-primary/no-recovery branch, this path does not set `persistenceBlockedOnCorruption`.
+
+**Impact:** startup can expose recovered or newly seeded in-memory state while durable primary/last-good restoration failed. The missing-primary branch also needs an explicit distinction between intentional first initialization and unexpected disappearance of previously existing state; source inspection alone does not establish which situation occurred in any deployment.
+
+### 14.3 Recovery candidate discovery loses diagnostic evidence
+
+In `server/backupManager.ts`:
+
+- `listBackupManifests` reads each `.manifest.json`, accepts a minimal pair of string fields (`id` and `archive_filename`), silently skips malformed/unreadable sidecars, and sorts remaining entries by `created_at` descending.
+- `recoverStateFromBackups` tries `.last-good` first, then listed backup manifests. It catches each archive candidate failure and silently continues to an older candidate.
+- The function returns only the selected recovered state/source/backup ID/verification report, or `null`. It does not return a complete candidate ledger explaining which manifests were skipped, which archives failed and why, or whether candidate discovery was complete.
+- `verifyBackupRestorability` attempts to write `last_verified_at` and `last_verification` back into the backup manifest after verification. That means a recovery verification call is not strictly read-only with respect to backup metadata, even though the state archive itself is being inspected. This metadata write is best-effort and does not fail the verification report if it cannot persist.
+- The previously documented verification/restore double-open and unbounded archive-read behavior also applies when `recoverStateFromBackups` calls `readVerifiedBackupState`.
+
+**Impact:** recovery can succeed using an older valid candidate without preserving a structured explanation of newer rejected candidates. Verification can also update manifest metadata during recovery, so the recovery path needs an explicit read-only verification mode or a separately authorized metadata-write stage.
+
+### 14.4 Required resolution sequence
+
+1. **Hard gate startup migration:** build a detached migration candidate; create and verify the pre-migration backup; if backup creation or verification fails, do not persist the migration or publish it as the writable canonical state. Return a structured recovery-required startup outcome.
+2. **Make startup commit observable:** replace void persistence with a structured result identifying primary commit, last-good commit, verification receipt and failure. Only publish migrated/recovered/seeded state as writable after required durable commit succeeds.
+3. **Separate recovery selection from recovery commit:** candidate discovery and verification must be read-only. A selected candidate remains provisional until restored to primary and last-good with verified commit receipts. If commit fails, enter explicit recovery-required/read-only mode and preserve the candidate for retry.
+4. **Distinguish first run from missing-state incident:** use a durable, independently protected initialization marker or equivalent trusted deployment signal. If the primary disappears after prior initialization and no verified recovery candidate exists, do not silently treat it as a new installation.
+5. **Return a recovery candidate ledger:** record each candidate's source, identity, discovery order, verification result, rejection reason and selected outcome. Do not silently discard malformed manifest or archive diagnostics. Keep sensitive content out of ordinary logs.
+6. **Make verification non-mutating by default:** do not update backup manifests during read-only recovery verification. If verification metadata is desired, commit it only after recovery selection through an explicit, separately checked operation, without changing archive bytes.
+7. **Unify startup state machine:** define explicit outcomes such as `healthy_existing_state`, `migration_backup_blocked`, `migration_commit_failed`, `recovered_and_committed`, `recovered_but_not_committed`, `recovery_unavailable`, and `first_install_initialized`. Gate ordinary writes and remote synchronization according to the outcome.
+8. **Fault-inject every boundary:** pre-migration backup create/verify failure; primary write failure; last-good write failure; corrupt-primary quarantine failure; last-good read/parse/validation failure; newest manifest malformed; newest archive invalid; older candidate success; recovery primary/last-good commit failure; missing-primary first-run versus prior-install marker; verification metadata write disabled; process restart after each boundary.
+
+### 14.5 Acceptance criteria and disposition
+
+- A failed pre-migration backup produces zero writes to canonical primary/last-good and no writable migrated state.
+- A recovered candidate is not reported as restored-and-healthy until primary and last-good commit receipts are verified.
+- Every rejected recovery candidate has a structured reason; older-candidate fallback is visible and deterministic.
+- Read-only recovery verification causes zero writes to backup manifests or archive bytes.
+- Unexpected missing-primary state cannot silently become an ordinary fresh installation.
+- Restart tests prove each state-machine outcome and preserve all original/quarantined evidence.
+- Tests run against isolated synthetic temporary directories and injected adapters only; never use live state or backup paths.
+- Full implementation tests, typechecks and build pass on the exact commit; independent review confirms protected records and backups remain untouched.
+
+**Root cause:** startup migration catches required backup failure and continues; recovery callers do not check persistence success; candidate discovery suppresses rejection diagnostics; verification writes manifest metadata during recovery.
+
+**Safe immediate production fix:** not authorized under the existing no-production-change boundary.
+
+**Actionable alternative:** implement the sequenced startup/recovery state machine using isolated test adapters and structured commit/candidate receipts, then request separate Owner approval for production integration.
+
+**Dependencies:** Owner approval for production code changes; test-only filesystem/backup adapters; explicit first-install signal; supported filesystem durability matrix; integration with the existing persistence and archive remediation contracts.
+
+**Security/data implications:** a failed safety backup can precede migration writes; recovered state may be served from memory without durable restoration; silent fallback obscures why a newer backup was rejected; verification can alter backup manifest metadata. This inspection does not establish that live production data has been lost.
+
+**Status:** source-confirmed supplemental finding documented; no production code, database, live state, backup files, canonical roots, descendants, credentials, permissions or deployment changed. No new RE ID or accepted cycle number assigned pending canonical ledger reconciliation.
