@@ -1,4 +1,5 @@
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -360,6 +361,179 @@ test('governed connection probes enforce user, sector, descendant, and action al
     assert.equal(externalDenied.ok, false);
     assert.equal(externalDenied.channel, undefined);
     assert.ok(externalDenied.evaluation.reasons.some((reason) => reason.includes('External sharing')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+function withPrimaryRenameFailure<T>(
+  dataFile: string,
+  action: () => T
+): { result: T; injected: boolean } {
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected descendant persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    return { result: action(), injected };
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+  }
+}
+
+function makePersistenceIsolationDescendant(
+  id: string,
+  owner: { id: string; display_name: string },
+  sectorId: string
+): DescendantApp {
+  return {
+    id,
+    slug: id,
+    name: id,
+    purpose: 'Synthetic descendant persistence-isolation fixture.',
+    owner_id: owner.id,
+    owner_name: owner.display_name,
+    sector_id: sectorId,
+    parent_descendant_id: null,
+    lineage_path: ['Recursive Earth', 'Persistence Isolation'],
+    generation_number: 1,
+    version: '1.0.0',
+    version_history: [],
+    access_policy: 'sector_scoped',
+    permissions: {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: [],
+    export_locked: true,
+    blueprint_spec: { runtime: 'test', modules: [], security_invariants: [] },
+    created_at: new Date(0).toISOString(),
+    updated_at: new Date(0).toISOString(),
+  };
+}
+
+test('hidden descendant launch stays denied and reports audit persistence failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-launch-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+        security_incidents: unknown[];
+      };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id];
+    const hidden = makePersistenceIsolationDescendant('hidden-launch-persistence', owner, sector.id);
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const beforeIncidents = structuredClone(internal.state.security_incidents);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.launchDescendantContained(hidden.id, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.equal(attempt.result.ok, false, 'hidden descendant launch must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'launch denial must report failed durable audit');
+    assert.match(attempt.result.error || '', /not available to your account/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(internal.state.security_incidents, beforeIncidents);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary durable state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good durable state must remain byte-for-byte unchanged');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('hidden descendant bridge stays denied and rolls back incident state when persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-bridge-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+        security_incidents: unknown[];
+      };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id];
+    const source = makePersistenceIsolationDescendant('hidden-bridge-source-persistence', owner, sector.id);
+    const target = makePersistenceIsolationDescendant('hidden-bridge-target-persistence', owner, sector.id);
+    internal.state.descendants.push(source, target);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const beforeIncidents = structuredClone(internal.state.security_incidents);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.executeInterDescendantBridgeCall(
+        source.id,
+        target.id,
+        'read_public_status',
+        steward
+      )
+    );
+
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.equal(attempt.result.ok, false, 'bridge invocation involving hidden descendants must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'bridge denial must report failed incident persistence');
+    assert.match(attempt.result.error || '', /not available to your account/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed incident audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(internal.state.security_incidents, beforeIncidents, 'failed security incident must be rolled back from memory');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary durable state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good durable state must remain byte-for-byte unchanged');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
