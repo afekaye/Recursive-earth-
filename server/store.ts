@@ -3004,7 +3004,7 @@ export class RecursiveEarthStore {
     password: string;
     permissions: UserPermissions;
     actor: EcosystemUser;
-  }): { ok: boolean; user?: EcosystemUser; error?: string } {
+  }): { ok: boolean; user?: EcosystemUser; error?: string; persistenceFailed?: boolean } {
     const normalized = params.email.trim().toLowerCase();
     if (!normalized || !normalized.includes('@')) {
       return { ok: false, error: 'Valid email is required.' };
@@ -3021,7 +3021,11 @@ export class RecursiveEarthStore {
       `createLoveUser(${normalized})`
     );
     if (!preProvisionBackup) {
-      return { ok: false, error: 'User provisioning aborted because the mandatory pre-operation backup failed.' };
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'User provisioning aborted because the mandatory pre-operation backup failed.',
+      };
     }
 
     const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
@@ -3064,6 +3068,7 @@ export class RecursiveEarthStore {
       }
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'User provisioning was not committed to durable storage.',
       };
     }
@@ -3081,7 +3086,7 @@ export class RecursiveEarthStore {
       new_password?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; user?: EcosystemUser; error?: string } {
+  ): { ok: boolean; user?: EcosystemUser; error?: string; persistenceFailed?: boolean } {
     const target = this.state.users.find((u) => u.id === targetUserId);
     if (!target) return { ok: false, error: 'User not found.' };
 
@@ -3143,7 +3148,11 @@ export class RecursiveEarthStore {
       `updateUserGovernance(${target.email})`
     );
     if (!preGovernanceBackup) {
-      return { ok: false, error: 'User governance update aborted because the mandatory pre-operation backup failed.' };
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'User governance update aborted because the mandatory pre-operation backup failed.',
+      };
     }
     // Keep an in-memory rollback point for this high-impact governance mutation.
     // The pre-operation backup has already succeeded; the commit below must still
@@ -3183,6 +3192,7 @@ export class RecursiveEarthStore {
       }
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'User governance update was not committed to durable storage.',
       };
     }
@@ -6229,7 +6239,7 @@ export class RecursiveEarthStore {
     face: PrimaryEcosystemId,
     label: string,
     owner: EcosystemUser
-  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string } {
+  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may create ecosystem checkpoints.' };
     }
@@ -6274,7 +6284,11 @@ export class RecursiveEarthStore {
     });
     if (!this.persistToDisk()) {
       this.restoreStateAfterFailedPersistence(previousState);
-      return { ok: false, error: this.lastPersistError || 'Checkpoint creation was not committed to durable storage.' };
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Checkpoint creation was not committed to durable storage.',
+      };
     }
     return { ok: true, checkpoint: cp };
   }
