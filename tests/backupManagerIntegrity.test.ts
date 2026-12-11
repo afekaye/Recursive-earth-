@@ -826,3 +826,61 @@ test('AT-45: failed Login Coin persistence restores wallet, ledger, and idempote
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-46: failed verified RECOIN issuance restores wallet balances and ledger', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'verified-recoin-state.json'),
+    backupRoot: path.join(fixture.root, 'verified-recoin-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      users: Array<{ role: string; id: string; email: string; display_name: string }>;
+      recoin_wallets: Array<Record<string, unknown>>;
+      recoin_ledger: Array<Record<string, unknown>>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected verified RECOIN rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.awardVerifiedRecoin({
+      recipient: owner as never,
+      amount: 25,
+      reason: 'AT-46 verified issuance',
+      verified_source_type: 'test_verification',
+      verified_source_id: 'at-46',
+      dedupeKey: 'at-46:verified-issuance',
+      issuance_category: 'earned_coin',
+    });
+    assert.equal(injected, true);
+    assert.equal(result.awardedAmount, 0);
+    assert.equal(result.entry, null);
+    assert.equal(result.persistenceFailed, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed issuance must not change wallets or ledger');
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
