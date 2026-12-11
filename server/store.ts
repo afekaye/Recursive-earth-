@@ -4943,7 +4943,7 @@ export class RecursiveEarthStore {
           allowed: false,
           decision: 'blocked_by_expiration_or_quota',
           reasons: ['The connection operation was not committed to durable storage; retry safely.'],
-          enforced_controls: [...baseEval.enforced_controls, 'Durable usage accounting'],
+          enforced_controls: [...(baseEval.enforced_controls || []), 'Durable usage accounting'],
         },
       };
     }
@@ -5383,6 +5383,7 @@ export class RecursiveEarthStore {
   ): {
     ok: boolean;
     error?: string;
+    persistenceFailed?: boolean;
     payload?: Record<string, unknown>;
   } {
     const sourceDesc = this.getDescendantById(sourceDescId);
