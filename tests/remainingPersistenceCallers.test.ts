@@ -4,12 +4,65 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { validateOfflineMutationAcknowledgements } from '../src/lib/offlineSync.ts';
 import type {
+  OfflineMutation,
   AfekayeSession,
   QuantumExperimentRecord,
   ReverseEngineeringCase,
   UserPermissions,
 } from '../src/types/recursiveEarth.ts';
+
+test('offline reconciliation acknowledgements must match every queued mutation exactly once', () => {
+  const mutation = (id: string, transactionId: string): OfflineMutation => ({
+    id,
+    actor_id: 'owner-test',
+    transaction_id: transactionId,
+    base_revision: 1,
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: id },
+    created_at: new Date(0).toISOString(),
+    label: id,
+  });
+  const queued = [mutation('ack-1', 'tx-ack-1'), mutation('ack-2', 'tx-ack-2')];
+  const valid = [
+    { id: 'ack-1', transaction_id: 'tx-ack-1', status: 'applied', message: 'created' },
+    { id: 'ack-2', transaction_id: 'tx-ack-2', status: 'conflict_review', message: 'review required' },
+  ];
+
+  assert.equal(validateOfflineMutationAcknowledgements(queued, valid).valid, true);
+  assert.equal(validateOfflineMutationAcknowledgements(queued, valid.slice(0, 1)).valid, false);
+  assert.equal(
+    validateOfflineMutationAcknowledgements(queued, [valid[0], valid[0]]).valid,
+    false,
+    'duplicate IDs must not acknowledge two queue entries'
+  );
+  assert.equal(
+    validateOfflineMutationAcknowledgements(queued, [
+      valid[0],
+      { ...valid[1], transaction_id: 'wrong-transaction' },
+    ]).valid,
+    false,
+    'transaction identity must match before queue deletion'
+  );
+  assert.equal(
+    validateOfflineMutationAcknowledgements(queued, [
+      valid[0],
+      { ...valid[1], id: 'unexpected-id' },
+    ]).valid,
+    false,
+    'unexpected IDs must not acknowledge submitted queue entries'
+  );
+  assert.equal(
+    validateOfflineMutationAcknowledgements(queued, [
+      valid[0],
+      { id: 'ack-2', transaction_id: 'tx-ack-2', status: 'applied' },
+    ]).valid,
+    false,
+    'incomplete acknowledgements must preserve the entire batch'
+  );
+});
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-remaining-persistence-'));
