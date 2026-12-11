@@ -758,7 +758,9 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.match(restore, /if \(rollbackVerified\)[\s\S]*?this\.persistenceBlockedOnCorruption = previousBlockedFlag/);
   assert.doesNotMatch(restore, /persistToDisk\(previousState/);
   assert.match(restore, /BACKUP_RESTORE_APPROVED/);
-  assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
+  assert.match(restore, /restoreAuditHistory = JSON\.parse/);
+  assert.match(restore, /const persistenceDiagnostics = \(this\.state\.audit_logs \|\| \[\]\)\.filter/);
+  assert.doesNotMatch(restore, /syncAuditLogToSupabase\(failAudit\)/);
 });
 
 
