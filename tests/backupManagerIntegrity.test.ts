@@ -2834,6 +2834,7 @@ test('AT-93: failed offline descendant replay preserves failure diagnostics and 
   const transactionId = 'at-90-offline-descendant-transaction';
   const mutations = [{
     id: 'at-90-offline-mutation',
+    actor_id: owner.id,
     transaction_id: transactionId,
     endpoint: '/api/descendants',
     method: 'POST',
@@ -2879,6 +2880,7 @@ test('AT-94: failed offline descendant replay remains rejected after reopening t
   const transactionId = 'at-94-offline-descendant-transaction';
   const mutation = [{
     id: 'at-94-offline-mutation',
+    actor_id: owner.id,
     transaction_id: transactionId,
     endpoint: '/api/descendants',
     method: 'POST',
