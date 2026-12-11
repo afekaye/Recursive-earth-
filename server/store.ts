@@ -3053,6 +3053,10 @@ export class RecursiveEarthStore {
     if (!preGovernanceBackup) {
       return { ok: false, error: 'User governance update aborted because the mandatory pre-operation backup failed.' };
     }
+    // Keep an in-memory rollback point for this high-impact governance mutation.
+    // The pre-operation backup has already succeeded; the commit below must still
+    // be durable before success is returned or the profile is synchronized remotely.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
@@ -3066,7 +3070,7 @@ export class RecursiveEarthStore {
       target.password_hash = hashSecret(updates.new_password);
     }
     target.updated_at = new Date().toISOString();
-    this.recordAudit({
+    const governanceAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'USER_GOVERNANCE_UPDATED',
@@ -3076,7 +3080,21 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated permissions/role for ${target.email} (role=${target.role}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      // Preserve the persistence-failure evidence in memory while discarding the
+      // uncommitted governance mutation and its success audit event.
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'User governance update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(governanceAudit);
     void syncProfileToSupabase(this.sanitizeUser(target));
     return { ok: true, user: this.sanitizeUser(target) };
   }
