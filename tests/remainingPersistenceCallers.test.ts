@@ -252,3 +252,31 @@ test('AT-119: desktop preference update throws and restores prior state on local
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-120: BALANCE evaluation rolls back report and reward state when durable commit fails', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as { state: Record<string, unknown> };
+    const beforeDisk = fs.readFileSync(f.dataFile);
+    const beforeReports = ((internals.state.balance_reports as unknown[]) || []).length;
+    const beforeWallets = structuredClone(internals.state.recoin_wallets || []);
+    const attempt = withPrimaryRenameFailure(f.dataFile, () =>
+      f.store.createBalanceComparison(
+        { title: 'AT-120 synthetic', topic: 'Persistence rollback', evaluation_scope: 'individual' },
+        owner
+      )
+    );
+    assert.equal(attempt.injected, true);
+    assert.throws(
+      () => attempt.result,
+      (error: unknown) => Boolean((error as { persistenceFailed?: boolean }).persistenceFailed)
+    );
+    assert.equal(((internals.state.balance_reports as unknown[]) || []).length, beforeReports);
+    assert.deepEqual(internals.state.recoin_wallets || [], beforeWallets);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
