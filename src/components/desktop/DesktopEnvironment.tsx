@@ -1190,7 +1190,7 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
       style={{ background: theme.surfaceStyle }}
     >
       {/* Wallpaper Backdrop with Measured Contrast Scrim */}
-      {!wallpaperFailed && (
+      {theme.wallpaperUrl && !wallpaperFailed && (
         <img
           src={theme.wallpaperUrl}
           alt=""

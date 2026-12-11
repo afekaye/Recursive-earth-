@@ -393,7 +393,8 @@ export type DesktopThemeId =
   | 'sovereign-obsidian'
   | 'quantum-cryostat'
   | 'afekaye-amber'
-  | 'lunar-slate';
+  | 'lunar-slate'
+  | 'earth-heritage';
 
 export interface DesktopUserPreferences {
   theme: DesktopThemeId;
