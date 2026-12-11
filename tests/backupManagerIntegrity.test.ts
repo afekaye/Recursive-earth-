@@ -3280,7 +3280,7 @@ test('AT-99: failed security-incident persistence restores incident and audit st
 });
 
 
-test('AT-114: failed sign-in audit cannot hitchhike on a later successful write after persistence failure', () => {
+test('AT-115: failed sign-in audit cannot hitchhike on a later successful write after persistence failure', () => {
   const fixture = isolatedBackupState();
   const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
   const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'auth-denial-backups') });
@@ -3303,7 +3303,7 @@ test('AT-114: failed sign-in audit cannot hitchhike on a later successful write 
     assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
 
     assert.equal(store.addQuantumExperiment({
-      id: 'at-114-follow-up-experiment',
+      id: 'at-115-follow-up-experiment',
       created_at: new Date().toISOString(),
     } as never), true);
     const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
