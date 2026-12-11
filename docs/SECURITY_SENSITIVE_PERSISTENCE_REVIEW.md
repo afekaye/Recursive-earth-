@@ -68,6 +68,9 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 - The Owner GAME-SECTOR governance route returns the updated module after the unchecked store write.
 - Owner creation-registry lifecycle actions call updateCreationLifecycle; the store ignores the nullable pre-operation backup result, changes related access/governance state and returns success after an unchecked write.
 - Owner RECOIN policy updates similarly ignore the pre-operation backup result and return the updated policy after unchecked persistence.
+- PATCH /api/owner/creation-registry/:sourceId returns success after updateCreationLifecycle even though its pre-operation backup result and final persistence result are unchecked.
+- PATCH /api/owner/recoin/policy returns the policy immediately after the unchecked backup and persistence calls.
+- POST /api/governance/connections/:id/probe returns HTTP 200 for an allowed probe after the unchecked usage_count write.
 
 The exact routes should be rechecked if their source revision changes; this document is anchored to the source baseline above.
 
