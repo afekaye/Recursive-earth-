@@ -410,7 +410,16 @@ test('AT-124: SSRF guard remains fail-closed when its security audit cannot be d
     assert.equal(attempt.result.allowed, false);
     assert.equal(attempt.result.decision, 'blocked_by_ssrf_guard');
     assert.match(attempt.result.reasons.join(' '), /private-network SSRF boundary/);
-    assert.deepEqual(internals.state.audit_logs || [], beforeAudit);
+    const afterAudit = (internals.state.audit_logs || []) as Array<{ event_type: string }>;
+    assert.deepEqual(
+      afterAudit.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit
+    );
+    assert.ok(
+      afterAudit.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'failed audit commit must retain the persistence failure diagnostic'
+    );
+    assert.equal(afterAudit.some((entry) => entry.event_type === 'CONNECTION_SSRF_BLOCKED'), false);
     assert.deepEqual(fs.readFileSync(f.dataFile), beforeDisk);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
