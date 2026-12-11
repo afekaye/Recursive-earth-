@@ -970,3 +970,70 @@ test('unauthorized descendant policy edit stays denied and reports audit persist
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('hidden descendant gateway denial reports failed durable audit persistence', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-gateway-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+      };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    const visibleSector = internal.state.sectors.find((sector) =>
+      sector.access_policy !== 'owner_only' && sector.status !== 'archived'
+    );
+    assert.ok(ownerOnlySector && visibleSector, 'seeded visible and Owner-only sectors must exist');
+    visibleSector.allowed_user_ids = [...new Set([...visibleSector.allowed_user_ids, steward.id])];
+    const hidden = makePersistenceIsolationDescendant(
+      'hidden-gateway-audit-persistence',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.evaluateConnectionRequest({
+        direction: 'internal_to_internal',
+        source_kind: 'core_sector',
+        source_id: visibleSector.id,
+        target_kind: 'descendant_app',
+        target_id: hidden.id,
+      }, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'hidden-target denial must attempt a durable audit');
+    assert.equal(attempt.result.allowed, false, 'hidden descendant must remain inaccessible');
+    assert.equal(attempt.result.decision, 'blocked_by_descendant_isolation');
+    assert.equal(attempt.result.persistenceFailed, true, 'connection evaluation must expose failed denial-audit persistence');
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
