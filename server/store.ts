@@ -3406,16 +3406,17 @@ export class RecursiveEarthStore {
         // Owner-only is an authority boundary, not merely a visibility default:
         // creators must not regain access through the self-owned shortcut.
         if (d.access_policy === 'owner_only') return false;
+        if (d.access_policy === 'sector_scoped') {
+          // Sector-scoped descendants inherit the complete sector visibility
+          // decision even for their creator; ownership must not bypass a later
+          // sector restriction, archive, or removal from allowed_user_ids.
+          // A missing or invisible sector must fail closed.
+          return visibleSectorIds.has(d.sector_id);
+        }
         if (user.role === 'restricted') {
           return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
         }
         if (d.owner_id === user.id) return true;
-        if (d.access_policy === 'sector_scoped') {
-          // Sector-scoped descendants inherit the complete sector visibility
-          // decision, including archived/owner-only status and allowed_user_ids.
-          // A missing or invisible sector must fail closed.
-          return visibleSectorIds.has(d.sector_id);
-        }
         return true;
       })
       .map((d) => this.sanitizeDescendantForActor(d, user));
