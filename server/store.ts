@@ -4964,6 +4964,7 @@ export class RecursiveEarthStore {
     userId: string,
     patch: Partial<DesktopUserPreferences>
   ): DesktopUserPreferences {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     if (!this.state.desktop_preferences) {
       this.state.desktop_preferences = {};
@@ -4997,7 +4998,12 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
     this.state.desktop_preferences[userId] = next;
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw new Error(
+        this.lastPersistError || 'Desktop preference update was not committed to durable storage.'
+      );
+    }
     return next;
   }
 
