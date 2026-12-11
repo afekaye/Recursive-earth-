@@ -2519,7 +2519,11 @@ export class RecursiveEarthStore {
           quarantined_file: quarantined?.filename ?? null,
           details: `Recovered from ${recovered.source}${recovered.backupId ? ` (${recovered.backupId})` : ''} after quarantining corrupt state file.`,
         };
-        this.persistToDisk(recState);
+        if (!this.persistToDisk(recState)) {
+          throw new Error(
+            `Startup recovery after corruption could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+          );
+        }
         return recState;
       }
 
