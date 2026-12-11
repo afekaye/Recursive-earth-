@@ -63,7 +63,7 @@ These are source-confirmed ordering/contract risks at the cited revision. They d
 - POST /api/auth/logout clears the archive cookie even though server-side revocation has no success/failure result. Cookie clearing is not equivalent to invalidating a copied bearer token.
 - POST /api/owner/users returns HTTP 201 whenever createLoveUser reports ok; it does not independently verify identity, wallet and audit commit.
 - PATCH /api/owner/users/:id returns the updated user whenever updateUserGovernance reports ok; it does not independently verify persistence.
-- PATCH /api/sectors/:id (Owner governance) trusts updateSector's returned sector and does not verify the local commit before remote sync.
+- PATCH /api/owner/sectors/:id trusts updateSector's returned sector and does not verify the local commit before remote sync.
 - PATCH /api/owner/policies returns the new policies and hardware profiles immediately after updatePolicies.
 - PATCH /api/owner/ip-protection/policy returns the updated policy immediately.
 - DELETE /api/owner/ip-protection/exceptions/:id returns HTTP 200 when revokeIpException returns true, which is currently independent of persistence success.
