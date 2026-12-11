@@ -128,6 +128,17 @@ interface StoredUser extends EcosystemUser {
   password_hash: string | null;
 }
 
+interface OfflineMutationReceipt {
+  transaction_id: string;
+  actor_id: string;
+  request_fingerprint: string;
+  status: 'applied';
+  message: string;
+  current_revision: number;
+  descendant_id: string | null;
+  committed_at: string;
+}
+
 interface RecursiveEarthState {
   owner_email: string;
   owner_claimed: boolean;
@@ -163,6 +174,7 @@ interface RecursiveEarthState {
   sponsorship_records?: SponsorshipRecord[];
   sync_revisions?: Record<string, number>;
   processed_tx_ids?: string[];
+  processed_tx_receipts?: OfflineMutationReceipt[];
   creation_overrides?: Record<
     string,
     {
@@ -186,6 +198,24 @@ interface RecursiveEarthState {
   awarded_login_session_ids?: string[];
   sync_conflicts?: HydrationConflictRecord[];
   displaced_checkpoint_archives?: DisplacedCheckpointArchiveMeta[];
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function offlineMutationFingerprint(mutation: OfflineMutation): string {
+  return crypto.createHash('sha256').update(stableJson({
+    endpoint: mutation.endpoint,
+    method: mutation.method,
+    base_revision: mutation.base_revision ?? null,
+    payload: mutation.payload ?? {},
+  })).digest('hex');
 }
 
 const DEFAULT_OWNER_EMAIL = 'oladepobabatunde16@gmail.com';
@@ -1316,6 +1346,7 @@ function createInitialState(): RecursiveEarthState {
     sponsorship_records: createDefaultSponsorshipRecords(now, ownerEmail),
     sync_revisions: { descendants: 1 },
     processed_tx_ids: [],
+    processed_tx_receipts: [],
     creation_overrides: {},
     ucre_records: [],
     negative_challenges: [],
@@ -2402,6 +2433,10 @@ export class RecursiveEarthStore {
           }
           if (!Array.isArray(parsed.processed_tx_ids)) {
             parsed.processed_tx_ids = [];
+            dirty = true;
+          }
+          if (!Array.isArray(parsed.processed_tx_receipts)) {
+            parsed.processed_tx_receipts = [];
             dirty = true;
           }
           if (!parsed.creation_overrides) {
@@ -8224,12 +8259,14 @@ export class RecursiveEarthStore {
       message: string;
       current_revision: number;
       persistence_failed?: boolean;
+      receipt?: OfflineMutationReceipt;
     }[];
     current_revision: number;
     audit_persisted?: boolean;
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
+    if (!Array.isArray(this.state.processed_tx_receipts)) this.state.processed_tx_receipts = [];
     const results: {
       id: string;
       transaction_id: string;
@@ -8237,6 +8274,7 @@ export class RecursiveEarthStore {
       message: string;
       current_revision: number;
       persistence_failed?: boolean;
+      receipt?: OfflineMutationReceipt;
     }[] = [];
 
     if (!Array.isArray(mutations) || mutations.length === 0) {
@@ -8307,13 +8345,26 @@ export class RecursiveEarthStore {
       }
 
       if (processedSet.has(txId)) {
-        results.push({
-          id: m.id,
-          transaction_id: txId,
-          status: 'already_applied_idempotent',
-          message: 'Mutation already applied previously (idempotent replay prevented duplicate).',
-          current_revision: serverRev,
-        });
+        const receipt = this.state.processed_tx_receipts?.find((item) => item.transaction_id === txId);
+        if (receipt && receipt.request_fingerprint !== offlineMutationFingerprint(m)) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'conflict_review',
+            message: 'Transaction ID was already committed with a different request payload; reuse is blocked for Owner review.',
+            current_revision: serverRev,
+            receipt,
+          });
+        } else {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'already_applied_idempotent',
+            message: receipt?.message || 'Mutation already applied previously (legacy idempotency marker; original receipt unavailable).',
+            current_revision: receipt?.current_revision ?? serverRev,
+            ...(receipt ? { receipt } : {}),
+          });
+        }
         continue;
       }
 
@@ -8382,6 +8433,23 @@ export class RecursiveEarthStore {
           }
           this.state.processed_tx_ids.unshift(txId);
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
+          const appliedMessage = m.endpoint === '/api/descendants'
+            ? `Synced "${out.descendant?.name}".`
+            : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.`;
+          const receipt: OfflineMutationReceipt = {
+            transaction_id: txId,
+            actor_id: actor.id,
+            request_fingerprint: offlineMutationFingerprint(m),
+            status: 'applied',
+            message: appliedMessage,
+            current_revision: this.state.sync_revisions?.descendants || serverRev,
+            descendant_id: out.descendant?.id || null,
+            committed_at: new Date().toISOString(),
+          };
+          this.state.processed_tx_receipts = [
+            receipt,
+            ...(this.state.processed_tx_receipts || []).filter((item) => item.transaction_id !== txId),
+          ].slice(0, 2000);
           const committed = this.persistToDisk();
 
           if (!committed) {
@@ -8409,11 +8477,9 @@ export class RecursiveEarthStore {
               id: m.id,
               transaction_id: txId,
               status: 'applied',
-              message:
-                m.endpoint === '/api/descendants'
-                  ? `Synced "${out.descendant?.name}".`
-                  : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.`,
-              current_revision: this.state.sync_revisions?.descendants || serverRev,
+              message: receipt.message,
+              current_revision: receipt.current_revision,
+              receipt,
             });
           }
         } else {
