@@ -343,3 +343,57 @@ test('AT-35: failed user-governance persistence rolls back memory and suppresses
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-36: failed global-policy persistence rolls back policy and hardware capability state', () => {
+  const fixture = isolatedBackupState();
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(fixture.root, 'policy-commit-state.json'),
+    backupRoot: path.join(fixture.root, 'policy-commit-backups'),
+  });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      policies: Record<string, unknown>;
+      hardware_profiles: Array<Record<string, unknown>>;
+      users: Array<{ role: string; id: string; email: string }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  internals.createPreOperationBackup = () => ({ id: 'test-pre-operation-backup' });
+  const owner = internals.state.users.find((user) => user.role === 'owner');
+  assert.ok(owner);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(internals.dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === internals.dataFile) {
+        injected = true;
+        const error = new Error('Injected policy primary rename failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(
+      () => store.updatePolicies({ allow_quantum_hardware_connectors: true }, owner as never),
+      /Injected policy primary rename failure/
+    );
+
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'policy and hardware profile state must be rolled back');
+    assert.deepEqual(fs.readFileSync(internals.dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
