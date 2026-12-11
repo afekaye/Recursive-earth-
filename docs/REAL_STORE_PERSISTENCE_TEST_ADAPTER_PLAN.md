@@ -121,6 +121,38 @@ Guardrails:
 - For each injected failure, assert no dependent profile/policy/audit remote call occurs before the local commit; test the exact HTTP response and fresh-store restart behavior.
 - Use synthetic users, random synthetic SIDs and isolated temporary directories only. Never use real Owner credentials, live bearer tokens, production IP exceptions, live connection channels, production OS profiles, or real Supabase rows.
 
+
+### F. RECOIN, value registry and LOVE contribution transactions (synthetic only)
+
+- Award and login reward: fail primary and last-good writes independently; assert wallet balance, ledger, login-session dedupe, cooldown and audit are all-or-none. A method must not return an effective awarded amount when commit is not verified.
+- Transfer: assert source debit, destination credit, transfer ledger entry, audit and idempotency receipt commit as one transaction; inject failure at each write boundary and restart a fresh store.
+- Retry an ambiguous transfer result with the same synthetic transaction ID; assert no duplicate debit/credit/ledger event.
+- LOVE contribution: inject failure in the nested reward and final contribution write. Assert no reward-only or contribution-only partial state; the linked wallet, RECOIN ledger, value registry, ULVEES exchange, LOVE contribution and audit are one committed unit.
+- Keep peer-transfer, Owner authorization, frozen wallet, earned-vs-generosity, daily cap, anti-gaming and approval policies unchanged. Use synthetic fixtures only; never issue or transfer production RECOIN.
+
+### G. Checkpoint restore and displaced-record archive
+
+- Mandatory pre-restore backup failure means no state, seal, revision, wallet, UCRE or descendant mutation.
+- On forced restore, inject displaced-archive creation failure and each subsequent state commit failure.
+- If the displaced archive was durably written but the state commit fails, preserve it as a discoverable orphan with operation ID and reconciliation evidence; do not delete it automatically and do not report restore success.
+- Inject primary/last-good split failure; a fresh store must select only a verified committed generation.
+- Verify detached candidate state and descendant seals are published only after commit; ensure protected root/descendant fixtures are excluded from mutation.
+
+### H. Offline reconciliation partial-batch and replay behavior
+
+- Use two eligible synthetic mutations with the first commit succeeding and the second failing. Assert explicit per-item applied/error outcomes and no false all-batch success.
+- Retry the batch: the first item is recognized as already committed; only the failed item is eligible to apply.
+- Ensure each committed mutation and its processed transaction receipt are one durable transaction; no remote acknowledgement or applied result before commit.
+- Assert final audit counts and summaries describe committed outcomes, not merely attempted result count.
+- Test processed-receipt retention against configured maximum offline queue age and retry horizon; do not prune receipts until the horizon is proven safe.
+
+### I. Encrypted restore, creation lifecycle and passkey metadata
+
+- Encrypted restore: inject primary write, primary readback, last-good write, last-good readback, memory publication and rollback failures. Verify exact original bytes or recovery-required mode; no success-shaped result on uncertainty.
+- Verify the promoted last-good file by independent readback and digest before success. Confirm failure audit is locally committed/outboxed before any remote audit delivery.
+- Creation lifecycle: fail mandatory pre-operation backup and assert zero creation override, game module, OS profile or descendant-policy mutation.
+- Owner passkey metadata registration/removal: inject persistence failure and assert no success result; removal must have a durable audit event. Confirm tests never use raw biometric material and metadata operations are not treated as WebAuthn enrollment.
+
 ## 5. Crash and durability boundaries
 
 Test separately:
