@@ -1046,7 +1046,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const launchOut = store.launchDescendantContained(id, user);
     if (!launchOut.ok || !launchOut.launch) {
-      res.status(403).json({ error: launchOut.error || 'Descendant launch denied.' });
+      res.status(launchOut.persistenceFailed ? 409 : 403).json({ error: launchOut.error || 'Descendant launch denied.' });
       return;
     }
 
@@ -1074,7 +1074,7 @@ async function startServer() {
     );
 
     if (!gwEval.allowed) {
-      res.status(403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
+      res.status(gwEval.persistenceFailed ? 409 : 403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
       return;
     }
 
