@@ -192,3 +192,25 @@ test('AT-31: creation lifecycle mutation is rejected before applying overrides w
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('AT-32: startup migration leaves the original state bytes unchanged when pre-migration backup fails', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+    const candidate = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    candidate.owner_email = 'invalid-owner-email';
+    const originalCandidateBytes = Buffer.from(JSON.stringify(candidate, null, 2));
+    fs.writeFileSync(dataFile, originalCandidateBytes);
+
+    const backupRootBlocker = path.join(fixture.root, 'backup-root-is-a-file');
+    fs.writeFileSync(backupRootBlocker, 'not a directory');
+
+    assert.throws(
+      () => new RecursiveEarthStore({ dataFile, backupRoot: backupRootBlocker }),
+      /Startup migration blocked because mandatory pre-migration backup failed/
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), originalCandidateBytes);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
