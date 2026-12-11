@@ -381,6 +381,83 @@ test('owner-only descendants remain inaccessible to their non-Owner creator', ()
   }
 });
 
+test('sector-scoped descendant creators lose direct-ID mutation access when sector visibility is revoked', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-sector-scoped-mutation-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const descendant = makePersistenceIsolationDescendant(
+      'sector-scoped-creator-mutation-isolation',
+      steward,
+      sector.id
+    );
+    descendant.access_policy = 'sector_scoped';
+    internal.state.descendants.push(descendant);
+
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      true,
+      'the creator may mutate the descendant while its sector remains visible'
+    );
+
+    sector.allowed_user_ids = [owner.id];
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'revoking sector visibility must remove the descendant from the creator’s visible set'
+    );
+
+    const deniedEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Attempt after sector access revocation.' },
+      steward
+    );
+    assert.equal(deniedEvolution.ok, false, 'direct-ID evolution must not bypass revoked sector visibility');
+    assert.equal(descendant.version, '1.0.0', 'denied evolution must leave the version unchanged');
+
+    const deniedPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      steward
+    );
+    assert.equal(deniedPolicyChange.ok, false, 'direct-ID policy edits must not bypass revoked sector visibility');
+    assert.equal(descendant.access_policy, 'sector_scoped', 'denied policy edit must preserve the sector-scoped policy');
+
+    const ownerEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Original Owner authority remains intact.' },
+      owner
+    );
+    assert.equal(ownerEvolution.ok, true, 'Original Owner must retain evolution authority over hidden descendants');
+    const ownerPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      owner
+    );
+    assert.equal(ownerPolicyChange.ok, true, 'Original Owner must retain policy authority over hidden descendants');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('owner-only descendants cannot be evolved or have policy changed by their non-Owner creator', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-only-mutations-'));
   try {
