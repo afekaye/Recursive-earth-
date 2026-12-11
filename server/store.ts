@@ -2939,11 +2939,26 @@ export class RecursiveEarthStore {
     return this.state.revoked_session_ids.includes(sid);
   }
 
-  public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
+  public revokeSession(sid: string): boolean {
+    if (!sid.trim()) return false;
+    if (this.state.revoked_session_ids.includes(sid)) return true;
+
+    const previousState = structuredClone(this.state);
+    this.state.revoked_session_ids.push(sid);
+    if (!this.persistToDisk()) {
+      // Keep the failed-write diagnostic, but do not leave an uncommitted
+      // revocation active in memory when the durable commit did not succeed.
+      const failureAudit = this.state.audit_logs.find(
+        (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return false;
     }
+    return true;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
