@@ -445,7 +445,7 @@ test('AT-125: external-integration policy denial remains fail-closed when its au
     const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.evaluateConnectionRequest({
       direction: 'internal_to_external',
       source_kind: 'core_sector',
-      source_id: 'synthetic-source-sector',
+      source_id: '20000000-0000-4000-8000-000000000004',
       target_kind: 'external_service',
       target_id: 'at-125-external-target',
       external_uri: 'https://example.invalid/service',
@@ -481,7 +481,7 @@ test('AT-126: external-sharing permission denial remains fail-closed when its au
     const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.evaluateConnectionRequest({
       direction: 'internal_to_external',
       source_kind: 'core_sector',
-      source_id: 'synthetic-source-sector',
+      source_id: '20000000-0000-4000-8000-000000000004',
       target_kind: 'external_service',
       target_id: 'at-126-external-target',
       external_uri: 'https://example.invalid/service',
