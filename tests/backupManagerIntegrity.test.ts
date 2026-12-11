@@ -998,3 +998,151 @@ test('AT-48: successful session revocation survives store restart and is idempot
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-49: failed connection-channel governance update restores permissions and does not report success', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'connection-governance-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'connection-governance-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      connection_channels: Array<{ id: string; status: string }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const channel = internals.state.connection_channels[0];
+  assert.ok(channel);
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected connection governance commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.updateConnectionChannelStatus(channel.id, { status: 'revoked' }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected connection governance commit failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'channel permissions and success audit must roll back together');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-50: failed IP exception grant is rolled back and cannot report success', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'ip-grant-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'ip-grant-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      ip_exceptions: Array<{ id: string; revoked: boolean }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const target = store.listUsersForOwner().find((user) => user.role !== 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected IP exception grant failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.grantIpException({
+      user_id: target.id,
+      scope: 'descendant_manifest',
+      justification: 'AT-50 persistence failure injection',
+      hours_valid: 1,
+    }, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected IP exception grant failure/);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'exception grant and success audit must roll back together');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-51: failed IP exception revocation restores the prior access exception', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'ip-revoke-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'ip-revoke-backups') });
+  const internals = store as unknown as {
+    dataFile: string;
+    state: {
+      ip_exceptions: Array<{ id: string; revoked: boolean }>;
+      audit_logs: Array<{ id: string; event_type: string }>;
+    };
+  };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const target = store.listUsersForOwner().find((user) => user.role !== 'owner')!;
+  const granted = store.grantIpException({
+    user_id: target.id,
+    scope: 'descendant_manifest',
+    justification: 'AT-51 setup',
+    hours_valid: 1,
+  }, owner);
+  assert.equal(granted.ok, true);
+  const exceptionId = granted.exception!.id;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected IP exception revoke failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const result = store.revokeIpException(exceptionId, owner);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /Injected IP exception revoke failure/);
+    assert.equal(internals.state.ip_exceptions.find((item) => item.id === exceptionId)?.revoked, false);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before, 'failed revocation must preserve the active exception and omit success audit');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
