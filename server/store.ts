@@ -8681,6 +8681,7 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(actor)) {
       throw new Error('RECOIN access requires explicit Owner-granted permission.');
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     const item: UniversalValueRegistryItem = {
@@ -8704,7 +8705,13 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
     this.state.value_registry.unshift(item);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'Value asset was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
     return item;
   }
 
