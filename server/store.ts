@@ -3510,6 +3510,26 @@ export class RecursiveEarthStore {
       if (!parent) {
         return { ok: false, error: 'Parent descendant not found.' };
       }
+      if (
+        actor.role !== 'owner' &&
+        parent.owner_id !== actor.id &&
+        !this.listDescendantsForUser(actor).some((visible) => visible.id === parent.id)
+      ) {
+        this.recordAuditDurably({
+          actor_id: actor.id,
+          actor_email: actor.email,
+          event_type: 'DESCENDANT_PARENT_VISIBILITY_DENIED',
+          severity: 'warning',
+          resource_type: 'descendant',
+          resource_id: parent.id,
+          outcome: 'denied',
+          details: 'Non-Owner descendant creation was blocked because the parent descendant is not visible to the actor.',
+        });
+        return {
+          ok: false,
+          error: 'You do not have access to derive a descendant from the selected parent.',
+        };
+      }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
         if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
           this.recordAuditDurably({
