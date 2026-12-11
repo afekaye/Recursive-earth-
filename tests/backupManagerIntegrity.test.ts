@@ -2428,3 +2428,44 @@ test('AT-83: failed reinvestment commit does not retain an uncommitted allocatio
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-84: failed value asset registration throws a persistence failure and restores the registry', () => {
+  const fixture = isolatedBackupState();
+  const dataFile = path.join(fixture.root, 'value-registry-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(fixture.root, 'value-registry-backups') });
+  const internals = store as unknown as { state: { audit_logs: Array<{ event_type: string }> } };
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const beforeState = JSON.stringify(internals.state);
+  const beforePrimary = fs.readFileSync(dataFile);
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected value registry commit failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    assert.throws(() => store.registerValueAsset({
+      title: 'AT-84 synthetic value asset',
+      asset_kind: 'creation',
+      valuation_units: 10,
+      valuation_method: 'Synthetic isolated valuation',
+      evidence: ['Failure injection only.'],
+    }, owner), (error: Error & { persistenceFailed?: boolean }) => error.persistenceFailed === true);
+    assert.equal(injected, true);
+    const after = JSON.parse(JSON.stringify(internals.state));
+    const before = JSON.parse(beforeState);
+    assert.ok(after.audit_logs.some((entry: { event_type: string }) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    assert.deepEqual(after, before);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
