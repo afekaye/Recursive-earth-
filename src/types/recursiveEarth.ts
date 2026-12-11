@@ -487,10 +487,12 @@ export interface ConnectionEvaluationResult {
     | 'blocked_by_user_permission'
     | 'blocked_by_ssrf_guard'
     | 'blocked_by_channel_revocation'
-    | 'blocked_by_expiration_or_quota';
+    | 'blocked_by_expiration_or_quota'
+    | 'blocked_by_persistence';
   reasons: string[];
   enforced_controls: string[];
   evaluated_at: string;
+  persistenceFailed?: boolean;
 }
 
 export interface DescendantRuntimeLaunch {
