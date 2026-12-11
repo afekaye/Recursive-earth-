@@ -793,7 +793,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.updateDescendantPolicy(id, req.body ?? {}, user);
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json(result);
       return;
     }
     res.json({ descendant: result.descendant });
