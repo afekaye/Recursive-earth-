@@ -166,7 +166,8 @@ Use synthetic state and a single test transaction. Preserve all current Owner, p
 - `restoreEcosystemCheckpoint`: inject state-commit failure after a forced displaced-record archive succeeds; retain prior published state, preserve the archive and mark it for reconciliation without auto-deleting it.
 - `reconcileOfflineMutations`: test per-mutation primary/last-good failure, fresh-store restart, processed transaction receipts and final batch-audit failure; response must distinguish exactly which mutation receipts committed.
 - Owner passkey metadata registration/removal: failure must not return success or alter the durable metadata list.
-- Simulate more than 300 award entries and prove that an old dedupe key and same-day amount remain visible to the authoritative accounting/index even when a reader requests a bounded page. Test a 300-entry legacy window that would otherwise drop this evidence.\n- Use only synthetic wallet IDs, synthetic actors, synthetic checkpoints and temporary directories. Do not enable issuance/transfers, access real balances or use real backups/credentials.
+- Simulate more than 300 award entries and prove that an old dedupe key and same-day amount remain visible to the authoritative accounting/index even when a reader requests a bounded page. Test a 300-entry legacy window that would otherwise drop this evidence.
+- Use only synthetic wallet IDs, synthetic actors, synthetic checkpoints and temporary directories. Do not enable issuance/transfers, access real balances or use real backups/credentials.
 
 ## 5. Crash and durability boundaries
 
