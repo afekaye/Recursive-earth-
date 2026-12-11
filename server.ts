@@ -2005,8 +2005,8 @@ async function startServer() {
   app.post('/api/owner/ip-protection/isolations/:key/clear', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const key = Array.isArray(req.params.key) ? req.params.key[0] : req.params.key;
-    const ok = store.clearActorIsolation(decodeURIComponent(key), owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.clearActorIsolation(decodeURIComponent(key), owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   app.post('/api/owner/ip-protection/exceptions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
