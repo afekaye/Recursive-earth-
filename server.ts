@@ -1014,7 +1014,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const action = req.body?.action === 'write' ? 'write' : 'read';
     const out = store.invokeGovernedChannelProbe(id, action, user);
-    res.status(out.ok ? 200 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
   });
 
   // Contained Descendant Compute Bridge — strictly mediated by Connection Governance Gateway
