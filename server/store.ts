@@ -8848,7 +8848,7 @@ export class RecursiveEarthStore {
   public transferRecoin(
     input: { to_wallet_id: string; amount: number; note: string },
     actor: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
@@ -8933,6 +8933,7 @@ export class RecursiveEarthStore {
       }
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'RECOIN transfer was not committed to durable storage.',
       };
     }
