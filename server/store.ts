@@ -5742,6 +5742,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may reconfigure ecosystem faces.' };
     }
+    const previousState = structuredClone(this.state);
     const configs = this.getEcosystemConfigs();
     const target = configs[face];
     if (!target) return { ok: false, error: 'Invalid ecosystem face.' };
@@ -5769,7 +5770,7 @@ export class RecursiveEarthStore {
     }
     target.updated_at = new Date().toISOString();
 
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'DUAL_ECOSYSTEM_CONFIG_UPDATED',
@@ -5779,7 +5780,13 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated ${face.toUpperCase()} ecosystem (status=${target.status}, cpu=${target.cpu_quota_pct}%, mem=${target.memory_quota_mb}MB).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Ecosystem configuration was not committed to durable storage.',
+      };
+    }
     return { ok: true, config: target };
   }
 
