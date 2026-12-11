@@ -2641,17 +2641,27 @@ export class RecursiveEarthStore {
       return true;
     } catch (err) {
       const originalMessage = err instanceof Error ? err.message : 'Atomic persistence write failed.';
-      let rollbackError: string | null = null;
-      try {
-        if (primaryWriteAttempted && primarySnapshot) restoreFile(this.dataFile, primarySnapshot);
-        if (lastGoodWriteAttempted && lastGoodSnapshot) restoreFile(this.lastGoodFile, lastGoodSnapshot);
-      } catch (rollbackErr) {
-        rollbackError = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
+      const rollbackErrors: string[] = [];
+      if (primaryWriteAttempted && primarySnapshot) {
+        try {
+          restoreFile(this.dataFile, primarySnapshot);
+        } catch (rollbackErr) {
+          rollbackErrors.push(`primary: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`);
+        }
+      }
+      if (lastGoodWriteAttempted && lastGoodSnapshot) {
+        try {
+          restoreFile(this.lastGoodFile, lastGoodSnapshot);
+        } catch (rollbackErr) {
+          rollbackErrors.push(`last-good: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`);
+        }
+      }
+      if (rollbackErrors.length > 0) {
         this.persistenceBlockedOnCorruption = true;
       }
 
-      const msg = rollbackError
-        ? `${originalMessage}; exact-file rollback failed: ${rollbackError}. Persistence is now blocked pending recovery.`
+      const msg = rollbackErrors.length > 0
+        ? `${originalMessage}; exact-file rollback failed (${rollbackErrors.join('; ')}). Persistence is now blocked pending recovery.`
         : `${originalMessage}; original persistence files were restored.`;
       this.lastPersistError = msg;
       if (this.state) {
