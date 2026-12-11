@@ -529,7 +529,7 @@ export function verifyBackupRestorability(
   }
 
   let rawBuf: Buffer | null = null;
-  if (gzBuf && archiveChecksumOk) {
+  if (gzBuf && archiveChecksumOk && manifest) {
     try {
       rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
       if (rawBuf.length !== manifest.raw_bytes) {
