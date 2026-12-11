@@ -435,7 +435,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay',
         },
@@ -443,6 +443,25 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       owner
     );
     assert.equal(replay.results[0].status, 'already_applied_idempotent');
+
+    const alteredPayloadReplay = store.reconcileOfflineMutations(
+      [{
+        id: 'mut-1-altered', actor_id: owner.id, transaction_id: txId,
+        base_revision: startRev, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Different payload under reused transaction ID' },
+        created_at: new Date().toISOString(), label: 'Altered replay',
+      }],
+      owner
+    );
+    assert.equal(alteredPayloadReplay.results[0].status, 'conflict_review', 'reused transaction ID with a different payload must not be treated as an idempotent replay');
+
+    const internals = store as unknown as {
+      state: { processed_tx_ids: string[]; offline_tx_receipts: Record<string, { request_fingerprint: string }> };
+      persistToDisk: () => boolean;
+    };
+    internals.state.processed_tx_ids = Array.from({ length: 2000 }, (_, index) => `legacy-window-${index}`);
+    assert.ok(internals.state.offline_tx_receipts[txId]?.request_fingerprint);
+    assert.equal(internals.persistToDisk(), true, 'evicted hot-window state and durable receipt must persist');
 
     const reloadedStore = new RecursiveEarthStore({ dataFile, backupRoot });
     const replayAfterRestart = reloadedStore.reconcileOfflineMutations(
@@ -454,14 +473,25 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay after restart',
         },
       ],
       owner
     );
-    assert.equal(replayAfterRestart.results[0].status, 'already_applied_idempotent');
+    assert.equal(replayAfterRestart.results[0].status, 'already_applied_idempotent', 'durable receipt must survive restart and legacy-window eviction');
+
+    const alteredAfterRestart = reloadedStore.reconcileOfflineMutations(
+      [{
+        id: 'mut-1-altered-restart', actor_id: owner.id, transaction_id: txId,
+        base_revision: startRev, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Altered after restart' },
+        created_at: new Date().toISOString(), label: 'Altered after restart',
+      }],
+      owner
+    );
+    assert.equal(alteredAfterRestart.results[0].status, 'conflict_review', 'durable receipt must reject a changed request after restart');
 
     // Stale base_revision returns conflict_review
     const conflictOut = reloadedStore.reconcileOfflineMutations(
