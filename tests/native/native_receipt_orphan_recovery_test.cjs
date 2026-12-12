@@ -65,7 +65,37 @@ async function main() {
     for (const name of files) assert.ok(after.includes(name), name + ' must be retained');
     assert.ok(!report.artifacts.some(item => item.name === files[7]), 'unrelated files are not archive candidates');
     assert.ok(!after.includes('.receipt-writer.lock'), 'inventory releases the native writer lock');
-    process.stdout.write('PASS: locked native orphan inventory verifies manifest authority and retains every candidate without deletion\n');
+    // Inject failures at every read-only inventory boundary. Candidate artifacts
+    // must remain untouched and the native writer lock must always be released.
+    const originalUnlink = archive.root.unlinkAsync.bind(archive.root);
+    const originalRmdir = archive.root.rmdirAsync.bind(archive.root);
+    archive.root.unlinkAsync = async name => {
+      if (files.includes(name)) throw new Error('candidate_unlink_forbidden');
+      return originalUnlink(name);
+    };
+    archive.root.rmdirAsync = async name => {
+      if (files.includes(name)) throw new Error('candidate_rmdir_forbidden');
+      return originalRmdir(name);
+    };
+    const faultPoints = [
+      'before_orphan_inventory_verify',
+      'after_orphan_inventory_verify',
+      'before_orphan_inventory_list',
+      'after_orphan_inventory_list',
+      'before_orphan_inventory_manifest_recheck',
+      'after_orphan_inventory_manifest_recheck'
+    ];
+    for (const point of faultPoints) {
+      archive.fault = async current => { if (current === point) throw new Error('injected:' + point); };
+      await assert.rejects(() => archive.inspectOrphans(), new RegExp('injected:' + point));
+      const retained = await archive.root.listAsync();
+      for (const name of files) assert.ok(retained.includes(name), point + ' must retain ' + name);
+      assert.ok(!retained.includes('.receipt-writer.lock'), point + ' must release writer lock');
+    }
+    archive.fault = undefined;
+    archive.root.unlinkAsync = originalUnlink;
+    archive.root.rmdirAsync = originalRmdir;
+    process.stdout.write('PASS: locked orphan inventory remains read-only under injected verify/list/recheck failures; all candidates retained and lock released\\n');
   } finally {
     if (archive) await archive.close();
     fs.rmSync(rootPath, { recursive: true, force: true });
