@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   IsolatedReceiptJournal,
@@ -151,6 +152,33 @@ test('RR-005: corrupted journal prevents recovery rather than trusting the state
     fs.appendFileSync(f.journalPath, '{"torn":true}');
     const restarted = new IsolatedReceiptJournal(f.journalPath);
     await assert.rejects(recover(restarted, f.readState), JournalCorruptionError);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('RR-006: a separate Node process exits after PREPARED and a fresh process context recovers safely', async () => {
+  const f = fixture();
+  try {
+    const script = `
+      import { IsolatedReceiptJournal } from './server/isolatedReceiptJournalPrototype.ts';
+      const journal = new IsolatedReceiptJournal(process.argv[1]);
+      await journal.append({
+        transaction_id: 'recovery-tx',
+        actor_id: 'synthetic-owner',
+        request_fingerprint: '${fingerprint}',
+        status: 'PREPARED'
+      });
+      process.exit(73);
+    `;
+    const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', script, f.journalPath], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    });
+    assert.equal(child.status, 73, child.stderr || child.stdout);
+    const restarted = new IsolatedReceiptJournal(f.journalPath);
+    assert.equal(await recover(restarted, f.readState), 'aborted');
+    assert.equal((await restarted.lookup(identity.transaction_id)).latest?.status, 'ABORTED');
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
