@@ -1037,7 +1037,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.error === 'Connection channel not found.' ? 404 : 409).json(out);
+      res.status(out.persistenceFailed ? 503 : out.error === 'Connection channel not found.' ? 404 : 409).json(out);
       return;
     }
     res.json({ channel: out.channel });
