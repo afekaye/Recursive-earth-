@@ -246,9 +246,19 @@ function rebuildLocalArchive(checkpoint: Checkpoint, events: CommitEvent[]): Aut
   return rebuilt;
 }
 
-function rebuildArchiveAtomically(current: AuthorityState, checkpoint: Checkpoint, events: CommitEvent[]): AuthorityState {
-  try { return rebuildLocalArchive(checkpoint, events); }
-  catch { return clone(current); }
+function rebuildArchiveAtomically(
+  current: AuthorityState,
+  checkpoint: Checkpoint,
+  events: CommitEvent[],
+  expectedFinalSequence: number,
+): AuthorityState {
+  try {
+    const candidate = rebuildLocalArchive(checkpoint, events);
+    assert.equal(candidate.sequence, expectedFinalSequence, 'reconstruction must reach the authoritative target sequence');
+    return candidate;
+  } catch {
+    return clone(current);
+  }
 }
 
 function compactArchive(checkpoint: Checkpoint, events: CommitEvent[]): { checkpoint: Checkpoint; retainedEvents: CommitEvent[] } {
@@ -502,7 +512,7 @@ test('DA-009: interrupted archive reconstruction preserves the last known-good l
   };
   const incompleteEvents = db.authoritativeEventsAfter(checkpoint.sequence).slice(1);
 
-  const result = rebuildArchiveAtomically(currentLocalArchive, checkpoint, incompleteEvents);
+  const result = rebuildArchiveAtomically(currentLocalArchive, checkpoint, incompleteEvents, db.snapshot().sequence);
   assert.deepEqual(result, currentLocalArchive, 'failed rebuild must not publish a partial candidate');
   assert.deepEqual(currentLocalArchive.business[0], {
     id: 'local-known-good', actor_id: 'local', amount: 1, description: 'preserve me',
@@ -691,16 +701,16 @@ test('DA-014: every interrupted reconstruction prefix preserves the prior archiv
   };
 
   // A verified checkpoint with no tail is itself a complete recovery point.
-  const checkpointOnly = rebuildArchiveAtomically(lastKnownGood, checkpoint, []);
+  const checkpointOnly = rebuildArchiveAtomically(lastKnownGood, checkpoint, [], checkpoint.sequence);
   assert.deepEqual(checkpointOnly, checkpoint.snapshot);
 
   // Every non-empty but incomplete tail must fail closed and preserve the
   // previously published archive rather than publish a partial replay.
   for (let cut = 1; cut < completeStream.length; cut += 1) {
-    const interrupted = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream.slice(0, cut));
+    const interrupted = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream.slice(0, cut), db.snapshot().sequence);
     assert.deepEqual(interrupted, lastKnownGood, `crash after ${cut} events must not publish a partial archive`);
   }
 
-  const completed = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream);
+  const completed = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream, db.snapshot().sequence);
   assert.deepEqual(completed, db.snapshot(), 'complete validated stream may be atomically published');
 });
