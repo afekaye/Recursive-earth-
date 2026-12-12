@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
+const { NativeReceiptArchive, publishBytes, withNativeWriterLock, writeAll } = require('../helpers/nativeReceiptArchive.cjs');
 
 function identity(receipt) {
   return JSON.stringify([receipt.actorId, receipt.fingerprint, receipt.endpoint, receipt.method, receipt.baseRevision]);
@@ -272,6 +272,29 @@ async function main() {
     await assert.rejects(() => archive.cleanupOrphans());
     assert.equal(fs.lstatSync(path.join(rootPath, symlinkName)).isSymbolicLink(), true);
     fs.unlinkSync(path.join(rootPath, symlinkName));
+
+    // An abandoned-looking lock is never reclaimed automatically; timeout fails closed.
+    await archive.root.mkdirAsync('.receipt-writer.lock');
+    const staleLock = await archive.root.openChildAsync('.receipt-writer.lock');
+    const staleOwner = await staleLock.createExclusiveAsync('owner.json');
+    await writeAll(staleOwner, Buffer.from(JSON.stringify({
+      token: 'abandoned-owner-token', pid: 99999999, acquiredAt: '2000-01-01T00:00:00.000Z'
+    })));
+    await staleOwner.syncAsync();
+    await staleOwner.closeAsync();
+    await staleLock.syncAsync();
+    await staleLock.closeAsync();
+    await archive.root.syncAsync();
+    await assert.rejects(
+      () => withNativeWriterLock(archive.root, async () => 'must_not_run', { timeoutMs: 25, pollMs: 5 }),
+      /writer_lock_timeout_fail_closed/
+    );
+    assert.ok((await archive.root.listAsync()).includes('.receipt-writer.lock'), 'stale-looking lock is preserved');
+    const manualLock = await archive.root.openChildAsync('.receipt-writer.lock');
+    await manualLock.unlinkAsync('owner.json');
+    await manualLock.closeAsync();
+    await archive.root.rmdirAsync('.receipt-writer.lock');
+    await archive.root.syncAsync();
 
     // Digest verification must reject a modified referenced segment.
     const manifest = await archive.loadManifest();
