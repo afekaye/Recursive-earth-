@@ -43,6 +43,93 @@ function isolatedBackupState() {
   return { root, state, backupDir };
 }
 
+test('AT-24A: oversized JSON state is rejected before JSON.stringify allocates output', () => {
+  const fixture = isolatedBackupState();
+  const backupDir = path.join(fixture.root, 'preflight-backups');
+  const state = { payload: 'x'.repeat(22 * 1024 * 1024) };
+  const originalStringify = JSON.stringify;
+  let stringifyCalled = false;
+  try {
+    (JSON as unknown as { stringify: typeof JSON.stringify }).stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+      stringifyCalled = true;
+      return originalStringify(...args);
+    }) as typeof JSON.stringify;
+
+    assert.throws(
+      () => createBackupBundle({
+        state,
+        trigger: 'manual_owner',
+        actorEmail: 'owner@test.invalid',
+        backupDir,
+        reason: 'pre-serialization size guard',
+      }),
+      /exceeds configured plaintext budget before serialization/
+    );
+    assert.equal(stringifyCalled, false, 'oversized state must be rejected before JSON.stringify');
+    assert.equal(fs.existsSync(backupDir), false, 'rejected state must not create backup artifacts');
+  } finally {
+    (JSON as unknown as { stringify: typeof JSON.stringify }).stringify = originalStringify;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24B: backup preflight rejects accessors without invoking them', () => {
+  const fixture = isolatedBackupState();
+  let getterCalled = false;
+  const state = Object.defineProperty({}, 'secret', {
+    enumerable: true,
+    get() {
+      getterCalled = true;
+      throw new Error('getter must not run');
+    },
+  });
+  try {
+    assert.throws(
+      () => createBackupBundle({
+        state,
+        trigger: 'manual_owner',
+        actorEmail: 'owner@test.invalid',
+        backupDir: path.join(fixture.root, 'accessor-backups'),
+        reason: 'accessor rejection',
+      }),
+      /is an accessor/
+    );
+    assert.equal(getterCalled, false);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24C: backup preflight rejects undefined values and circular references', () => {
+  const fixture = isolatedBackupState();
+  try {
+    assert.throws(
+      () => createBackupBundle({
+        state: { nested: { missing: undefined } },
+        trigger: 'manual_owner',
+        actorEmail: 'owner@test.invalid',
+        backupDir: path.join(fixture.root, 'undefined-backups'),
+        reason: 'undefined rejection',
+      }),
+      /is undefined/
+    );
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    assert.throws(
+      () => createBackupBundle({
+        state: cyclic,
+        trigger: 'manual_owner',
+        actorEmail: 'owner@test.invalid',
+        backupDir: path.join(fixture.root, 'cycle-backups'),
+        reason: 'cycle rejection',
+      }),
+      /circular reference/
+    );
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test('AT-25: newly published backup is read back and independently verified before return', () => {
   const fixture = isolatedBackupState();
   try {
