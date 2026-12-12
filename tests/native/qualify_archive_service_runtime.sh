@@ -68,7 +68,7 @@ sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.n
 start_service() {
   sudo -u "$service_user" -G "$client_user" -- env \
     RE_ARCHIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
-    RE_ARCHIVE_PEERCRED_ADDON=/tmp/native_archive_peercred.node \
+    RE_ARCHIVE_ACCEPTOR_ADDON=/tmp/native_archive_acceptor.node \
     RE_ARCHIVE_ROOT="$archive_dir" \
     RE_ARCHIVE_SOCKET="$socket_path" \
     RE_ARCHIVE_ALLOWED_UID="$client_uid" \
