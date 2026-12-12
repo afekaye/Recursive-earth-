@@ -98,7 +98,6 @@ ProtectProc=invisible
 ProcSubset=pid
 RestrictSUIDSGID=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_UNIX
 TasksMax=16
