@@ -148,6 +148,10 @@ service_pid="$(sudo systemctl show -p MainPID --value "$service_unit")"
 uid_fields="$(sudo awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_uid effective_uid saved_uid fs_uid <<<"$uid_fields"
 [[ "$real_uid" == "$service_uid" && "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
+gid_fields="$(sudo awk '/^Gid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
+read -r real_gid effective_gid saved_gid fs_gid <<<"$gid_fields"
+[[ "$real_gid" == "$effective_gid" && "$real_gid" == "$saved_gid" && "$real_gid" == "$fs_gid" ]]
+sudo -u "$client" -- test ! -r "$state_dir/manifest.json"
 cap_eff="$(sudo awk '/^CapEff:/ {print $2}' "/proc/$service_pid/status")"
 [[ "$cap_eff" == "0000000000000000" ]]
 sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
