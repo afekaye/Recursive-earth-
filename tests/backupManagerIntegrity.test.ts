@@ -9,6 +9,7 @@ import {
   createBackupBundle,
   readVerifiedBackupState,
   MAX_BACKUP_PLAINTEXT_BYTES,
+  MAX_BACKUP_MANIFEST_BYTES,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
@@ -172,6 +173,53 @@ test('AT-24F: archive descriptor close failure prevents returning restored state
   } finally {
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24G: oversized backup manifest is rejected before unbounded read or parse', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'manifest byte bound',
+    });
+    const manifestPath = path.join(fixture.backupDir, manifest.id + '.manifest.json');
+    fs.writeFileSync(manifestPath, Buffer.alloc(MAX_BACKUP_MANIFEST_BYTES + 1, 0x20));
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.manifest_ok, false);
+    assert.ok(report.errors.some(error => error.includes('exceeds configured byte limit')));
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24H: manifest and archive verification reject symlink leaf files on supported hosts', t => {
+  if (!(fs.constants.O_NOFOLLOW && process.platform !== 'win32')) {
+    t.skip('O_NOFOLLOW is not available on this host');
+    return;
+  }
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'symlink leaf rejection',
+    });
+    const manifestPath = path.join(fixture.backupDir, manifest.id + '.manifest.json');
+    const savedManifestPath = manifestPath + '.saved';
+    fs.renameSync(manifestPath, savedManifestPath);
+    fs.symlinkSync(savedManifestPath, manifestPath);
+    const manifestReport = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(manifestReport.valid_and_recoverable, false);
+    assert.equal(manifestReport.manifest_ok, false);
+  } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
