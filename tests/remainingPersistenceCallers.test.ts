@@ -1217,3 +1217,45 @@ test('AT-138: governed connection probe rolls back usage accounting when its fin
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-151: a processed legacy transaction without a verifiable receipt requires review and is never acknowledged as idempotent', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; name: string }>;
+        processed_tx_ids: string[];
+        processed_tx_receipts: Array<{ transaction_id: string }>;
+      };
+    };
+    const beforeCount = internals.state.descendants.length;
+    const beforeRevision = f.store.getCurrentDescendantSyncRevision();
+    const transactionId = 'at-151-legacy-without-receipt';
+    internals.state.processed_tx_ids = [transactionId];
+    internals.state.processed_tx_receipts = [];
+
+    const out = f.store.reconcileOfflineMutations([{
+      id: transactionId,
+      actor_id: owner.id,
+      transaction_id: transactionId,
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: beforeRevision,
+      payload: { name: 'AT-151 must not be silently acknowledged' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-151 legacy marker',
+    }], owner);
+
+    assert.equal(out.results.length, 1);
+    assert.equal(out.results[0].status, 'conflict_review');
+    assert.match(out.results[0].message, /receipt.*unavailable|missing.*receipt|legacy.*review/i);
+    assert.equal(out.results[0].receipt, undefined, 'an unverifiable receipt must never be fabricated or disclosed');
+    assert.equal(internals.state.descendants.length, beforeCount, 'a legacy marker must never execute a second mutation');
+    assert.equal(internals.state.processed_tx_ids.includes(transactionId), true, 'the legacy marker must be retained');
+    assert.equal(internals.state.processed_tx_receipts.length, 0, 'the missing receipt must not be synthesized');
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), beforeRevision, 'review-only outcomes must not advance revision');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
