@@ -102,6 +102,12 @@ export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACK
 
     const isArray = Array.isArray(objectValue);
     const prototype = Object.getPrototypeOf(objectValue);
+    if (isArray && Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON')) {
+      throw new Error('Backup state inherits an Array.prototype toJSON hook; remove it before backup.');
+    }
+    if (!isArray && prototype === Object.prototype && Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) {
+      throw new Error('Backup state inherits an Object.prototype toJSON hook; remove it before backup.');
+    }
     if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
       throw new Error('Backup state contains a non-plain object; normalize it to JSON data before backup.');
     }
@@ -145,6 +151,7 @@ export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACK
         if (!Object.prototype.hasOwnProperty.call(objectValue, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(objectValue, key);
         if (!descriptor || !descriptor.enumerable) continue;
+        countNode(); // Count even omitted properties to bound traversal work.
         if (!('value' in descriptor)) {
           throw new Error('Backup state property "' + key + '" is an accessor; normalize it to data before backup.');
         }
@@ -152,7 +159,6 @@ export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACK
         if (propertyValue === undefined || typeof propertyValue === 'function' || typeof propertyValue === 'symbol') {
           continue;
         }
-        countNode();
         if (propertyCount > 0) add(2 + (depth + 1) * 2);
         else add(1 + (depth + 1) * 2);
         add(stringBytesUpperBound(key) + 2);
