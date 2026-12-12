@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {
+  initializeExternalAnchor,
+  sealNextManifest,
+  verifyAndAdvanceAnchor
+} from "./helpers/receiptIntegrityAnchor.mjs";
+
+const digest = value => createHash("sha256").update(value).digest("hex");
+async function fixture() {
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-receipt-anchor-"));
+  const archiveDir = path.join(root, "archive");
+  const trustDir = path.join(root, "external-trust");
+  const genesisDigest = digest("genesis-manifest");
+  await initializeExternalAnchor(trustDir, randomBytes(32), genesisDigest);
+  return { root, archiveDir, trustDir, genesisDigest };
+}
+const payload = (generation, marker) => ({ generation, entries: [marker] });
+
+test("external monotonic anchor accepts a signed next generation and survives verifier restart", async () => {
+  const f = await fixture();
+  try {
+    const next = await sealNextManifest(payload(1, "receipt-a"), f.trustDir);
+    assert.deepEqual(await verifyAndAdvanceAnchor(next, f.trustDir), {
+      status: "anchor_advanced", generation: 1
+    });
+    assert.deepEqual(await verifyAndAdvanceAnchor(next, f.trustDir), {
+      status: "already_anchored", generation: 1
+    });
+    const persisted = JSON.parse(await readFile(path.join(f.trustDir, "monotonic-state.json"), "utf8"));
+    assert.equal(persisted.generation, 1);
+    assert.notEqual(f.archiveDir, f.trustDir);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("restoring an older correctly signed archive generation is rejected", async () => {
+  const f = await fixture();
+  try {
+    const generation1 = await sealNextManifest(payload(1, "a"), f.trustDir);
+    await verifyAndAdvanceAnchor(generation1, f.trustDir);
+    const generation2 = await sealNextManifest(payload(2, "b"), f.trustDir);
+    await verifyAndAdvanceAnchor(generation2, f.trustDir);
+    await assert.rejects(
+      verifyAndAdvanceAnchor(generation1, f.trustDir),
+      /manifest_generation_rollback_detected/
+    );
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("equal-generation payload tampering fails HMAC authentication", async () => {
+  const f = await fixture();
+  try {
+    const signed = await sealNextManifest(payload(1, "original"), f.trustDir);
+    const tampered = { ...signed, payload: payload(1, "modified") };
+    await assert.rejects(
+      verifyAndAdvanceAnchor(tampered, f.trustDir),
+      /manifest_authentication_failed/
+    );
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("recovery advances the external anchor after a crash between manifest and anchor publication", async () => {
+  const f = await fixture();
+  try {
+    const committedManifest = await sealNextManifest(payload(1, "durable-before-anchor"), f.trustDir);
+    // Simulate restart: the archive has the signed next manifest, while the
+    // independent monotonic witness still records generation zero.
+    assert.deepEqual(await verifyAndAdvanceAnchor(committedManifest, f.trustDir), {
+      status: "anchor_advanced", generation: 1
+    });
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("generation gaps and broken previous-digest links fail closed", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(
+      sealNextManifest(payload(2, "skipped"), f.trustDir),
+      /manifest_generation_not_next/
+    );
+    const valid = await sealNextManifest(payload(1, "one"), f.trustDir);
+    const broken = {
+      ...valid,
+      integrity: { ...valid.integrity, previousDigest: digest("wrong predecessor") }
+    };
+    // A changed chain link is also covered by the HMAC, so it cannot be edited.
+    await assert.rejects(verifyAndAdvanceAnchor(broken, f.trustDir), /manifest_authentication_failed/);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("missing external trust state is never treated as an empty archive", async () => {
+  const f = await fixture();
+  try {
+    await rm(f.trustDir, { recursive: true, force: true });
+    await assert.rejects(
+      verifyAndAdvanceAnchor({ payload: payload(1, "x"), integrity: {} }, f.trustDir),
+      /external_trust_anchor_missing_or_unreadable/
+    );
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("archive-local integrity data cannot replace the independent trust directory", async () => {
+  const f = await fixture();
+  try {
+    const next = await sealNextManifest(payload(1, "a"), f.trustDir);
+    const archiveCopy = path.join(f.archiveDir, "copied-trust");
+    await import("node:fs/promises").then(fs => fs.mkdir(f.archiveDir, { recursive: true }));
+    await import("node:fs/promises").then(fs => fs.copyFile(path.join(f.trustDir, "monotonic-state.json"), archiveCopy));
+    assert.equal(await readFile(archiveCopy, "utf8"), await readFile(path.join(f.trustDir, "monotonic-state.json"), "utf8"));
+    await verifyAndAdvanceAnchor(next, f.trustDir);
+    // The archive copy is intentionally stale and is never consulted by verifier.
+    assert.notEqual(await readFile(archiveCopy, "utf8"), await readFile(path.join(f.trustDir, "monotonic-state.json"), "utf8"));
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
