@@ -763,6 +763,39 @@ test("first restore retry recovers from an orphan segment when the target had no
   }
 });
 
+test("first restore retry removes a partial staging file when the target has no manifest", async () => {
+  const source = await fixture();
+  const targetDir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-no-manifest-partial-"));
+  const backupDir = path.join(source.dir, "backup");
+  let injected = false;
+  try {
+    await source.archive.append(makeReceipt("restore-no-manifest-partial-1"));
+    await source.archive.exportBackup(backupDir);
+    const interrupted = new SyntheticReceiptArchive(targetDir, {
+      fault: point => {
+        if (point === "afterSegmentPartialWrite" && !injected) {
+          injected = true;
+          throw new Error("first_restore_partial_copy");
+        }
+      }
+    });
+    await assert.rejects(interrupted.restoreBackup(backupDir), /first_restore_partial_copy/);
+    const stagedBeforeRetry = (await readdir(targetDir)).filter(name => /^\.restore-[0-9a-f-]{36}\.tmp$/.test(name));
+    assert.equal(stagedBeforeRetry.length, 1);
+    await assert.rejects(access(path.join(targetDir, "manifest.json")), { code: "ENOENT" });
+
+    const restarted = new SyntheticReceiptArchive(targetDir);
+    await restarted.restoreBackup(backupDir);
+    assert.equal((await restarted.verify()).generation, 1);
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-partial-1"), makeReceipt("restore-no-manifest-partial-1"));
+    const stagedAfterRetry = (await readdir(targetDir)).filter(name => /^\.restore-[0-9a-f-]{36}\.tmp$/.test(name));
+    assert.equal(stagedAfterRetry.length, 0);
+  } finally {
+    await source.close();
+    await rm(targetDir, { recursive: true, force: true });
+  }
+});
+
 test("restore interrupted after segment rename keeps manifest authoritative and retry is idempotent", async () => {
   const source = await fixture();
   const target = await fixture({
