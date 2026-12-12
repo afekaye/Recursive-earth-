@@ -32,7 +32,13 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const lock = await archive.openChildAsync(lockName);
   const token = randomUUID();
   const owner = await lock.createExclusiveAsync('owner.json');
-  await owner.writeAsync(Buffer.from(JSON.stringify({ token, pid: process.pid, id })));
+  const ownerBytesToWrite = Buffer.from(JSON.stringify({ token, pid: process.pid, id }));
+  let writeOffset = 0;
+  while (writeOffset < ownerBytesToWrite.length) {
+    const written = await owner.writeAsync(ownerBytesToWrite.subarray(writeOffset));
+    if (!written) throw new Error('native_writer_lock_owner_write_no_progress');
+    writeOffset += written;
+  }
   await owner.syncAsync();
   await owner.closeAsync();
   await lock.syncAsync();
@@ -42,9 +48,14 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   await pause(120);
 
   const ownerRead = await lock.openReadAsync('owner.json');
-  const ownerBytes = await ownerRead.readAsync(1024);
+  const ownerChunks = [];
+  for (;;) {
+    const chunk = await ownerRead.readAsync(1024);
+    if (!chunk.length) break;
+    ownerChunks.push(chunk);
+  }
   await ownerRead.closeAsync();
-  const current = JSON.parse(ownerBytes.toString('utf8'));
+  const current = JSON.parse(Buffer.concat(ownerChunks).toString('utf8'));
   if (current.token !== token || current.pid !== process.pid || current.id !== id) {
     throw new Error('native_writer_lock_ownership_changed');
   }
