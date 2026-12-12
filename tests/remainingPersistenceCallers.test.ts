@@ -972,6 +972,22 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
       internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
       'the expiry persistence failure must remain visible in memory'
     );
+    assert.equal(
+      internals.state.audit_logs.some(
+        (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && (entry as { resource_id?: string }).resource_id === actorKey
+      ),
+      false,
+      'a failed expiry must not leave behind an audit claiming the restriction was released'
+    );
+    const restarted = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    });
+    assert.equal(
+      restarted.getIpProtectionSnapshot().active_isolations.some((item) => item.actor_key === actorKey),
+      true,
+      'restart must load the still-active restriction from the unchanged durable state'
+    );
     assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
     assert.deepEqual(
       fs.readFileSync(`${f.dataFile}.last-good`),
