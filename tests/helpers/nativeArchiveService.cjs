@@ -167,7 +167,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         listenerFd = acceptor.adoptListener(3);
       } else {
         if (!socketPath) throw new Error('archive_service_socket_path_required_without_activation');
-        listenerFd = acceptor.listen(socketPath, 0660, allowedGid);
+        listenerFd = acceptor.listen(socketPath, 0o660, allowedGid);
       }
       acceptTask = acceptLoop();
       if (process.env.NOTIFY_SOCKET) {
