@@ -20,6 +20,8 @@ fs.mkdirSync(attacker, { mode: 0o700 });
 let dir;
 try {
   dir = native.openTrusted(archive);
+  assert.equal(typeof dir.assertPrivate, 'function');
+  dir.assertPrivate();
   dir.mkdir('nested');
   const staged = dir.createExclusive('state.tmp');
   assert.equal(staged.write(Buffer.from('native descriptor capability')), 28);
@@ -57,6 +59,13 @@ try {
 
   /* Every archive-facing directory operation also has a nonblocking variant. */
   const asyncRoot = await native.openTrustedAsync(displaced);
+  asyncRoot.assertPrivate();
+  const sharedDir = path.join(root, 'shared-permissions');
+  fs.mkdirSync(sharedDir, { mode: 0o755 });
+  fs.chmodSync(sharedDir, 0o755);
+  const sharedCapability = await native.openTrustedAsync(sharedDir);
+  assert.throws(() => sharedCapability.assertPrivate(), { code: 'EPERM' });
+  await sharedCapability.closeAsync();
   await asyncRoot.mkdirAsync('async-child');
   const asyncChild = await asyncRoot.openChildAsync('async-child');
   const asyncStage = await asyncChild.createExclusiveAsync('staged.tmp');
