@@ -396,7 +396,7 @@ test("BRI-05: oversized journal records are rejected by the bounded reader", asy
   const f = await fixture({ readChunkBytes: 64, maxRecordBytes: 128 });
   try {
     await f.index.append(makeReceipt("small"));
-    const handle = await open(f.index["journalPath"](), "a");
+    const handle = await open(path.join(f.dir, "receipts.jsonl"), "a");
     try { await handle.write(Buffer.alloc(512, 65)); await handle.write(Buffer.from("\n")); } finally { await handle.close(); }
     await assert.rejects(f.index.compact(), /journal_record_oversized/);
   } finally { await f.close(); }
