@@ -112,7 +112,8 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/published.dat", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/after-substitution.tmp", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
-  unlink(archive); /* remove the attacker-controlled symlink at the original pathname */\n  if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
+  unlink(archive); /* remove the attacker-controlled symlink at the original pathname */
+  if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
   printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
   return 0;
 }
