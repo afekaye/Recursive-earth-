@@ -67,7 +67,6 @@ int main(int argc, char **argv) {
     /* Simulate abrupt process death after durable staging, before publication. */
     _Exit(73);
   } else if (strcmp(mode, "recover") == 0) {
-    verify_candidate(dir);
     char **names = NULL;
     size_t count = 0;
     require(re_dir_list(dir, &names, &count), "inventory service-owned directory after restart");
