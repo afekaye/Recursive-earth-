@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } 
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { withReceiptWriterLock } from "./helpers/receiptWriterLock.js";
 
 /**
  * Isolated filesystem protocol model. Deliberately not imported by production.
@@ -244,7 +245,7 @@ class SyntheticReceiptArchive {
     if (Buffer.byteLength(canonical(receipt)) > MAX_RECEIPT_RECORD_BYTES) {
       throw new ArchiveIntegrityError("receipt_record_too_large");
     }
-    return this.serial(async () => {
+    return this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const prior = await this.lookup(receipt.txId);
       if (prior) {
         if (identity(prior) !== identity(receipt)) throw new ReceiptConflict();
@@ -275,7 +276,7 @@ class SyntheticReceiptArchive {
       this.cachePut(receipt);
       if (next.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) await this.compactUnlocked();
       return "committed";
-    });
+    }));
   }
 
   async exportBackup(destination: string): Promise<void> {
@@ -293,7 +294,7 @@ class SyntheticReceiptArchive {
   }
 
   async restoreBackup(source: string): Promise<void> {
-    await this.serial(async () => {
+    await this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const sourceArchive = new SyntheticReceiptArchive(source);
       const backupManifest = await sourceArchive.verify();
       let current: Manifest | undefined;
@@ -328,11 +329,11 @@ class SyntheticReceiptArchive {
       this.cache.clear();
       this.cacheSize = 0;
       await this.verify();
-    });
+    }));
   }
 
   async compact(): Promise<void> {
-    await this.serial(() => this.compactUnlocked());
+    await this.serial(() => withReceiptWriterLock(this.dir, () => this.compactUnlocked()));
   }
 
   private async compactUnlocked(): Promise<void> {
@@ -525,6 +526,39 @@ test("RAR-24: concurrent changed identities cannot both win", async () => {
     assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
     assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof ReceiptConflict).length, 1);
     assert.equal((await f.archive.verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-24: independent archive instances fence different-ID writers without lost manifest updates", async () => {
+  const f = await fixture();
+  try {
+    const first = new SyntheticReceiptArchive(f.dir);
+    const second = new SyntheticReceiptArchive(f.dir);
+    const outcomes = await Promise.all([
+      first.append(makeReceipt("independent-writer-a")),
+      second.append(makeReceipt("independent-writer-b"))
+    ]);
+    assert.deepEqual(outcomes.sort(), ["committed", "committed"]);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.deepEqual(await restarted.lookup("independent-writer-a"), makeReceipt("independent-writer-a"));
+    assert.deepEqual(await restarted.lookup("independent-writer-b"), makeReceipt("independent-writer-b"));
+    assert.equal((await restarted.verify()).generation, 2);
+  } finally { await f.close(); }
+});
+
+test("RAR-24: independent archive instances serialize same-ID replay and reject changed identity", async () => {
+  const f = await fixture();
+  try {
+    const first = new SyntheticReceiptArchive(f.dir);
+    const second = new SyntheticReceiptArchive(f.dir);
+    const same = makeReceipt("independent-same-id");
+    const outcomes = await Promise.all([first.append(same), second.append(same)]);
+    assert.deepEqual(outcomes.sort(), ["committed", "replayed"]);
+    await assert.rejects(
+      new SyntheticReceiptArchive(f.dir).append(makeReceipt("independent-same-id", { fingerprint: "changed" })),
+      ReceiptConflict
+    );
+    assert.equal((await new SyntheticReceiptArchive(f.dir).verify()).generation, 1);
   } finally { await f.close(); }
 });
 
