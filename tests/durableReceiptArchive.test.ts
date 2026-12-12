@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,37 +56,82 @@ class SyntheticReceiptArchive {
 
   private manifestPath() { return path.join(this.dir, "manifest.json"); }
 
+  private async readBoundedRegularFile(file: string, maxBytes: number, missingCode: string, oversizedCode: string): Promise<Buffer> {
+    let handle;
+    try {
+      handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ArchiveIntegrityError("archive_entry_not_regular_file");
+      if (stat.size > maxBytes) throw new ArchiveIntegrityError(oversizedCode);
+      return await handle.readFile();
+    } catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === "ELOOP") throw new ArchiveIntegrityError("archive_symlink_rejected");
+      if (code === "ENOENT") throw new ArchiveIntegrityError(missingCode);
+      throw new ArchiveIntegrityError("archive_file_unreadable");
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  private isRecord(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  private isReceipt(value: unknown): value is Receipt {
+    if (!this.isRecord(value)) return false;
+    const keys = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
+    if (Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) return false;
+    for (const key of ["txId", "actorId", "fingerprint", "endpoint", "method", "committedAt", "outcome"]) {
+      if (typeof value[key] !== "string" || !(value[key] as string).trim()) return false;
+    }
+    return Number.isSafeInteger(value.baseRevision) && (value.baseRevision as number) >= 0 &&
+      Number.isFinite(Date.parse(value.committedAt as string));
+  }
+
   private async loadManifest(): Promise<Manifest> {
-    let raw: string;
-    try { raw = await readFile(this.manifestPath(), "utf8"); }
-    catch (error) { throw new ArchiveIntegrityError("manifest_missing_or_unreadable"); }
-    let manifest: Manifest;
-    try { manifest = JSON.parse(raw) as Manifest; }
+    const bytes = await this.readBoundedRegularFile(this.manifestPath(), 1024 * 1024,
+      "manifest_missing_or_unreadable", "manifest_oversized");
+    let manifest: unknown;
+    try { manifest = JSON.parse(bytes.toString("utf8")); }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
-    if (manifest.version !== 1 || !Number.isSafeInteger(manifest.generation) ||
-        manifest.generation < 0 || !Array.isArray(manifest.segments)) {
+    if (!this.isRecord(manifest) || manifest.version !== 1 ||
+        !Number.isSafeInteger(manifest.generation) || (manifest.generation as number) < 0 ||
+        !Array.isArray(manifest.segments)) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
     }
-    return manifest;
+    const names = new Set<string>();
+    for (const ref of manifest.segments) {
+      if (!this.isRecord(ref) || Object.keys(ref).length !== 2 ||
+          typeof ref.file !== "string" || typeof ref.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(ref.sha256) ||
+          path.basename(ref.file) !== ref.file || !/^((segment|compact)-[a-zA-Z0-9._-]+)\.json$/.test(ref.file) ||
+          names.has(ref.file)) {
+        throw new ArchiveIntegrityError("manifest_invalid_segment_reference");
+      }
+      names.add(ref.file);
+    }
+    return manifest as unknown as Manifest;
   }
 
   private async readSegment(ref: SegmentRef): Promise<Receipt[]> {
-    let bytes: Buffer;
-    try { bytes = await readFile(path.join(this.dir, ref.file)); }
-    catch { throw new ArchiveIntegrityError("referenced_segment_missing"); }
+    const bytes = await this.readBoundedRegularFile(path.join(this.dir, ref.file), 8 * 1024 * 1024,
+      "referenced_segment_missing", "segment_oversized");
     if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
-    let rows: Receipt[];
-    try { rows = JSON.parse(bytes.toString("utf8")) as Receipt[]; }
+    let rows: unknown;
+    try { rows = JSON.parse(bytes.toString("utf8")); }
     catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
-    if (!Array.isArray(rows)) throw new ArchiveIntegrityError("segment_invalid_shape");
-    return rows;
+    if (!Array.isArray(rows) || rows.length > 10000 || !rows.every(row => this.isReceipt(row))) {
+      throw new ArchiveIntegrityError("segment_invalid_receipt_rows");
+    }
+    return rows as Receipt[];
   }
 
   async verify(): Promise<Manifest> {
     const manifest = await this.loadManifest();
     const seen = new Map<string, string>();
     for (const ref of manifest.segments) {
-      if (!ref.file || path.basename(ref.file) !== ref.file) throw new ArchiveIntegrityError("invalid_segment_path");
       for (const row of await this.readSegment(ref)) {
         const prior = seen.get(row.txId);
         const id = identity(row);
@@ -116,6 +162,8 @@ class SyntheticReceiptArchive {
   cacheStats() { return { entries: this.cache.size, bytes: this.cacheSize }; }
 
   async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
+    // A hot-cache hit must never conceal missing, malformed, or modified durable history.
+    await this.verify();
     const cached = this.cache.get(txId);
     if (cached) {
       this.cache.delete(txId);
@@ -358,7 +406,7 @@ test("RAR-16: duplicate IDs with conflicting identities in separate committed se
     const original = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
     const bad = makeReceipt("duplicate-1", { fingerprint: "other" });
     const bytes = Buffer.from(JSON.stringify([bad]));
-    const file = "injected-duplicate.json";
+    const file = "segment-00000002-injected-duplicate.json";
     await writeFile(path.join(f.dir, file), bytes);
     original.generation++;
     original.segments.push({ file, sha256: digest(bytes) });
@@ -412,5 +460,76 @@ test("RAR-07: manifest rename failure preserves the previous generation", async 
     const restarted = new SyntheticReceiptArchive(f.dir);
     assert.equal(await restarted.lookup("manifest-rename-1"), undefined);
     assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-26: null and malformed manifest segment references are classified as integrity failures", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({ version: 1, generation: 1, segments: [null] }));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_invalid_segment_reference/);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({ version: 1, generation: 1, segments: [{ file: "../outside.json", sha256: "a".repeat(64) }] }));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_invalid_segment_reference/);
+  } finally { await f.close(); }
+});
+
+test("RAR-27: null and structurally incomplete receipt rows fail closed", async () => {
+  const f = await fixture();
+  try {
+    for (const row of [null, { txId: "x" }, { ...makeReceipt("x"), baseRevision: Number.NaN }]) {
+      const bytes = Buffer.from(JSON.stringify([row]));
+      const file = "segment-00000001-malformed.json";
+      await writeFile(path.join(f.dir, file), bytes);
+      await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+        version: 1, generation: 1, segments: [{ file, sha256: digest(bytes) }]
+      }));
+      await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_receipt_rows/);
+      await rm(path.join(f.dir, file));
+    }
+  } finally { await f.close(); }
+});
+
+test("RAR-28: a cached receipt cannot bypass later segment tampering", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-tamper-1");
+    await f.archive.append(receipt);
+    assert.deepEqual(await f.archive.lookup(receipt.txId), receipt);
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await writeFile(path.join(f.dir, manifest.segments[0].file), "[]");
+    await assert.rejects(f.archive.lookup(receipt.txId), /segment_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("RAR-29: symlinked segment references are rejected without following the target", async () => {
+  const f = await fixture();
+  const outside = path.join(f.dir, "..", "outside-receipt-segment.json");
+  try {
+    const bytes = Buffer.from(JSON.stringify([makeReceipt("symlink-1")]));
+    await writeFile(outside, bytes);
+    const file = "segment-00000001-symlink.json";
+    await (await import("node:fs/promises")).symlink(outside, path.join(f.dir, file));
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 1, generation: 1, segments: [{ file, sha256: digest(bytes) }]
+    }));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /archive_symlink_rejected/);
+  } finally {
+    await rm(outside, { force: true });
+    await f.close();
+  }
+});
+
+test("RAR-30: oversized manifest and segment files fail before full materialization", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, "manifest.json"), " ".repeat(1024 * 1024 + 1));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_oversized/);
+    const bytes = Buffer.from(" ".repeat(8 * 1024 * 1024 + 1));
+    const file = "segment-00000001-oversized.json";
+    await writeFile(path.join(f.dir, file), bytes);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 1, generation: 1, segments: [{ file, sha256: digest(bytes) }]
+    }));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_oversized/);
   } finally { await f.close(); }
 });
