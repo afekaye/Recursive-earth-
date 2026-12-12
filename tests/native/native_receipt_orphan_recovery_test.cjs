@@ -20,7 +20,7 @@ async function main() {
       'backup-opaque-00000001.ndjson',
       'compact-00000002-opaque-00000000.ndjson',
       '.stage-abandoned.tmp',
-      'verify-run-abandoned.tmp',
+      'verify-run-abandoned.tmp', '.verify-work-12345678-1234-4234-8234-123456789abc',
       'unrelated-notes.txt'
     ];
     const receipt = {
