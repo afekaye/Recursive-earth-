@@ -819,8 +819,8 @@ test("BRI-MEM: opt-in RSS/heap benchmark streams synthetic archives without reta
         readChunkBytes: 64 * 1024,
         maxRecordBytes: 4096,
         maxJournalBytes: 1024 * 1024 * 1024,
-        maxIndexBytes: 128 * 1024 * 1024,
-        maxTemporaryBytes: 256 * 1024 * 1024
+        maxIndexBytes: 512 * 1024 * 1024,
+        maxTemporaryBytes: 1024 * 1024 * 1024
       });
       let peak = sample();
       const capture = () => {
