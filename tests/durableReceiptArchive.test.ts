@@ -1097,6 +1097,74 @@ if (nativeAddonPath) {
       await rm(restoreDir, { recursive: true, force: true });
     }
   });
+
+}
+
+if (nativeAddonPath) {
+  test("NATIVE-ARCHIVE-PARITY-01: native and legacy facades agree on append, replay, conflict, compaction, backup and restore", async () => {
+    const native = require(nativeAddonPath);
+    const NativeReceiptArchive = require("./helpers/nativeReceiptArchive.cjs").NativeReceiptArchive;
+    const nativeDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-"));
+    const legacyDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-"));
+    const nativeBackupDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-backup-"));
+    const legacyBackupDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-backup-"));
+    const nativeRestoreDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-restore-"));
+    const legacyRestoreDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-restore-"));
+    const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+    for (const dir of [nativeDir, legacyDir, nativeRestoreDir, legacyRestoreDir]) {
+      await writeFile(path.join(dir, "manifest.json"), empty);
+    }
+    let nativeBackend: any, nativeBackup: any, nativeRestoreBackend: any;
+    try {
+      nativeBackend = await NativeReceiptArchive.open(native, nativeDir);
+      const nativeFacade = new SyntheticReceiptArchive(nativeDir, {}, nativeBackend as NativeArchiveBackend);
+      const legacyFacade = new SyntheticReceiptArchive(legacyDir);
+      const receipts = Array.from({ length: 6 }, (_, index) => makeReceipt("native-legacy-parity-" + index));
+
+      for (const receipt of receipts) {
+        assert.equal(await nativeFacade.append(receipt), await legacyFacade.append(receipt));
+        assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
+      }
+      assert.equal(await nativeFacade.append(receipts[0]), await legacyFacade.append(receipts[0]), "replay outcome matches");
+      const conflict = { ...receipts[0], outcome: "parity-conflicting-outcome" };
+      await assert.rejects(nativeFacade.append(conflict), /conflict_review/);
+      await assert.rejects(legacyFacade.append(conflict), /conflict_review/);
+
+      await nativeFacade.compact();
+      await legacyFacade.compact();
+      const nativeManifest = await nativeFacade.verify();
+      const legacyManifest = await legacyFacade.verify();
+      assert.equal(nativeManifest.generation, legacyManifest.generation);
+      assert.equal(nativeManifest.segments.length, legacyManifest.segments.length);
+      for (const receipt of receipts) {
+        assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
+      }
+
+      nativeBackup = await NativeReceiptArchive.open(native, nativeBackupDir);
+      await nativeFacade.exportBackupWithCapability(nativeBackup.root);
+      await legacyFacade.exportBackup(legacyBackupDir);
+
+      nativeRestoreBackend = await NativeReceiptArchive.open(native, nativeRestoreDir);
+      const nativeRestoreFacade = new SyntheticReceiptArchive(
+        nativeRestoreDir, {}, nativeRestoreBackend as NativeArchiveBackend
+      );
+      const legacyRestoreFacade = new SyntheticReceiptArchive(legacyRestoreDir);
+      await nativeRestoreFacade.restoreBackupWithCapability(nativeBackup.root);
+      await legacyRestoreFacade.restoreBackup(legacyBackupDir);
+      assert.equal((await nativeRestoreFacade.verify()).generation, (await legacyRestoreFacade.verify()).generation);
+      for (const receipt of receipts) {
+        assert.deepEqual(await nativeRestoreFacade.lookup(receipt.txId), await legacyRestoreFacade.lookup(receipt.txId));
+      }
+      await nativeRestoreFacade.closeNativeArchive();
+    } finally {
+      if (nativeRestoreBackend) { try { await nativeRestoreBackend.close(); } catch {} }
+      if (nativeBackup) { try { await nativeBackup.close(); } catch {} }
+      if (nativeBackend) { try { await nativeBackend.close(); } catch {} }
+      for (const dir of [nativeDir, legacyDir, nativeBackupDir, legacyBackupDir, nativeRestoreDir, legacyRestoreDir]) {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
 }
 
 
