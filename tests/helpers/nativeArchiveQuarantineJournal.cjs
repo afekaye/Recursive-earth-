@@ -211,6 +211,17 @@ async function recover({ archive, quarantine, journal, fault }) {
     await appendRecord(journal, { ...intent, type: 'MOVED' }, state.records, fault);
     return replay({ archive, quarantine, journal });
   }
+  if (state.status === 'restore_move_uncommitted') {
+    await faultAt(fault, 'before_recovery_restore_quarantine_directory_sync');
+    await quarantine.syncAsync();
+    await faultAt(fault, 'recovery_restore_quarantine_directory_synced');
+    await faultAt(fault, 'before_recovery_restore_source_directory_sync');
+    await archive.syncAsync();
+    await faultAt(fault, 'recovery_restore_source_directory_synced');
+    const intent = state.records[0];
+    await appendRecord(journal, { ...intent, type: 'RESTORED' }, state.records, fault);
+    return replay({ archive, quarantine, journal });
+  }
   if (state.status === 'restore_intent_quarantine_present') {
     await faultAt(fault, 'before_recovery_restore_quarantine_directory_sync');
     await quarantine.syncAsync();
