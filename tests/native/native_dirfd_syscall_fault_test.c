@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 /* Test-only linker shim. Faults are selected by operation and call index. */
-enum fault_kind { NONE, WRITE, READ, FSYNC, RENAME, CLOSE, OPENAT2, UNLINKAT, READDIR, REALLOC, STRDUP, CLOSEDIR, CALLOC, MUTEX_INIT, COND_INIT };
+enum fault_kind { NONE, WRITE, READ, FSYNC, RENAME, CLOSE, OPENAT2, UNLINKAT, READDIR, REALLOC, STRDUP, CLOSEDIR, CALLOC, MUTEX_INIT, COND_INIT, MKDIRAT };
 static enum fault_kind kind;
 static int fault_errno;
 static unsigned after_calls;
@@ -70,6 +70,8 @@ struct dirent *__real_readdir(DIR *);
 struct dirent *__wrap_readdir(DIR *d) { if (inject(READDIR)) return NULL; return __real_readdir(d); }
 int __real_closedir(DIR *);
 int __wrap_closedir(DIR *d) { if (kind == CLOSEDIR && after_calls == 0) { kind = NONE; int rc = __real_closedir(d); if (rc) return rc; errno = fault_errno; return -1; } if (kind == CLOSEDIR && after_calls) --after_calls; return __real_closedir(d); }
+int __real_mkdirat(int, const char *, mode_t);
+int __wrap_mkdirat(int fd, const char *name, mode_t mode) { if (inject(MKDIRAT)) return -1; return __real_mkdirat(fd, name, mode); }
 int __real_unlinkat(int, const char *, int);
 int __wrap_unlinkat(int fd, const char *name, int flags) { if (inject(UNLINKAT)) return -1; return __real_unlinkat(fd, name, flags); }
 int __real_fsync(int);
@@ -123,6 +125,16 @@ int main(void) {
   re_dir *dir = NULL;
   rc_is(re_dir_open_trusted(root, &dir), 0, "open pinned test directory");
   rc_is(re_dir_mkdir(dir, "sub", 0700), 0, "create child for capability-wrap failure tests");
+  arm(MKDIRAT, ENOSPC, 0);
+  rc_is(re_dir_mkdir(dir, "mkdir-full", 0700), ENOSPC, "propagate mkdirat ENOSPC");
+  re_dir *mkdir_child = NULL;
+  rc_is(re_dir_open_child(dir, "mkdir-full", &mkdir_child), ENOENT, "mkdirat ENOSPC creates no directory");
+  arm(OPENAT2, EIO, 0);
+  rc_is(re_dir_mkdir(dir, "mkdir-rollback", 0700), EIO, "propagate post-mkdir openat2 EIO");
+  rc_is(re_dir_open_child(dir, "mkdir-rollback", &mkdir_child), ENOENT, "post-mkdir validation failure rolls back empty directory");
+  arm(OPENAT2, ENOSYS, 0);
+  rc_is(re_dir_mkdir(dir, "mkdir-unsupported", 0700), ENOTSUP, "unsupported openat2 during mkdir fails closed");
+  rc_is(re_dir_open_child(dir, "mkdir-unsupported", &mkdir_child), ENOENT, "unsupported openat2 during mkdir rolls back empty directory");
   rc_is(re_dir_mkdir(dir, "rmdir-test", 0700), 0, "create rmdir fault target");
   re_file *file = NULL;
   rc_is(re_dir_create_exclusive(dir, "payload.tmp", 0600, &file), 0, "create payload");
