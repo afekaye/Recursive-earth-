@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -189,6 +189,70 @@ class BoundedStreamingArchive {
       return { generation: next.generation, count, file, sha256: next.sha256 };
     } finally { await this.cleanup(); }
   }
+  private async hashFile(file: string): Promise<string> {
+    const h = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const hash = createHash("sha256");
+    try {
+      const buf = Buffer.alloc(this.readBytes);
+      while (true) {
+        const { bytesRead } = await h.read(buf, 0, buf.length, null);
+        if (!bytesRead) break;
+        hash.update(buf.subarray(0, bytesRead));
+      }
+    } finally { await h.close(); }
+    return hash.digest("hex");
+  }
+  async createBackup(backupDir: string): Promise<void> {
+    const manifestPath = path.join(this.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { file?: string };
+    if (typeof manifest.file !== "string" || path.basename(manifest.file) !== manifest.file)
+      throw new Error("archive_generation_missing");
+    await mkdir(backupDir, { recursive: true });
+    await copyFile(path.join(this.dir, manifest.file), path.join(backupDir, manifest.file), constants.COPYFILE_EXCL);
+    await copyFile(manifestPath, path.join(backupDir, "manifest.json"), constants.COPYFILE_EXCL);
+    for (const file of [manifest.file, "manifest.json"]) {
+      const h = await open(path.join(backupDir, file), "r+");
+      try { await h.sync(); } finally { await h.close(); }
+    }
+    const d = await open(backupDir, constants.O_RDONLY);
+    try { await d.sync(); } finally { await d.close(); }
+  }
+  async verifyBackup(backupDir: string): Promise<{ version: 1; generation: number; file: string; count: number; sha256: string }> {
+    const raw = JSON.parse(await readFile(path.join(backupDir, "manifest.json"), "utf8")) as Record<string, unknown>;
+    if (raw.version !== 1 || !Number.isSafeInteger(raw.generation) || typeof raw.file !== "string" ||
+      path.basename(raw.file) !== raw.file || !Number.isSafeInteger(raw.count) ||
+      typeof raw.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(raw.sha256))
+      throw new Error("backup_manifest_invalid");
+    const file = path.join(backupDir, raw.file);
+    if (await this.hashFile(file) !== raw.sha256) throw new Error("backup_digest_mismatch");
+    const count = await this.verify(file);
+    if (count !== raw.count) throw new Error("backup_count_mismatch");
+    return raw as { version: 1; generation: number; file: string; count: number; sha256: string };
+  }
+  async restoreBackup(backupDir: string, anchor: { generation: number; segmentSha256: string }): Promise<{ generation: number; count: number; file: string }> {
+    const backup = await this.verifyBackup(backupDir);
+    if (backup.generation < anchor.generation ||
+      (backup.generation === anchor.generation && backup.sha256 !== anchor.segmentSha256))
+      throw new Error("restore_generation_rollback_rejected");
+    const file = "restored-" + randomUUID() + ".jsonl";
+    const destination = path.join(this.dir, file);
+    await copyFile(path.join(backupDir, backup.file), destination, constants.COPYFILE_EXCL);
+    const segment = await open(destination, "r+");
+    try { await segment.sync(); } finally { await segment.close(); }
+    const d = await open(this.dir, constants.O_RDONLY);
+    try { await d.sync(); } finally { await d.close(); }
+    const next = { ...backup, file };
+    const temp = path.join(this.dir, ".restore-manifest-" + randomUUID() + ".tmp");
+    await writeFile(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+    const mh = await open(temp, "r+");
+    try { await mh.sync(); } finally { await mh.close(); }
+    await rename(temp, path.join(this.dir, "manifest.json"));
+    const manifestDir = await open(this.dir, constants.O_RDONLY);
+    try { await manifestDir.sync(); } finally { await manifestDir.close(); }
+    anchor.generation = next.generation;
+    anchor.segmentSha256 = next.sha256;
+    return { generation: next.generation, count: next.count, file };
+  }
   async lookup(file: string, txId: string): Promise<Receipt | undefined> {
     for await (const bytes of this.readLines(path.join(this.dir,file))) {
       const value = JSON.parse(bytes.toString("utf8")) as Receipt;
@@ -283,5 +347,48 @@ test("BRSA-07: empty archives compact to a valid empty generation", async () => 
     assert.equal(result.count,0);
     assert.equal((await f.archive.lookup(result.file,"missing")),undefined);
     assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,1);
+  } finally { await f.close(); }
+});
+
+test("BRSA-08: backup includes the committed segment and verifies its digest and exact receipt count", async () => {
+  const f=await fixture({chunkRecords:3,fanIn:2});
+  const backup=path.join(f.dir,"backup-copy");
+  try {
+    await writeFile(f.source,Buffer.concat([line(receipt("backup-a",1)),line(receipt("backup-b",2))]));
+    await f.archive.compact(f.source);
+    await f.archive.createBackup(backup);
+    const verified=await f.archive.verifyBackup(backup);
+    assert.equal(verified.count,2);
+    assert.equal((await f.archive.lookup(verified.file,"backup-b"))?.txId,"backup-b");
+    await writeFile(path.join(backup,verified.file),"corrupted");
+    await assert.rejects(f.archive.verifyBackup(backup),/backup_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("BRSA-09: restore rejects an older generation using an external monotonic anchor", async () => {
+  const f=await fixture({chunkRecords:2,fanIn:2});
+  const backup=path.join(f.dir,"backup-stale");
+  try {
+    await writeFile(f.source,line(receipt("older",1)));
+    const old=await f.archive.compact(f.source);
+    await f.archive.createBackup(backup);
+    const anchor={generation:old.generation+1,segmentSha256:"f".repeat(64)};
+    await assert.rejects(f.archive.restoreBackup(backup,anchor),/restore_generation_rollback_rejected/);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,old.generation);
+  } finally { await f.close(); }
+});
+
+test("BRSA-10: restore verifies backup before publishing and keeps exact receipt lookup", async () => {
+  const f=await fixture({chunkRecords:2,fanIn:2});
+  const backup=path.join(f.dir,"backup-valid");
+  try {
+    await writeFile(f.source,Buffer.concat([line(receipt("restore-a",1)),line(receipt("restore-b",2))]));
+    const generation=await f.archive.compact(f.source);
+    await f.archive.createBackup(backup);
+    const anchor={generation:generation.generation,segmentSha256:generation.sha256};
+    const restored=await f.archive.restoreBackup(backup,anchor);
+    assert.equal(restored.generation,generation.generation);
+    assert.equal((await f.archive.lookup(restored.file,"restore-a"))?.txId,"restore-a");
+    assert.equal(anchor.segmentSha256,generation.sha256);
   } finally { await f.close(); }
 });
