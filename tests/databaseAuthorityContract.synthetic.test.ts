@@ -771,3 +771,39 @@ test('DA-016: a failed serialized commit releases the queue for a later valid tr
   assert.deepEqual(db.snapshot().receipts.map((item) => item.transaction_id), [nextRequest.transaction_id]);
   assert.deepEqual(db.snapshot().audit.map((item) => item.transaction_id), [nextRequest.transaction_id]);
 });
+
+test('DA-017: compacting receipt payloads beyond the local 2,000-entry window never reopens old transaction IDs', () => {
+  const ledger = new SyntheticDurableIdempotencyLedger();
+  const requests: CommitRequest[] = [];
+
+  // The local implementation currently truncates processed transaction IDs
+  // and receipt payloads to 2,000 entries. The authority index must retain
+  // identity tombstones independently of that bounded payload window.
+  for (let index = 0; index < 2_050; index += 1) {
+    const request = requestFor(`retention-window-${index}`, index + 1);
+    requests.push(request);
+    ledger.record({
+      transaction_id: request.transaction_id,
+      actor_id: request.actor_id,
+      fingerprint: fingerprint(request),
+      status: 'committed',
+      sequence: index + 1,
+      result: clone(request.mutation),
+    });
+  }
+
+  ledger.compactReceiptPayloads(requests.map((request) => request.transaction_id));
+  const restartedLedger = new SyntheticDurableIdempotencyLedger();
+  const durableTombstones = ledger.snapshotTombstones();
+  assert.equal(durableTombstones.length, 2_050);
+  for (const tombstone of durableTombstones) restartedLedger.restoreTombstoneForTest(tombstone);
+
+  for (const request of requests) {
+    assert.equal(
+      restartedLedger.resolve(request),
+      'already_committed_receipt_expired',
+      `transaction ${request.transaction_id} must remain non-executable after payload compaction and restart`,
+    );
+  }
+  assert.equal(restartedLedger.resolve(requestFor('retention-window-0', 999)), 'conflict');
+});
