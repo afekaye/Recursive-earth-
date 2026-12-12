@@ -241,7 +241,15 @@ class NativeReceiptArchive {
   }
   static async open(nativeAddon, absoluteTrustedRoot, options = {}) {
     if (!nativeAddon || typeof nativeAddon.openTrustedAsync !== 'function') throw new Error('native_archive_addon_required');
-    return new NativeReceiptArchive(await nativeAddon.openTrustedAsync(absoluteTrustedRoot), options);
+    const root = await nativeAddon.openTrustedAsync(absoluteTrustedRoot);
+    try {
+      if (typeof root.assertPrivate !== 'function') throw new Error('native_private_root_validation_required');
+      root.assertPrivate();
+    } catch (error) {
+      try { await root.closeAsync(); } catch {}
+      throw error;
+    }
+    return new NativeReceiptArchive(root, options);
   }
   async exportBackup(destinationRoot) {
     if (!destinationRoot || typeof destinationRoot.openReadAsync !== 'function') throw new Error('backup_destination_capability_required');
