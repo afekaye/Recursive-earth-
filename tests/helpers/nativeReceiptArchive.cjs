@@ -440,7 +440,7 @@ class NativeReceiptArchive {
       this.root.assertPrivate();
       await this.verify();
       const candidates = (await this.root.listAsync()).filter(name =>
-        /^\\.stage-[a-f0-9-]{36}\\.tmp$/.test(name)
+        /^\.stage-[a-f0-9-]{36}\.tmp$/.test(name)
       );
       const removed = [];
       for (const name of candidates) {
