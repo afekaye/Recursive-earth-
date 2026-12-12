@@ -410,26 +410,6 @@ class NativeReceiptArchive {
       return next;
     });
   }
-  async cleanupOrphans() {
-    return withNativeWriterLock(this.root, async () => {
-      const manifest = await this.verify();
-      const referenced = new Set(manifest.segments.map(ref => ref.file));
-      const candidates = (await this.root.listAsync()).filter(name =>
-        /^(?:segment|compact)-[A-Za-z0-9._-]+\.ndjson$/.test(name) && !referenced.has(name)
-      );
-      const removed = [];
-      for (const name of candidates) {
-        // Opening through the pinned capability proves this is a regular file and refuses symlinks.
-        // Never unlink an entry that cannot be opened and closed as a regular file.
-        const handle = await this.root.openReadAsync(name);
-        await handle.closeAsync();
-        await this.root.unlinkAsync(name);
-        removed.push(name);
-      }
-      if (removed.length) await this.root.syncAsync();
-      return removed;
-    });
-  }
   async close() { await this.root.closeAsync(); }
   async serial(work) { const run = this.tail.then(work, work); this.tail = run.then(() => undefined, () => undefined); return run; }
   async loadManifest() {
