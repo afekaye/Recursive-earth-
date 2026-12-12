@@ -3784,83 +3784,85 @@ test('AT-132: application state-backup manifest matches the exact compressed sta
 
 test('AT-133: encrypted application restore verifies disk checksum, record counts and merged audit history', () => {
   const fixture = isolatedBackupState();
-  const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
-  const store = new RecursiveEarthStore({
-    dataFile,
-    backupRoot: path.join(fixture.root, 'backups'),
-  });
-  const owner = store.listUsersForOwner().find((user) => user.role === 'owner');
-  assert.ok(owner);
+  try {
+    const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+    const store = new RecursiveEarthStore({
+      dataFile,
+      backupRoot: path.join(fixture.root, 'backups'),
+    });
+    const owner = store.listUsersForOwner().find((user) => user.role === 'owner');
+    assert.ok(owner);
 
-  const passphrase = 'recursive-earth-test-recovery-passphrase-2026';
-  const exported = store.exportEncryptedBackup(owner, passphrase);
-  assert.equal(exported.ok, true, exported.error);
-  assert.ok(exported.bundle);
-  assert.equal(exported.audit_persisted, true);
+    const passphrase = 'recursive-earth-test-recovery-passphrase-2026';
+    const exported = store.exportEncryptedBackup(owner, passphrase);
+    assert.equal(exported.ok, true, exported.error);
+    assert.ok(exported.bundle);
+    assert.equal(exported.audit_persisted, true);
 
-  const internals = store as unknown as {
-    state: { audit_logs: Array<Record<string, unknown>> };
-    persistToDisk: () => boolean;
-  };
-  const liveOnlyAuditId = 'at-133-live-only-audit-entry';
-  internals.state.audit_logs.push({
-    id: liveOnlyAuditId,
-    created_at: new Date().toISOString(),
-    actor_id: owner.id,
-    actor_email: owner.email,
-    event_type: 'AT_133_LIVE_ONLY',
-    severity: 'info',
-    resource_type: 'backup_compatibility_test',
-    resource_id: exported.bundle.backup_id,
-    outcome: 'allowed',
-    details: 'Audit history created after the exported snapshot must survive restoration.',
-  });
-  assert.equal(internals.persistToDisk(), true, 'live-only audit fixture must be durably committed before restore');
+    const internals = store as unknown as {
+      state: { audit_logs: Array<Record<string, unknown>> };
+      persistToDisk: () => boolean;
+    };
+    const liveOnlyAuditId = 'at-133-live-only-audit-entry';
+    internals.state.audit_logs.push({
+      id: liveOnlyAuditId,
+      created_at: new Date().toISOString(),
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'AT_133_LIVE_ONLY',
+      severity: 'info',
+      resource_type: 'backup_compatibility_test',
+      resource_id: exported.bundle.backup_id,
+      outcome: 'allowed',
+      details: 'Audit history created after the exported snapshot must survive restoration.',
+    });
+    assert.equal(internals.persistToDisk(), true, 'live-only audit fixture must be durably committed before restore');
 
-  const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
-  assert.equal(preview.ok, true, preview.error);
-  assert.ok(preview.preview);
-  assert.equal(preview.audit_persisted, true);
+    const preview = store.previewEncryptedBackupImport(owner, exported.bundle, passphrase);
+    assert.equal(preview.ok, true, preview.error);
+    assert.ok(preview.preview);
+    assert.equal(preview.audit_persisted, true);
 
-  const restored = store.confirmEncryptedBackupRestore({
-    stageId: preview.preview.stage_id,
-    confirmPhrase: preview.preview.required_confirmation_phrase,
-    expectedBackupId: exported.bundle.backup_id,
-    owner,
-  });
-  assert.equal(restored.ok, true, restored.error);
-  assert.ok(restored.result);
-  assert.equal(restored.result.verified_post_restore, true);
+    const restored = store.confirmEncryptedBackupRestore({
+      stageId: preview.preview.stage_id,
+      confirmPhrase: preview.preview.required_confirmation_phrase,
+      expectedBackupId: exported.bundle.backup_id,
+      owner,
+    });
+    assert.equal(restored.ok, true, restored.error);
+    assert.ok(restored.result);
+    assert.equal(restored.result.verified_post_restore, true);
 
-  const primaryRaw = fs.readFileSync(dataFile, 'utf8');
-  const lastGoodRaw = fs.readFileSync(`${dataFile}.last-good`, 'utf8');
-  const primaryState = JSON.parse(primaryRaw) as {
-    audit_logs: Array<Record<string, unknown>>;
-  };
-  const lastGoodState = JSON.parse(lastGoodRaw) as unknown;
+    const primaryRaw = fs.readFileSync(dataFile, 'utf8');
+    const lastGoodRaw = fs.readFileSync(`${dataFile}.last-good`, 'utf8');
+    const primaryState = JSON.parse(primaryRaw) as {
+      audit_logs: Array<Record<string, unknown>>;
+    };
+    const lastGoodState = JSON.parse(lastGoodRaw) as unknown;
 
-  assert.equal(
-    crypto.createHash('sha256').update(primaryRaw).digest('hex'),
-    restored.result.post_restore_file_sha256,
-    'returned post-restore checksum must match independently read primary bytes',
-  );
-  assert.deepEqual(primaryState, lastGoodState, 'verified primary and promoted .last-good state must match');
-  assert.deepEqual(
-    computeStateRecordCounts(primaryState),
-    restored.result.post_restore_counts,
-    'reported restored record counts must match independently reconstructed disk counts',
-  );
-  assert.ok(primaryState.audit_logs.some((entry) => entry.id === liveOnlyAuditId),
-    'audit entries created after the backup snapshot must be merged into restored state');
-  assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_EXPORTED'),
-    'export audit history must survive restoration');
-  assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_IMPORT_VERIFIED'),
-    'import verification audit history must survive restoration');
-  assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_APPROVED'),
-    'Owner approval audit history must survive restoration');
-  assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_COMPLETED'),
-    'restore completion must be recorded in the restored audit history');
-  assert.deepEqual(internals.state, primaryState, 'committed in-memory state must match independently read restored disk state');
-
-  fs.rmSync(fixture.root, { recursive: true, force: true });
+    assert.equal(
+      crypto.createHash('sha256').update(primaryRaw).digest('hex'),
+      restored.result.post_restore_file_sha256,
+      'returned post-restore checksum must match independently read primary bytes',
+    );
+    assert.deepEqual(primaryState, lastGoodState, 'verified primary and promoted .last-good state must match');
+    assert.deepEqual(
+      computeStateRecordCounts(primaryState),
+      restored.result.post_restore_counts,
+      'reported restored record counts must match independently reconstructed disk counts',
+    );
+    assert.ok(primaryState.audit_logs.some((entry) => entry.id === liveOnlyAuditId),
+      'audit entries created after the backup snapshot must be merged into restored state');
+    assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_EXPORTED'),
+      'export audit history must survive restoration');
+    assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_IMPORT_VERIFIED'),
+      'import verification audit history must survive restoration');
+    assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_APPROVED'),
+      'Owner approval audit history must survive restoration');
+    assert.ok(primaryState.audit_logs.some((entry) => entry.event_type === 'BACKUP_RESTORE_COMPLETED'),
+      'restore completion must be recorded in the restored audit history');
+    assert.deepEqual(internals.state, primaryState, 'committed in-memory state must match independently read restored disk state');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
 });
