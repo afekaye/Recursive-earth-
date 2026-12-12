@@ -269,7 +269,7 @@ test("BRSA-06: oversized and truncated records fail closed without publishing", 
   try {
     await writeFile(f.source,Buffer.alloc(300,65));
     await assert.rejects(f.archive.verify(f.source),/archive_record_oversized/);
-    await writeFile(f.source,Buffer.from("{\\"txId\\":\\"truncated\\""));
+    await writeFile(f.source,Buffer.from('{"txId":"truncated"'));
     await assert.rejects(f.archive.compact(f.source),/archive_receipt_invalid|archive_record_invalid_json/);
     assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
   } finally { await f.close(); }
