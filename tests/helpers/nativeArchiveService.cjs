@@ -6,7 +6,6 @@
  * The socket is either created by the native acceptor for CI or inherited
  * from a systemd .socket unit (LISTEN_PID/LISTEN_FDS); no Node-private fields.
  */
-const fs = require('node:fs');
 const net = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
