@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { openPinnedDirectory } from "./helpers/pinnedArchiveFs.mjs";
+import { isPinnedDirectoryCapability, openPinnedDirectory } from "./helpers/pinnedArchiveFs.mjs";
 
 test("PINNED-FS-01: read, create, rename, unlink, list and directory sync remain anchored after parent-path substitution", async t => {
   if (process.platform !== "linux") {
@@ -192,6 +192,40 @@ test("PINNED-FS-05: manifest-authoritative append and lookup stay on the pinned 
     assert.equal(attackerManifest.generation, 0);
     assert.equal(await readFile(path.join(displaced, "archive", segment), "utf8"), receipt + "\\n");
     await assert.rejects(access(path.join(attackerArchive, segment)), { code: "ENOENT" });
+  } finally {
+    await pinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("PINNED-FS-06: capability identity and liveness cannot be forged or shadowed", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-fs-capability-"));
+  const archive = path.join(root, "archive");
+  const attacker = path.join(root, "attacker");
+  await mkdir(archive);
+  await mkdir(attacker);
+  await writeFile(path.join(attacker, "sentinel.txt"), "attacker-data");
+  const pinned = await openPinnedDirectory(archive);
+  try {
+    assert.equal(isPinnedDirectoryCapability(pinned), true);
+    assert.equal(isPinnedDirectoryCapability({ path: attacker, isOpen: () => true }), false);
+    assert.equal(Object.isFrozen(pinned), true);
+    assert.throws(() => { (pinned as unknown as { path: string }).path = attacker; }, TypeError);
+    assert.throws(() => { (pinned as unknown as { isOpen: () => boolean }).isOpen = () => true; }, TypeError);
+    const created = await pinned.createExclusive("capability-proof.txt");
+    await created.writeFile("pinned-only");
+    await created.close();
+    assert.equal(await readFile(path.join(archive, "capability-proof.txt"), "utf8"), "pinned-only");
+    await assert.rejects(access(path.join(attacker, "capability-proof.txt")), { code: "ENOENT" });
+    await pinned.close();
+    assert.equal(isPinnedDirectoryCapability(pinned), false);
+    await assert.rejects(pinned.createExclusive("after-close.txt"), /pinned_fs_handle_closed/);
+    await assert.equal(await readFile(path.join(attacker, "sentinel.txt"), "utf8"), "attacker-data");
   } finally {
     await pinned.close();
     await rm(root, { recursive: true, force: true });
