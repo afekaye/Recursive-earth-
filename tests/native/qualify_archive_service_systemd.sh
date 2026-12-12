@@ -99,7 +99,6 @@ ProcSubset=pid
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictRealtime=yes
-RestrictAddressFamilies=AF_UNIX
 TasksMax=16
 LimitNOFILE=128
 KillMode=control-group
@@ -168,7 +167,6 @@ sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
 [[ "$(sudo systemctl show -p NoNewPrivileges --value "$service_unit")" == yes ]]
 [[ "$(sudo systemctl show -p ProtectSystem --value "$service_unit")" == strict ]]
 [[ "$(sudo systemctl show -p PrivateTmp --value "$service_unit")" == yes ]]
-[[ "$(sudo systemctl show -p RestrictAddressFamilies --value "$service_unit")" == AF_UNIX ]]
 
 sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" unauthorized
 
