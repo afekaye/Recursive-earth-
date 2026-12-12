@@ -27,8 +27,8 @@ cleanup() {
   pid="$(sudo pgrep -u "$service_uid" -f '[n]ode .*nativeArchiveService.cjs' 2>/dev/null | head -n1 || true)"
   if [[ -n "$pid" ]]; then sudo kill -TERM "$pid" >/dev/null 2>&1 || true; fi
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
-  if [[ "$client_created" == "1" ]]; then sudo userdel "$client_user" >/dev/null 2>&1 || true; fi
   if [[ "$unauthorized_created" == "1" ]]; then sudo userdel "$unauthorized_user" >/dev/null 2>&1 || true; fi
+  if [[ "$client_created" == "1" ]]; then sudo userdel "$client_user" >/dev/null 2>&1 || true; fi
   sudo rm -rf -- "$test_root"
   rm -f -- "$service_log"
 }
