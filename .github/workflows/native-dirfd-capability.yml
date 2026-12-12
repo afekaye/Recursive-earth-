@@ -38,6 +38,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_receipt_archive_test.cjs
+      - name: Exercise descriptor-backed external sort above former verification ceiling
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_receipt_external_sort_test.cjs
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile
