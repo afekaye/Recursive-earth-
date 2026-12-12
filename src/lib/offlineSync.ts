@@ -202,10 +202,14 @@ export type OfflineReconcileStatus =
 
 export interface OfflineReconcileResult {
   id: string;
-  transaction_id?: string;
+  transaction_id: string;
   status: OfflineReconcileStatus;
   message: string;
-  current_revision?: number;
+  current_revision: number;
+}
+
+export function isValidOfflineRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 export type OfflineReconcileValidation =
@@ -225,11 +229,18 @@ export function validateOfflineReconcileResults(
   }
 
   const expectedIds = new Set<string>();
+  const expectedTransactions = new Map<string, string>();
   for (const mutation of queued) {
-    if (!mutation || typeof mutation.id !== 'string' || !mutation.id.trim() || expectedIds.has(mutation.id)) {
-      return { ok: false, reason: 'Local queue contains a missing or duplicate mutation ID.' };
+    if (!mutation || typeof mutation !== 'object' || Array.isArray(mutation) ||
+        typeof mutation.id !== 'string' || !mutation.id.trim() || mutation.id !== mutation.id.trim() ||
+        expectedIds.has(mutation.id) ||
+        (mutation.transaction_id !== undefined &&
+          (typeof mutation.transaction_id !== 'string' || !mutation.transaction_id.trim() ||
+           mutation.transaction_id !== mutation.transaction_id.trim()))) {
+      return { ok: false, reason: 'Local queue contains a malformed, missing, or duplicate mutation identity.' };
     }
     expectedIds.add(mutation.id);
+    expectedTransactions.set(mutation.id, mutation.transaction_id ?? mutation.id);
   }
 
   if (results.length !== expectedIds.size) {
@@ -254,9 +265,12 @@ export function validateOfflineReconcileResults(
       typeof item.id !== 'string' ||
       !expectedIds.has(item.id) ||
       seen.has(item.id) ||
+      typeof item.transaction_id !== 'string' ||
+      item.transaction_id !== expectedTransactions.get(item.id) ||
       typeof item.status !== 'string' ||
       !allowedStatuses.includes(item.status as OfflineReconcileStatus) ||
-      typeof item.message !== 'string'
+      typeof item.message !== 'string' ||
+      !isValidOfflineRevision(item.current_revision)
     ) {
       return { ok: false, reason: 'Server returned an unknown, duplicate, or malformed mutation acknowledgement.' };
     }
