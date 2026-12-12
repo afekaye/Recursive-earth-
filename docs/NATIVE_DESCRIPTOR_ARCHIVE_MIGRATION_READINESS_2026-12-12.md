@@ -112,3 +112,10 @@ The native CI now runs tests/native/qualify_service_uid_cleanup_boundary.sh with
 Exact-head CI passed: native descriptor workflow [49010513410](https://github.com/afekaye/Recursive-earth-/actions/runs/49010513410) and full Recursive Earth verification [49010513412](https://github.com/afekaye/Recursive-earth-/actions/runs/49010513412).
 
 This proves only a Linux different-UID discretionary-access boundary in the CI fixture. It does not implement the archive service in the application, guarantee exclusive service-UID use in production, protect against a hostile process sharing that UID, or qualify power-loss durability. General archive-root cleanup remains blocked until the service architecture and deployment controls are implemented and independently reviewed. Existing archive candidates continue to be retained by read-only inventory; no production archive data was modified.
+
+
+## Archive service process design and quarantine collision qualification
+
+Design record: `docs/NATIVE_ARCHIVE_SERVICE_PROCESS_DESIGN_2026-12-12.md`. It specifies a systemd `DynamicUser` service, private state/runtime directories, separate application/plugin identities, bounded `SOCK_SEQPACKET` IPC with `SO_PEERCRED`, no arbitrary paths or generic filesystem methods, recovery-before-readiness, and an append-only journal state machine. It explicitly states that process/UID separation does not isolate malicious code loaded inside the same application process; untrusted plugins must run in separate sandboxed processes.
+
+Test-only native work adds cross-directory `RENAME_NOREPLACE` using pinned private directory capabilities, a rename-failure injection case, and service-UID process-restart fixtures. The fixtures cover a crash after quarantine move plus directory sync, successful restore when the original destination is absent, and a restore collision where `EEXIST` must leave both the replacement and quarantined original unchanged. These tests do not yet exercise a real systemd service or a durable recovery journal and do not simulate power loss. Production archive callers remain untouched; read-only orphan inventory and retention remain mandatory.
