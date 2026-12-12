@@ -16,9 +16,9 @@ test("filesystem writer fence serializes independent operating-system processes"
     import { appendFile } from "node:fs/promises";
     import { withReceiptWriterLock } from ${JSON.stringify(helperUrl)};
     await withReceiptWriterLock(process.argv[1], async () => {
-      await appendFile(process.argv[2], "child-start\\n");
+      await appendFile(process.argv[2], "child-start\n");
       await new Promise(resolve => setTimeout(resolve, 180));
-      await appendFile(process.argv[2], "child-end\\n");
+      await appendFile(process.argv[2], "child-end\n");
     });
   `;
   const child = spawn("node", ["--import", "tsx", "--input-type=module", "-e", script, dir, log], {
@@ -38,11 +38,11 @@ test("filesystem writer fence serializes independent operating-system processes"
     }
     assert.equal(started, true, "child process should acquire the filesystem lock");
     await withReceiptWriterLock(dir, async () => {
-      await appendFile(log, "parent\\n");
+      await appendFile(log, "parent\n");
     }, { timeoutMs: 3_000, pollMs: 10 });
     const exitCode = await childExit;
     assert.equal(exitCode, 0);
-    assert.equal(await readFile(log, "utf8"), "child-start\\nchild-end\\nparent\\n");
+    assert.equal(await readFile(log, "utf8"), "child-start\nchild-end\nparent\n");
   } finally {
     child.kill();
     await rm(dir, { recursive: true, force: true });
