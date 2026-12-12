@@ -33,6 +33,7 @@ type Options = {
   maxRecordBytes?: number;
   maxJournalBytes?: number;
   maxIndexBytes?: number;
+  maxTemporaryBytes?: number;
   fault?: (point: FaultPoint) => void;
 };
 type Entry = { hash: Buffer; offset: bigint; length: number; receiptDigest: Buffer; txId: string };
@@ -76,6 +77,7 @@ class BoundedReceiptIndex {
   private readonly maxRecordBytes: number;
   private readonly maxJournalBytes: number;
   private readonly maxIndexBytes: number;
+  private readonly maxTemporaryBytes: number;
   private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0, lastLookupIndexReads: 0 };
 
   constructor(private readonly dir: string, private readonly options: Options = {}) {
@@ -85,7 +87,9 @@ class BoundedReceiptIndex {
     this.maxRecordBytes = options.maxRecordBytes ?? 64 * 1024;
     this.maxJournalBytes = options.maxJournalBytes ?? 256 * 1024 * 1024;
     this.maxIndexBytes = options.maxIndexBytes ?? 256 * 1024 * 1024;
-    if (!Number.isSafeInteger(this.maxJournalBytes) || this.maxJournalBytes < 1 ||
+    this.maxTemporaryBytes = options.maxTemporaryBytes ?? 512 * 1024 * 1024;
+    if (!Number.isSafeInteger(this.maxTemporaryBytes) || this.maxTemporaryBytes < HEADER_BYTES + ENTRY_BYTES * 2 ||
+        !Number.isSafeInteger(this.maxJournalBytes) || this.maxJournalBytes < 1 ||
         !Number.isSafeInteger(this.maxIndexBytes) || this.maxIndexBytes < HEADER_BYTES + ENTRY_BYTES ||
         !Number.isSafeInteger(this.chunkRecords) || this.chunkRecords < 1 ||
         !Number.isSafeInteger(this.mergeFanIn) || this.mergeFanIn < 2 ||
@@ -243,6 +247,8 @@ class BoundedReceiptIndex {
         chunk.push(entry);
         count++;
         if (HEADER_BYTES + count * ENTRY_BYTES > this.maxIndexBytes) throw new Error("index_capacity_exceeded");
+        // Conservative peak: current runs plus a merged run or final index can coexist.
+        if (HEADER_BYTES + count * ENTRY_BYTES * 2 > this.maxTemporaryBytes) throw new Error("temporary_capacity_exceeded");
         this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, chunk.length);
         if (chunk.length >= this.chunkRecords) {
           const run = path.join(this.dir, ".receipt-run-" + randomUUID());
@@ -570,5 +576,16 @@ test("BRI-14: simulated ENOSPC while writing the final index never publishes a p
     assert.deepEqual(await readFile(path.join(f.dir, "receipts.jsonl")), before);
     assert.equal((await readdir(f.dir)).some(name => name.startsWith(".receipt-index-") && name.endsWith(".tmp")), false);
     await assert.rejects(f.index.lookup("disk-full-index-1"));
+  } finally { await f.close(); }
+});
+
+test("BRI-15: conservative temporary-space budget rejects before creating unbounded runs", async () => {
+  const f = await fixture({ chunkRecords: 1, maxTemporaryBytes: HEADER_BYTES + ENTRY_BYTES * 2 });
+  try {
+    await f.index.append(makeReceipt("temp-budget-1", 1));
+    await f.index.append(makeReceipt("temp-budget-2", 2));
+    await assert.rejects(f.index.compact(), /temporary_capacity_exceeded/);
+    assert.equal((await readdir(f.dir)).some(name => name.startsWith(".receipt-run-") || name.startsWith(".receipt-merge-")), false);
+    assert.equal((await readFile(path.join(f.dir, "receipts.jsonl"), "utf8")).split("\n").filter(Boolean).length, 2);
   } finally { await f.close(); }
 });
