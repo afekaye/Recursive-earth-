@@ -44,12 +44,14 @@ const encodeEntry = (entry: Entry) => {
   entry.hash.copy(out, 0);
   out.writeBigUInt64BE(entry.offset, 32);
   out.writeUInt32BE(entry.length, 40);
+  entry.receiptDigest.copy(out, 44);
   return out;
 };
 const decodeEntry = (raw: Buffer): Omit<Entry, "txId"> => ({
   hash: raw.subarray(0, 32),
   offset: raw.readBigUInt64BE(32),
-  length: raw.readUInt32BE(40)
+  length: raw.readUInt32BE(40),
+  receiptDigest: raw.subarray(44, 76)
 });
 const compareEntries = (a: Entry, b: Entry) =>
   Buffer.compare(a.hash, b.hash) || a.txId.localeCompare(b.txId);
@@ -177,6 +179,7 @@ class BoundedReceiptIndex {
     const bytes = Buffer.alloc(entry.length);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, Number(entry.offset));
     if (bytesRead !== bytes.length) throw new Error("journal_record_truncated");
+    if (!createHash("sha256").update(bytes).digest().equals(entry.receiptDigest)) throw new Error("journal_receipt_digest_mismatch");
     let parsed: unknown;
     try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("journal_record_invalid_json"); }
     if (!validReceipt(parsed) || !hashId(parsed.txId).equals(entry.hash)) throw new Error("index_journal_mismatch");
@@ -340,15 +343,15 @@ async function fixture(options: Options = {}) {
 test("BRI-01: many historical receipts remain exactly searchable after bounded external compaction and restart", async () => {
   const f = await fixture({ chunkRecords: 17, mergeFanIn: 3, readChunkBytes: 257, maxRecordBytes: 4096 });
   try {
-    const expected = new Map<string, Receipt>();
     for (let i = 0; i < 1207; i++) {
-      const receipt = makeReceipt("historical-" + String(i).padStart(5, "0"), i);
-      expected.set(receipt.txId, receipt);
-      await f.index.append(receipt);
+      await f.index.append(makeReceipt("historical-" + String(i).padStart(5, "0"), i));
     }
     await f.index.compact();
     const restarted = new BoundedReceiptIndex(f.dir, { chunkRecords: 17, mergeFanIn: 3, readChunkBytes: 257, maxRecordBytes: 4096 });
-    for (const [id, receipt] of expected) assert.deepEqual(await restarted.lookup(id), receipt, "exact receipt " + id);
+    for (let i = 0; i < 1207; i++) {
+      const id = "historical-" + String(i).padStart(5, "0");
+      assert.deepEqual(await restarted.lookup(id), makeReceipt(id, i), "exact receipt " + id);
+    }
     assert.equal(await restarted.lookup("not-present"), undefined);
     const stats = f.index.stats();
     assert.ok(stats.maxBufferedRecords <= 17);
