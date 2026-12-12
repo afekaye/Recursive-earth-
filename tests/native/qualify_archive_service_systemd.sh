@@ -55,21 +55,6 @@ for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
   [[ -f "$f" ]] || { echo "Missing compiled native addon: $f" >&2; exit 2; }
 done
 
-# First prove that this kernel/container can execute openat2 without a unit
-# syscall filter. The same native operation is then probed inside the unit.
-probe_dir="$(mktemp -d /tmp/re-openat2-probe.XXXXXX)"
-NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node -e '
-  const addon = require(process.env.NATIVE_DIRFD_ADDON);
-  addon.openTrustedAsync(process.argv[1]).then(async directory => {
-    await directory.closeAsync();
-    process.stdout.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=PASS\\n");
-  }).catch(error => {
-    process.stderr.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=FAIL " +
-      String(error.code || "") + " " + String(error.message || error) + "\\n");
-    process.exitCode = 1;
-  });
-' "$probe_dir"
-
 sudo groupadd --system "$group"; created_group=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$client"; created_client=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$other"; created_other=1
@@ -87,6 +72,21 @@ sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptExternalSort.cjs" "$
 sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptOrphanRecovery.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test.cjs" "$install_dir/native/"
+
+# /tmp is mounted no-exec in the disposable systemd container. Load the addon
+# from the executable, root-owned qualification directory after copying it.
+probe_dir="$(mktemp -d /tmp/re-openat2-probe.XXXXXX)"
+NATIVE_DIRFD_ADDON="$install_dir/native/native_dirfd_capability.node" node -e '
+  const addon = require(process.env.NATIVE_DIRFD_ADDON);
+  addon.openTrustedAsync(process.argv[1]).then(async directory => {
+    await directory.closeAsync();
+    process.stdout.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=PASS\\n");
+  }).catch(error => {
+    process.stderr.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=FAIL " +
+      String(error.code || "") + " " + String(error.message || error) + "\\n");
+    process.exitCode = 1;
+  });
+' "$probe_dir"
 
 sudo tee "$service_file" >/dev/null <<UNIT
 [Unit]
