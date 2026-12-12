@@ -175,8 +175,14 @@ async function main() {
     for (const expected of referenceVerified.rows) assert.deepEqual(await archive.lookup(expected.txId), expected);
 
     backup = await NativeReceiptArchive.open(native, backupPath);
+    const sourceManifest = await archive.verify();
     const exported = await archive.exportBackup(backup.root);
+    assert.equal(exported.version, sourceManifest.version, 'backup preserves manifest format version');
+    assert.equal(exported.generation, sourceManifest.generation, 'backup preserves authoritative generation');
+    assert.equal(exported.baseSegmentCount, sourceManifest.baseSegmentCount, 'backup preserves compaction base count');
+    assert.deepEqual(exported.segments.map(ref => ref.sha256), sourceManifest.segments.map(ref => ref.sha256), 'backup preserves ordered segment content digests');
     assert.equal(exported.generation, 5);
+    assert.deepEqual(await backup.verify(), exported, 'published backup manifest verifies byte-for-structure');
     assert.equal((await backup.verify()).segments.length, 5);
     await assert.rejects(() => archive.exportBackup(backup.root), /backup_destination_already_published/);
 
@@ -221,8 +227,13 @@ async function main() {
     restored = await NativeReceiptArchive.open(native, restorePath);
     await publishBytes(restored.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
     const restoredManifest = await restored.restoreBackup(backup.root);
+    assert.deepEqual(restoredManifest, exported, 'restore returns the exact exported manifest');
+    assert.deepEqual(await restored.verify(), exported, 'restored authoritative manifest matches backup exactly');
     assert.equal(restoredManifest.generation, 5);
     assert.equal((await restored.verify()).segments.length, 5);
+    for (const expected of reference.verify().rows) {
+      assert.deepEqual(await restored.lookup(expected.txId), expected, 'restored receipt parity: ' + expected.txId);
+    }
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
 
     // Restore can resume from already-published verified segments after an interrupted directory sync.
