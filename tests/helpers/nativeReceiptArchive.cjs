@@ -15,14 +15,49 @@ function assertName(name) {
 function parseJson(source, code) {
   let value;
   try { value = JSON.parse(source); } catch { throw new Error(code); }
-  const seen = new Set();
-  const keyPattern = /"((?:\\.|[^"\\])*)"\s*:/g;
-  let match;
-  while ((match = keyPattern.exec(source))) {
-    const key = JSON.parse('"' + match[1] + '"');
-    if (seen.has(key)) throw new Error('archive_duplicate_json_key');
-    seen.add(key);
-  }
+  let offset = 0;
+  const whitespace = () => { while (offset < source.length && /[\u0009\u000a\u000d\u0020]/.test(source[offset])) offset++; };
+  const parseString = () => {
+    const start = offset;
+    if (source[offset] !== '"') throw new Error(code);
+    offset++;
+    while (offset < source.length) {
+      const ch = source[offset++];
+      if (ch === '"') return JSON.parse(source.slice(start, offset));
+      if (ch === '\\') offset++;
+    }
+    throw new Error(code);
+  };
+  const parseValue = depth => {
+    if (depth > 64) throw new Error('json_nesting_too_deep');
+    whitespace();
+    const ch = source[offset];
+    if (ch === '{') {
+      offset++; whitespace(); const keys = new Set();
+      if (source[offset] === '}') { offset++; return; }
+      while (offset < source.length) {
+        whitespace(); const key = parseString();
+        if (keys.has(key)) throw new Error('archive_duplicate_json_key');
+        keys.add(key); whitespace(); offset++; parseValue(depth + 1); whitespace();
+        if (source[offset] === '}') { offset++; return; }
+        offset++;
+      }
+      throw new Error(code);
+    }
+    if (ch === '[') {
+      offset++; whitespace();
+      if (source[offset] === ']') { offset++; return; }
+      while (offset < source.length) {
+        parseValue(depth + 1); whitespace();
+        if (source[offset] === ']') { offset++; return; }
+        offset++;
+      }
+      throw new Error(code);
+    }
+    if (ch === '"') { parseString(); return; }
+    while (offset < source.length && !/[\u0009\u000a\u000d\u0020,\]}]/.test(source[offset])) offset++;
+  };
+  parseValue(0); whitespace();
   return value;
 }
 async function writeAll(file, bytes) {
