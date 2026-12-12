@@ -238,6 +238,9 @@ class SyntheticReceiptArchive {
   }
 
   async append(receipt: Receipt): Promise<"committed" | "replayed"> {
+    if (Buffer.byteLength(canonical(receipt)) > MAX_RECEIPT_RECORD_BYTES) {
+      throw new ArchiveIntegrityError("receipt_record_too_large");
+    }
     return this.serial(async () => {
       const prior = await this.lookup(receipt.txId);
       if (prior) {
@@ -868,6 +871,7 @@ test("stream reader rejects oversized receipt records and oversized manifests be
   const f = await fixture();
   try {
     await f.archive.append(makeReceipt("bounded-record-1"));
+    await assert.rejects(f.archive.append(makeReceipt("too-large-append", { outcome: "x".repeat(MAX_RECEIPT_RECORD_BYTES) })), /receipt_record_too_large/);
     const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
     const oversized = Buffer.from(JSON.stringify(makeReceipt("bounded-record-1", { outcome: "x".repeat(MAX_RECEIPT_RECORD_BYTES) })) + "\n");
     await writeFile(path.join(f.dir, manifest.segments[0].file), oversized);
