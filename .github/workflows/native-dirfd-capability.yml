@@ -21,7 +21,7 @@ jobs:
       - name: Exercise descriptor-relative lifecycle and failure boundaries
         run: /tmp/native_dirfd_capability_test
       - name: Compile Node-API addon with warnings as errors
-        run: cc -shared -fPIC -D_GNU_SOURCE -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
       - name: Exercise Node-API capability surface
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
