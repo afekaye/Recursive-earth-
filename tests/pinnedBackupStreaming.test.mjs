@@ -62,6 +62,7 @@ test("BACKUP-COPY-01: pinned streaming backup and restore copies verify exact se
   await Promise.all([mkdir(archive,{recursive:true}),mkdir(backup,{recursive:true}),mkdir(restored,{recursive:true}),mkdir(attackerBackup,{recursive:true})]);
   const payload = Buffer.from(("receipt-record-".repeat(12000)) + "\n");
   await writeFile(path.join(archive,"segment-0001.ndjson"),payload);
+  await writeFile(path.join(attackerBackup,"sentinel.txt"),"attacker-owned");
   const archivePin = await openTrustedDirectoryChain(archive);
   const backupPin = await openTrustedDirectoryChain(backup);
   const restoredPin = await openTrustedDirectoryChain(restored);
@@ -72,7 +73,7 @@ test("BACKUP-COPY-01: pinned streaming backup and restore copies verify exact se
     const expected = createHash("sha256").update(payload).digest("hex");
     assert.equal(digest,expected);
     assert.deepEqual(await readFile(path.join(displaced,"backup","backup-0001.ndjson")),payload);
-    assert.equal(await readFile(path.join(attackerBackup,"sentinel.txt")).catch(e=>e.code),"ENOENT");
+    assert.equal(await readFile(path.join(attackerBackup,"sentinel.txt"),"utf8"),"attacker-owned");
 
     // Restore is a separate pinned source/destination operation; verify digest again.
     const restoredDigest = await copyVerified(backupPin,restoredPin,"backup-0001.ndjson",".restore-0001.tmp");
