@@ -22,14 +22,19 @@ type Receipt = {
   outcome: string;
 };
 type SegmentRef = { file: string; sha256: string };
-type Manifest = { version: 2; generation: number; segments: SegmentRef[] };
+type Manifest =
+  | { version: 2; generation: number; segments: SegmentRef[] }
+  | { version: 3; generation: number; segments: SegmentRef[]; baseSegmentCount: number };
 type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite";
-type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
+type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
-const MAX_SEGMENTS_BEFORE_COMPACTION = 8;
-const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_SEGMENTS_BEFORE_COMPACTION = 8; // delta segments only; compacted base segments do not trigger repeated compaction
+const MAX_SEGMENT_REFERENCES = 20_000;
+const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
+const MAX_SEGMENT_RECORDS = 10_000;
 const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
 const identity = (r: Receipt) => digest(JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
@@ -166,10 +171,18 @@ class SyntheticReceiptArchive {
   private tail: Promise<unknown> = Promise.resolve();
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly maxSegmentBytes: number;
+  private readonly maxSegmentRecords: number;
 
   constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}) {
     this.maxEntries = options.cacheEntries ?? 64;
     this.maxBytes = options.cacheBytes ?? 64 * 1024;
+    this.maxSegmentBytes = options.maxSegmentBytes ?? MAX_SEGMENT_BYTES;
+    this.maxSegmentRecords = options.maxSegmentRecords ?? MAX_SEGMENT_RECORDS;
+    if (!Number.isSafeInteger(this.maxSegmentBytes) || this.maxSegmentBytes <= 0 ||
+        !Number.isSafeInteger(this.maxSegmentRecords) || this.maxSegmentRecords <= 0) {
+      throw new Error("archive_segment_limits_invalid");
+    }
   }
 
   private async serial<T>(work: () => Promise<T>): Promise<T> {
@@ -200,13 +213,16 @@ class SyntheticReceiptArchive {
       if (error instanceof ArchiveIntegrityError) throw error;
       throw new ArchiveIntegrityError("manifest_invalid_json");
     }
-    if (!hasExactKeys(parsed, ["version", "generation", "segments"])) {
-      throw new ArchiveIntegrityError("manifest_invalid_shape");
-    }
+    const isV2 = hasExactKeys(parsed, ["version", "generation", "segments"]) &&
+      (parsed as Record<string, unknown>).version === 2;
+    const isV3 = hasExactKeys(parsed, ["version", "generation", "segments", "baseSegmentCount"]) &&
+      (parsed as Record<string, unknown>).version === 3;
+    if (!isV2 && !isV3) throw new ArchiveIntegrityError("manifest_invalid_shape");
     const manifest = parsed as unknown as Manifest;
-    if (manifest.version !== 2 || !Number.isSafeInteger(manifest.generation) ||
-        manifest.generation < 0 || !Array.isArray(manifest.segments) ||
-        manifest.segments.length > MAX_SEGMENTS_BEFORE_COMPACTION) {
+    if (!Number.isSafeInteger(manifest.generation) || manifest.generation < 0 ||
+        !Array.isArray(manifest.segments) || manifest.segments.length > MAX_SEGMENT_REFERENCES ||
+        (manifest.version === 3 && (!Number.isSafeInteger(manifest.baseSegmentCount) ||
+          manifest.baseSegmentCount < 0 || manifest.baseSegmentCount > manifest.segments.length))) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
     }
     const names = new Set<string>();
@@ -436,9 +452,16 @@ class SyntheticReceiptArchive {
         return "replayed";
       }
       let manifest = await this.verify();
-      if (manifest.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) {
+      let baseSegmentCount = manifest.version === 3 ? manifest.baseSegmentCount : 0;
+      let deltaSegmentCount = manifest.segments.length - baseSegmentCount;
+      if (deltaSegmentCount >= MAX_SEGMENTS_BEFORE_COMPACTION) {
         await this.compactUnlocked();
         manifest = await this.verify();
+        baseSegmentCount = manifest.version === 3 ? manifest.baseSegmentCount : 0;
+        deltaSegmentCount = manifest.segments.length - baseSegmentCount;
+      }
+      if (manifest.segments.length >= MAX_SEGMENT_REFERENCES) {
+        throw new ArchiveIntegrityError("manifest_segment_reference_limit");
       }
       const segmentBytes = Buffer.from(JSON.stringify(receipt) + "\n");
       const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
@@ -452,14 +475,17 @@ class SyntheticReceiptArchive {
       await this.syncDirectory();
       this.options.fault?.("afterSegmentDirectorySync");
       const next: Manifest = {
-        version: 2,
+        version: 3,
         generation: manifest.generation + 1,
-        segments: [...manifest.segments, { file, sha256: digest(segmentBytes) }]
+        segments: [...manifest.segments, { file, sha256: digest(segmentBytes) }],
+        baseSegmentCount
       };
       await this.publishManifest(next);
       this.cacheManifestFingerprint = digest(JSON.stringify(next));
       this.cachePut(receipt);
-      if (next.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) await this.compactUnlocked();
+      if (next.segments.length - next.baseSegmentCount >= MAX_SEGMENTS_BEFORE_COMPACTION) {
+        await this.compactUnlocked();
+      }
       return "committed";
     }));
   }
@@ -551,50 +577,106 @@ class SyntheticReceiptArchive {
 
   private async compactUnlocked(): Promise<void> {
     const manifest = await this.verify();
-    const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
-    const temp = path.join(this.dir, `.${file}.tmp`);
-    const output = await open(temp, "wx");
-    const hash = createHash("sha256");
+    const runId = randomUUID();
+    const staged: SegmentRef[] = [];
+    let output: Awaited<ReturnType<typeof open>> | undefined;
+    let temp: string | undefined;
+    let file: string | undefined;
+    let hash: ReturnType<typeof createHash> | undefined;
+    let segmentBytes = 0;
+    let segmentRecords = 0;
     let firstRecord = true;
-    let writePosition = 0;
+    let published = false;
+
+    const openSegment = async () => {
+      if (staged.length >= MAX_SEGMENT_REFERENCES) {
+        throw new ArchiveIntegrityError("manifest_segment_reference_limit");
+      }
+      const index = staged.length;
+      file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${runId}-${String(index).padStart(8, "0")}.ndjson`;
+      temp = path.join(this.dir, `.${file}.tmp`);
+      output = await open(temp, "wx");
+      hash = createHash("sha256");
+      segmentBytes = 0;
+      segmentRecords = 0;
+    };
+
+    const finishSegment = async () => {
+      if (!output || !temp || !file || !hash || segmentRecords === 0) return;
+      this.options.fault?.("beforeSegmentFlush");
+      await output.sync();
+      await output.close();
+      output = undefined;
+      const ref = { file, sha256: hash.digest("hex") };
+      this.options.fault?.("beforeSegmentRename");
+      await rename(temp, path.join(this.dir, file));
+      staged.push(ref);
+      temp = undefined;
+      file = undefined;
+      hash = undefined;
+      await Promise.resolve();
+      this.options.fault?.("afterSegmentRename");
+    };
+
     try {
       for (const ref of manifest.segments) {
         for await (const row of this.iterateSegment(ref)) {
           const bytes = Buffer.from(JSON.stringify(row) + "\n");
+          if (bytes.length > this.maxSegmentBytes) {
+            throw new ArchiveIntegrityError("compacted_record_exceeds_segment_limit");
+          }
+          if (output && (segmentRecords >= this.maxSegmentRecords ||
+              segmentBytes + bytes.length > this.maxSegmentBytes)) {
+            await finishSegment();
+          }
+          if (!output) await openSegment();
+
           if (firstRecord && this.options.fault) {
             this.options.fault("diskFullDuringSegmentWrite");
             const partial = bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2)));
-            await writeAll(output, partial, writePosition);
+            await writeAll(output!, partial, segmentBytes);
             this.options.fault("afterSegmentPartialWrite");
-            await output.truncate(0);
-            writePosition = 0;
+            await output!.truncate(0);
+            segmentBytes = 0;
+            hash = createHash("sha256");
             firstRecord = false;
           }
-          await writeAll(output, bytes, writePosition);
-          writePosition += bytes.length;
-          hash.update(bytes);
+          await writeAll(output!, bytes, segmentBytes);
+          hash!.update(bytes);
+          segmentBytes += bytes.length;
+          segmentRecords++;
         }
       }
-      this.options.fault?.("beforeSegmentFlush");
-      await output.sync();
-    } finally { await output.close(); }
-    const segmentDigest = hash.digest("hex");
-    this.options.fault?.("beforeSegmentRename");
-    await rename(temp, path.join(this.dir, file));
-    this.options.fault?.("afterSegmentRename");
-    this.options.fault?.("beforeSegmentDirectorySync");
-    await this.syncDirectory();
-    this.options.fault?.("afterSegmentDirectorySync");
-    await this.publishManifest({
-      version: 2,
-      generation: manifest.generation + 1,
-      segments: manifest.segments.length ? [{ file, sha256: segmentDigest }] : []
-    });
-    // Old files intentionally retained: garbage collection is a separate safe phase.
+      await finishSegment();
+      this.options.fault?.("beforeSegmentDirectorySync");
+      if (staged.length) await this.syncDirectory();
+      this.options.fault?.("afterSegmentDirectorySync");
 
+      const next: Manifest = {
+        version: 3,
+        generation: manifest.generation + 1,
+        segments: staged,
+        baseSegmentCount: staged.length
+      };
+      await this.publishManifest(next, () => { published = true; });
+      this.cache.clear();
+      this.cacheSize = 0;
+      this.cacheManifestFingerprint = digest(JSON.stringify(next));
+      // Old files intentionally retained: garbage collection is a separate safe phase.
+    } catch (error) {
+      if (output) await output.close().catch(() => undefined);
+      if (temp) await rm(temp, { force: true }).catch(() => undefined);
+      if (!published) {
+        for (const ref of staged) await rm(path.join(this.dir, ref.file), { force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   private async writeAndFlush(file: string, bytes: Buffer, kind: "segment" | "manifest") {
+    if (kind === "manifest" && bytes.length > MAX_MANIFEST_BYTES) {
+      throw new ArchiveIntegrityError("manifest_too_large");
+    }
     const handle = await open(file, "wx");
     try {
       if (kind === "segment" && this.options.fault) {
@@ -617,12 +699,14 @@ class SyntheticReceiptArchive {
     try { await handle.sync(); } finally { await handle.close(); }
   }
 
-  private async publishManifest(manifest: Manifest) {
+  private async publishManifest(manifest: Manifest, onPublished?: () => void) {
     const bytes = Buffer.from(JSON.stringify(manifest));
+    if (bytes.length > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
     const temp = path.join(this.dir, `.manifest-${randomUUID()}.tmp`);
     await this.writeAndFlush(temp, bytes, "manifest");
     this.options.fault?.("beforeManifestRename");
     await rename(temp, this.manifestPath());
+    onPublished?.();
     this.options.fault?.("afterManifestRename");
     this.options.fault?.("beforeManifestDirectorySync");
     await this.syncDirectory();
