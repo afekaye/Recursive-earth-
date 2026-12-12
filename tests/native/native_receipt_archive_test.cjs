@@ -106,7 +106,6 @@ async function main() {
     await queuedRead;
 
     // A crash-left reader lease is never guessed stale or automatically reclaimed.
-    await archive.root.mkdirAsync('.receipt-readers');
     const readersDir = await archive.root.openChildAsync('.receipt-readers');
     await readersDir.mkdirAsync('reader-crash-left');
     await readersDir.syncAsync();
