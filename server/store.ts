@@ -2769,7 +2769,7 @@ export class RecursiveEarthStore {
     email: string,
     password: string,
     suppliedClaimSecret?: string
-  ): { ok: boolean; error?: string; user?: EcosystemUser } {
+  ): { ok: boolean; error?: string; user?: EcosystemUser; persistenceFailed?: boolean } {
     const envPass = process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim();
     if (envPass) {
       return {
@@ -2841,6 +2841,7 @@ export class RecursiveEarthStore {
       }
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Owner claim was not committed to durable storage.',
       };
     }
