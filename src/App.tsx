@@ -9,6 +9,8 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
   updateOfflineMutation,
+  validateOfflineMutationAcknowledgements,
+  requiresOfflineMutationReview,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -241,13 +243,21 @@ export default function App() {
   const [syncBanner, setSyncBanner] = useState<string | null>(null);
 
   const refreshOfflineQueue = useCallback(async () => {
-    const q = await listOfflineMutations();
-    if (q === null) {
+    const allQueued = await listOfflineMutations();
+    if (allQueued === null) {
       setSyncStatus('retry_required');
       setSyncBanner('The local offline queue could not be read. Existing queued changes have been left untouched.');
       return;
     }
+    const activeUserId = user?.id;
+    const q = activeUserId ? allQueued.filter((mutation) => mutation.actor_id === activeUserId) : [];
+    const isolatedCount = allQueued.length - q.length;
     setOfflineQueue(q);
+    if (isolatedCount > 0) {
+      setSyncBanner(
+        `${isolatedCount} queued change(s) belong to another or unknown account. They remain preserved and will not be replayed in this session.`
+      );
+    }
     if (!navigator.onLine) {
       setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
     } else if (q.some((m) => m.status === 'conflict_review')) {
@@ -257,7 +267,7 @@ export default function App() {
     } else if (q.length > 0) {
       setSyncStatus('pending');
     }
-  }, []);
+  }, [user?.id]);
 
   const userRef = useRef(user);
   userRef.current = user;
@@ -327,7 +337,11 @@ export default function App() {
       }
       const now = new Date().toISOString();
       setLastSyncedAt(now);
-      const pendingQueue = await listOfflineMutations();
+      const allPendingQueue = await listOfflineMutations();
+      const pendingQueue =
+        allPendingQueue === null
+          ? null
+          : allPendingQueue.filter((mutation) => mutation.actor_id === data.user.id);
       const localWarnings: string[] = [];
       if (pendingQueue === null) {
         setSyncStatus('retry_required');
@@ -423,9 +437,18 @@ export default function App() {
     setSyncing(true);
     setSyncStatus('synchronizing');
     try {
-      const queued = await listOfflineMutations();
-      if (queued === null) {
+      const allQueued = await listOfflineMutations();
+      if (allQueued === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
+      }
+      const activeUserId = user?.id;
+      const queued = activeUserId
+        ? allQueued.filter((mutation) => mutation.actor_id === activeUserId)
+        : [];
+      if (allQueued.length > queued.length) {
+        setSyncBanner(
+          `${allQueued.length - queued.length} queued change(s) belonging to another or unknown account were preserved and excluded from replay.`
+        );
       }
       let hasConflict = false;
       let hasRetry = false;
@@ -448,6 +471,16 @@ export default function App() {
           method: 'POST',
           body: { mutations: queued },
         });
+        const acknowledgementValidation = validateOfflineMutationAcknowledgements(
+          queued,
+          res.results
+        );
+        if (!acknowledgementValidation.valid) {
+          throw new Error(
+            acknowledgementValidation.error ||
+              'The reconciliation response could not be verified. All queued changes were retained.'
+          );
+        }
         if (typeof res.current_revision === 'number') {
           setSyncRevision(res.current_revision);
         }
@@ -456,7 +489,7 @@ export default function App() {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
             await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
+          } else if (requiresOfflineMutationReview(item.status)) {
             hasConflict = true;
             if (orig) {
               await updateOfflineMutation({
@@ -500,7 +533,7 @@ export default function App() {
     } finally {
       setSyncing(false);
     }
-  }, [loadEcosystem, offlineQueue.length, refreshOfflineQueue]);
+  }, [loadEcosystem, offlineQueue.length, refreshOfflineQueue, user?.id]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -559,6 +592,7 @@ export default function App() {
     }
     setAuthToken(null);
     setUser(null);
+    setOfflineQueue([]);
     setPolicies(null);
     setSyncStatus('sign_in_required');
   };

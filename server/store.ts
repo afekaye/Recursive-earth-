@@ -128,6 +128,17 @@ interface StoredUser extends EcosystemUser {
   password_hash: string | null;
 }
 
+interface OfflineMutationReceipt {
+  transaction_id: string;
+  actor_id: string;
+  request_fingerprint: string;
+  status: 'applied';
+  message: string;
+  current_revision: number;
+  descendant_id: string | null;
+  committed_at: string;
+}
+
 interface RecursiveEarthState {
   owner_email: string;
   owner_claimed: boolean;
@@ -163,6 +174,7 @@ interface RecursiveEarthState {
   sponsorship_records?: SponsorshipRecord[];
   sync_revisions?: Record<string, number>;
   processed_tx_ids?: string[];
+  processed_tx_receipts?: OfflineMutationReceipt[];
   creation_overrides?: Record<
     string,
     {
@@ -186,6 +198,24 @@ interface RecursiveEarthState {
   awarded_login_session_ids?: string[];
   sync_conflicts?: HydrationConflictRecord[];
   displaced_checkpoint_archives?: DisplacedCheckpointArchiveMeta[];
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function offlineMutationFingerprint(mutation: OfflineMutation): string {
+  return crypto.createHash('sha256').update(stableJson({
+    endpoint: mutation.endpoint,
+    method: mutation.method,
+    base_revision: mutation.base_revision ?? null,
+    payload: mutation.payload ?? {},
+  })).digest('hex');
 }
 
 const DEFAULT_OWNER_EMAIL = 'oladepobabatunde16@gmail.com';
@@ -1316,6 +1346,7 @@ function createInitialState(): RecursiveEarthState {
     sponsorship_records: createDefaultSponsorshipRecords(now, ownerEmail),
     sync_revisions: { descendants: 1 },
     processed_tx_ids: [],
+    processed_tx_receipts: [],
     creation_overrides: {},
     ucre_records: [],
     negative_challenges: [],
@@ -1814,6 +1845,7 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
+  private lastRecordAuditPersisted = true;
   private lastAuditArchivedAt: string | null = null;
   private lastAuditArchiveError: string | null = null;
   private persistenceBlockedOnCorruption = false;
@@ -1880,6 +1912,17 @@ export class RecursiveEarthStore {
     return { archivedOk: true, newArchivedCount: res.newArchivedCount };
   }
 
+  private restoreStateAfterFailedPersistence(previousState: RecursiveEarthState): void {
+    const failureAudit = this.state.audit_logs.find(
+      (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+    );
+    this.state = previousState;
+    if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+      this.state.audit_logs.unshift(failureAudit);
+      this.enforceAuditRetentionWithArchival(this.state);
+    }
+  }
+
   private pushAuditNoPersist(
     targetState: RecursiveEarthState,
     entry: Omit<AuditLogEntry, 'id' | 'created_at'>
@@ -1911,7 +1954,7 @@ export class RecursiveEarthStore {
         reason: `Automatic pre-operation safety backup before ${actionDescription}.`,
         preOperationAction: actionDescription,
       });
-      this.recordAudit({
+      const auditResult = this.recordAuditDurably({
         actor_id: null,
         actor_email: actorEmail,
         event_type: 'BACKUP_PRE_OP_CREATED',
@@ -1921,10 +1964,15 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Created pre-operation backup ${manifest.id} before ${actionDescription} (${manifest.compressed_bytes}B gzip).`,
       });
+      if (!auditResult.persisted) {
+        // The backup artifact alone is not enough to authorize a protected
+        // mutation: its creation record must also be committed locally.
+        return null;
+      }
       return manifest;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown backup creation error';
-      this.recordAudit({
+      this.recordAuditDurably({
         actor_id: null,
         actor_email: actorEmail,
         event_type: 'BACKUP_CREATE_FAILED',
@@ -2387,6 +2435,10 @@ export class RecursiveEarthStore {
             parsed.processed_tx_ids = [];
             dirty = true;
           }
+          if (!Array.isArray(parsed.processed_tx_receipts)) {
+            parsed.processed_tx_receipts = [];
+            dirty = true;
+          }
           if (!parsed.creation_overrides) {
             parsed.creation_overrides = {};
             dirty = true;
@@ -2443,8 +2495,18 @@ export class RecursiveEarthStore {
               outcome: 'denied',
               details: `Startup pre-migration backup failed: ${err instanceof Error ? err.message : 'unknown error'}`,
             });
+            // Fail startup closed: do not persist a migrated candidate without
+            // an independently verified pre-migration recovery point.
+            throw new Error(
+              `Startup migration blocked because mandatory pre-migration backup failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+              { cause: err }
+            );
           }
-          this.persistToDisk(parsed);
+          if (!this.persistToDisk(parsed)) {
+            throw new Error(
+              `Startup migration could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+            );
+          }
         } else if (!fs.existsSync(this.lastGoodFile)) {
           try {
             atomicWriteFile(this.lastGoodFile, raw);
@@ -2509,7 +2571,11 @@ export class RecursiveEarthStore {
           quarantined_file: quarantined?.filename ?? null,
           details: `Recovered from ${recovered.source}${recovered.backupId ? ` (${recovered.backupId})` : ''} after quarantining corrupt state file.`,
         };
-        this.persistToDisk(recState);
+        if (!this.persistToDisk(recState)) {
+          throw new Error(
+            `Startup recovery after corruption could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+          );
+        }
         return recState;
       }
 
@@ -2558,34 +2624,113 @@ export class RecursiveEarthStore {
         quarantined_file: null,
         details: `Restored missing primary state from ${recoveredMissing.source}${recoveredMissing.backupId ? ` (${recoveredMissing.backupId})` : ''}.`,
       };
-      this.persistToDisk(recState);
+      if (!this.persistToDisk(recState)) {
+        throw new Error(
+          `Startup recovery could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+        );
+      }
       return recState;
     }
 
     const fresh = createInitialState();
-    this.persistToDisk(fresh);
+    if (!this.persistToDisk(fresh)) {
+      throw new Error(
+        `Initial state could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
+      );
+    }
     return fresh;
   }
 
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-  ): void {
+  ): boolean {
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
-      return;
+      return false;
     }
+
+    type FileSnapshot = { existed: boolean; bytes?: Buffer };
+    const captureFile = (filePath: string): FileSnapshot => {
+      try {
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile()) {
+          throw new Error(`Refusing persistence transaction: ${filePath} is not a regular file.`);
+        }
+        return { existed: true, bytes: fs.readFileSync(filePath) };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          return { existed: false };
+        }
+        throw err;
+      }
+    };
+    const restoreFile = (filePath: string, snapshot: FileSnapshot): void => {
+      if (snapshot.existed) {
+        atomicWriteFile(filePath, snapshot.bytes!);
+      } else if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        const dirFd = fs.openSync(path.dirname(filePath), 'r');
+        try {
+          fs.fsyncSync(dirFd);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EBADF', 'EISDIR'].includes(code || '')) {
+            throw err;
+          }
+        } finally {
+          fs.closeSync(dirFd);
+        }
+      }
+    };
+
+    let primarySnapshot: FileSnapshot | null = null;
+    let lastGoodSnapshot: FileSnapshot | null = null;
+    let primaryWriteAttempted = false;
+    let lastGoodWriteAttempted = false;
     try {
+      // Capture both recovery files before changing either one. Non-regular targets
+      // are rejected up front rather than risking an incomplete rollback.
+      primarySnapshot = captureFile(this.dataFile);
+      if (!options?.skipLastGood) {
+        lastGoodSnapshot = captureFile(this.lastGoodFile);
+      }
+
       const serialized = JSON.stringify(targetState, null, 2);
+      primaryWriteAttempted = true;
       atomicWriteFile(this.dataFile, serialized);
       if (!options?.skipLastGood) {
+        lastGoodWriteAttempted = true;
         atomicWriteFile(this.lastGoodFile, serialized);
       }
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
+      return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Atomic persistence write failed.';
+      const originalMessage = err instanceof Error ? err.message : 'Atomic persistence write failed.';
+      const rollbackErrors: string[] = [];
+      if (primaryWriteAttempted && primarySnapshot) {
+        try {
+          restoreFile(this.dataFile, primarySnapshot);
+        } catch (rollbackErr) {
+          rollbackErrors.push(`primary: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`);
+        }
+      }
+      if (lastGoodWriteAttempted && lastGoodSnapshot) {
+        try {
+          restoreFile(this.lastGoodFile, lastGoodSnapshot);
+        } catch (rollbackErr) {
+          rollbackErrors.push(`last-good: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`);
+        }
+      }
+      if (rollbackErrors.length > 0) {
+        this.persistenceBlockedOnCorruption = true;
+      }
+
+      const msg = rollbackErrors.length > 0
+        ? `${originalMessage}; exact-file rollback failed (${rollbackErrors.join('; ')}). Persistence is now blocked pending recovery.`
+        : `${originalMessage}; original persistence files were restored.`;
       this.lastPersistError = msg;
       if (this.state) {
         this.pushAuditNoPersist(this.state, {
@@ -2600,6 +2745,7 @@ export class RecursiveEarthStore {
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', msg);
+      return false;
     }
   }
 
@@ -2623,7 +2769,7 @@ export class RecursiveEarthStore {
     email: string,
     password: string,
     suppliedClaimSecret?: string
-  ): { ok: boolean; error?: string; user?: EcosystemUser } {
+  ): { ok: boolean; error?: string; user?: EcosystemUser; persistenceFailed?: boolean } {
     const envPass = process.env.RECURSIVE_EARTH_OWNER_PASSCODE?.trim();
     if (envPass) {
       return {
@@ -2668,11 +2814,15 @@ export class RecursiveEarthStore {
     if (!owner) {
       return { ok: false, error: 'Owner profile record not found.' };
     }
-    this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
+    const preClaimBackup = this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
+    if (!preClaimBackup) {
+      return { ok: false, error: 'Owner claim aborted because the mandatory pre-operation backup failed.' };
+    }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     owner.password_hash = hashSecret(password);
     owner.updated_at = new Date().toISOString();
     this.state.owner_claimed = true;
-    this.recordAudit({
+    const claimAudit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_AUTHORITY_CLAIMED',
@@ -2682,16 +2832,34 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: 'Original Owner claimed first-run scrypt authentication credentials.',
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Owner claim was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(claimAudit);
     void syncProfileToSupabase(this.sanitizeUser(owner));
     return { ok: true, user: this.sanitizeUser(owner) };
   }
 
-  public authenticateUser(email: string, password: string): { ok: boolean; user?: EcosystemUser; error?: string } {
+  public authenticateUser(email: string, password: string): {
+    ok: boolean;
+    user?: EcosystemUser;
+    error?: string;
+    persistenceFailed?: boolean;
+  } {
     const normalizedEmail = email.trim().toLowerCase();
     const user = this.state.users.find((u) => u.email.toLowerCase() === normalizedEmail);
     if (!user) {
-      this.recordAudit({
+      const failureAudit = this.recordAuditDurably({
         actor_id: null,
         actor_email: normalizedEmail || 'unknown',
         event_type: 'AUTH_FAILED',
@@ -2701,11 +2869,15 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Sign-in attempted for unknown ecosystem account.',
       });
-      return { ok: false, error: 'Invalid credentials.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Invalid credentials.',
+      };
     }
 
     if (user.role === 'suspended') {
-      this.recordAudit({
+      const failureAudit = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'SUSPENDED_LOGIN_BLOCKED',
@@ -2715,7 +2887,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Suspended account attempted sign-in.',
       });
-      return { ok: false, error: 'Account is suspended by Owner policy.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Account is suspended by Owner policy.',
+      };
     }
 
     if (user.role === 'owner') {
@@ -2724,7 +2900,7 @@ export class RecursiveEarthStore {
         const a = Buffer.from(password);
         const b = Buffer.from(envPass);
         if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          this.recordAudit({
+          const failureAudit = this.recordAuditDurably({
             actor_id: user.id,
             actor_email: user.email,
             event_type: 'OWNER_AUTH_FAILED',
@@ -2734,9 +2910,13 @@ export class RecursiveEarthStore {
             outcome: 'denied',
             details: 'Invalid Owner passcode attempt.',
           });
-          return { ok: false, error: 'Invalid Owner credentials.' };
+          return {
+            ok: false,
+            persistenceFailed: !failureAudit.persisted,
+            error: 'Invalid Owner credentials.',
+          };
         }
-        this.recordAudit({
+        const auditResult = this.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'OWNER_SIGNED_IN',
@@ -2746,6 +2926,9 @@ export class RecursiveEarthStore {
           outcome: 'allowed',
           details: 'Verified Original Owner authenticated via environment passcode.',
         });
+        if (!auditResult.persisted) {
+          return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+        }
         return { ok: true, user: this.sanitizeUser(user) };
       }
 
@@ -2757,7 +2940,7 @@ export class RecursiveEarthStore {
         };
       }
       if (!verifySecret(password, user.password_hash)) {
-        this.recordAudit({
+        const failureAudit = this.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'OWNER_AUTH_FAILED',
@@ -2767,9 +2950,13 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: 'Invalid Owner password attempt.',
         });
-        return { ok: false, error: 'Invalid Owner credentials.' };
+        return {
+          ok: false,
+          persistenceFailed: !failureAudit.persisted,
+          error: 'Invalid Owner credentials.',
+        };
       }
-      this.recordAudit({
+      const auditResult = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'OWNER_SIGNED_IN',
@@ -2779,12 +2966,15 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: 'Verified Original Owner authenticated.',
       });
+      if (!auditResult.persisted) {
+        return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+      }
       return { ok: true, user: this.sanitizeUser(user) };
     }
 
     // Love / Steward authentication
     if (!user.password_hash || !verifySecret(password, user.password_hash)) {
-      this.recordAudit({
+      const failureAudit = this.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'LOVE_AUTH_FAILED',
@@ -2794,10 +2984,14 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Invalid password or credentials not provisioned by Owner.',
       });
-      return { ok: false, error: 'Invalid credentials or account password not yet provisioned by Owner.' };
+      return {
+        ok: false,
+        persistenceFailed: !failureAudit.persisted,
+        error: 'Invalid credentials or account password not yet provisioned by Owner.',
+      };
     }
 
-    this.recordAudit({
+    const auditResult = this.recordAuditDurably({
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'LOVE_SIGNED_IN',
@@ -2807,6 +3001,9 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Authorized user (${user.role}) authenticated.`,
     });
+    if (!auditResult.persisted) {
+      return { ok: false, error: 'Authentication was blocked because its security audit could not be committed to durable storage.' };
+    }
     return { ok: true, user: this.sanitizeUser(user) };
   }
 
@@ -2829,11 +3026,26 @@ export class RecursiveEarthStore {
     return this.state.revoked_session_ids.includes(sid);
   }
 
-  public revokeSession(sid: string): void {
-    if (!this.state.revoked_session_ids.includes(sid)) {
-      this.state.revoked_session_ids.push(sid);
-      this.persistToDisk();
+  public revokeSession(sid: string): boolean {
+    if (!sid.trim()) return false;
+    if (this.state.revoked_session_ids.includes(sid)) return true;
+
+    const previousState = structuredClone(this.state);
+    this.state.revoked_session_ids.push(sid);
+    if (!this.persistToDisk()) {
+      // Keep the failed-write diagnostic, but do not leave an uncommitted
+      // revocation active in memory when the durable commit did not succeed.
+      const failureAudit = this.state.audit_logs.find(
+        (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return false;
     }
+    return true;
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
@@ -2853,7 +3065,7 @@ export class RecursiveEarthStore {
     password: string;
     permissions: UserPermissions;
     actor: EcosystemUser;
-  }): { ok: boolean; user?: EcosystemUser; error?: string } {
+  }): { ok: boolean; user?: EcosystemUser; error?: string; persistenceFailed?: boolean } {
     const normalized = params.email.trim().toLowerCase();
     if (!normalized || !normalized.includes('@')) {
       return { ok: false, error: 'Valid email is required.' };
@@ -2864,6 +3076,20 @@ export class RecursiveEarthStore {
     if (this.state.users.some((u) => u.email.toLowerCase() === normalized)) {
       return { ok: false, error: 'A user with this email already exists.' };
     }
+    const preProvisionBackup = this.createPreOperationBackup(
+      'pre_user_governance',
+      params.actor.email,
+      `createLoveUser(${normalized})`
+    );
+    if (!preProvisionBackup) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'User provisioning aborted because the mandatory pre-operation backup failed.',
+      };
+    }
+
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const now = new Date().toISOString();
     const newUser: StoredUser = {
       id: crypto.randomUUID(),
@@ -2884,7 +3110,7 @@ export class RecursiveEarthStore {
       `${newUser.display_name} (${newUser.role})`,
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
-    this.recordAudit({
+    const provisionAudit = this.pushAuditNoPersist(this.state, {
       actor_id: params.actor.id,
       actor_email: params.actor.email,
       event_type: 'LOVE_PROVISIONED',
@@ -2894,7 +3120,20 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner provisioned ${newUser.email} with role ${newUser.role}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'User provisioning was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(provisionAudit);
     void syncProfileToSupabase(this.sanitizeUser(newUser));
     return { ok: true, user: this.sanitizeUser(newUser) };
   }
@@ -2908,7 +3147,7 @@ export class RecursiveEarthStore {
       new_password?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; user?: EcosystemUser; error?: string } {
+  ): { ok: boolean; user?: EcosystemUser; error?: string; persistenceFailed?: boolean } {
     const target = this.state.users.find((u) => u.id === targetUserId);
     if (!target) return { ok: false, error: 'User not found.' };
 
@@ -2964,11 +3203,22 @@ export class RecursiveEarthStore {
       }
     }
 
-    this.createPreOperationBackup(
+    const preGovernanceBackup = this.createPreOperationBackup(
       'pre_user_governance',
       actor.email,
       `updateUserGovernance(${target.email})`
     );
+    if (!preGovernanceBackup) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'User governance update aborted because the mandatory pre-operation backup failed.',
+      };
+    }
+    // Keep an in-memory rollback point for this high-impact governance mutation.
+    // The pre-operation backup has already succeeded; the commit below must still
+    // be durable before success is returned or the profile is synchronized remotely.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
@@ -2982,7 +3232,7 @@ export class RecursiveEarthStore {
       target.password_hash = hashSecret(updates.new_password);
     }
     target.updated_at = new Date().toISOString();
-    this.recordAudit({
+    const governanceAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'USER_GOVERNANCE_UPDATED',
@@ -2992,7 +3242,22 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated permissions/role for ${target.email} (role=${target.role}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      // Preserve the persistence-failure evidence in memory while discarding the
+      // uncommitted governance mutation and its success audit event.
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'User governance update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(governanceAudit);
     void syncProfileToSupabase(this.sanitizeUser(target));
     return { ok: true, user: this.sanitizeUser(target) };
   }
@@ -3002,7 +3267,13 @@ export class RecursiveEarthStore {
   }
 
   public updatePolicies(patch: Partial<PlatformPolicies>, actor: EcosystemUser): PlatformPolicies {
-    this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies');
+    const prePolicyBackup = this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies');
+    if (!prePolicyBackup) {
+      throw new Error('Global policy update aborted because the mandatory pre-operation backup failed.');
+    }
+    // Global policy changes affect platform-wide authority and must not be
+    // acknowledged or synchronized until their local state commit is durable.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     this.state.policies = {
       ...this.state.policies,
       ...patch,
@@ -3014,7 +3285,7 @@ export class RecursiveEarthStore {
       ...hw,
       status: this.state.policies.allow_quantum_hardware_connectors ? 'authorized_ready' : 'policy_blocked',
     }));
-    this.recordAudit({
+    const policyAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GLOBAL_POLICY_UPDATED',
@@ -3024,7 +3295,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated global ecosystem policies (release=${this.state.policies.architecture_release_channel}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Global policy update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(policyAudit);
     void syncPoliciesToSupabase(this.state.policies);
     return this.state.policies;
   }
@@ -3067,8 +3347,9 @@ export class RecursiveEarthStore {
       governance_notes: input.governance_notes.trim(),
       updated_at: now,
     };
+    const previousState = structuredClone(this.state);
     this.state.sectors.push(sector);
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SECTOR_CREATED',
@@ -3078,7 +3359,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner established new sector ${sector.code} (${sector.access_policy}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Sector creation was not committed to durable storage.');
+    }
     void syncSectorToSupabase(sector);
     return sector;
   }
@@ -3090,13 +3379,17 @@ export class RecursiveEarthStore {
   ): EcosystemSector | null {
     const sector = this.state.sectors.find((s) => s.id === sectorId);
     if (!sector) return null;
-    this.createPreOperationBackup(
+    const preSectorBackup = this.createPreOperationBackup(
       'pre_sector_update',
       actor.email,
       `updateSector(${sector.code})`
     );
+    if (!preSectorBackup) {
+      throw new Error('Sector update aborted because the mandatory pre-operation backup failed.');
+    }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     Object.assign(sector, patch, { updated_at: new Date().toISOString() });
-    this.recordAudit({
+    const sectorAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SECTOR_GOVERNANCE_UPDATED',
@@ -3106,9 +3399,19 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated sector ${sector.code}: status=${sector.status}, policy=${sector.access_policy}.`,
     });
-    this.persistToDisk();
-    void syncSectorToSupabase(sector);
-    return sector;
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'Sector update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(sectorAudit);
+    const committedSector = this.state.sectors.find((item) => item.id === sectorId);
+    if (committedSector) void syncSectorToSupabase(committedSector);
+    return committedSector || null;
   }
 
   public hasActiveIpException(
@@ -3161,18 +3464,20 @@ export class RecursiveEarthStore {
     const visibleSectorIds = new Set(this.listSectorsForUser(user).map((sector) => sector.id));
     return this.state.descendants
       .filter((d) => {
-        if (user.role === 'restricted') {
-          if (d.access_policy === 'owner_only') return false;
-          return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
-        }
-        if (d.owner_id === user.id) return true;
+        // Owner-only is an authority boundary, not merely a visibility default:
+        // creators must not regain access through the self-owned shortcut.
         if (d.access_policy === 'owner_only') return false;
         if (d.access_policy === 'sector_scoped') {
           // Sector-scoped descendants inherit the complete sector visibility
-          // decision, including archived/owner-only status and allowed_user_ids.
+          // decision even for their creator; ownership must not bypass a later
+          // sector restriction, archive, or removal from allowed_user_ids.
           // A missing or invisible sector must fail closed.
           return visibleSectorIds.has(d.sector_id);
         }
+        if (user.role === 'restricted') {
+          return d.owner_id === user.id || visibleSectorIds.has(d.sector_id);
+        }
+        if (d.owner_id === user.id) return true;
         return true;
       })
       .map((d) => this.sanitizeDescendantForActor(d, user));
@@ -3197,7 +3502,7 @@ export class RecursiveEarthStore {
     },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot create descendants.' };
     }
@@ -3212,7 +3517,7 @@ export class RecursiveEarthStore {
     if (actor.role !== 'owner') {
       const visibleSector = this.listSectorsForUser(actor).some((sector) => sector.id === params.sector_id);
       if (!visibleSector) {
-        this.recordAudit({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'DESCENDANT_CREATE_SECTOR_ACCESS_DENIED',
@@ -3224,13 +3529,14 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: !denialAudit.persisted,
           error: 'You do not have access to create descendants in the selected sector.',
         };
       }
     }
 
     if (!this.state.policies.allow_new_descendants && actor.role !== 'owner') {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_BLOCKED',
@@ -3240,10 +3546,14 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Global policy currently disallows new descendant creation by non-owners.',
       });
-      return { ok: false, error: 'Descendant creation is locked by Owner policy.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Descendant creation is locked by Owner policy.',
+      };
     }
     if (actor.role !== 'owner' && actor.permissions.can_create_descendant !== true) {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CREATE_DENIED',
@@ -3253,7 +3563,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'User lacks can_create_descendant permission.',
       });
-      return { ok: false, error: 'You do not have permission to create descendant applications.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'You do not have permission to create descendant applications.',
+      };
     }
 
     let generation = 1;
@@ -3268,9 +3582,29 @@ export class RecursiveEarthStore {
       if (!parent) {
         return { ok: false, error: 'Parent descendant not found.' };
       }
+      if (
+        actor.role !== 'owner' &&
+        !this.listDescendantsForUser(actor).some((visible) => visible.id === parent.id)
+      ) {
+        const denialAudit = this.recordAuditDurably({
+          actor_id: actor.id,
+          actor_email: actor.email,
+          event_type: 'DESCENDANT_PARENT_VISIBILITY_DENIED',
+          severity: 'warning',
+          resource_type: 'descendant',
+          resource_id: parent.id,
+          outcome: 'denied',
+          details: 'Non-Owner descendant creation was blocked because the parent descendant is not visible to the actor.',
+        });
+        return {
+          ok: false,
+          persistenceFailed: !denialAudit.persisted,
+          error: 'You do not have access to derive a descendant from the selected parent.',
+        };
+      }
       if (actor.role !== 'owner' && parent.owner_id !== actor.id) {
         if (parent.access_policy === 'owner_only' || parent.permissions.allow_fork !== true) {
-          this.recordAudit({
+          const denialAudit = this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'UNAUTHORIZED_FORK_ATTEMPT',
@@ -3282,6 +3616,7 @@ export class RecursiveEarthStore {
           });
           return {
             ok: false,
+            persistenceFailed: !denialAudit.persisted,
             error: `Permission denied: "${parent.name}" does not permit unauthorized forking or derivation.`,
           };
         }
@@ -3351,6 +3686,8 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     this.state.descendants.push(descendant);
     this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
@@ -3405,7 +3742,7 @@ export class RecursiveEarthStore {
         dedupeKey: `pos-desc:${descendant.id}`,
         issuance_category: 'positive_intelligence',
         intelligence_pool_id: 'wallet-intel-positive',
-      });
+      }, { skipPersist: true });
     }
 
     this.pushAuditNoPersist(this.state, {
@@ -3418,10 +3755,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created & signed descendant "${descendant.name}" (Gen ${descendant.generation_number}).`,
     });
-    if (!options?.skipPersist) {
-      this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant creation was not committed to durable storage.' };
     }
-    void syncDescendantToSupabase(descendant);
+    if (!options?.skipPersist) {
+      void syncDescendantToSupabase(descendant);
+    }
     return { ok: true, descendant };
   }
 
@@ -3430,14 +3772,17 @@ export class RecursiveEarthStore {
     params: { new_version: string; changelog: string; lock_export?: boolean },
     actor: EcosystemUser,
     options?: { skipPersist?: boolean }
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
     }
-    if (actor.role !== 'owner' && desc.owner_id !== actor.id) {
-      this.recordAudit({
+    if (
+      actor.role !== 'owner' &&
+      !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
+    ) {
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_EVOLUTION_ATTEMPT',
@@ -3447,8 +3792,14 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied unauthorized version evolution on "${desc.name}".`,
       });
-      return { ok: false, error: 'Only the descendant owner or Original Owner can release new versions.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Only the descendant owner or Original Owner can release new versions.',
+      };
     }
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     const now = new Date().toISOString();
     desc.version = params.new_version.trim() || desc.version;
     desc.version_history.unshift({
@@ -3475,17 +3826,22 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Descendant "${desc.name}" evolved to v${desc.version} (re-signed).`,
     });
-    if (!options?.skipPersist) {
-      this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Descendant evolution was not committed to durable storage.' };
     }
-    void syncDescendantToSupabase(desc);
+    if (!options?.skipPersist) {
+      void syncDescendantToSupabase(desc);
+    }
     return { ok: true, descendant: desc };
   }
 
   public attemptDescendantExport(
     descendantId: string,
     actor: EcosystemUser
-  ): { ok: boolean; payload?: Record<string, unknown>; error?: string } {
+  ): { ok: boolean; payload?: Record<string, unknown>; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3496,7 +3852,7 @@ export class RecursiveEarthStore {
     const isDescOwner = desc.owner_id === actor.id;
 
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3506,12 +3862,16 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Blocked direct-ID export because the descendant is not visible under the actor’s access policy.',
       });
-      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Access denied: this descendant is not available to your account.',
+      };
     }
 
     if (!isOwner) {
       if (desc.access_policy === 'owner_only') {
-        this.recordAudit({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3521,7 +3881,11 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: `Blocked export of owner-only descendant "${desc.name}".`,
         });
-        return { ok: false, error: 'Access denied: Owner-only descendant cannot be exported.' };
+        return {
+          ok: false,
+          persistenceFailed: !denialAudit.persisted,
+          error: 'Access denied: Owner-only descendant cannot be exported.',
+        };
       }
       if (
         desc.export_locked ||
@@ -3529,7 +3893,7 @@ export class RecursiveEarthStore {
         !this.state.policies.allow_protected_exports ||
         (!isDescOwner && actor.permissions.can_export_protected !== true)
       ) {
-        this.recordAudit({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'PROTECTED_EXPORT_BLOCKED',
@@ -3541,6 +3905,7 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: !denialAudit.persisted,
           error:
             'Export blocked by server security policy: Protected resources are export-locked or lack Owner export clearance.',
         };
@@ -3549,7 +3914,7 @@ export class RecursiveEarthStore {
 
     const integrity = this.verifyDescendantIntegrity(desc.id);
     if (this.getAntiRePolicy().require_signed_descendants && integrity.tampered) {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
@@ -3561,11 +3926,14 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        error: `Export blocked: "${desc.name}" failed cryptographic manifest integrity verification.`,
+        persistenceFailed: incident.persistenceFailed === true,
+        error: incident.persistenceFailed
+          ? 'Export remains blocked: manifest tampering was detected, but its critical security incident could not be durably recorded.'
+          : `Export blocked: "${desc.name}" failed cryptographic manifest integrity verification.`,
       };
     }
 
-    this.recordAudit({
+    const exportAudit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_EXPORTED',
@@ -3575,6 +3943,13 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Authorized manifest export for "${desc.name}" v${desc.version}.`,
     });
+    if (!exportAudit.persisted) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Descendant export was blocked because its security audit could not be committed to durable storage.',
+      };
+    }
     return {
       ok: true,
       payload: {
@@ -3593,10 +3968,15 @@ export class RecursiveEarthStore {
     return this.state.reverse_engineering_cases.filter((c) => c.created_by === user.id);
   }
 
-  public addReverseEngineeringCase(newCase: ReverseEngineeringCase): void {
+  public addReverseEngineeringCase(newCase: ReverseEngineeringCase): boolean {
+    const previousState = structuredClone(this.state);
     this.state.reverse_engineering_cases.unshift(newCase);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncReCaseToSupabase(newCase);
+    return true;
   }
 
   public listQuantumExperiments(user: EcosystemUser): QuantumExperimentRecord[] {
@@ -3606,10 +3986,15 @@ export class RecursiveEarthStore {
     );
   }
 
-  public addQuantumExperiment(exp: QuantumExperimentRecord): void {
+  public addQuantumExperiment(exp: QuantumExperimentRecord): boolean {
+    const previousState = structuredClone(this.state);
     this.state.quantum_experiments.unshift(exp);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncQuantumExperimentToSupabase(exp);
+    return true;
   }
 
   public getHardwareProfiles(): QuantumHardwareProfile[] {
@@ -3620,10 +4005,15 @@ export class RecursiveEarthStore {
     return this.state.afekaye_sessions;
   }
 
-  public addAfekayeSession(session: AfekayeSession): void {
+  public addAfekayeSession(session: AfekayeSession): boolean {
+    const previousState = structuredClone(this.state);
     this.state.afekaye_sessions.unshift(session);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
     void syncAfekayeSessionToSupabase(session, this.getOwnerId());
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -3632,7 +4022,7 @@ export class RecursiveEarthStore {
   public launchDescendantContained(
     descendantId: string,
     actor: EcosystemUser
-  ): { ok: boolean; launch?: DescendantRuntimeLaunch; error?: string } {
+  ): { ok: boolean; launch?: DescendantRuntimeLaunch; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) {
       return { ok: false, error: 'Descendant application not found.' };
@@ -3641,7 +4031,7 @@ export class RecursiveEarthStore {
     const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
     const isCreator = desc.owner_id === actor.id;
     if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3651,10 +4041,14 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Blocked direct-ID launch because the descendant is not visible under the actor’s access policy.',
       });
-      return { ok: false, error: 'Access denied: this descendant is not available to your account.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Access denied: this descendant is not available to your account.',
+      };
     }
-    if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
-      this.recordAudit({
+    if (!isOwner && desc.access_policy === 'owner_only') {
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
@@ -3666,13 +4060,14 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !denialAudit.persisted,
         error: `Access denied: "${desc.name}" is restricted to Original Owner authority.`,
       };
     }
 
     const sector = this.state.sectors.find((s) => s.id === desc.sector_id) || null;
     if (!isOwner && sector && sector.access_policy === 'owner_only') {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'DESCENDANT_SECTOR_BLOCKED',
@@ -3684,13 +4079,14 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !denialAudit.persisted,
         error: `Host sector "${sector.name}" is restricted to Owner-only access.`,
       };
     }
 
     const integrity = this.verifyDescendantIntegrity(desc.id);
     if (this.getAntiRePolicy().require_signed_descendants && integrity.tampered) {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
@@ -3702,7 +4098,10 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        error: `Containment Integrity Alert: "${desc.name}" failed cryptographic signature verification.`,
+        persistenceFailed: incident.persistenceFailed === true,
+        error: incident.persistenceFailed
+          ? 'Launch remains blocked: manifest tampering was detected, but its critical security incident could not be durably recorded.'
+          : `Containment Integrity Alert: "${desc.name}" failed cryptographic signature verification.`,
       };
     }
 
@@ -3712,7 +4111,7 @@ export class RecursiveEarthStore {
         (c.target_kind === 'descendant_app' && c.target_id === desc.id)
     );
 
-    this.recordAudit({
+    const launchAudit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_CONTAINED_LAUNCH',
@@ -3722,6 +4121,13 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Launched contained workspace for "${desc.name}" v${desc.version} inside Recursive Earth Desktop.`,
     });
+    if (!launchAudit.persisted) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Contained descendant launch was blocked because its security audit could not be committed to durable storage.',
+      };
+    }
 
     return {
       ok: true,
@@ -3766,7 +4172,7 @@ export class RecursiveEarthStore {
       protected_resources?: string[];
     },
     actor: EcosystemUser
-  ): { ok: boolean; descendant?: DescendantApp; error?: string } {
+  ): { ok: boolean; descendant?: DescendantApp; error?: string; persistenceFailed?: boolean } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
@@ -3774,8 +4180,11 @@ export class RecursiveEarthStore {
     }
 
     const isOwner = actor.role === 'owner';
-    if (!isOwner && desc.owner_id !== actor.id) {
-      this.recordAudit({
+    if (
+      !isOwner &&
+      !this.listDescendantsForUser(actor).some((visible) => visible.id === desc.id)
+    ) {
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'UNAUTHORIZED_DESCENDANT_POLICY_EDIT',
@@ -3785,9 +4194,15 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied unauthorized policy edit on descendant "${desc.name}".`,
       });
-      return { ok: false, error: 'Only the Original Owner or creator can alter descendant policies.' };
+      return {
+        ok: false,
+        persistenceFailed: !denialAudit.persisted,
+        error: 'Only the Original Owner or creator can alter descendant policies.',
+      };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousSeal = this.descendantSeals.get(desc.id) || null;
     if (patch.access_policy && ['owner_only', 'authorized_loves', 'sector_scoped'].includes(patch.access_policy)) {
       desc.access_policy = patch.access_policy;
     }
@@ -3824,7 +4239,7 @@ export class RecursiveEarthStore {
     desc.updated_at = new Date().toISOString();
     this.descendantSeals.set(desc.id, signDescendantManifest(desc));
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'DESCENDANT_POLICY_UPDATED',
@@ -3834,9 +4249,20 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Updated policy on "${desc.name}" (access=${desc.access_policy}, exportLocked=${desc.export_locked}).`,
     });
-    this.persistToDisk();
-    void syncDescendantToSupabase(desc);
-    return { ok: true, descendant: desc };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      if (previousSeal) this.descendantSeals.set(desc.id, previousSeal);
+      else this.descendantSeals.delete(desc.id);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Descendant policy update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    const committedDescendant = this.getDescendantById(desc.id);
+    if (committedDescendant) void syncDescendantToSupabase(committedDescendant);
+    return { ok: true, descendant: committedDescendant || undefined };
   }
 
   // ---------------------------------------------------------------------------
@@ -3900,9 +4326,25 @@ export class RecursiveEarthStore {
       'Server-side Connection Governance Gateway',
       'No independent descendant public endpoints',
     ];
+    // Persist gateway denials without ever weakening the fail-closed decision.
+    const persistDenial = (resourceId: string, details: string, severity: 'warning' | 'critical' = 'warning'): boolean => {
+      const audit = this.recordAuditDurably({
+        actor_id: actor.id,
+        actor_email: actor.email,
+        event_type: 'CONNECTION_GOVERNANCE_DENIED',
+        severity,
+        resource_type: 'connection_gateway',
+        resource_id: resourceId,
+        outcome: 'denied',
+        details: details.slice(0, 1000),
+      });
+      return audit.persisted;
+    };
     if (actor.role === 'restricted' || actor.role === 'suspended') {
+      const persisted = persistDenial('actor', 'Denied Connection Governance Gateway access for a restricted or suspended account.');
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_user_permission',
         reasons: ['Restricted accounts cannot use the Connection Governance Gateway.'],
         enforced_controls: ['Restricted/Suspended role boundary'],
@@ -3924,7 +4366,7 @@ export class RecursiveEarthStore {
           host.startsWith('192.168.') ||
           /^172\.(1[6-9]|2\d|3[01])\./.test(host);
         if (!['https:', 'http:'].includes(parsed.protocol) || isUnsafeHost) {
-          this.recordAudit({
+          const denialAudit = this.recordAuditDurably({
             actor_id: actor.id,
             actor_email: actor.email,
             event_type: 'CONNECTION_SSRF_BLOCKED',
@@ -3936,6 +4378,7 @@ export class RecursiveEarthStore {
           });
           return {
             allowed: false,
+            persistenceFailed: !denialAudit.persisted,
             decision: 'blocked_by_ssrf_guard',
             reasons: ['Target endpoint violates HTTPS / private-network SSRF boundary rules.'],
             enforced_controls: [...enforced, 'SSRF private/loopback address guard'],
@@ -3943,8 +4386,10 @@ export class RecursiveEarthStore {
           };
         }
       } catch {
+        const persisted = persistDenial(input.target_id, `Blocked malformed external endpoint URI on ${input.direction}.`, 'critical');
         return {
           allowed: false,
+          persistenceFailed: !persisted,
           decision: 'blocked_by_ssrf_guard',
           reasons: ['External endpoint must be a valid https:// URL.'],
           enforced_controls: [...enforced, 'URL syntax validator'],
@@ -4013,8 +4458,10 @@ export class RecursiveEarthStore {
     };
 
     if (input.source_kind === 'core_sector' && !checkSectorAccess(input.source_id, 'Source')) {
+      const persisted = persistDenial(input.source_id, `Denied ${input.direction}: ${reasons[0]}`);
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons,
         enforced_controls: enforced,
@@ -4023,8 +4470,10 @@ export class RecursiveEarthStore {
     }
 
     if (input.target_kind === 'core_sector' && !checkSectorAccess(input.target_id, 'Target')) {
+      const persisted = persistDenial(input.target_id, `Denied ${input.direction}: ${reasons[0]}`);
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons,
         enforced_controls: enforced,
@@ -4033,7 +4482,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.source_kind === 'descendant_app' && !checkDescendantIsolation(input.source_id, 'Source')) {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4045,6 +4494,7 @@ export class RecursiveEarthStore {
       });
       return {
         allowed: false,
+        persistenceFailed: !denialAudit.persisted,
         decision: 'blocked_by_descendant_isolation',
         reasons,
         enforced_controls: enforced,
@@ -4053,7 +4503,7 @@ export class RecursiveEarthStore {
     }
 
     if (input.target_kind === 'descendant_app' && !checkDescendantIsolation(input.target_id, 'Target')) {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4065,6 +4515,7 @@ export class RecursiveEarthStore {
       });
       return {
         allowed: false,
+        persistenceFailed: !denialAudit.persisted,
         decision: 'blocked_by_descendant_isolation',
         reasons,
         enforced_controls: enforced,
@@ -4083,8 +4534,10 @@ export class RecursiveEarthStore {
     if (isCrossEcosystem) {
       enforced.push('Cross-ecosystem POSITIVE ↔ NEGATIVE non-leakage boundary');
       if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
+        const persisted = persistDenial(input.target_id, `Denied ${input.direction}: cross-ecosystem bridge requires explicit Owner approval and governance clearance.`);
         return {
           allowed: false,
+          persistenceFailed: !persisted,
           decision: 'blocked_by_owner_policy',
           reasons: [
             'Cross-ecosystem POSITIVE ↔ NEGATIVE bridges require explicit Owner approval & governance clearance.',
@@ -4097,7 +4550,7 @@ export class RecursiveEarthStore {
     if (involvesExternal) {
       enforced.push(`Owner External Integrations Policy (${policies.allow_external_integrations ? 'enabled' : 'disabled'})`);
       if (!policies.allow_external_integrations && actor.role !== 'owner') {
-        this.recordAudit({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4109,6 +4562,7 @@ export class RecursiveEarthStore {
         });
         return {
           allowed: false,
+          persistenceFailed: !denialAudit.persisted,
           decision: 'blocked_by_owner_policy',
           reasons: ['Owner global policy currently disables external integrations.'],
           enforced_controls: enforced,
@@ -4116,7 +4570,7 @@ export class RecursiveEarthStore {
         };
       }
       if (actor.role !== 'owner' && actor.permissions.can_share_external !== true) {
-        this.recordAudit({
+        const denialAudit = this.recordAuditDurably({
           actor_id: actor.id,
           actor_email: actor.email,
           event_type: 'CONNECTION_GOVERNANCE_DENIED',
@@ -4128,6 +4582,7 @@ export class RecursiveEarthStore {
         });
         return {
           allowed: false,
+          persistenceFailed: !denialAudit.persisted,
           decision: 'blocked_by_user_permission',
           reasons: ['Your account lacks Owner-granted can_share_external permission.'],
           enforced_controls: enforced,
@@ -4137,8 +4592,10 @@ export class RecursiveEarthStore {
     }
 
     if (input.direction === 'external_to_external' && !policies.allow_cross_user_sharing && actor.role !== 'owner') {
+      const persisted = persistDenial(input.target_id, 'Blocked external-to-external federated relay because Owner cross-sharing policy is disabled.');
       return {
         allowed: false,
+        persistenceFailed: !persisted,
         decision: 'blocked_by_owner_policy',
         reasons: ['External-to-external federated relay requires Owner cross-sharing & integration approval.'],
         enforced_controls: [...enforced, 'Cross-external platform relay lock'],
@@ -4146,7 +4603,7 @@ export class RecursiveEarthStore {
       };
     }
 
-    this.recordAudit({
+    const auditResult = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'CONNECTION_GOVERNANCE_EVALUATED',
@@ -4156,6 +4613,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Permitted ${input.direction} route under active Owner governance policies.`,
     });
+    if (!auditResult.persisted) {
+      return {
+        allowed: false,
+        decision: 'blocked_by_persistence',
+        reasons: ['Connection request denied because its security audit could not be committed to durable storage.'],
+        enforced_controls: [...enforced, 'Durable security audit commit required'],
+        evaluated_at: now,
+        persistenceFailed: true,
+      };
+    }
 
     return {
       allowed: true,
@@ -4273,7 +4740,7 @@ export class RecursiveEarthStore {
       notes?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; error?: string; persistenceFailed?: boolean } {
     const evaluation = this.evaluateConnectionRequest(input, actor);
     const now = new Date().toISOString();
     const isOwner = actor.role === 'owner';
@@ -4332,12 +4799,29 @@ export class RecursiveEarthStore {
       notes: input.notes?.trim() || evaluation.reasons[0] || '',
     };
 
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.connection_channels)) {
       this.state.connection_channels = [];
     }
     this.state.connection_channels.unshift(channel);
-    this.persistToDisk();
-    return { ok: evaluation.allowed, channel, evaluation };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        evaluation,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Connection channel registration was not committed to durable storage.',
+      };
+    }
+    return {
+      ok: evaluation.allowed,
+      channel,
+      evaluation,
+      ...(evaluation.persistenceFailed ? {
+        persistenceFailed: true,
+        error: 'Connection channel was safely blocked, but its policy evaluation audit could not be committed.',
+      } : {}),
+    };
   }
 
   public updateConnectionChannelStatus(
@@ -4356,12 +4840,13 @@ export class RecursiveEarthStore {
       allowed_descendant_ids?: string[];
     },
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; error?: string } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; error?: string; persistenceFailed?: boolean } {
     if (actor.role !== 'owner') {
       return { ok: false, error: 'Only the Verified Original Owner may approve, modify, or revoke gateway channels.' };
     }
     const ch = (this.state.connection_channels || []).find((c) => c.id === channelId);
     if (!ch) return { ok: false, error: 'Connection channel not found.' };
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     if (patch.status) {
       ch.status = patch.status;
@@ -4394,7 +4879,7 @@ export class RecursiveEarthStore {
     if (Array.isArray(patch.allowed_descendant_ids)) ch.allowed_descendant_ids = patch.allowed_descendant_ids;
     ch.last_evaluated_at = now;
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: patch.status === 'revoked' ? 'CONNECTION_CHANNEL_REVOKED' : 'CONNECTION_CHANNEL_UPDATED',
@@ -4404,7 +4889,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated channel "${ch.name}" (status=${ch.status}, read=${ch.can_read ?? true}, write=${ch.can_write ?? false}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Connection channel update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, channel: ch };
   }
 
@@ -4412,7 +4905,7 @@ export class RecursiveEarthStore {
     channelId: string,
     requestedAction: 'read' | 'write',
     actor: EcosystemUser
-  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult } {
+  ): { ok: boolean; channel?: ConnectionGovernanceChannel; evaluation: ConnectionEvaluationResult; persistenceFailed?: boolean; error?: string } {
     const now = new Date().toISOString();
     const ch = (this.state.connection_channels || []).find((c) => c.id === channelId);
     if (!ch) {
@@ -4505,8 +4998,9 @@ export class RecursiveEarthStore {
     }
 
     if (ch.status !== 'approved' || !ch.owner_approved || ch.revoked_at) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Channel is ${ch.status}; Owner approval required.`;
-      this.recordAudit({
+      const audit = this.pushAuditNoPersist(this.state, {
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'CONNECTION_PROBE_DENIED',
@@ -4516,7 +5010,13 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Denied ${requestedAction} via "${ch.name}": status=${ch.status}.`,
       });
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Connection denial diagnostic was not committed to durable storage.', evaluation: {
+          allowed: false, decision: 'blocked_by_channel_revocation', reasons: ['Channel is not Owner-approved.'], enforced_controls: ['Owner approval & revocation gate'], evaluated_at: now,
+        } };
+      }
+      void syncAuditLogToSupabase(audit);
       return {
         ok: false,
         channel: ch,
@@ -4531,8 +5031,12 @@ export class RecursiveEarthStore {
     }
 
     if (ch.expires_at && new Date(ch.expires_at).getTime() < Date.now()) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Temporary permission expired.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Expired-channel diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Channel permission grant has expired.'], enforced_controls: ['Permission expiration timer'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4549,8 +5053,12 @@ export class RecursiveEarthStore {
     const used = ch.usage_count ?? 0;
     const quota = ch.daily_usage_quota ?? 500;
     if (used >= quota) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Daily quota reached (${used}/${quota}).`;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Quota diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Daily usage quota exhausted.'], enforced_controls: ['Rate & usage quota limiter'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4565,8 +5073,12 @@ export class RecursiveEarthStore {
     }
 
     if (requestedAction === 'read' && ch.can_read === false) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Read action denied on write-only channel.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Read-denial diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_user_permission', reasons: ['Channel read is disabled.'], enforced_controls: ['Minimum least-privilege read/write scope'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4581,8 +5093,12 @@ export class RecursiveEarthStore {
     }
 
     if (requestedAction === 'write' && ch.can_write === false) {
+      const previousState = structuredClone(this.state);
       ch.last_error = 'Write action denied on read-only channel.';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Write-denial diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_user_permission', reasons: ['Channel write is disabled.'], enforced_controls: ['Minimum least-privilege read/write scope'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4602,8 +5118,12 @@ export class RecursiveEarthStore {
       (ts) => nowMs - ts < 60_000
     );
     if (recentHits.length >= rpmLimit) {
+      const previousState = structuredClone(this.state);
       ch.last_error = `Rate limit exceeded (${recentHits.length}/${rpmLimit} RPM).`;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Rate-limit diagnostic was not committed.', evaluation: { allowed: false, decision: 'blocked_by_expiration_or_quota', reasons: ['Per-minute rate limit exceeded.'], enforced_controls: ['Sliding 60s RPM rate limiter'], evaluated_at: now } };
+      }
       return {
         ok: false,
         channel: ch,
@@ -4619,6 +5139,8 @@ export class RecursiveEarthStore {
     recentHits.push(nowMs);
     this.channelRequestTimestamps.set(ch.id, recentHits);
 
+    const preEvaluationState = structuredClone(this.state);
+    this.lastRecordAuditPersisted = true;
     const baseEval = this.evaluateConnectionRequest(
       {
         direction: ch.direction,
@@ -4629,16 +5151,37 @@ export class RecursiveEarthStore {
       },
       actor
     );
+    if (!Boolean(this.lastRecordAuditPersisted)) {
+      this.restoreStateAfterFailedPersistence(preEvaluationState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        channel: (this.state.connection_channels || []).find((item) => item.id === channelId),
+        evaluation: {
+          ...baseEval,
+          allowed: false,
+          decision: 'blocked_by_expiration_or_quota',
+          reasons: ['The connection policy evaluation could not be durably audited; operation denied.'],
+          enforced_controls: [...baseEval.enforced_controls, 'Durable policy audit'],
+        },
+      };
+    }
     if (!baseEval.allowed) {
+      const previousState = structuredClone(this.state);
       ch.last_error = baseEval.reasons[0] || 'Policy blocked';
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Policy-denial diagnostic was not committed.', channel: (this.state.connection_channels || []).find((item) => item.id === channelId), evaluation: baseEval };
+      }
       return { ok: false, channel: ch, evaluation: baseEval };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousRequestTimestamps = [...(this.channelRequestTimestamps.get(ch.id) || [])];
     ch.usage_count = used + 1;
     ch.last_connected_at = now;
     ch.last_error = null;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'CONNECTION_GATEWAY_EXECUTED',
@@ -4648,7 +5191,24 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Verified ${requestedAction} boundary check on "${ch.name}" (${ch.usage_count}/${quota}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      if (previousRequestTimestamps.length) this.channelRequestTimestamps.set(ch.id, previousRequestTimestamps);
+      else this.channelRequestTimestamps.delete(ch.id);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        channel: (this.state.connection_channels || []).find((item) => item.id === channelId),
+        evaluation: {
+          ...baseEval,
+          allowed: false,
+          decision: 'blocked_by_expiration_or_quota',
+          reasons: ['The connection operation was not committed to durable storage; retry safely.'],
+          enforced_controls: [...(baseEval.enforced_controls || []), 'Durable usage accounting'],
+        },
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, channel: ch, evaluation: baseEval };
   }
 
@@ -4665,6 +5225,7 @@ export class RecursiveEarthStore {
     userId: string,
     patch: Partial<DesktopUserPreferences>
   ): DesktopUserPreferences {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     if (!this.state.desktop_preferences) {
       this.state.desktop_preferences = {};
@@ -4698,7 +5259,12 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
     this.state.desktop_preferences[userId] = next;
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw new Error(
+        this.lastPersistError || 'Desktop preference update was not committed to durable storage.'
+      );
+    }
     return next;
   }
 
@@ -4780,6 +5346,8 @@ export class RecursiveEarthStore {
     const target = conflicts.find((c) => c.id === conflictId);
     if (!target) return { ok: false, error: 'Sync conflict record not found.' };
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     if (choice === 'accepted_remote' && target.remote_snapshot) {
       if (target.entity_type === 'descendant') {
         const snap = target.remote_snapshot as DescendantApp;
@@ -4814,7 +5382,7 @@ export class RecursiveEarthStore {
     target.resolved_by = owner.email;
     target.resolution_choice = choice;
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'SYNC_CONFLICT_RESOLVED',
@@ -4824,8 +5392,18 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner resolved ${target.entity_type} hydration conflict (${target.conflict_kind}) with choice="${choice}".`,
     });
-    this.persistToDisk();
-    return { ok: true, conflict: target };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Sync conflict resolution was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    const committedConflict = this.state.sync_conflicts?.find((item) => item.id === conflictId);
+    return { ok: true, conflict: committedConflict };
   }
 
   public recordAudit(entry: Omit<AuditLogEntry, 'id' | 'created_at'>): AuditLogEntry {
@@ -4836,9 +5414,66 @@ export class RecursiveEarthStore {
     };
     this.state.audit_logs.unshift(full);
     this.enforceAuditRetentionWithArchival(this.state);
-    this.persistToDisk();
-    void syncAuditLogToSupabase(full);
+    // Never publish an audit event remotely before its local state write succeeds.
+    // A later successful state commit can still include this in-memory audit entry.
+    const persisted = this.persistToDisk();
+    this.lastRecordAuditPersisted = this.lastRecordAuditPersisted && persisted;
+    if (persisted) {
+      void syncAuditLogToSupabase(full);
+    }
     return full;
+  }
+
+  /** Commit a standalone security/audit event and expose whether its local write succeeded. */
+  public recordAuditDurably(
+    entry: Omit<AuditLogEntry, 'id' | 'created_at'>
+  ): { audit: AuditLogEntry; persisted: boolean } {
+    const previousState = structuredClone(this.state);
+    this.lastRecordAuditPersisted = true;
+    const audit = this.recordAudit(entry);
+    const persisted = this.lastRecordAuditPersisted;
+    if (!persisted) {
+      // A durable-only audit (for example, successful authentication) must not
+      // linger in memory after its commit fails and later hitchhike on an
+      // unrelated successful write. Preserve only the explicit failure diagnostic.
+      const failureAudit = this.state.audit_logs.find(
+        (item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      this.lastRecordAuditPersisted = false;
+    }
+    return { audit, persisted };
+  }
+
+  private commitHydratedState(nextState: RecursiveEarthState): { ok: boolean; error?: string } {
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    this.state = nextState;
+    this.descendantSeals.clear();
+    for (const descendant of this.state.descendants) {
+      this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
+    }
+
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      this.descendantSeals.clear();
+      for (const descendant of this.state.descendants) {
+        this.descendantSeals.set(descendant.id, signDescendantManifest(descendant));
+      }
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Hydrated state was not committed to durable storage.',
+      };
+    }
+    return { ok: true };
   }
 
   public async getSupabaseStatus(): Promise<SupabaseStatusReport> {
@@ -4847,6 +5482,9 @@ export class RecursiveEarthStore {
 
   public async hydrateAndSyncSupabase(): Promise<{
     status: SupabaseStatusReport;
+    backupFailed?: boolean;
+    persistenceFailed?: boolean;
+    error?: string;
     mergedCounts: Record<string, number>;
     rejectedRemoteCounts?: Record<string, number>;
     conflictsDetected?: number;
@@ -4871,27 +5509,30 @@ export class RecursiveEarthStore {
     let conflictsDetected = 0;
 
     if (remote) {
-      this.createPreOperationBackup(
+      const preSyncBackup = this.createPreOperationBackup(
         'pre_supabase_sync',
         this.state.owner_email || resolveValidOwnerEmail(),
         'hydrateAndSyncSupabase(safe_lineage_merge)'
       );
+      if (!preSyncBackup) {
+        return {
+          status,
+          mergedCounts: {},
+          backupFailed: true,
+          error: 'Supabase hydration aborted because the mandatory pre-sync backup failed.',
+        };
+      }
       const mergeOut = mergeHydratedStateSafely(this.state, remote);
       mergedCounts = mergeOut.mergedCounts;
       rejectedRemoteCounts = mergeOut.rejectedRemoteCounts;
       conflictsDetected = mergeOut.conflicts.length;
 
       this.enforceAuditRetentionWithArchival(mergeOut.nextState);
-      this.state = mergeOut.nextState;
-      this.descendantSeals.clear();
-      for (const d of this.state.descendants) {
-        this.descendantSeals.set(d.id, signDescendantManifest(d));
-      }
 
       if (conflictsDetected > 0) {
-        this.pushAuditNoPersist(this.state, {
+        this.pushAuditNoPersist(mergeOut.nextState, {
           actor_id: null,
-          actor_email: this.state.owner_email || resolveValidOwnerEmail(),
+          actor_email: mergeOut.nextState.owner_email || resolveValidOwnerEmail(),
           event_type: 'SUPABASE_HYDRATION_CONFLICTS_DETECTED',
           severity: 'warning',
           resource_type: 'sync',
@@ -4901,7 +5542,17 @@ export class RecursiveEarthStore {
         });
       }
 
-      this.persistToDisk();
+      const commit = this.commitHydratedState(mergeOut.nextState);
+      if (!commit.ok) {
+        return {
+          status,
+          mergedCounts: {},
+          rejectedRemoteCounts,
+          conflictsDetected,
+          persistenceFailed: true,
+          error: commit.error || 'Supabase hydration stopped because local persistence failed.',
+        };
+      }
     }
 
     // 2. Non-destructively ensure local records not yet in Supabase exist remotely (ignoreDuplicates = true)
@@ -4946,7 +5597,8 @@ export class RecursiveEarthStore {
   public updateAntiRePolicy(
     patch: Partial<AntiReverseEngineeringPolicy>,
     actor: EcosystemUser
-  ): AntiReverseEngineeringPolicy {
+  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string } {
+    const previousState = structuredClone(this.state);
     const current = this.getAntiRePolicy();
     const next: AntiReverseEngineeringPolicy = {
       lock_native_language_internals:
@@ -4984,7 +5636,7 @@ export class RecursiveEarthStore {
       updated_at: new Date().toISOString(),
     };
     this.state.anti_re_policy = next;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ANTI_RE_POLICY_UPDATED',
@@ -4994,8 +5646,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated Anti-RE policy (signed=${next.require_signed_descendants}, lockInternals=${next.lock_native_language_internals}, rateLimit=${next.enable_anomaly_rate_limiting}).`,
     });
-    this.persistToDisk();
-    return next;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        error: this.lastPersistError || 'Anti-RE policy update was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, policy: next };
   }
 
   public verifyDescendantIntegrity(descendantId: string): DescendantIntegrityCheck {
@@ -5028,6 +5687,7 @@ export class RecursiveEarthStore {
   ): {
     ok: boolean;
     error?: string;
+    persistenceFailed?: boolean;
     payload?: Record<string, unknown>;
   } {
     const sourceDesc = this.getDescendantById(sourceDescId);
@@ -5042,7 +5702,7 @@ export class RecursiveEarthStore {
     if (actor.role !== 'owner') {
       const visibleDescendantIds = new Set(this.listDescendantsForUser(actor).map((item) => item.id));
       if (!visibleDescendantIds.has(sourceDescId) || !visibleDescendantIds.has(targetDescId)) {
-        this.recordSecurityIncident({
+        const incident = this.recordSecurityIncident({
           category: 'inter_descendant_leak_blocked',
           severity: 'warning',
           actor_id: actor.id,
@@ -5052,7 +5712,11 @@ export class RecursiveEarthStore {
           details: 'Blocked direct-ID bridge request because one or both descendants are not visible to the actor.',
           action_taken: 'blocked_403',
         });
-        return { ok: false, error: 'Access denied: one or both descendants are not available to your account.' };
+        return {
+          ok: false,
+          persistenceFailed: incident.persistenceFailed === true,
+          error: 'Access denied: one or both descendants are not available to your account.',
+        };
       }
     }
 
@@ -5061,7 +5725,7 @@ export class RecursiveEarthStore {
         actor.role === 'owner' ||
         this.hasActiveIpException(actor.id, 'descendant_manifest', targetDesc.id);
       if (!hasException) {
-        this.recordSecurityIncident({
+        const incident = this.recordSecurityIncident({
           category: 'inter_descendant_leak_blocked',
           severity: 'critical',
           actor_id: actor.id,
@@ -5073,6 +5737,7 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: incident.persistenceFailed === true,
           error:
             'Inter-descendant source code, compiler, and private library inspection is strictly prohibited without an explicit Owner exception.',
         };
@@ -5090,7 +5755,7 @@ export class RecursiveEarthStore {
     );
 
     if (!approvedChannel && actor.role !== 'owner') {
-      this.recordSecurityIncident({
+      const incident = this.recordSecurityIncident({
         category: 'inter_descendant_leak_blocked',
         severity: 'warning',
         actor_id: actor.id,
@@ -5102,6 +5767,7 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: incident.persistenceFailed === true,
         error: 'Inter-descendant interface requires an explicit Owner-approved internal governance channel.',
       };
     }
@@ -5133,19 +5799,32 @@ export class RecursiveEarthStore {
     const entry = map[actorKey];
     if (!entry || !entry.active) return null;
     if (new Date(entry.isolated_until).getTime() <= Date.now()) {
+      const previousState = structuredClone(this.state);
       entry.active = false;
-      this.persistToDisk();
+      if (!this.persistToDisk()) {
+        this.restoreStateAfterFailedPersistence(previousState);
+        // Expiry is not effective until durably committed: retain the active
+        // isolation so a transient disk failure cannot silently lift a restriction.
+        return this.state.actor_isolations?.[actorKey] || entry;
+      }
       return null;
     }
     return entry;
   }
 
-  public clearActorIsolation(actorKey: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
+  public clearActorIsolation(
+    actorKey: string,
+    owner: EcosystemUser
+  ): { ok: boolean; error?: string; notFound?: boolean; persistenceFailed?: boolean } {
+    if (owner.role !== 'owner') {
+      return { ok: false, error: 'Only the Verified Original Owner may clear actor isolation.' };
+    }
     const map = this.state.actor_isolations || {};
-    if (!map[actorKey]) return false;
+    if (!map[actorKey]) return { ok: false, notFound: true, error: 'Actor isolation not found.' };
+
+    const previousState = structuredClone(this.state);
     map[actorKey].active = false;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ACTOR_ISOLATION_RELEASED',
@@ -5155,8 +5834,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner cleared temporary isolation for actor key ${actorKey}.`,
     });
-    this.persistToDisk();
-    return true;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Actor isolation release was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   public recordSecurityIncident(params: {
@@ -5173,7 +5860,9 @@ export class RecursiveEarthStore {
     incident: SecurityIncidentRecord;
     anomalyTriggeredRateLimit: boolean;
     temporaryIsolationApplied: boolean;
+    persistenceFailed?: boolean;
   } {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const incident: SecurityIncidentRecord = {
       id: crypto.randomUUID(),
@@ -5227,7 +5916,7 @@ export class RecursiveEarthStore {
       }
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: params.actor_id,
       actor_email: params.actor_email,
       event_type: `SEC_${params.category.toUpperCase()}`,
@@ -5238,7 +5927,16 @@ export class RecursiveEarthStore {
       details: `${params.details} (action=${params.action_taken})`,
     });
 
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        incident,
+        anomalyTriggeredRateLimit,
+        temporaryIsolationApplied: false,
+        persistenceFailed: true,
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { incident, anomalyTriggeredRateLimit, temporaryIsolationApplied };
   }
 
@@ -5251,7 +5949,7 @@ export class RecursiveEarthStore {
       hours_valid: number;
     },
     owner: EcosystemUser
-  ): { ok: boolean; exception?: IpResearchException; error?: string } {
+  ): { ok: boolean; exception?: IpResearchException; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may grant IP exceptions.' };
     }
@@ -5261,6 +5959,7 @@ export class RecursiveEarthStore {
     }
     const hours = Math.max(1, Math.min(168, Number(input.hours_valid) || 4));
     const now = new Date();
+    const previousState = structuredClone(this.state);
     const record: IpResearchException = {
       id: crypto.randomUUID(),
       user_id: targetUser.id,
@@ -5277,7 +5976,7 @@ export class RecursiveEarthStore {
       this.state.ip_exceptions = [];
     }
     this.state.ip_exceptions.unshift(record);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_IP_EXCEPTION_GRANTED',
@@ -5287,16 +5986,30 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner granted time-bound ${record.scope} exception to ${targetUser.email} for ${hours}h.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'IP exception grant was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, exception: record };
   }
 
-  public revokeIpException(exceptionId: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
+  public revokeIpException(exceptionId: string, owner: EcosystemUser): {
+    ok: boolean;
+    error?: string;
+    notFound?: boolean;
+    persistenceFailed?: boolean;
+  } {
+    if (owner.role !== 'owner') return { ok: false, error: 'Only the Verified Original Owner may revoke IP exceptions.' };
     const found = (this.state.ip_exceptions || []).find((e) => e.id === exceptionId);
-    if (!found) return false;
+    if (!found) return { ok: false, notFound: true, error: 'IP exception not found.' };
+    const previousState = structuredClone(this.state);
     found.revoked = true;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_IP_EXCEPTION_REVOKED',
@@ -5306,8 +6019,16 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner revoked IP research exception for ${found.user_email}.`,
     });
-    this.persistToDisk();
-    return true;
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'IP exception revocation was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   public getIpProtectionSnapshot() {
@@ -5369,10 +6090,11 @@ export class RecursiveEarthStore {
       >
     >,
     owner: EcosystemUser
-  ): { ok: boolean; config?: EcosystemFaceConfig; error?: string } {
+  ): { ok: boolean; config?: EcosystemFaceConfig; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may reconfigure ecosystem faces.' };
     }
+    const previousState = structuredClone(this.state);
     const configs = this.getEcosystemConfigs();
     const target = configs[face];
     if (!target) return { ok: false, error: 'Invalid ecosystem face.' };
@@ -5400,7 +6122,7 @@ export class RecursiveEarthStore {
     }
     target.updated_at = new Date().toISOString();
 
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'DUAL_ECOSYSTEM_CONFIG_UPDATED',
@@ -5410,7 +6132,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated ${face.toUpperCase()} ecosystem (status=${target.status}, cpu=${target.cpu_quota_pct}%, mem=${target.memory_quota_mb}MB).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Ecosystem configuration was not committed to durable storage.',
+      };
+    }
     return { ok: true, config: target };
   }
 
@@ -5421,7 +6150,7 @@ export class RecursiveEarthStore {
       target_model: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string } {
+  ): { ok: boolean; simulation?: SandboxSimulationRun; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot execute NEGATIVE sandbox simulations.' };
     }
@@ -5500,6 +6229,7 @@ export class RecursiveEarthStore {
       },
     };
 
+    const previousState = structuredClone(this.state);
     const spec = scenarios[input.scenario_type] || scenarios.failure_cascade;
     const run: SandboxSimulationRun = {
       id: crypto.randomUUID(),
@@ -5534,9 +6264,9 @@ export class RecursiveEarthStore {
       dedupeKey: `neg-sb:${run.id}`,
       issuance_category: 'negative_intelligence',
       intelligence_pool_id: 'wallet-intel-negative',
-    });
+    }, { skipPersist: true });
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'NEGATIVE_SANDBOX_EXECUTED',
@@ -5546,7 +6276,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Executed isolated NEGATIVE sandbox "${run.title}" (resilience=${run.resilience_score}%, production_data_touched=false).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'NEGATIVE sandbox run was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, simulation: run };
   }
 
@@ -5554,6 +6288,7 @@ export class RecursiveEarthStore {
     input: { title: string; topic: string; evaluation_scope?: BalanceEvaluationScope; target_ref?: string },
     actor: EcosystemUser
   ): BalanceComparisonReport {
+    const previousState = structuredClone(this.state);
     const scope: BalanceEvaluationScope =
       input.evaluation_scope === 'individual' || input.evaluation_scope === 'sector'
         ? input.evaluation_scope
@@ -5612,7 +6347,7 @@ export class RecursiveEarthStore {
       dedupeKey: `balance:${scope}:${targetRef}:${input.topic.trim().toLowerCase()}`,
       issuance_category: 'balance_intelligence',
       intelligence_pool_id: 'wallet-intel-balance',
-    });
+    }, { skipPersist: true });
 
     const report: BalanceComparisonReport = {
       id: reportId,
@@ -5660,7 +6395,7 @@ export class RecursiveEarthStore {
       this.state.balance_reports = this.state.balance_reports.slice(0, 50);
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'BALANCE_EVALUATION_CREATED',
@@ -5670,7 +6405,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `BALANCE (${scope}) neutral observer generated "${report.title}" (recoin=${recoinOut.awardedAmount}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'BALANCE evaluation was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
+    void syncAuditLogToSupabase(audit);
     return report;
   }
 
@@ -5678,10 +6420,11 @@ export class RecursiveEarthStore {
     face: PrimaryEcosystemId,
     label: string,
     owner: EcosystemUser
-  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string } {
+  ): { ok: boolean; checkpoint?: EcosystemCheckpoint; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may create ecosystem checkpoints.' };
     }
+    const previousState = structuredClone(this.state);
     const faceDescendants = this.state.descendants
       .filter((d) => (d.ecosystem_face || 'positive') === face)
       .map((d) => JSON.parse(JSON.stringify(d)) as DescendantApp);
@@ -5710,7 +6453,7 @@ export class RecursiveEarthStore {
     if (this.state.ecosystem_checkpoints.length > 30) {
       this.state.ecosystem_checkpoints = this.state.ecosystem_checkpoints.slice(0, 30);
     }
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ECOSYSTEM_CHECKPOINT_CREATED',
@@ -5720,7 +6463,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner created verified checkpoint "${cp.label}" for ${face.toUpperCase()} (rev=${cp.sync_revision}, ${cp.snapshot_summary.descendants_count} descendants).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Checkpoint creation was not committed to durable storage.',
+      };
+    }
     return { ok: true, checkpoint: cp };
   }
 
@@ -5735,6 +6485,7 @@ export class RecursiveEarthStore {
     displaced_archive?: DisplacedCheckpointArchiveMeta;
     status_code?: 400 | 403 | 404 | 409;
     error?: string;
+    persistenceFailed?: boolean;
   } {
     if (owner.role !== 'owner') {
       return {
@@ -5865,7 +6616,7 @@ export class RecursiveEarthStore {
     };
 
     if (conflicts.length > 0 && !options?.force) {
-      this.recordAudit({
+      const refusalAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_RESTORE_REFUSED',
@@ -5878,13 +6629,14 @@ export class RecursiveEarthStore {
       return {
         ok: false,
         status_code: 409,
+        persistenceFailed: !refusalAudit.persisted,
         conflict_report: conflictReport,
         error: `Checkpoint restore refused: ${conflicts.length} lineage/revision conflict(s) would delete post-checkpoint descendants or downgrade newer version_history. Review conflict_report or supply explicit Founder force authorization.`,
       };
     }
 
     if (options?.force && options.confirm_phrase !== 'CONFIRM FORCE CHECKPOINT RESTORE') {
-      this.recordAudit({
+      const denialAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -5896,7 +6648,8 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
-        status_code: 400,
+        status_code: denialAudit.persisted ? 400 : 409,
+        persistenceFailed: !denialAudit.persisted,
         conflict_report: conflictReport,
         error: 'Explicit confirmation phrase "CONFIRM FORCE CHECKPOINT RESTORE" is required to override lineage conflict guards.',
       };
@@ -5916,6 +6669,8 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
+    const previousSeals = new Map(this.descendantSeals);
     let displacedArchiveMeta: DisplacedCheckpointArchiveMeta | undefined;
     if (conflicts.length > 0 && options?.force) {
       const preservedOverrides: Record<string, unknown> = {};
@@ -5935,7 +6690,7 @@ export class RecursiveEarthStore {
         conflictReport,
       });
       if (!archiveRes.ok || !archiveRes.meta) {
-        this.recordAudit({
+        const archiveFailureAudit = this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'ECOSYSTEM_CHECKPOINT_FORCE_DENIED',
@@ -5948,6 +6703,7 @@ export class RecursiveEarthStore {
         return {
           ok: false,
           status_code: 409,
+          persistenceFailed: !archiveFailureAudit.persisted,
           conflict_report: conflictReport,
           error: `Forced checkpoint restore aborted because displaced records could not be archived cleanly: ${archiveRes.error || 'archive error'}`,
         };
@@ -6015,7 +6771,7 @@ export class RecursiveEarthStore {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     this.state.sync_revisions.descendants = (this.state.sync_revisions.descendants || 1) + 1;
 
-    this.recordAudit({
+    this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'ECOSYSTEM_CHECKPOINT_RESTORED',
@@ -6025,7 +6781,17 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner restored ${cp.ecosystem_face.toUpperCase()} ecosystem from checkpoint "${cp.label}" (rev=${this.state.sync_revisions.descendants}, forced=${Boolean(options?.force)}${displacedArchiveMeta ? `, displaced_archive=${displacedArchiveMeta.id}` : ''}) while preserving UCRE, overrides, wallets, and sibling ecosystem.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      this.descendantSeals.clear();
+      for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
+      return {
+        ok: false,
+        status_code: 409,
+        conflict_report: conflictReport,
+        error: this.lastPersistError || 'Checkpoint restoration was not committed to durable storage.',
+      };
+    }
     return {
       ok: true,
       checkpoint: cp,
@@ -6093,7 +6859,10 @@ export class RecursiveEarthStore {
   }
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    const preRecoinBackup = this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    if (!preRecoinBackup) {
+      throw new Error('RECOIN policy update aborted because the mandatory pre-operation backup failed.');
+    }
     const current = this.getRecoinState().policy;
     const next: RecoinPolicy = {
       ...current,
@@ -6168,8 +6937,9 @@ export class RecursiveEarthStore {
           : current.require_owner_approval_above,
       updated_at: new Date().toISOString(),
     };
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     this.state.recoin_policy = next;
-    this.recordAudit({
+    const recoinPolicyAudit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'RECOIN_POLICY_UPDATED',
@@ -6179,8 +6949,17 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated RECOIN rules (enabled=${next.enabled}, login=${next.login_coin_reward}, cap=${next.daily_user_cap}/day, billing=${next.billing_enabled}).`,
     });
-    this.persistToDisk();
-    return next;
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      throw new Error(this.lastPersistError || 'RECOIN policy update was not committed to durable storage.');
+    }
+    void syncAuditLogToSupabase(recoinPolicyAudit);
+    return this.state.recoin_policy;
   }
 
   private ensureWallet(
@@ -6241,12 +7020,14 @@ export class RecursiveEarthStore {
       | 'wallet-intel-balance'
       | 'wallet-intel-afekaye'
       | 'wallet-intel-will';
-  }): { awardedAmount: number; entry: RecoinLedgerEntry | null } {
+  }, options?: { skipPersist?: boolean }): { awardedAmount: number; entry: RecoinLedgerEntry | null; persistenceFailed?: boolean } {
     if (!this.hasRecoinAccess(params.recipient)) {
       return { awardedAmount: 0, entry: null };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
     const policy = this.getRecoinState().policy;
     if (!policy.enabled || params.amount <= 0) {
+      this.state = previousState;
       return { awardedAmount: 0, entry: null };
     }
     const now = new Date();
@@ -6332,7 +7113,16 @@ export class RecursiveEarthStore {
     };
     ledger.unshift(entry);
     this.state.recoin_ledger = ledger.slice(0, 300);
-    this.persistToDisk();
+    if (options?.skipPersist) return { awardedAmount: finalAmount, entry };
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return { awardedAmount: 0, entry: null, persistenceFailed: true };
+    }
     return { awardedAmount: finalAmount, entry };
   }
 
@@ -6343,20 +7133,21 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(user)) {
       return { awarded: false, amount: 0, reason: 'RECOIN access requires explicit Owner-granted permission.' };
     }
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    const rejectLoginReward = (reason: string) => {
+      this.state = previousState;
+      return { awarded: false, amount: 0, reason };
+    };
     const policy = this.getRecoinState().policy;
     const rewardAmount = policy.login_coin_reward ?? 5;
     if (!policy.enabled || rewardAmount <= 0) {
-      return { awarded: false, amount: 0, reason: 'RECOIN login reward disabled by policy.' };
+      return rejectLoginReward('RECOIN login reward disabled by policy.');
     }
     if (!Array.isArray(this.state.awarded_login_session_ids)) {
       this.state.awarded_login_session_ids = [];
     }
     if (this.state.awarded_login_session_ids.includes(sessionId)) {
-      return {
-        awarded: false,
-        amount: 0,
-        reason: 'Login Coin already awarded for this authorized session (idempotent guard).',
-      };
+      return rejectLoginReward('Login Coin already awarded for this authorized session (idempotent guard).');
     }
 
     if (!this.state.login_award_timestamps) {
@@ -6367,11 +7158,9 @@ export class RecursiveEarthStore {
     if (lastIso && cooldownMs > 0) {
       const elapsed = Date.now() - new Date(lastIso).getTime();
       if (elapsed < cooldownMs) {
-        return {
-          awarded: false,
-          amount: 0,
-          reason: `Login Coin cooldown active (${policy.login_cooldown_minutes}m anti-farming guard).`,
-        };
+        return rejectLoginReward(
+          `Login Coin cooldown active (${policy.login_cooldown_minutes}m anti-farming guard).`
+        );
       }
     }
 
@@ -6383,7 +7172,7 @@ export class RecursiveEarthStore {
       policy.generosity_allocation_per_user ?? 100000
     );
     if (userWallet.frozen) {
-      return { awarded: false, amount: 0, reason: 'Wallet is frozen by Owner governance.' };
+      return rejectLoginReward('Wallet is frozen by Owner governance.');
     }
 
     const now = new Date().toISOString();
@@ -6412,7 +7201,7 @@ export class RecursiveEarthStore {
     this.state.awarded_login_session_ids.unshift(sessionId);
     this.state.awarded_login_session_ids = this.state.awarded_login_session_ids.slice(0, 500);
     this.state.login_award_timestamps[user.id] = now;
-    this.recordAudit({
+    const loginRewardAudit = this.pushAuditNoPersist(this.state, {
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'LOGIN_COIN_AWARDED',
@@ -6422,7 +7211,21 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Issued +${rewardAmount} Login Coin RECOIN on verified authentication (session ${sessionId.slice(0, 8)}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((item) => item.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        awarded: false,
+        amount: 0,
+        reason: this.lastPersistError || 'Login Coin was not committed to durable storage.',
+        entry: null,
+      };
+    }
+    void syncAuditLogToSupabase(loginRewardAudit);
     return {
       awarded: true,
       amount: rewardAmount,
@@ -6450,11 +7253,16 @@ export class RecursiveEarthStore {
     return all.filter((s) => s.user_id === user.id);
   }
 
-  public addWillSession(session: WillSession): void {
+  public addWillSession(session: WillSession): boolean {
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.will_sessions)) this.state.will_sessions = [];
     this.state.will_sessions.unshift(session);
     this.state.will_sessions = this.state.will_sessions.slice(0, 100);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return false;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -6499,7 +7307,7 @@ export class RecursiveEarthStore {
       parent_module_id?: string | null;
     },
     actor: EcosystemUser
-  ): { ok: boolean; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied for your account.' };
     }
@@ -6537,9 +7345,10 @@ export class RecursiveEarthStore {
       created_at: now,
       updated_at: now,
     };
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.game_modules)) this.state.game_modules = [];
     this.state.game_modules.unshift(mod);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GAME_MODULE_CREATED',
@@ -6549,7 +7358,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created contained GAME-SECTOR module "${mod.name}" (${mod.genre}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game module creation was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, module: mod };
   }
 
@@ -6559,7 +7376,7 @@ export class RecursiveEarthStore {
     turnsCompleted: number,
     outcome: GameSessionRecord['outcome'],
     actor: EcosystemUser
-  ): { ok: boolean; session?: GameSessionRecord; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; session?: GameSessionRecord; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (!this.hasGameAccess(actor)) {
       return { ok: false, error: 'GAME-SECTOR access denied.' };
     }
@@ -6584,6 +7401,7 @@ export class RecursiveEarthStore {
     if (mod.status !== 'active' && actor.role !== 'owner') {
       return { ok: false, error: `Game module "${mod.name}" is currently ${mod.status}.` };
     }
+    const previousState = structuredClone(this.state);
     const cleanScore = Math.max(0, Math.min(100000, Math.round(score)));
     const cleanTurns = Math.max(1, Math.min(500, Math.round(turnsCompleted)));
     mod.plays_count += 1;
@@ -6604,7 +7422,7 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.game_sessions)) this.state.game_sessions = [];
     this.state.game_sessions.unshift(session);
     this.state.game_sessions = this.state.game_sessions.slice(0, 100);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'GAME_SESSION_RECORDED',
@@ -6614,7 +7432,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Recorded ${outcome} in "${mod.name}" (score=${cleanScore}, turns=${cleanTurns}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game play was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, session, module: mod };
   }
 
@@ -6622,16 +7448,17 @@ export class RecursiveEarthStore {
     moduleId: string,
     patch: { status?: GameSectorModule['status']; access_policy?: GameSectorModule['access_policy'] },
     owner: EcosystemUser
-  ): { ok: boolean; module?: GameSectorModule; error?: string } {
+  ): { ok: boolean; module?: GameSectorModule; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may govern GAME-SECTOR modules.' };
     }
     const mod = (this.state.game_modules || []).find((m) => m.id === moduleId);
     if (!mod) return { ok: false, error: 'Game module not found.' };
+    const previousState = structuredClone(this.state);
     if (patch.status) mod.status = patch.status;
     if (patch.access_policy) mod.access_policy = patch.access_policy;
     mod.updated_at = new Date().toISOString();
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'GAME_MODULE_GOVERNED',
@@ -6641,7 +7468,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner updated GAME-SECTOR module "${mod.name}" (status=${mod.status}, policy=${mod.access_policy}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Game module governance was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, module: mod };
   }
 
@@ -6671,7 +7506,7 @@ export class RecursiveEarthStore {
       notes: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string; persistenceFailed?: boolean } {
     if (!this.hasOsIntelligenceAccess(actor)) {
       return { ok: false, error: 'OS Intelligence access requires explicit Owner-granted permission.' };
     }
@@ -6693,9 +7528,10 @@ export class RecursiveEarthStore {
       last_verified_at: now,
       notes: input.notes.trim() || 'Least-privilege sandboxed interoperability profile.',
     };
+    const previousState = structuredClone(this.state);
     if (!Array.isArray(this.state.os_profiles)) this.state.os_profiles = [];
     this.state.os_profiles.unshift(profile);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'OS_PROFILE_REGISTERED',
@@ -6705,7 +7541,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered ${profile.architecture_kind} OS profile "${profile.name}" (status=${profile.status}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'OS profile registration was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, profile };
   }
 
@@ -6713,14 +7557,15 @@ export class RecursiveEarthStore {
     id: string,
     status: OsInteroperabilityProfile['status'],
     owner: EcosystemUser
-  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string } {
+  ): { ok: boolean; profile?: OsInteroperabilityProfile; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const profile = (this.state.os_profiles || []).find((p) => p.id === id);
     if (!profile) return { ok: false, error: 'OS profile not found.' };
+    const previousState = structuredClone(this.state);
     profile.status = status;
     profile.owner_approved = status === 'authorized';
     profile.last_verified_at = new Date().toISOString();
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OS_PROFILE_STATUS_UPDATED',
@@ -6730,7 +7575,15 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner set OS profile "${profile.name}" status=${status}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'OS profile governance was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, profile };
   }
 
@@ -6762,10 +7615,11 @@ export class RecursiveEarthStore {
   public createSocialCommunity(
     input: { name: string; description: string; visibility: SocialCommunity['visibility'] },
     actor: EcosystemUser
-  ): { ok: boolean; community?: SocialCommunity; error?: string } {
+  ): { ok: boolean; community?: SocialCommunity; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot create communities.' };
     }
+    const previousState = structuredClone(this.state);
     const vis =
       input.visibility === 'owner_only' && actor.role !== 'owner'
         ? 'internal_loves'
@@ -6784,7 +7638,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.social_communities)) this.state.social_communities = [];
     this.state.social_communities.unshift(community);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SOCIAL_COMMUNITY_CREATED',
@@ -6794,7 +7648,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created internal social community "${community.name}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social community was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, community };
   }
 
@@ -6803,7 +7661,7 @@ export class RecursiveEarthStore {
     content: string,
     scope: SocialMessage['scope'],
     actor: EcosystemUser
-  ): { ok: boolean; message?: SocialMessage; error?: string } {
+  ): { ok: boolean; message?: SocialMessage; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot post social messages.' };
     }
@@ -6826,6 +7684,7 @@ export class RecursiveEarthStore {
         };
       }
     }
+    const previousState = structuredClone(this.state);
     const msg: SocialMessage = {
       id: crypto.randomUUID(),
       community_id: allowed.id,
@@ -6840,7 +7699,10 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.social_messages)) this.state.social_messages = [];
     this.state.social_messages.unshift(msg);
     this.state.social_messages = this.state.social_messages.slice(0, 300);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social message was not committed to durable storage.' };
+    }
     return { ok: true, message: msg };
   }
 
@@ -6848,12 +7710,13 @@ export class RecursiveEarthStore {
     msgId: string,
     moderated: boolean,
     owner: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
     const msg = (this.state.social_messages || []).find((m) => m.id === msgId);
     if (!msg) return { ok: false, error: 'Message not found.' };
+    const previousState = structuredClone(this.state);
     msg.moderated = moderated;
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'SOCIAL_MESSAGE_MODERATED',
@@ -6863,7 +7726,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner set moderated=${moderated} on social message.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Social moderation was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true };
   }
 
@@ -6890,10 +7757,11 @@ export class RecursiveEarthStore {
     status: EcosystemLaunchStatus,
     notes: string,
     owner: EcosystemUser
-  ): { ok: boolean; launch_governance?: LaunchGovernanceState; paused_count?: number; error?: string } {
+  ): { ok: boolean; launch_governance?: LaunchGovernanceState; paused_count?: number; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may declare ecosystem launch status.' };
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const isFullLaunch = status === 'full_launch_operational';
     const current = this.getSponsorshipSnapshot().launch_governance;
@@ -6908,6 +7776,7 @@ export class RecursiveEarthStore {
     this.state.launch_governance = next;
 
     let pausedCount = 0;
+    let audit: AuditLogEntry;
     if (isFullLaunch) {
       for (const rec of this.state.sponsorship_records || []) {
         if (rec.status === 'draft' || rec.status === 'pending_outbound') {
@@ -6917,7 +7786,7 @@ export class RecursiveEarthStore {
           pausedCount++;
         }
       }
-      this.recordAudit({
+      audit = this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'SPONSORSHIP_SUNSET_TRIGGERED',
@@ -6928,7 +7797,7 @@ export class RecursiveEarthStore {
         details: `Full ecosystem launch declared; Sponsorship Sunset Rule active (${pausedCount} outbound requests auto-paused).`,
       });
     } else {
-      this.recordAudit({
+      audit = this.pushAuditNoPersist(this.state, {
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'LAUNCH_STATUS_UPDATED',
@@ -6939,7 +7808,11 @@ export class RecursiveEarthStore {
         details: `Owner updated ecosystem launch phase to ${status}.`,
       });
     }
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Launch governance was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, launch_governance: next, paused_count: pausedCount };
   }
 
@@ -6952,7 +7825,7 @@ export class RecursiveEarthStore {
       notes?: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
+  ): { ok: boolean; record?: SponsorshipRecord; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot manage sponsorship requests.' };
     }
@@ -6962,9 +7835,10 @@ export class RecursiveEarthStore {
     if (this.state.policies.allow_sponsorship_intelligence === false) {
       return { ok: false, error: 'Sponsorship intelligence is disabled by Owner policy.' };
     }
+    const previousState = structuredClone(this.state);
     const { launch_governance } = this.getSponsorshipSnapshot();
     if (launch_governance.status === 'full_launch_operational' || launch_governance.sunset_triggered) {
-      this.recordAudit({
+      const sunsetAudit = this.recordAuditDurably({
         actor_id: actor.id,
         actor_email: actor.email,
         event_type: 'SPONSORSHIP_REQUEST_BLOCKED_SUNSET',
@@ -6976,6 +7850,7 @@ export class RecursiveEarthStore {
       });
       return {
         ok: false,
+        persistenceFailed: !sunsetAudit.persisted,
         error:
           'Sponsorship Sunset Rule Active: Recursive Earth has declared full ecosystem launch; new sponsorship requests, applications, and solicitations are permanently stopped.',
       };
@@ -6996,7 +7871,7 @@ export class RecursiveEarthStore {
       updated_at: now,
     };
     this.state.sponsorship_records!.unshift(record);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SPONSORSHIP_REQUEST_CREATED',
@@ -7006,7 +7881,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Prepared pre-launch sponsorship request for "${record.sponsor_name}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Sponsorship request was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, record };
   }
 
@@ -7014,8 +7893,9 @@ export class RecursiveEarthStore {
     id: string,
     status: SponsorshipRecord['status'],
     owner: EcosystemUser
-  ): { ok: boolean; record?: SponsorshipRecord; error?: string } {
+  ): { ok: boolean; record?: SponsorshipRecord; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') return { ok: false, error: 'Owner authority required.' };
+    const previousState = structuredClone(this.state);
     const { launch_governance, records } = this.getSponsorshipSnapshot();
     const rec = records.find((r) => r.id === id);
     if (!rec) return { ok: false, error: 'Sponsorship record not found.' };
@@ -7030,7 +7910,10 @@ export class RecursiveEarthStore {
     }
     rec.status = status;
     rec.updated_at = new Date().toISOString();
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Sponsorship status was not committed to durable storage.' };
+    }
     return { ok: true, record: rec };
   }
 
@@ -7314,15 +8197,19 @@ export class RecursiveEarthStore {
     sourceId: string,
     action: 'pause' | 'retire' | 'restore' | 'quarantine',
     owner: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may modify Creation Registry lifecycles.' };
     }
-    this.createPreOperationBackup(
+    const preLifecycleBackup = this.createPreOperationBackup(
       'pre_creation_lifecycle',
       owner.email,
       `updateCreationLifecycle(${action}:${sourceId})`
     );
+    if (!preLifecycleBackup) {
+      return { ok: false, error: 'Creation lifecycle update aborted because the mandatory pre-operation backup failed.' };
+    }
+    const previousState = structuredClone(this.state);
     if (!this.state.creation_overrides) this.state.creation_overrides = {};
     const now = new Date().toISOString();
     const map: Record<
@@ -7370,7 +8257,7 @@ export class RecursiveEarthStore {
       desc.updated_at = now;
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: `CREATION_${action.toUpperCase()}`,
@@ -7380,7 +8267,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Owner changed creation ${sourceId} lifecycle to ${next.status} (${next.lifecycle_state}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Creation lifecycle update was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true };
   }
 
@@ -7402,17 +8293,23 @@ export class RecursiveEarthStore {
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
+      receipt?: OfflineMutationReceipt;
     }[];
     current_revision: number;
+    audit_persisted?: boolean;
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
+    if (!Array.isArray(this.state.processed_tx_receipts)) this.state.processed_tx_receipts = [];
     const results: {
       id: string;
       transaction_id: string;
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
+      receipt?: OfflineMutationReceipt;
     }[] = [];
 
     if (!Array.isArray(mutations) || mutations.length === 0) {
@@ -7434,6 +8331,7 @@ export class RecursiveEarthStore {
           message:
             'Offline reconciliation halted: local persistence is blocked pending corruption recovery.',
           current_revision: serverRev,
+          persistence_failed: true,
         });
       }
       return { results, current_revision: serverRev };
@@ -7470,14 +8368,54 @@ export class RecursiveEarthStore {
         continue;
       }
 
-      if (processedSet.has(txId)) {
+      if (typeof m.actor_id !== 'string' || m.actor_id !== actor.id) {
         results.push({
           id: m.id,
           transaction_id: txId,
-          status: 'already_applied_idempotent',
-          message: 'Mutation already applied previously (idempotent replay prevented duplicate).',
+          status: 'rejected_unauthorized',
+          message: 'Offline mutation is bound to a different or unknown account. The queued entry was retained and was not applied.',
           current_revision: serverRev,
         });
+        continue;
+      }
+
+      if (processedSet.has(txId)) {
+        const receipt = this.state.processed_tx_receipts?.find((item) => item.transaction_id === txId);
+        if (receipt && receipt.actor_id !== actor.id) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'rejected_unauthorized',
+            message: 'Transaction ID is already bound to a different account; its receipt cannot be disclosed or reused.',
+            current_revision: serverRev,
+          });
+        } else if (receipt && receipt.request_fingerprint !== offlineMutationFingerprint(m)) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'conflict_review',
+            message: 'Transaction ID was already committed with a different request payload; reuse is blocked for Owner review.',
+            current_revision: serverRev,
+            receipt,
+          });
+        } else if (!receipt) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'conflict_review',
+            message: 'Transaction ID is marked as processed but its original receipt is unavailable; automatic replay acknowledgement is blocked pending Owner review.',
+            current_revision: serverRev,
+          });
+        } else {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'already_applied_idempotent',
+            message: receipt.message,
+            current_revision: receipt.current_revision,
+            receipt,
+          });
+        }
         continue;
       }
 
@@ -7546,12 +8484,29 @@ export class RecursiveEarthStore {
           }
           this.state.processed_tx_ids.unshift(txId);
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
-          this.persistToDisk();
+          const appliedMessage = m.endpoint === '/api/descendants'
+            ? `Synced "${out.descendant?.name}".`
+            : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.`;
+          const receipt: OfflineMutationReceipt = {
+            transaction_id: txId,
+            actor_id: actor.id,
+            request_fingerprint: offlineMutationFingerprint(m),
+            status: 'applied',
+            message: appliedMessage,
+            current_revision: this.state.sync_revisions?.descendants || serverRev,
+            descendant_id: out.descendant?.id || null,
+            committed_at: new Date().toISOString(),
+          };
+          this.state.processed_tx_receipts = [
+            receipt,
+            ...(this.state.processed_tx_receipts || []).filter((item) => item.transaction_id !== txId),
+          ].slice(0, 2000);
+          const committed = this.persistToDisk();
 
-          if (this.lastPersistError) {
+          if (!committed) {
             // Roll back in-memory state if atomic disk write failed so client queue retains mutation safely
             const persistMsg = this.lastPersistError;
-            this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
+            this.restoreStateAfterFailedPersistence(JSON.parse(snapshotBeforeJson) as RecursiveEarthState);
             this.descendantSeals.clear();
             for (const d of this.state.descendants) {
               this.descendantSeals.set(d.id, signDescendantManifest(d));
@@ -7562,18 +8517,20 @@ export class RecursiveEarthStore {
               status: 'error',
               message: `Persistence failed (${persistMsg}); mutation retained in offline queue without silent data loss.`,
               current_revision: this.state.sync_revisions?.descendants || serverRev,
+              persistence_failed: true,
             });
           } else {
+            if (out.descendant) {
+              void syncDescendantToSupabase(out.descendant);
+            }
             processedSet.add(txId);
             results.push({
               id: m.id,
               transaction_id: txId,
               status: 'applied',
-              message:
-                m.endpoint === '/api/descendants'
-                  ? `Synced "${out.descendant?.name}".`
-                  : `Evolved "${out.descendant?.name}" to v${out.descendant?.version}.`,
-              current_revision: this.state.sync_revisions?.descendants || serverRev,
+              message: receipt.message,
+              current_revision: receipt.current_revision,
+              receipt,
             });
           }
         } else {
@@ -7597,7 +8554,7 @@ export class RecursiveEarthStore {
     }
 
     const finalRev = this.state.sync_revisions?.descendants || 1;
-    this.recordAudit({
+    const audit = this.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'OFFLINE_SYNC_RECONCILED',
@@ -7611,6 +8568,7 @@ export class RecursiveEarthStore {
     return {
       results,
       current_revision: finalRev,
+      audit_persisted: audit.persisted,
     };
   }
 
@@ -7648,8 +8606,10 @@ export class RecursiveEarthStore {
       lifecycle_stage?: CreationLifecycleStage;
       physical_validation_required?: boolean;
     },
-    actor: EcosystemUser
+    actor: EcosystemUser,
+    options?: { skipPersist?: boolean }
   ): UcreCreationDna {
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const id = `ucre-${crypto.randomUUID().slice(0, 8)}`;
     const parent = input.parent_ucre_id
@@ -7697,7 +8657,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.ucre_records)) this.state.ucre_records = [];
     this.state.ucre_records.unshift(record);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'UCRE_DNA_REGISTERED',
@@ -7707,7 +8667,14 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered UCRE Creation DNA "${record.creation_title}" (${record.domain_classification}, stage=${record.lifecycle_stage}, hash=${record.provenance_hash}).`,
     });
-    this.persistToDisk();
+    if (!options?.skipPersist && !this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'UCRE record was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
+    if (!options?.skipPersist) void syncAuditLogToSupabase(audit);
     return record;
   }
 
@@ -7726,7 +8693,7 @@ export class RecursiveEarthStore {
       severity?: NegativeChallengeRecord['severity'];
     },
     actor: EcosystemUser
-  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string } {
+  ): { ok: boolean; challenge?: NegativeChallengeRecord; error?: string; persistenceFailed?: boolean } {
     if (actor.role === 'restricted' || actor.role === 'suspended') {
       return { ok: false, error: 'Restricted accounts cannot submit NEGATIVE challenges.' };
     }
@@ -7752,6 +8719,7 @@ export class RecursiveEarthStore {
           c.challenge_thesis.toLowerCase() === thesis.toLowerCase()
       );
 
+    const previousState = structuredClone(this.state);
     const id = crypto.randomUUID();
     let recoinAwarded = 0;
     if (!isManufactured) {
@@ -7764,7 +8732,7 @@ export class RecursiveEarthStore {
         dedupeKey: `neg-chal:${id}`,
         issuance_category: 'negative_intelligence',
         intelligence_pool_id: 'wallet-intel-negative',
-      });
+      }, { skipPersist: true });
       recoinAwarded = rewardOut.awardedAmount;
     }
 
@@ -7801,7 +8769,7 @@ export class RecursiveEarthStore {
     this.state.negative_challenges.unshift(challenge);
     this.state.negative_challenges = this.state.negative_challenges.slice(0, 60);
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: isManufactured ? 'NEGATIVE_CHALLENGE_REJECTED' : 'NEGATIVE_CHALLENGE_RECORDED',
@@ -7811,7 +8779,11 @@ export class RecursiveEarthStore {
       outcome: isManufactured ? 'denied' : 'allowed',
       details: `NEGATIVE Rebellious Challenger evaluated "${challenge.target_title}" (status=${challenge.manufactured_risk_check}, recoin=${recoinAwarded}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'NEGATIVE challenge was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, challenge };
   }
 
@@ -7959,6 +8931,7 @@ export class RecursiveEarthStore {
     value_item?: UniversalValueRegistryItem;
     ulvees_record?: UlveesExchangeRecord;
     error?: string;
+    persistenceFailed?: boolean;
   } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
@@ -7972,6 +8945,7 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const contribId = crypto.randomUUID();
     const valId = crypto.randomUUID();
@@ -7988,7 +8962,7 @@ export class RecursiveEarthStore {
       verified_source_id: contribId,
       dedupeKey: `love:${actor.id}:${title.toLowerCase()}`,
       issuance_category: 'love_contribution',
-    });
+    }, { skipPersist: true });
 
     const valueItem: UniversalValueRegistryItem = {
       id: valId,
@@ -8053,7 +9027,7 @@ export class RecursiveEarthStore {
     this.state.value_registry.unshift(valueItem);
     this.state.ulvees_exchanges.unshift(ulveesRecord);
     this.state.love_contributions.unshift(contribution);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ULVEES_LOVE_VALUATION',
@@ -8063,7 +9037,11 @@ export class RecursiveEarthStore {
       outcome: recoinOut.awardedAmount > 0 ? 'allowed' : 'recorded',
       details: `ULVEES processed LOVE (${input.love_category}) "${title}" -> +${recoinOut.awardedAmount} RECOIN.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'LOVE contribution was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, contribution, value_item: valueItem, ulvees_record: ulveesRecord };
   }
 
@@ -8081,6 +9059,7 @@ export class RecursiveEarthStore {
     if (!this.hasRecoinAccess(actor)) {
       throw new Error('RECOIN access requires explicit Owner-granted permission.');
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     const item: UniversalValueRegistryItem = {
@@ -8104,20 +9083,33 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.value_registry)) this.state.value_registry = [];
     this.state.value_registry.unshift(item);
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      throw Object.assign(
+        new Error(this.lastPersistError || 'Value asset was not committed to durable storage.'),
+        { persistenceFailed: true }
+      );
+    }
     return item;
   }
 
   public transferRecoin(
     input: { to_wallet_id: string; amount: number; note: string },
     actor: EcosystemUser
-  ): { ok: boolean; error?: string } {
+  ): { ok: boolean; error?: string; persistenceFailed?: boolean } {
     if (!this.hasRecoinAccess(actor)) {
       return { ok: false, error: 'RECOIN access requires explicit Owner-granted permission.' };
     }
     const amount = Math.round(Number(input.amount) || 0);
     if (amount <= 0) return { ok: false, error: 'Transfer amount must be positive.' };
 
+    // Wallet creation and transfer are one transaction: even validation rejection
+    // must not leave an implicit wallet initialization behind.
+    const previousState = JSON.parse(JSON.stringify(this.state)) as RecursiveEarthState;
+    const rejectTransfer = (error: string): { ok: false; error: string } => {
+      this.state = previousState;
+      return { ok: false, error };
+    };
     const fromWallet = this.ensureWallet(
       `wallet-user-${actor.id}`,
       'user',
@@ -8126,32 +9118,25 @@ export class RecursiveEarthStore {
       this.getRecoinState().policy.generosity_allocation_per_user ?? 100000
     );
     const toWallet = (this.state.recoin_wallets || []).find((w) => w.id === input.to_wallet_id);
-    if (!toWallet) return { ok: false, error: 'Destination wallet not found.' };
-    if (toWallet.id === fromWallet.id) return { ok: false, error: 'Source and destination wallets cannot be the same.' };
+    if (!toWallet) return rejectTransfer('Destination wallet not found.');
+    if (toWallet.id === fromWallet.id) return rejectTransfer('Source and destination wallets cannot be the same.');
     if (toWallet.owner_type === 'user') {
-      return {
-        ok: false,
-        error: 'Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.',
-      };
+      return rejectTransfer('Peer-to-peer RECOIN transfers are paused until Verified Loved Ones relationship verification, recipient consent, and Owner authorization are recorded.');
     }
     if (toWallet.owner_type === 'treasury') {
       if (toWallet.id !== 'wallet-treasury') {
-        return { ok: false, error: 'Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.' };
+        return rejectTransfer('Only the canonical ecosystem Treasury wallet accepts non-Owner transfers.');
       }
     } else if (actor.role !== 'owner') {
-      return {
-        ok: false,
-        error: 'Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.',
-      };
+      return rejectTransfer('Only the Owner may transfer RECOIN into reserve, intelligence, or descendant wallets.');
     }
-    if (fromWallet.frozen || toWallet.frozen) return { ok: false, error: 'Wallet is frozen by Owner governance.' };
+    if (fromWallet.frozen || toWallet.frozen) return rejectTransfer('Wallet is frozen by Owner governance.');
 
     // Earned RECOIN is transferable; 15-Year Generosity balance remains ring-fenced for ecosystem participation
     if (fromWallet.earned_balance < amount) {
-      return {
-        ok: false,
-        error: `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`,
-      };
+      return rejectTransfer(
+        `Insufficient transferable earned RECOIN (earned=${fromWallet.earned_balance}, generosity=${fromWallet.generosity_balance} non-transferable).`
+      );
     }
 
     const now = new Date().toISOString();
@@ -8177,7 +9162,7 @@ export class RecursiveEarthStore {
       status: 'awarded',
       created_at: now,
     });
-    this.recordAudit({
+    const transferAudit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'RECOIN_WALLET_TRANSFER',
@@ -8187,7 +9172,20 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Transferred ${amount} earned RECOIN from ${fromWallet.id} to ${toWallet.id}.`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      const failureAudit = this.state.audit_logs.find((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED');
+      this.state = previousState;
+      if (failureAudit && !this.state.audit_logs.some((entry) => entry.id === failureAudit.id)) {
+        this.state.audit_logs.unshift(failureAudit);
+        this.enforceAuditRetentionWithArchival(this.state);
+      }
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'RECOIN transfer was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(transferAudit);
     return { ok: true };
   }
 
@@ -8248,10 +9246,11 @@ export class RecursiveEarthStore {
       cnc_or_instruction_program: string;
     },
     actor: EcosystemUser
-  ): { project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna } {
+  ): { ok: boolean; project: AtomicCreationProject; twin: DigitalTwinRecord; ucre: UcreCreationDna; error?: string; persistenceFailed?: boolean } {
     if (!this.hasAtomicEarthAccess(actor)) {
       throw new Error('ATOMIC-EARTH access requires explicit Owner-granted permission.');
     }
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     const projId = crypto.randomUUID();
     const twinId = crypto.randomUUID();
@@ -8272,7 +9271,8 @@ export class RecursiveEarthStore {
         lifecycle_stage: 'designed',
         physical_validation_required: true,
       },
-      actor
+      actor,
+      { skipPersist: true }
     );
 
     const project: AtomicCreationProject = {
@@ -8339,7 +9339,7 @@ export class RecursiveEarthStore {
     if (!Array.isArray(this.state.digital_twins)) this.state.digital_twins = [];
     this.state.atomic_projects.unshift(project);
     this.state.digital_twins.unshift(twin);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ATOMIC_PROJECT_CREATED',
@@ -8349,15 +9349,21 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Created Atomic Earth project "${project.title}" (scale=${project.scale_level}, stage=designed, physical_hardware=false).`,
     });
-    this.persistToDisk();
-    return { project, twin, ucre };
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, project, twin, ucre, persistenceFailed: true, error: this.lastPersistError || 'Atomic Earth project was not committed to durable storage.' };
+    }
+    const ucreAudit = this.state.audit_logs.find((entry) => entry.event_type === 'UCRE_DNA_REGISTERED' && entry.resource_id === ucre.id);
+    if (ucreAudit) void syncAuditLogToSupabase(ucreAudit);
+    void syncAuditLogToSupabase(audit);
+    return { ok: true, project, twin, ucre };
   }
 
   public advanceAtomicLifecycle(
     projectId: string,
     nextStage: CreationLifecycleStage,
     actor: EcosystemUser
-  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; error?: string } {
+  ): { ok: boolean; project?: AtomicCreationProject; twin?: DigitalTwinRecord; error?: string; persistenceFailed?: boolean } {
     const order: CreationLifecycleStage[] = [
       'concept',
       'designed',
@@ -8390,6 +9396,7 @@ export class RecursiveEarthStore {
       };
     }
 
+    const previousState = structuredClone(this.state);
     const now = new Date().toISOString();
     project.lifecycle_stage = nextStage;
     if (nextStage === 'validated' || nextStage === 'production') {
@@ -8427,7 +9434,7 @@ export class RecursiveEarthStore {
       twin.updated_at = now;
     }
 
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'ATOMIC_LIFECYCLE_ADVANCED',
@@ -8437,7 +9444,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Advanced Atomic Earth project "${project.title}" to lifecycle stage "${nextStage}".`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Atomic lifecycle change was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, project, twin };
   }
 
@@ -8450,7 +9461,7 @@ export class RecursiveEarthStore {
       notes: string;
     },
     actor: EcosystemUser
-  ): { ok: boolean; record?: ReinvestmentRecord; error?: string } {
+  ): { ok: boolean; record?: ReinvestmentRecord; error?: string; persistenceFailed?: boolean } {
     if (!this.hasAtomicEarthAccess(actor)) {
       return { ok: false, error: 'ATOMIC-EARTH access requires explicit Owner-granted permission.' };
     }
@@ -8469,6 +9480,7 @@ export class RecursiveEarthStore {
     if (!input.source_creation.trim() || !input.reinvestment_target.trim()) {
       return { ok: false, error: 'source_creation and reinvestment_target are required.' };
     }
+    const previousState = structuredClone(this.state);
     const rec: ReinvestmentRecord = {
       id: crypto.randomUUID(),
       source_creation: input.source_creation.trim(),
@@ -8483,7 +9495,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.reinvestments)) this.state.reinvestments = [];
     this.state.reinvestments.unshift(rec);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'REINVESTMENT_RECORDED',
@@ -8493,7 +9505,11 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Recorded reinvestment (${units} units, ${pct}% -> ${rec.reinvestment_target}, owner_approved=${rec.owner_approved}).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return { ok: false, persistenceFailed: true, error: this.lastPersistError || 'Reinvestment record was not committed to durable storage.' };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, record: rec };
   }
 
@@ -8507,10 +9523,11 @@ export class RecursiveEarthStore {
   public registerOwnerPasskeyMeta(
     input: { label: string; rp_id: string },
     owner: EcosystemUser
-  ): { ok: boolean; passkey?: WebAuthnCredentialMeta; error?: string } {
+  ): { ok: boolean; passkey?: WebAuthnCredentialMeta; error?: string; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may register Owner passkey metadata.' };
     }
+    const previousState = structuredClone(this.state);
     const passkey: WebAuthnCredentialMeta = {
       id: crypto.randomUUID(),
       label: input.label.trim() || 'Owner Face-ID / Hardware Passkey',
@@ -8521,7 +9538,7 @@ export class RecursiveEarthStore {
     };
     if (!Array.isArray(this.state.owner_passkeys)) this.state.owner_passkeys = [];
     this.state.owner_passkeys.unshift(passkey);
-    this.recordAudit({
+    const audit = this.pushAuditNoPersist(this.state, {
       actor_id: owner.id,
       actor_email: owner.email,
       event_type: 'OWNER_PASSKEY_META_REGISTERED',
@@ -8531,19 +9548,51 @@ export class RecursiveEarthStore {
       outcome: 'allowed',
       details: `Registered WebAuthn device-enclave passkey metadata "${passkey.label}" (zero raw biometric stored).`,
     });
-    this.persistToDisk();
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Owner passkey metadata was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
     return { ok: true, passkey };
   }
 
-  public removeOwnerPasskeyMeta(id: string, owner: EcosystemUser): boolean {
-    if (owner.role !== 'owner') return false;
-    const before = (this.state.owner_passkeys || []).length;
-    this.state.owner_passkeys = (this.state.owner_passkeys || []).filter((p) => p.id !== id);
-    if (this.state.owner_passkeys.length !== before) {
-      this.persistToDisk();
-      return true;
+  public removeOwnerPasskeyMeta(
+    id: string,
+    owner: EcosystemUser
+  ): { ok: boolean; error?: string; notFound?: boolean; persistenceFailed?: boolean } {
+    if (owner.role !== 'owner') {
+      return { ok: false, error: 'Only the Verified Original Owner may remove Owner passkey metadata.' };
     }
-    return false;
+    const currentPasskeys = this.state.owner_passkeys || [];
+    if (!currentPasskeys.length || !currentPasskeys.some((passkey) => passkey.id === id)) {
+      return { ok: false, notFound: true, error: 'Owner passkey metadata not found.' };
+    }
+    const previousState = structuredClone(this.state);
+    this.state.owner_passkeys = currentPasskeys.filter((passkey) => passkey.id !== id);
+    const audit = this.pushAuditNoPersist(this.state, {
+      actor_id: owner.id,
+      actor_email: owner.email,
+      event_type: 'OWNER_PASSKEY_META_REMOVED',
+      severity: 'warning',
+      resource_type: 'owner_identity',
+      resource_id: id,
+      outcome: 'allowed',
+      details: 'Owner removed registered passkey metadata; device-enclave credential lifecycle remains external.',
+    });
+    if (!this.persistToDisk()) {
+      this.restoreStateAfterFailedPersistence(previousState);
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: this.lastPersistError || 'Owner passkey metadata removal was not committed to durable storage.',
+      };
+    }
+    void syncAuditLogToSupabase(audit);
+    return { ok: true };
   }
 
   // ---------------------------------------------------------------------------
@@ -8582,7 +9631,7 @@ export class RecursiveEarthStore {
   public createManualBackup(
     owner: EcosystemUser,
     note?: string
-  ): { ok: boolean; backup?: BackupManifest; error?: string } {
+  ): { ok: boolean; backup?: BackupManifest; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may create manual backups.' };
     }
@@ -8595,7 +9644,7 @@ export class RecursiveEarthStore {
         reason: 'Manual Owner-initiated verified local backup.',
         note: typeof note === 'string' ? note : null,
       });
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_CREATED',
@@ -8605,10 +9654,10 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner created manual backup ${backup.id} (${backup.compressed_bytes}B gzip, ${backup.counts.descendants} descendants, ${backup.counts.version_history_total} versions).`,
       });
-      return { ok: true, backup };
+      return { ok: true, backup, audit_persisted: audit.persisted };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Manual backup creation failed.';
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_CREATE_FAILED',
@@ -8618,20 +9667,21 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Manual backup creation failed: ${msg}`,
       });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, audit_persisted: audit.persisted };
     }
   }
 
   public verifyBackupById(
     backupId: string,
     owner: EcosystemUser
-  ): { ok: boolean; report?: BackupVerificationReport; error?: string } {
+  ): { ok: boolean; report?: BackupVerificationReport; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may verify backups.' };
     }
     const report = verifyBackupRestorability(backupId, this.localBackupDir);
+    let auditPersisted = false;
     if (report.valid_and_recoverable) {
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_VERIFIED',
@@ -8641,8 +9691,9 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Verified backup ${backupId} restorability (SHA-256, gzip, isolated tmpdir round-trip, and structure invariants passed).`,
       });
+      auditPersisted = audit.persisted;
     } else {
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_VERIFICATION_FAILED',
@@ -8652,11 +9703,13 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Backup verification failed for ${backupId}: ${report.errors.join(' | ') || 'unknown failure'}`,
       });
+      auditPersisted = audit.persisted;
     }
     return {
       ok: report.valid_and_recoverable,
       report,
       error: report.valid_and_recoverable ? undefined : report.errors.join(' | '),
+      audit_persisted: auditPersisted,
     };
   }
 
@@ -8701,7 +9754,7 @@ export class RecursiveEarthStore {
   public exportEncryptedBackup(
     owner: EcosystemUser,
     passphrase: string
-  ): { ok: boolean; filename?: string; bundle?: EncryptedBackupBundle; error?: string } {
+  ): { ok: boolean; filename?: string; bundle?: EncryptedBackupBundle; error?: string; audit_persisted?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may export encrypted backups.' };
     }
@@ -8711,7 +9764,7 @@ export class RecursiveEarthStore {
         passphrase,
       });
       this.lastEncryptedExportAt = bundle.created_at;
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_EXPORTED',
@@ -8725,10 +9778,11 @@ export class RecursiveEarthStore {
         ok: true,
         filename: `${bundle.backup_id}.rebackup.json`,
         bundle,
+        audit_persisted: audit.persisted,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Encrypted backup export failed.';
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_EXPORT_FAILED',
@@ -8738,7 +9792,7 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: `Encrypted backup export failed: ${msg}`,
       });
-      return { ok: false, error: msg };
+      return { ok: false, error: msg, audit_persisted: audit.persisted };
     }
   }
 
@@ -8752,6 +9806,7 @@ export class RecursiveEarthStore {
     preview?: StagedImportPreview;
     verification?: BackupVerificationReport;
     error?: string;
+    audit_persisted?: boolean;
   } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may import backups.' };
@@ -8783,7 +9838,7 @@ export class RecursiveEarthStore {
         !isolated.payloadSha256
       ) {
         const msg = isolated.error || 'Encrypted backup decryption/validation failed.';
-        this.recordAudit({
+        const audit = this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'BACKUP_IMPORT_FAILED',
@@ -8793,7 +9848,7 @@ export class RecursiveEarthStore {
           outcome: 'denied',
           details: `Encrypted backup import verification failed: ${msg}`,
         });
-        return { ok: false, verification: isolated.verification, error: msg };
+        return { ok: false, verification: isolated.verification, error: msg, audit_persisted: audit.persisted };
       }
 
       const diff = buildBackupImportDiff(this.state, isolated.state);
@@ -8825,7 +9880,7 @@ export class RecursiveEarthStore {
       });
       this.pruneExpiredStagedImports();
 
-      this.recordAudit({
+      const audit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_IMPORT_VERIFIED',
@@ -8836,7 +9891,7 @@ export class RecursiveEarthStore {
         details: `Decrypted and verified encrypted backup ${isolated.bundle.backup_id} in isolated staging (${stageId}); awaiting explicit Owner confirmation before live state changes.`,
       });
 
-      return { ok: true, preview };
+      return { ok: true, preview, audit_persisted: audit.persisted };
     } finally {
       this.importPreviewInFlight = false;
     }
@@ -8860,7 +9915,7 @@ export class RecursiveEarthStore {
     confirmPhrase: string;
     expectedBackupId?: string;
     owner: EcosystemUser;
-  }): { ok: boolean; result?: EncryptedRestoreResult; error?: string } {
+  }): { ok: boolean; result?: EncryptedRestoreResult; error?: string; persistenceFailed?: boolean } {
     const { stageId, confirmPhrase, expectedBackupId, owner } = params;
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may approve backup restoration.' };
@@ -8868,7 +9923,7 @@ export class RecursiveEarthStore {
     this.pruneExpiredStagedImports();
     const staged = this.stagedEncryptedImports.get(stageId);
     if (!staged) {
-      this.recordAudit({
+      const missingStageAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_FAILED',
@@ -8878,7 +9933,11 @@ export class RecursiveEarthStore {
         outcome: 'denied',
         details: 'Encrypted restore rejected: staged import not found or expired.',
       });
-      return { ok: false, error: 'Staged import session not found or expired. Re-verify the backup file.' };
+      return {
+        ok: false,
+        persistenceFailed: !missingStageAudit.persisted,
+        error: 'Staged import session not found or expired. Re-verify the backup file.',
+      };
     }
     if (expectedBackupId && expectedBackupId !== staged.backupId) {
       return { ok: false, error: 'Expected backup ID does not match staged backup.' };
@@ -8902,9 +9961,11 @@ export class RecursiveEarthStore {
     const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
+    let persistenceFailure = false;
+    let restoreAuditHistory: AuditLogEntry[] = [];
 
     try {
-      this.recordAudit({
+      const approvalAudit = this.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'BACKUP_RESTORE_APPROVED',
@@ -8914,9 +9975,14 @@ export class RecursiveEarthStore {
         outcome: 'allowed',
         details: `Owner explicitly approved live state restoration from verified encrypted backup ${staged.backupId}.`,
       });
-      // Keep the approval event in the rollback snapshot and in the restored
-      // candidate's merged audit history, while retaining pre-write disk bytes.
-      previousState.audit_logs = JSON.parse(JSON.stringify(this.state.audit_logs || []));
+      if (!approvalAudit.persisted) {
+        persistenceFailure = true;
+        return {
+          ok: false,
+          persistenceFailed: true,
+          error: 'Aborted restoration because the Owner approval audit could not be committed to durable storage.',
+        };
+      }
 
       const preRestoreBackup = this.createPreOperationBackup(
         'pre_encrypted_import_restore',
@@ -8924,7 +9990,8 @@ export class RecursiveEarthStore {
         `confirmEncryptedBackupRestore(${staged.backupId})`
       );
       if (!preRestoreBackup) {
-        this.recordAudit({
+        persistenceFailure = true;
+        this.recordAuditDurably({
           actor_id: owner.id,
           actor_email: owner.email,
           event_type: 'BACKUP_RESTORE_FAILED',
@@ -8936,9 +10003,14 @@ export class RecursiveEarthStore {
         });
         return {
           ok: false,
+          persistenceFailed: true,
           error: 'Aborted restoration because mandatory pre-restore local backup failed.',
         };
       }
+
+      // Preserve the approval and mandatory pre-operation backup audit events
+      // in the restore candidate without mutating the exact rollback snapshot.
+      restoreAuditHistory = JSON.parse(JSON.stringify(this.state.audit_logs || [])) as AuditLogEntry[];
 
       if (!fs.existsSync(staged.stagedFilePath)) {
         throw new Error('Staged isolated backup file is missing from temporary storage.');
@@ -8958,7 +10030,7 @@ export class RecursiveEarthStore {
       for (const entry of restoredCandidate.audit_logs || []) {
         mergedAuditMap.set(entry.id, entry);
       }
-      for (const entry of previousState.audit_logs || []) {
+      for (const entry of restoreAuditHistory) {
         if (!mergedAuditMap.has(entry.id)) {
           mergedAuditMap.set(entry.id, entry);
         }
@@ -8983,8 +10055,12 @@ export class RecursiveEarthStore {
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
 
       // Phase 1: Write primary state file ONLY; leave .last-good and this.state untouched until verified
-      this.persistToDisk(restoredCandidate, { skipLastGood: true, allowRestoreCommit: true });
-      if (this.lastPersistError || !fs.existsSync(this.dataFile)) {
+      persistenceFailure = true;
+      const primaryCommitted = this.persistToDisk(restoredCandidate, {
+        skipLastGood: true,
+        allowRestoreCommit: true,
+      });
+      if (!primaryCommitted || !fs.existsSync(this.dataFile)) {
         throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
       }
 
@@ -9038,23 +10114,16 @@ export class RecursiveEarthStore {
       };
     } catch (err) {
       // Phase 4: Roll back primary disk file (if modified) and in-memory state while protecting .last-good
-      this.state = previousState;
+      const persistenceDiagnostics = (this.state.audit_logs || []).filter(
+        (entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'
+      );
+      this.state = structuredClone(previousState);
       this.persistenceBlockedOnCorruption = previousBlockedFlag;
       this.descendantSeals.clear();
       for (const d of this.state.descendants) {
         this.descendantSeals.set(d.id, signDescendantManifest(d));
       }
       const msg = err instanceof Error ? err.message : 'Encrypted backup restoration failed.';
-      const failAudit = this.pushAuditNoPersist(previousState, {
-        actor_id: owner.id,
-        actor_email: owner.email,
-        event_type: 'BACKUP_RESTORE_FAILED',
-        severity: 'critical',
-        resource_type: 'encrypted_backup',
-        resource_id: staged.backupId,
-        outcome: 'denied',
-        details: `Encrypted backup restoration failed for ${staged.backupId}: ${msg}`,
-      });
       // Restore each original file independently and verify its exact SHA-256.
       // Never call persistToDisk here: it may be blocked by corruption protection,
       // serializes mutable state, and must not promote a failed candidate to .last-good.
@@ -9093,12 +10162,27 @@ export class RecursiveEarthStore {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
         this.lastPersistError = previousPersistError;
         this.lastPersistAt = previousPersistAt;
+        // Exact pre-operation bytes are the recovery contract. Retain the failed
+        // write diagnostic in memory, but do not create or remotely publish an
+        // audit event that cannot be committed without changing those bytes.
+        for (const entry of persistenceDiagnostics) {
+          if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
+            this.state.audit_logs.unshift(entry);
+          }
+        }
       } else {
         // Fail closed. Keep the verified last-good copy untouched wherever possible.
         this.persistenceBlockedOnCorruption = true;
+        persistenceFailure = true;
+        // Disk state is uncertain: retain local diagnostics only and never publish
+        // an uncommitted restore-failure audit to the remote audit sink.
+        for (const entry of persistenceDiagnostics) {
+          if (!this.state.audit_logs.some((existing) => existing.id === entry.id)) {
+            this.state.audit_logs.unshift(entry);
+          }
+        }
       }
-      void syncAuditLogToSupabase(failAudit);
-      return { ok: false, error: msg };
+      return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
       try {
         fs.rmSync(staged.stagedDir, { recursive: true, force: true });
