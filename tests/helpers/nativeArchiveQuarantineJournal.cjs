@@ -106,19 +106,26 @@ async function appendRecord(journal, fields, prior, fault) {
   assertName(finalName);
 
   const staged = await journal.createExclusiveAsync(stageName, 0o600);
-  await faultAt(fault, fields.type.toLowerCase() + '_stage_created');
-  await writeAll(staged, bytes);
-  await faultAt(fault, fields.type.toLowerCase() + '_record_written');
-  await staged.syncAsync();
-  await faultAt(fault, fields.type.toLowerCase() + '_record_file_synced');
-  await staged.closeAsync();
-  await faultAt(fault, fields.type.toLowerCase() + '_record_closed');
-  await journal.publishAsync(stageName, finalName, true);
-  await faultAt(fault, fields.type.toLowerCase() + '_record_published');
-  await faultAt(fault, 'before_' + fields.type.toLowerCase() + '_journal_directory_sync');
-  await journal.syncAsync();
-  await faultAt(fault, fields.type.toLowerCase() + '_journal_directory_synced');
-  return [...prior, record];
+  let stagedOpen = true;
+  try {
+    await faultAt(fault, fields.type.toLowerCase() + '_stage_created');
+    await writeAll(staged, bytes);
+    await faultAt(fault, fields.type.toLowerCase() + '_record_written');
+    await staged.syncAsync();
+    await faultAt(fault, fields.type.toLowerCase() + '_record_file_synced');
+    await staged.closeAsync();
+    stagedOpen = false;
+    await faultAt(fault, fields.type.toLowerCase() + '_record_closed');
+    await journal.publishAsync(stageName, finalName, true);
+    await faultAt(fault, fields.type.toLowerCase() + '_record_published');
+    await faultAt(fault, 'before_' + fields.type.toLowerCase() + '_journal_directory_sync');
+    await journal.syncAsync();
+    await faultAt(fault, fields.type.toLowerCase() + '_journal_directory_synced');
+    return [...prior, record];
+  } finally {
+    /* Close a live handle on ordinary errors, but never unlink ambiguous staged data. */
+    if (stagedOpen) { try { await staged.closeAsync(); } catch {} }
+  }
 }
 async function readJournal(journal) {
   /* Re-sync the journal directory on every start before trusting its names. */
