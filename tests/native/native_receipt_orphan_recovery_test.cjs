@@ -28,19 +28,19 @@ async function main() {
       endpoint: '/api/offline/sync', method: 'POST', baseRevision: 0,
       committedAt: '2026-12-12T00:00:00.000Z', outcome: 'revision-1'
     };
-    const committedBytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+    const committedBytes = Buffer.from(JSON.stringify(receipt) + '\n');
     await publishBytes(archive.root, files[0], committedBytes, true);
     for (const name of files.slice(1)) {
       if (name.startsWith('.stage-')) {
         const file = await archive.root.createExclusiveAsync(name);
         try {
-          const bytes = Buffer.from('fixture\\n');
+          const bytes = Buffer.from('fixture\n');
           const written = await file.writeAsync(bytes);
           assert.equal(written, bytes.length);
           await file.syncAsync();
         } finally { await file.closeAsync(); }
       } else {
-        await publishBytes(archive.root, name, Buffer.from('fixture\\n'), true);
+        await publishBytes(archive.root, name, Buffer.from('fixture\n'), true);
       }
     }
     const manifest = {
@@ -63,7 +63,7 @@ async function main() {
     for (const name of files) assert.ok(after.includes(name), name + ' must be retained');
     assert.ok(!report.artifacts.some(item => item.name === files[6]), 'unrelated files are not archive candidates');
     assert.ok(!after.includes('.receipt-writer.lock'), 'inventory releases the native writer lock');
-    process.stdout.write('PASS: locked native orphan inventory verifies manifest authority and retains every candidate without deletion\\n');
+    process.stdout.write('PASS: locked native orphan inventory verifies manifest authority and retains every candidate without deletion\n');
   } finally {
     if (archive) await archive.close();
     fs.rmSync(rootPath, { recursive: true, force: true });
