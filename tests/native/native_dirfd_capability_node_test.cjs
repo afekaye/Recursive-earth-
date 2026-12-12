@@ -55,15 +55,34 @@ try {
   await asyncRead.close();
   await dir.syncAsync();
 
+  /* Every archive-facing directory operation also has a nonblocking variant. */
+  const asyncRoot = await native.openTrustedAsync(displaced);
+  await asyncRoot.mkdirAsync('async-child');
+  const asyncChild = await asyncRoot.openChildAsync('async-child');
+  const asyncStage = await asyncChild.createExclusiveAsync('staged.tmp');
+  const asyncStageBytes = Buffer.from('fully asynchronous directory API');
+  assert.equal(await asyncStage.writeAsync(asyncStageBytes), asyncStageBytes.length);
+  await asyncStage.syncAsync();
+  await asyncStage.closeAsync();
+  await asyncChild.publishAsync('staged.tmp', 'published.dat', true);
+  assert.ok((await asyncChild.listAsync()).includes('published.dat'));
+  const asyncChildRead = await asyncChild.openReadAsync('published.dat');
+  assert.equal((await asyncChildRead.readAsync(128)).toString(), asyncStageBytes.toString());
+  await asyncChildRead.closeAsync();
+  await asyncChild.unlinkAsync('published.dat');
+  await asyncChild.syncAsync();
+  await asyncChild.closeAsync();
+  await asyncRoot.closeAsync();
+
   /* Exercise per-Worker addon state and asynchronous work completion. */
   const workerSource = String.raw`const { parentPort, workerData } = require('node:worker_threads');
     const native = require(workerData.addonPath);
     (async () => {
-      const d = native.openTrusted(workerData.root);
-      const f = d.createExclusive(workerData.name);
+      const d = await native.openTrustedAsync(workerData.root);
+      const f = await d.createExclusiveAsync(workerData.name);
       const p = f.writeAsync(Buffer.alloc(workerData.size, 0x5a));
       parentPort.postMessage('queued');
-      await p; await f.syncAsync(); await f.close(); await d.syncAsync(); await d.close();
+      await p; await f.syncAsync(); await f.closeAsync(); await d.syncAsync(); await d.closeAsync();
       parentPort.postMessage('done');
     })().catch(e => { parentPort.postMessage({ error: e.message, code: e.code }); });`;
   const addonResolved = require.resolve(addonPath);
