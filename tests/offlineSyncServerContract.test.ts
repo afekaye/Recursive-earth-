@@ -50,7 +50,7 @@ test('offline reconciliation route adapter keeps non-persistence conflicts on HT
     results: [{ id: 'one', transaction_id: 'tx-one', status: 'conflict_review', message: 'Revision conflict', current_revision: 7 }],
     current_revision: 7,
   };
-  const store = { reconcileOfflineMutations: () => payload } as unknown as RecursiveEarthStore;
+  const store = { reconcileOfflineMutations: () => payload } as unknown as StoreType;
   const captured = capture(payload);
   sendOfflineSyncReconcileResponse(store, mutations, actor, captured.response);
   assert.equal(captured.status, 200);
