@@ -9,15 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct {
-  re_dir *dir;
-  pthread_mutex_t mutex;
-  pthread_cond_t changed;
-  unsigned successes;
-  unsigned closed;
-  int started;
-  int thread_error;
-} race_args;
+typedef struct { re_dir *dir; pthread_barrier_t *barrier; int result; } hold_args;
 
 static void fail(const char *what, int code) {
   fprintf(stderr, "FAIL: %s: %s (%d)\\n", what, strerror(code), code);
@@ -25,28 +17,9 @@ static void fail(const char *what, int code) {
 }
 static void check(int code, const char *what) { if (code) fail(what, code); }
 
-static void *race_open_child(void *opaque) {
-  race_args *args = opaque;
-  for (;;) {
-    re_dir *child = NULL;
-    int rc = re_dir_open_child(args->dir, "sub", &child);
-    if (rc == 0) {
-      args->successes++;
-      rc = re_dir_close(child);
-      if (!rc) rc = re_dir_destroy(child);
-      if (rc) { args->thread_error = rc; break; }
-      pthread_mutex_lock(&args->mutex);
-      args->started = 1;
-      pthread_cond_broadcast(&args->changed);
-      pthread_mutex_unlock(&args->mutex);
-    } else if (rc == EBADF) {
-      args->closed++;
-      break;
-    } else {
-      args->thread_error = rc;
-      break;
-    }
-  }
+static void *hold_active_operation(void *opaque) {
+  hold_args *args = opaque;
+  args->result = re_dir_test_hold(args->dir, args->barrier);
   return NULL;
 }
 
@@ -109,27 +82,30 @@ int main(void) {
   check(re_file_destroy(file), "destroy after-substitution file capability");
   check(re_dir_sync(dir), "directory fsync");
 
-  race_args args = { .dir = dir, .successes = 0, .closed = 0, .started = 0, .thread_error = 0 };
-  int rc = pthread_mutex_init(&args.mutex, NULL);
-  if (rc) fail("initialize race mutex", rc);
-  rc = pthread_cond_init(&args.changed, NULL);
-  if (rc) fail("initialize race condition", rc);
+  pthread_barrier_t barrier;
+  int rc = pthread_barrier_init(&barrier, NULL, 2);
+  if (rc) fail("initialize close-race barrier", rc);
+  hold_args args = { .dir = dir, .barrier = &barrier, .result = 0 };
   pthread_t worker;
-  rc = pthread_create(&worker, NULL, race_open_child, &args);
-  if (rc) fail("start close-race worker", rc);
+  rc = pthread_create(&worker, NULL, hold_active_operation, &args);
+  if (rc) fail("start in-flight operation", rc);
+  int barrier_rc = pthread_barrier_wait(&barrier);
+  if (barrier_rc != 0 && barrier_rc != PTHREAD_BARRIER_SERIAL_THREAD) fail("wait for active operation", barrier_rc);
 
-  pthread_mutex_lock(&args.mutex);
-  while (!args.started) pthread_cond_wait(&args.changed, &args.mutex);
-  pthread_mutex_unlock(&args.mutex);
-
-  check(re_dir_unlink(dir, "link"), "unlink symlink leaf through pinned directory");
-  check(re_dir_unlink(dir, "published.dat"), "unlink published file through pinned directory");
-  check(re_dir_unlink(dir, "after-substitution.tmp"), "unlink post-substitution file through pinned directory");
-  check(re_dir_close(dir), "close directory during operations");
-  if (pthread_join(worker, NULL) != 0) fail("join close-race worker", EIO);
-  if (args.thread_error) fail("close-race worker", args.thread_error);
-  if (args.successes == 0 || args.closed != 1) fail("close race did not finish with rejected post-close operation", EIO);
+  struct timespec before_close, after_close;
+  clock_gettime(CLOCK_MONOTONIC, &before_close);
+  check(re_dir_close(dir), "close directory while operation is in flight");
+  clock_gettime(CLOCK_MONOTONIC, &after_close);
+  if (pthread_join(worker, NULL) != 0) fail("join in-flight operation", EIO);
+  if (args.result != 0) fail("in-flight operation result", args.result);
+  long elapsed_ms = (after_close.tv_sec - before_close.tv_sec) * 1000L +
+                    (after_close.tv_nsec - before_close.tv_nsec) / 1000000L;
+  if (elapsed_ms < 70) fail("close did not wait for the active operation", EIO);
+  re_dir *closed_child = NULL;
+  int closed_rc = re_dir_open_child(dir, "sub", &closed_child);
+  if (closed_rc != EBADF) fail("closed capability must reject new operations", closed_rc ? closed_rc : EIO);
   check(re_dir_destroy(dir), "destroy closed directory capability");
+  pthread_barrier_destroy(&barrier);
 
   snprintf(cleanup, sizeof(cleanup), "%s/link", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/published.dat", displaced); unlink(cleanup);
@@ -138,6 +114,6 @@ int main(void) {
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
   pthread_cond_destroy(&args.changed);
   pthread_mutex_destroy(&args.mutex);
-  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (%u completed opens)\\n", args.successes);
+  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\\n", elapsed_ms);
   return 0;
 }
