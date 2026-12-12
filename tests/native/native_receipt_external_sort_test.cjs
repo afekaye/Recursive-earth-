@@ -99,7 +99,7 @@ async function main() {
       'identity-conflict rejection removes its private sort workspace');
 
     // A malformed segment interrupts verification after workspace creation.
-    const malformedBytes = Buffer.from('{"txId":\\n');
+    const malformedBytes = Buffer.from('{"txId":\n');
     const malformedName = 'malformed-recovery.ndjson';
     const malformedFile = await archive.root.createExclusiveAsync(malformedName);
     await malformedFile.writeAsync(malformedBytes);
