@@ -25,6 +25,8 @@ int re_file_close(re_file *file);
 int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace);
 /* Atomic cross-directory rename; both pinned directories must be private to euid. */
 int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_dir, const char *target, int no_replace);
+/* Rename only when source name still resolves to the inode pinned by identity_file. */
+int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file *identity_file, re_dir *target_dir, const char *target_name, int no_replace);
 int re_dir_unlink(re_dir *dir, const char *name);
 int re_dir_rmdir(re_dir *dir, const char *name);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
