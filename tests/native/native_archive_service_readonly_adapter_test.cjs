@@ -45,7 +45,7 @@ async function snapshot(root) {
 }
 
 async function close(resources) {
-  for (const item of [resources?.journal, resources?.quarantine, resources?.archive?.root]) {
+  for (const item of [resources?.capabilityJournal, resources?.journal, resources?.quarantine, resources?.archive?.root]) {
     try { await item?.closeAsync(); } catch {}
   }
 }
@@ -58,6 +58,7 @@ async function main() {
     Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
   await archive.root.mkdirAsync('quarantine', 0o700);
   await archive.root.mkdirAsync('journal', 0o700);
+  await archive.root.mkdirAsync('capability-journal', 0o700);
   await archive.root.syncAsync();
   await archive.root.closeAsync();
 
