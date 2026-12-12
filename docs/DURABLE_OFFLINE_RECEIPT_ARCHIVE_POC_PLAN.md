@@ -18,7 +18,13 @@ The test-only adapter has moved to manifest format version 2 and newline-delimit
 
 Latest exact-head verification: commit `2a0716b55b90b0201316ddafdc749e3789898a67`, GitHub Actions run [#48966234503](https://github.com/afekaye/Recursive-earth-/actions/runs/48966234503): 248 tests passed, 0 failed, 0 skipped; all four CI jobs passed. The process-level writer-fence test and fail-closed timeout test both passed.
 
-This remains a Linux-CI synthetic prototype. Authenticated anti-rollback anchors, full restore-boundary coverage, Windows/Android/network-filesystem qualification, robust stale-lock recovery, and production integration remain open.
+This remains a Linux-CI synthetic prototype. Full restore-boundary coverage, Windows/Android/network-filesystem qualification, robust stale-lock recovery, and production integration remain open.
+
+## 0B. Authenticated anti-rollback trust-anchor model — test-only
+
+A new isolated helper models an external monotonic trust anchor. It stores an HMAC key and monotonic generation/digest state in a separate trust directory, outside the receipt archive. Each manifest envelope authenticates its generation, canonical payload digest, and previous-manifest digest. Verification accepts only the currently anchored generation or exactly the next generation linked to the anchored digest. A valid next-generation manifest can advance the anchor after a crash between archive-manifest publication and trust-anchor publication. An older, correctly authenticated manifest is rejected once the external generation has advanced; payload tampering and missing trust state fail closed.
+
+Threat-model boundary: this is a test model, not a production trust service. The archive rollback actor is assumed unable to modify or roll back the external trust directory or obtain its HMAC key. If an attacker can roll back both archive and trust-anchor state, a file-backed anchor alone cannot detect that rollback. Production requires an independently protected monotonic witness (for example, hardware-backed monotonic storage or a remote append-only service), authenticated key provisioning/rotation, access control, and recovery policy. The prototype helper is not imported by production code and must not be described as production anti-rollback protection.
 
 ## 1. Problem and invariants
 
