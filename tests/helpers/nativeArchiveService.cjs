@@ -121,7 +121,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         return;
       }
       const match = bytes.subarray(0, newline).toString('utf8')
-        .match(/^\\{\\"version\\":1,\\"id\\":\\"([a-f0-9-]{36})\\",\\"op\\":\\"(health)\\"\\}$/);
+        .match(/^\{"version":1,"id":"([a-f0-9-]{36})","op":"(health)"\}$/);
       if (!match) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
         return;
