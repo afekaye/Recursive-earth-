@@ -129,11 +129,20 @@ class SyntheticReceiptArchive {
     const input = createReadStream(sourceFile);
     const output = await open(destinationFile, "wx");
     try {
+      let firstChunk = true;
       for await (const chunk of input) {
         hash.update(chunk);
+        if (firstChunk && this.options.fault) {
+          this.options.fault("diskFullDuringSegmentWrite");
+          await output.write(chunk.subarray(0, Math.max(1, Math.floor(chunk.length / 2))));
+          this.options.fault("afterSegmentPartialWrite");
+          await output.truncate(0);
+          firstChunk = false;
+        }
         await output.write(chunk);
       }
       if (hash.digest("hex") !== expectedDigest) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
+      this.options.fault?.("beforeSegmentFlush");
       await output.sync();
     } finally {
       input.destroy();
