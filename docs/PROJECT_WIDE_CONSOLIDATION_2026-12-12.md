@@ -319,3 +319,23 @@ This follow-up supersedes the provisional CI statements in Section 11 where newe
 - The test shim returns deterministic EIO/EBADF at the syscall-wrapper boundary. This does not prove that the kernel itself generated those errors. The successful case calls real `fstatat`.
 
 No production integration is implied by these test-only probes. PR #190/#191 remain Draft/unmerged, and all protected-data and production boundaries remain in force.
+
+## 13. Exact-head CI closure — 12 December 2026, 16:06 WAT
+
+The previously pending CI checks have now completed successfully.
+
+### PR #191 latest head
+Exact head `1ac6b137eb17d3fcd167cab2f0a9b949f8510db2`:
+- Run #1498 (`48995127775`): Recursive Earth verification — passed persistence/authorization tests, server/test TypeScript, canonical application/server TypeScript, and production build.
+- Run #8 (`48995127780`): Linux directory descriptor lifecycle — passed. Job steps explicitly compiled the new `dirfd_syscall_fault_probe.c`, exercised its bounded fault-injection cycles, compiled the ASan/UBSan variant, and ran the sanitized probe.
+- Run #11 (`48995127803`): Linux descriptor-relative syscall probe — passed.
+- Local ThreadSanitizer also passed. TSan is a local result, not a GitHub Actions step.
+- This closes the exact-head CI gap for the isolated probe. It does not convert the test harness into production archive integration or prove arbitrary kernel-originated EIO behavior.
+
+### PR #178 latest head
+Exact head `4d6f2d6333253450c1e57de0c4a1ee316257f104`:
+- Run #1490 (`48995182709`) and run #1499 (`48995182984`) completed successfully.
+- The runs cover documentation/hardening regression tests, TypeScript validation, persistence/authorization tests, and production build.
+- PR #178 remains Draft/unmerged; successful CI is branch evidence, not production integration.
+
+**Current state:** PR #178 and PR #191 have successful exact-head CI at the SHAs above, remain Draft/open/unmerged, and require review. No deployment, database mutation, or protected-data change occurred.
