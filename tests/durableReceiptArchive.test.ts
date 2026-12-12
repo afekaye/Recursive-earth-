@@ -28,6 +28,15 @@ type Manifest =
   | { version: 3; generation: number; segments: SegmentRef[]; baseSegmentCount: number };
 type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite" | "afterDuplicateRunFlush" | "beforeDuplicateMergeFlush" | "afterDuplicateMergeFlush" | "beforeBackupSegmentRename" | "afterBackupSegmentRename" | "beforeBackupSegmentsDirectorySync" | "afterBackupSegmentsDirectorySync" | "beforeBackupManifestRename" | "afterBackupManifestRename" | "beforeBackupManifestDirectorySync" | "afterBackupManifestDirectorySync";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; maxDuplicateRunBytes?: number; duplicateMergeFanIn?: number; fault?: (point: FaultPoint) => void };
+type NativeArchiveBackend = {
+  verify(): Promise<Manifest>;
+  lookup(txId: string): Promise<Receipt | undefined>;
+  append(receipt: Receipt): Promise<"committed" | "replayed">;
+  exportBackup(destinationRoot: object): Promise<Manifest>;
+  restoreBackup(sourceRoot: object): Promise<Manifest>;
+  compact(): Promise<Manifest>;
+  close(): Promise<void>;
+};
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
@@ -188,7 +197,7 @@ class SyntheticReceiptArchive {
   private readonly duplicateMergeFanIn: number;
   private duplicateStats = { maxBufferedBytes: 0, maxRetainedRunPaths: 0, maxMergeReaders: 0, runsCreated: 0, mergePasses: 0 };
 
-  constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}) {
+  constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}, private readonly nativeArchive?: NativeArchiveBackend) {
     this.maxEntries = options.cacheEntries ?? 64;
     this.maxBytes = options.cacheBytes ?? 64 * 1024;
     this.maxSegmentBytes = options.maxSegmentBytes ?? MAX_SEGMENT_BYTES;
@@ -598,6 +607,7 @@ class SyntheticReceiptArchive {
   // Exact duplicate validation uses bounded sorted runs and bounded fan-in merging.
   // Scratch runs are disposable; the manifest and receipt segments remain authoritative.
   async verify(): Promise<Manifest> {
+    if (this.nativeArchive) return this.nativeArchive.verify();
     const manifest = await this.loadManifest();
     await this.validateUniqueTransactionIds(manifest);
     return manifest;
@@ -624,6 +634,11 @@ class SyntheticReceiptArchive {
   cacheStats() { return { entries: this.cache.size, bytes: this.cacheSize }; }
 
   async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
+    if (this.nativeArchive) {
+      const found = await this.nativeArchive.lookup(txId);
+      if (found && expected && identity(found) !== identity(expected)) throw new ReceiptConflict();
+      return found ? { ...found } : undefined;
+    }
     // Cache is only an optimization: it must never mask a missing or corrupt archive.
     const manifest = await this.verify();
     const manifestFingerprint = digest(JSON.stringify(manifest));
@@ -657,6 +672,7 @@ class SyntheticReceiptArchive {
     if (Buffer.byteLength(canonical(receipt)) > MAX_RECEIPT_RECORD_BYTES) {
       throw new ArchiveIntegrityError("receipt_record_too_large");
     }
+    if (this.nativeArchive) return this.nativeArchive.append(receipt);
     return this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const prior = await this.lookup(receipt.txId);
       if (prior) {
@@ -703,6 +719,21 @@ class SyntheticReceiptArchive {
     }));
   }
 
+  async exportBackupWithCapability(destination: object): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.exportBackup(destination);
+  }
+
+  async restoreBackupWithCapability(source: object): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.restoreBackup(source);
+  }
+
+  async closeNativeArchive(): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.close();
+  }
+
   async exportBackupPinned(destination: { path: string }): Promise<void> {
     if (!isPinnedDirectoryCapability(destination)) {
       throw new ArchiveIntegrityError("backup_destination_capability_required");
@@ -718,6 +749,7 @@ class SyntheticReceiptArchive {
   }
 
   async exportBackup(destination: string): Promise<void> {
+    if (this.nativeArchive) throw new ArchiveIntegrityError("native_archive_requires_capability_destination");
     const manifest = await this.verify();
     await mkdir(destination, { recursive: true });
     const destinationManifest = path.join(destination, "manifest.json");
@@ -779,6 +811,7 @@ class SyntheticReceiptArchive {
   }
 
   async restoreBackup(source: string): Promise<void> {
+    if (this.nativeArchive) throw new ArchiveIntegrityError("native_archive_requires_capability_source");
     await this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const sourceArchive = new SyntheticReceiptArchive(source);
       const backupManifest = await sourceArchive.verify();
@@ -846,6 +879,7 @@ class SyntheticReceiptArchive {
   }
 
   async compact(): Promise<void> {
+    if (this.nativeArchive) { await this.nativeArchive.compact(); return; }
     await this.serial(() => withReceiptWriterLock(this.dir, () => this.compactUnlocked()));
   }
 
