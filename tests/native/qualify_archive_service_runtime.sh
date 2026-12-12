@@ -26,6 +26,7 @@ cp -a "$repo_root/tests/helpers" "$test_root/helpers"
 mkdir "$test_root/native"
 cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
+cp "$repo_root/tests/native/native_archive_service_owner_capability_test.cjs" "$test_root/native/"
 
 cleanup() {
   local pid
