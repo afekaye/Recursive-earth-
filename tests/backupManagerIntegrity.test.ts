@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,19 +101,20 @@ test('AT-24B: backup preflight rejects accessors without invoking them', () => {
   }
 });
 
-test('AT-24C: backup preflight rejects undefined values and circular references', () => {
+test('AT-24C: backup preflight preserves JSON omission/null semantics and rejects cycles', () => {
   const fixture = isolatedBackupState();
   try {
-    assert.throws(
-      () => createBackupBundle({
-        state: { nested: { missing: undefined } },
-        trigger: 'manual_owner',
-        actorEmail: 'owner@test.invalid',
-        backupDir: path.join(fixture.root, 'undefined-backups'),
-        reason: 'undefined rejection',
-      }),
-      /is undefined/
-    );
+    const manifest = createBackupBundle({
+      state: { omitted: undefined, array: [undefined, Number.NaN, Number.POSITIVE_INFINITY] },
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: path.join(fixture.root, 'json-semantics-backups'),
+      reason: 'JSON compatibility',
+    });
+    const archive = fs.readFileSync(path.join(fixture.root, 'json-semantics-backups', manifest.archive_filename));
+    const restored = JSON.parse(zlib.gunzipSync(archive).toString('utf8'));
+    assert.deepEqual(restored, { array: [null, null, null] });
+
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     assert.throws(
