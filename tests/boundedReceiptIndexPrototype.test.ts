@@ -78,7 +78,7 @@ class BoundedReceiptIndex {
   private readonly maxJournalBytes: number;
   private readonly maxIndexBytes: number;
   private readonly maxTemporaryBytes: number;
-  private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0, lastLookupIndexReads: 0 };
+  private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0, lastLookupIndexReads: 0, maxRetainedRunPaths: 0 };
 
   constructor(private readonly dir: string, private readonly options: Options = {}) {
     this.chunkRecords = options.chunkRecords ?? 64;
@@ -273,6 +273,7 @@ class BoundedReceiptIndex {
           const group: string[] = [];
           for (let j = i; j < Math.min(i + this.mergeFanIn, currentCount); j++) {
             group.push(path.join(this.dir, currentPrefix + j));
+            this.metrics.maxRetainedRunPaths = Math.max(this.metrics.maxRetainedRunPaths, group.length);
           }
           const merged = path.join(this.dir, ".receipt-merge-" + pass + "-" + nextCount);
           await this.mergeGroup(group, merged);
@@ -425,6 +426,7 @@ test("BRI-01: many historical receipts remain exactly searchable after bounded e
     assert.ok(restarted.stats().lastLookupIndexReads <= 12, "lookup must use logarithmic index reads, not scan the archive");
     assert.ok(stats.maxBufferedRecords <= 17);
     assert.ok(stats.maxOpenRunReaders <= 3);
+    assert.ok(stats.maxRetainedRunPaths <= 3, "compaction must not retain an archive-sized run-path list");
     assert.ok(stats.maxReadChunkBytes <= 257);
     assert.equal(stats.recordsIndexed, 1207);
   } finally { await f.close(); }
