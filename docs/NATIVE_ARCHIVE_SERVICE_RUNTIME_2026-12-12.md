@@ -45,3 +45,25 @@ On PR head `f7eb9ec9e3c91689249a535e3e7d83b232856dc3`:
 - Full Recursive Earth verification [49016340346](https://github.com/afekaye/Recursive-earth-/actions/runs/49016340346) — all four jobs passed.
 
 The end-to-end test ran the broker under a disposable dedicated service UID and the authorized client under a separate UID. It also proved an unrelated UID was rejected, the client could not read the service-owned archive directly, duplicate/extra/replayed request frames were rejected, the client-facing protocol exposed health only, and the broker restarted against the same synthetic archive. This is CI qualification with throwaway UIDs, not a real systemd DynamicUser host qualification.
+
+## Native acceptor and systemd socket activation — implementation checkpoint
+
+PR branch head at this checkpoint: `58016d714fcccd44172460a3d1a3bcf81a3a3f2f`.
+
+The Node-private `socket._handle.fd` dependency has been removed from the broker. The replacement `tests/native/native_archive_acceptor_napi.c`:
+- creates a Unix stream listener only beneath a service-owned parent directory with no group/other write permission, pins the bound socket inode while applying group and mode, and refuses stale socket-path collisions;
+- adopts and validates an inherited AF_UNIX listening descriptor (for systemd socket activation);
+- polls/accepts in a Node-API async worker and captures `SO_PEERCRED` before exposing the accepted descriptor;
+- returns the accepted descriptor and kernel PID/UID/GID to JavaScript; JavaScript wraps it with the public `net.Socket({ fd })` API. No private Node socket fields remain in the service.
+
+For the non-systemd CI harness, the native-created socket is `0660`, owned by the configured client group. The service process is added to that group only to create the test socket. The end-to-end test now uses a separate unauthorized UID that is still a member of the socket group, so the connection reaches the broker and is rejected by kernel-authenticated peer UID rather than merely failing filesystem permission checks.
+
+The example deployment is split into:
+- `deploy/systemd/recursive-earth-archive.socket.example`: systemd owns the socket pathname, mode `0660`, and dedicated client group;
+- `deploy/systemd/recursive-earth-archive.service.example`: `DynamicUser=yes`, socket activation, no capabilities, `NoNewPrivileges`, read-only system paths, private tmp/devices, kernel/proc restrictions, and readiness notification only after archive verification and journal replay. Client UID/GID come from a root-managed `/etc/recursive-earth/archive-service.env`.
+
+The new `tests/native/qualify_archive_service_systemd.sh` creates throwaway service/socket units under `/run/systemd/system`, provisions temporary client identities, and checks real manager state: DynamicUser allocation; real/effective/saved/filesystem UID and GID; zero effective capabilities; cgroup membership; socket mode/group; restricted client access to archive state; unauthorized peer rejection; and service stop/reactivation through the still-owned socket. It exits 77 when PID 1 is not systemd or no live system manager is available. The workflow reports that as a skip, not a pass.
+
+**Verification status at this checkpoint:** the native acceptor compiled and its initial native listener/peer-credential/socket-wrapping test passed in the prior run. The end-to-end broker run on head `5fd93eceb1f05ae23c308a3eb00da3ed4c149056` exposed a JavaScript strict-mode octal-literal error (`0660`); this was corrected to `0o660`. Subsequent refinements added the real-systemd harness and tightened identity checks. CI for the current head has not yet been observed to complete; do not treat the integrated broker or real-systemd tests as passed until an exact-head run confirms them.
+
+Remaining gates: exact-head native/full CI; inspect whether the runner actually has systemd PID 1 and therefore executes rather than skips the real-systemd harness; if skipped, run the harness in a disposable VM with a live systemd manager. Then perform independent security review, supported Node ABI/build qualification, and target-filesystem crash/power-loss testing. No production archive migration or cleanup is enabled.
