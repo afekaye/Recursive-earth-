@@ -121,7 +121,7 @@ export async function openTrustedDirectoryChain(absolutePath, options = {}) {
     throw new Error("pinned_fs_unavailable_fail_closed");
   }
   if (typeof absolutePath !== "string" || !absolutePath.startsWith("/") ||
-      absolutePath.includes("\\0")) {
+      absolutePath.includes("\0")) {
     throw new Error("pinned_fs_invalid_absolute_path");
   }
   const components = absolutePath.split("/").slice(1);
@@ -156,7 +156,10 @@ export async function openTrustedDirectoryChain(absolutePath, options = {}) {
         if (childStat.uid !== 0 && childStat.uid !== uid) {
           throw new Error("pinned_fs_untrusted_component_owner");
         }
-        if ((childStat.mode & 0o0022) !== 0) {
+        const childMode = childStat.mode & 0o7777;
+        const childWritable = (childMode & 0o0022) !== 0;
+        const rootStickyChild = (childMode & 0o1000) !== 0 && childStat.uid === 0;
+        if (childWritable && !rootStickyChild) {
           throw new Error("pinned_fs_untrusted_component_permissions");
         }
         await options.afterComponentOpen?.({
