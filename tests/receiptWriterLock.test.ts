@@ -51,11 +51,10 @@ test("filesystem writer fence serializes independent operating-system processes"
 test("a held or abandoned writer lock times out fail-closed", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-lock-timeout-"));
   try {
-    const release = await import("node:fs/promises").then(fs => fs.mkdir(path.join(dir, ".receipt-writer.lock")));
+    await import("node:fs/promises").then(fs => fs.mkdir(path.join(dir, ".receipt-writer.lock")));
     await assert.rejects(
       withReceiptWriterLock(dir, async () => undefined, { timeoutMs: 35, pollMs: 5 }),
       /writer_lock_timeout_fail_closed/
     );
-    assert.ok(release);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
