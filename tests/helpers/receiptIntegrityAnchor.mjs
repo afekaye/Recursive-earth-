@@ -53,16 +53,7 @@ function safeEqualHex(a, b) {
 }
 
 async function flushDirectory(dir) {
-  let directory;
-  try {
-    directory = await open(dir, "r");
-    await directory.sync();
-  } catch (error) {
-    if (error?.code !== "EINVAL" && error?.code !== "ENOTSUP" &&
-        error?.code !== "EISDIR" && error?.code !== "EPERM") throw error;
-  } finally {
-    await directory?.close();
-  }
+  await flushDirectory(dir);
 }
 
 async function persistAnchor(dir, state) {
