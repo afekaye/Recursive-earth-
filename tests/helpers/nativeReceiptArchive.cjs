@@ -318,6 +318,7 @@ class NativeReceiptArchive {
     return new NativeReceiptArchive(root, options);
   }
   async exportBackup(destinationRoot) {
+    if (destinationRoot === this.root) throw new Error('backup_destination_must_be_distinct_capability');
     return withNativeReadLease(this.root, () => this.exportBackupUnderLease(destinationRoot));
   }
   async exportBackupUnderLease(destinationRoot) {
