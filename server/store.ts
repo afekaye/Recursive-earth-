@@ -5887,10 +5887,14 @@ export class RecursiveEarthStore {
 
     let anomalyTriggeredRateLimit = false;
     let temporaryIsolationApplied = false;
+    let anomalyActorKey: string | null = null;
+    let previousAnomalyHistory: number[] | null = null;
 
     const policy = this.getAntiRePolicy();
     if (params.trackAnomaly && params.actor_email !== this.state.owner_email) {
       const actorKey = params.actor_id || `ip:${params.source_ip}`;
+      anomalyActorKey = actorKey;
+      previousAnomalyHistory = this.anomalyMonitor.snapshotSuspiciousProbeHistory(actorKey);
       const res = this.anomalyMonitor.recordSuspiciousProbe(
         actorKey,
         policy.enumeration_threshold_rpm
@@ -5929,9 +5933,12 @@ export class RecursiveEarthStore {
 
     if (!this.persistToDisk()) {
       this.restoreStateAfterFailedPersistence(previousState);
+      if (anomalyActorKey !== null) {
+        this.anomalyMonitor.restoreSuspiciousProbeHistory(anomalyActorKey, previousAnomalyHistory);
+      }
       return {
         incident,
-        anomalyTriggeredRateLimit,
+        anomalyTriggeredRateLimit: false,
         temporaryIsolationApplied: false,
         persistenceFailed: true,
       };
@@ -6032,9 +6039,9 @@ export class RecursiveEarthStore {
   }
 
   public getIpProtectionSnapshot() {
-    const isolations = Object.values(this.state.actor_isolations || {}).filter(
-      (i) => i.active && new Date(i.isolated_until).getTime() > Date.now()
-    );
+    // An expired timestamp does not lift an active restriction until the
+    // expiry transition itself has been durably committed by getActiveActorIsolation.
+    const isolations = Object.values(this.state.actor_isolations || {}).filter((i) => i.active);
     return {
       policy: this.getAntiRePolicy(),
       vault_integrity: verifyIpVaultIntegrity(),
