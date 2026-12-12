@@ -104,7 +104,11 @@ UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
-SystemCallFilter=@system-service openat2 renameat2
+# Keep the service's normal system-call allowlist while explicitly permitting
+# the filesystem syscall class and the two Linux primitives required by the
+# descriptor-relative archive implementation. The container itself is
+# disposable; this filter is the boundary under qualification here.
+SystemCallFilter=@system-service @file-system openat2 renameat2
 SystemCallErrorNumber=EPERM
 ProtectSystem=strict
 ProtectHome=yes
