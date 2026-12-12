@@ -807,3 +807,25 @@ test('DA-017: compacting receipt payloads beyond the local 2,000-entry window ne
   }
   assert.equal(restartedLedger.resolve(requestFor('retention-window-0', 999)), 'conflict');
 });
+
+test('DA-021: concurrent appends serialize without losing tombstones or corrupting the manifest', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 're-identity-concurrent-'));
+  const journalPath = path.join(directory, 'identities.jsonl');
+  try {
+    const journal = new SyntheticFileIdentityJournal(journalPath);
+    await journal.initialize();
+    const requests = Array.from({ length: 24 }, (_, index) => requestFor(`journal-race-${index}`, index + 1));
+    await Promise.all(requests.map((request, index) => journal.append({
+      transaction_id: request.transaction_id,
+      actor_id: request.actor_id,
+      fingerprint: fingerprint(request),
+      committed_sequence: index + 1,
+    })));
+    const restarted = new SyntheticFileIdentityJournal(journalPath);
+    for (const request of requests) {
+      assert.equal(await restarted.resolve(request), 'already_committed_receipt_expired');
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
