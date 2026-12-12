@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdtemp, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -31,6 +31,8 @@ type Options = {
   mergeFanIn?: number;
   readChunkBytes?: number;
   maxRecordBytes?: number;
+  maxJournalBytes?: number;
+  maxIndexBytes?: number;
   fault?: (point: FaultPoint) => void;
 };
 type Entry = { hash: Buffer; offset: bigint; length: number; receiptDigest: Buffer; txId: string };
@@ -72,6 +74,8 @@ class BoundedReceiptIndex {
   private readonly mergeFanIn: number;
   private readonly readChunkBytes: number;
   private readonly maxRecordBytes: number;
+  private readonly maxJournalBytes: number;
+  private readonly maxIndexBytes: number;
   private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0, lastLookupIndexReads: 0 };
 
   constructor(private readonly dir: string, private readonly options: Options = {}) {
@@ -79,7 +83,11 @@ class BoundedReceiptIndex {
     this.mergeFanIn = options.mergeFanIn ?? 4;
     this.readChunkBytes = options.readChunkBytes ?? 4096;
     this.maxRecordBytes = options.maxRecordBytes ?? 64 * 1024;
-    if (!Number.isSafeInteger(this.chunkRecords) || this.chunkRecords < 1 ||
+    this.maxJournalBytes = options.maxJournalBytes ?? 256 * 1024 * 1024;
+    this.maxIndexBytes = options.maxIndexBytes ?? 256 * 1024 * 1024;
+    if (!Number.isSafeInteger(this.maxJournalBytes) || this.maxJournalBytes < 1 ||
+        !Number.isSafeInteger(this.maxIndexBytes) || this.maxIndexBytes < HEADER_BYTES + ENTRY_BYTES ||
+        !Number.isSafeInteger(this.chunkRecords) || this.chunkRecords < 1 ||
         !Number.isSafeInteger(this.mergeFanIn) || this.mergeFanIn < 2 ||
         !Number.isSafeInteger(this.readChunkBytes) || this.readChunkBytes < 1 ||
         !Number.isSafeInteger(this.maxRecordBytes) || this.maxRecordBytes < 128) {
@@ -88,17 +96,43 @@ class BoundedReceiptIndex {
   }
 
   private journalPath() { return path.join(this.dir, "receipts.jsonl"); }
+  private lockPath() { return path.join(this.dir, ".receipt-archive.lock"); }
+  private async withLock<T>(work: () => Promise<T>): Promise<T> {
+    let lock;
+    try { lock = await open(this.lockPath(), "wx", 0o600); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("receipt_store_busy_or_stale_lock");
+      throw error;
+    }
+    const token = randomUUID();
+    try {
+      await lock.writeFile(token, "utf8");
+      await lock.sync();
+      return await work();
+    } finally {
+      await lock.close();
+      const owner = await readFile(this.lockPath(), "utf8").catch(() => "");
+      if (owner === token) await rm(this.lockPath(), { force: true });
+    }
+  }
   private indexPath() { return path.join(this.dir, "receipt-index.bin"); }
   stats() { return { ...this.metrics, chunkRecords: this.chunkRecords, mergeFanIn: this.mergeFanIn, readChunkBytes: this.readChunkBytes }; }
 
   async append(receipt: Receipt) {
-    if (!validReceipt(receipt)) throw new Error("invalid_receipt");
-    const bytes = receiptLine(receipt);
-    if (bytes.length > this.maxRecordBytes) throw new Error("receipt_oversized");
-    const handle = await open(this.journalPath(), constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
-    try { await handle.write(bytes); await handle.sync(); } finally { await handle.close(); }
-    // A journal mutation invalidates the old index until the next successful compaction.
-    await rm(this.indexPath(), { force: true });
+    return this.withLock(async () => {
+      if (!validReceipt(receipt)) throw new Error("invalid_receipt");
+      const bytes = receiptLine(receipt);
+      if (bytes.length > this.maxRecordBytes) throw new Error("receipt_oversized");
+      const current = await stat(this.journalPath()).catch(() => undefined);
+      if ((current?.size ?? 0) + bytes.length > this.maxJournalBytes) throw new Error("journal_capacity_exceeded");
+      const handle = await open(this.journalPath(), constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
+      try {
+        const result = await handle.write(bytes);
+        if (result.bytesWritten !== bytes.length) throw new Error("journal_append_short_write");
+        await handle.sync();
+      } finally { await handle.close(); }
+      await rm(this.indexPath(), { force: true });
+    });
   }
 
   private async *readLinesBounded(file: string): AsyncGenerator<{ line: Buffer; offset: bigint }> {
@@ -187,6 +221,10 @@ class BoundedReceiptIndex {
   }
 
   async compact() {
+    return this.withLock(() => this.compactLocked());
+  }
+
+  private async compactLocked() {
     const journalStat = await stat(this.journalPath()).catch(() => undefined);
     if (!journalStat?.isFile()) throw new Error("journal_missing");
     const runs: string[] = [];
@@ -201,6 +239,7 @@ class BoundedReceiptIndex {
         const entry: Entry = { hash: hashId(parsed.txId), offset: item.offset, length: item.line.length, receiptDigest: createHash("sha256").update(item.line).digest(), txId: parsed.txId };
         chunk.push(entry);
         count++;
+        if (HEADER_BYTES + count * ENTRY_BYTES > this.maxIndexBytes) throw new Error("index_capacity_exceeded");
         this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, chunk.length);
         if (chunk.length >= this.chunkRecords) {
           const run = path.join(this.dir, ".receipt-run-" + randomUUID());
@@ -292,6 +331,10 @@ class BoundedReceiptIndex {
   }
 
   async lookup(txId: string): Promise<Receipt | undefined> {
+    return this.withLock(() => this.lookupLocked(txId));
+  }
+
+  private async lookupLocked(txId: string): Promise<Receipt | undefined> {
     if (!txId || txId.length > 256) throw new Error("invalid_lookup_id");
     const index = await open(this.indexPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
     const journal = await open(this.journalPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -452,5 +495,50 @@ test("BRI-08: interrupted external-run creation never publishes a partial index"
     const recovered = new BoundedReceiptIndex(f.dir, { chunkRecords: 2 });
     await recovered.compact();
     assert.equal((await recovered.lookup("run-3"))?.txId, "run-3");
+  } finally { await f.close(); }
+});
+
+test("BRI-09: cross-instance writers are fenced by an exclusive archive lock", async () => {
+  const f = await fixture();
+  try {
+    const lock = await open(path.join(f.dir, ".receipt-archive.lock"), "wx", 0o600);
+    try {
+      await lock.writeFile("simulated-live-writer");
+      await assert.rejects(f.index.append(makeReceipt("blocked")), /receipt_store_busy_or_stale_lock/);
+      await assert.rejects(f.index.compact(), /receipt_store_busy_or_stale_lock/);
+      assert.equal(await stat(path.join(f.dir, "receipts.jsonl")).then(() => true).catch(() => false), false);
+    } finally { await lock.close(); }
+  } finally { await f.close(); }
+});
+
+test("BRI-10: stale lock after simulated process crash fails closed and requires explicit recovery", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, ".receipt-archive.lock"), "orphaned-process-token");
+    await assert.rejects(f.index.append(makeReceipt("must-not-append")), /receipt_store_busy_or_stale_lock/);
+    assert.equal(await readFile(path.join(f.dir, ".receipt-archive.lock"), "utf8"), "orphaned-process-token");
+  } finally { await f.close(); }
+});
+
+test("BRI-11: journal capacity is checked before appending and preserves prior bytes", async () => {
+  const first = makeReceipt("capacity-first");
+  const bytes = receiptLine(first).length;
+  const f = await fixture({ maxJournalBytes: bytes });
+  try {
+    await f.index.append(first);
+    const before = await readFile(path.join(f.dir, "receipts.jsonl"));
+    await assert.rejects(f.index.append(makeReceipt("capacity-second")), /journal_capacity_exceeded/);
+    assert.deepEqual(await readFile(path.join(f.dir, "receipts.jsonl")), before);
+  } finally { await f.close(); }
+});
+
+test("BRI-12: index capacity is preflighted and no partial index is published", async () => {
+  const f = await fixture({ chunkRecords: 1, maxIndexBytes: HEADER_BYTES + ENTRY_BYTES });
+  try {
+    await f.index.append(makeReceipt("index-capacity-1"));
+    await f.index.append(makeReceipt("index-capacity-2"));
+    await assert.rejects(f.index.compact(), /index_capacity_exceeded/);
+    await assert.rejects(f.index.lookup("index-capacity-1"));
+    assert.equal((await readFile(path.join(f.dir, "receipts.jsonl"), "utf8")).split("\n").filter(Boolean).length, 2);
   } finally { await f.close(); }
 });
