@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+suffix="$$"
+group="rearchipc$suffix"
+client="rearchclient$suffix"
+other="rearchother$suffix"
+unit="recursive-earth-archive-test-$suffix"
+socket_unit="$unit.socket"
+service_unit="$unit.service"
+state_name="recursive-earth-archive-test-$suffix"
+runtime_name="re-archive-test-$suffix"
+socket_path="/run/$runtime_name/archive.sock"
+install_dir="/usr/lib/$unit"
+state_dir="/var/lib/$state_name"
+unit_dir="/run/systemd/system"
+service_file="$unit_dir/$service_unit"
+socket_file="$unit_dir/$socket_unit"
+created_group=0
+created_client=0
+created_other=0
+
+cleanup() {
+  sudo systemctl stop "$socket_unit" "$service_unit" >/dev/null 2>&1 || true
+  sudo rm -f "$socket_file" "$service_file"
+  sudo systemctl daemon-reload >/dev/null 2>&1 || true
+  sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir"
+  if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
+  if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
+  if [[ "$created_group" == 1 ]]; then sudo groupdel "$group" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+
+if [[ "$(id -u)" == 0 ]] || ! sudo -n true 2>/dev/null; then
+  echo "Run as an unprivileged CI user with passwordless sudo." >&2
+  exit 2
+fi
+if [[ "$(ps -p 1 -o comm= | tr -d ' ')" != "systemd" ]] || ! sudo systemctl is-system-running >/dev/null 2>&1; then
+  echo "SKIP-NOT-QUALIFIED: this runner has no live systemd manager; no systemd qualification is claimed." >&2
+  exit 77
+fi
+for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
+  [[ -f "$f" ]] || { echo "Missing compiled native addon: $f" >&2; exit 2; }
+done
+
+sudo groupadd --system "$group"; created_group=1
+sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$client"; created_client=1
+sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$other"; created_other=1
+client_uid="$(id -u "$client")"
+client_gid="$(getent group "$group" | cut -d: -f3)"
+
+sudo install -d -o root -g root -m 0755 "$install_dir" "$install_dir/helpers" "$install_dir/native"
+sudo install -m 0644 /tmp/native_dirfd_capability.node "$install_dir/native/"
+sudo install -m 0644 /tmp/native_archive_acceptor.node "$install_dir/native/"
+repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveService.cjs" "$install_dir/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptArchive.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveQuarantineJournal.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
+sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test.cjs" "$install_dir/native/"
+
+sudo tee "$service_file" >/dev/null <<UNIT
+[Unit]
+Description=Disposable Recursive Earth archive service isolation test
+Requires=$socket_unit
+After=local-fs.target $socket_unit
+
+[Service]
+Type=notify
+NotifyAccess=main
+DynamicUser=yes
+StateDirectory=$state_name
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+TasksMax=16
+LimitNOFILE=128
+KillMode=control-group
+Restart=no
+TimeoutStopSec=30s
+Environment=RE_ARCHIVE_ROOT=/var/lib/$state_name
+Environment=RE_ARCHIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
+Environment=RE_ARCHIVE_ACCEPTOR_ADDON=$install_dir/native/native_archive_acceptor.node
+Environment=RE_ARCHIVE_ALLOWED_UID=$client_uid
+Environment=RE_ARCHIVE_ALLOWED_GID=$client_gid
+Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
+ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
+ExecStart=/usr/bin/node $install_dir/nativeArchiveService.cjs
+UNIT
+
+sudo tee "$socket_file" >/dev/null <<UNIT
+[Unit]
+Description=Disposable Recursive Earth archive socket isolation test
+
+[Socket]
+ListenStream=$socket_path
+Accept=no
+SocketUser=root
+SocketGroup=$group
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Service=$service_unit
+UNIT
+
+sudo systemctl daemon-reload
+sudo systemctl start "$socket_unit"
+for _ in $(seq 1 100); do
+  [[ -S "$socket_path" ]] && break
+  sleep 0.05
+done
+[[ -S "$socket_path" ]] || { echo "systemd socket did not appear" >&2; exit 1; }
+mode="$(stat -c '%a' "$socket_path")"
+gid="$(stat -c '%g' "$socket_path")"
+[[ "$mode" == 660 && "$gid" == "$client_gid" ]] || {
+  echo "Socket ownership mismatch: mode=$mode gid=$gid expected mode=660 gid=$client_gid" >&2; exit 1;
+}
+
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" authorized
+for _ in $(seq 1 100); do
+  active="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
+  [[ "$active" == active ]] && break
+  sleep 0.05
+done
+[[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == yes ]]
+service_uid="$(sudo systemctl show -p User --value "$service_unit")"
+[[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
+[[ "$(sudo systemctl show -p NoNewPrivileges --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p ProtectSystem --value "$service_unit")" == strict ]]
+[[ "$(sudo systemctl show -p PrivateTmp --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p RestrictAddressFamilies --value "$service_unit")" == AF_UNIX ]]
+
+sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" unauthorized
+
+# Keep the socket unit active. A new authorized connection must reactivate
+# the stopped service and pass startup verification/replay before health.
+sudo systemctl stop "$service_unit"
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" authorized
+for _ in $(seq 1 100); do
+  active="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
+  [[ "$active" == active ]] && break
+  sleep 0.05
+done
+[[ "$active" == active ]]
+echo "PASS: real systemd DynamicUser, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
