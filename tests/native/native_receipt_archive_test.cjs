@@ -97,7 +97,9 @@ async function main() {
     const segment = manifest.segments[0].file;
     const target = path.join(rootPath, segment);
     const bytes = fs.readFileSync(target);
-    fs.writeFileSync(target, Buffer.concat([bytes, Buffer.from('tamper')]));
+    const tampered = bytes.toString('utf8').replace('revision-8', 'revision-9');
+    assert.notEqual(tampered, bytes.toString('utf8'), 'tamper fixture must alter a valid receipt field');
+    fs.writeFileSync(target, Buffer.from(tampered, 'utf8'));
     await assert.rejects(() => archive.verify(), /segment_digest_mismatch/);
   } finally {
     if (faultArchive) { try { await faultArchive.close(); } catch {} }
