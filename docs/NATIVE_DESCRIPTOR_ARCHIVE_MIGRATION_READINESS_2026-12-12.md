@@ -61,9 +61,10 @@ The adapter is Linux-only at present. It requires `openat2` and `renameat2`, map
 - [x] Concurrent enumeration/mutation stress and close-vs-active-operation lifecycle test.
 - [x] Async Node binding for all archive-facing file and directory operations.
 - [x] Node Worker success lifecycle tests.
-- [ ] Worker termination while native async work is queued/running; verify environment teardown and no leaked descriptors.
-- [ ] Cross-process lock and archive-writer schedule tests against the native adapter, not only the existing path-based prototype.
-- [ ] Explicit mkdir-after-side-effect failure reconciliation.
+- [x] Worker termination while native async work is queued/running; the Node test terminates a Worker with multiple writes queued and verifies clean process exit.
+- [x] Native descriptor writer-lock primitive serializes two independent OS processes, verifies token ownership, and removes the lock directory through descriptor-relative operations.
+- [ ] Integrate that native lock primitive into the synthetic archive and test concurrent append/compaction/restore schedules.
+- [x] Explicit mkdir-after-side-effect failure reconciliation: mkdirat ENOSPC, post-mkdir openat2 EIO/ENOSYS, and rollback of the empty directory are fault-injected.
 - [ ] Full end-to-end synthetic archive tests using only native capabilities; no `.path` delegation or path-based filesystem operation inside archive methods.
 - [ ] Fault injection at every manifest/segment/backup/restore/compaction/cleanup durability boundary.
 - [ ] Independent review of recovery rules and ambiguous commit outcomes.
