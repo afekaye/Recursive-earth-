@@ -376,6 +376,8 @@ export type SyncStatusState =
   | 'conflict_review';
 
 export interface OfflineMutation {
+  /** Local provenance only; server authorization always uses the authenticated session. */
+  account_id: string;
   id: string;
   transaction_id?: string;
   base_revision?: number;

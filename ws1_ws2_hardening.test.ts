@@ -385,6 +385,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     const first = store.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-1',
           transaction_id: txId,
           base_revision: startRev,
@@ -405,6 +406,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     const replay = store.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-1-replay',
           transaction_id: txId,
           base_revision: startRev,
@@ -423,6 +425,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     const replayAfterRestart = reloadedStore.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-1-restart',
           transaction_id: txId,
           base_revision: startRev,
@@ -441,6 +444,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     const conflictOut = reloadedStore.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-stale',
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: startRev,
@@ -461,6 +465,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     const blockedOut = reloadedStore.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-blocked',
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: reloadedStore.getCurrentDescendantSyncRevision(),
@@ -511,6 +516,7 @@ test('WS-2.3: offline queued descendant evolution is replayed through the server
     const reconciled = store.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-offline-evolve',
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: baseRevision,
@@ -564,6 +570,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
     const reconciled = store.reconcileOfflineMutations(
       [
         {
+          account_id: owner.id,
           id: 'mut-offline-batch-1',
           transaction_id: 'tx-offline-batch-1',
           base_revision: baseRevision,
@@ -574,6 +581,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
           label: 'First queued evolution',
         },
         {
+          account_id: owner.id,
           id: 'mut-offline-batch-2',
           transaction_id: 'tx-offline-batch-2',
           base_revision: baseRevision,

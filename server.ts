@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { validateOfflineMutationAccountScope } from './server/offlineMutationScope.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -1421,8 +1422,22 @@ async function startServer() {
   app.post('/api/sync/reconcile', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     const { mutations } = req.body ?? {};
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ error: 'mutations array is required.' });
+    const scope = validateOfflineMutationAccountScope(mutations, user.id);
+    if (!scope.ok) {
+      if (scope.status === 403) {
+        store.recordSecurityIncident({
+          category: 'permission_bypass_attempt',
+          severity: 'warning',
+          actor_id: user.id,
+          actor_email: user.email,
+          source_ip: getClientIp(req),
+          endpoint: req.originalUrl,
+          details: 'Offline reconciliation rejected because mutation account provenance did not match the authenticated actor.',
+          action_taken: 'blocked_403',
+          trackAnomaly: true,
+        });
+      }
+      res.status(scope.status).json({ error: scope.error });
       return;
     }
 

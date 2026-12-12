@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { DesktopEnvironment } from './components/desktop/DesktopEnvironment';
 import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadGate';
-import { apiRequest, setAuthToken } from './lib/api';
+import { apiRequest, getAuthToken, setAuthToken } from './lib/api';
+import { AccountScopedSyncGuard, acquireAccountSyncIfOnline, isCurrentAccountSession } from './lib/accountScopedSync';
 import {
   clearOfflineMutation,
+  countLegacyOfflineMutations,
   listOfflineMutations,
   loadOfflineSnapshot,
   saveOfflineSnapshot,
@@ -240,31 +242,35 @@ export default function App() {
   );
   const [syncBanner, setSyncBanner] = useState<string | null>(null);
 
-  const refreshOfflineQueue = useCallback(async () => {
-    const q = await listOfflineMutations();
+  const userRef = useRef(user);
+  userRef.current = user;
+  const syncInFlightRef = useRef(new AccountScopedSyncGuard());
+
+  const refreshOfflineQueue = useCallback(async (accountId: string = userRef.current?.id ?? '') => {
+    if (!accountId) return;
+    const q = await listOfflineMutations(accountId);
+    if (!isCurrentAccountSession(userRef.current?.id, accountId)) return;
     if (q === null) {
       setSyncStatus('retry_required');
-      setSyncBanner('The local offline queue could not be read. Existing queued changes have been left untouched.');
+      setSyncBanner('The signed-in account queue could not be read. Stored records were left untouched.');
       return;
     }
     setOfflineQueue(q);
-    if (!navigator.onLine) {
-      setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
-    } else if (q.some((m) => m.status === 'conflict_review')) {
-      setSyncStatus('conflict_review');
-    } else if (q.some((m) => m.status === 'retry_required')) {
-      setSyncStatus('retry_required');
-    } else if (q.length > 0) {
-      setSyncStatus('pending');
-    }
+    const legacyCount = await countLegacyOfflineMutations();
+    if (userRef.current?.id !== accountId) return;
+    if (legacyCount && legacyCount > 0) setSyncBanner('Older unscoped offline changes are preserved in a separate recovery hold and will not be replayed automatically.');
+    if (!navigator.onLine) setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
+    else if (q.some((m) => m.status === 'conflict_review')) setSyncStatus('conflict_review');
+    else if (q.some((m) => m.status === 'retry_required')) setSyncStatus('retry_required');
+    else if (q.length > 0) setSyncStatus('pending');
   }, []);
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
   const loadEcosystem = useCallback(async () => {
+    const requestAccountId = userRef.current?.id;
+    if (!requestAccountId) return;
     try {
       const data = await apiRequest<EcosystemSnapshot>('/api/ecosystem/overview');
+      if (!isCurrentAccountSession(userRef.current?.id, requestAccountId) || data.user.id !== requestAccountId) return;
       setUser(data.user);
       setPolicies(data.policies);
       setSectors(data.sectors);
@@ -327,7 +333,8 @@ export default function App() {
       }
       const now = new Date().toISOString();
       setLastSyncedAt(now);
-      const pendingQueue = await listOfflineMutations();
+      const pendingQueue = await listOfflineMutations(data.user.id);
+      if (userRef.current && userRef.current.id !== data.user.id) return;
       const localWarnings: string[] = [];
       if (pendingQueue === null) {
         setSyncStatus('retry_required');
@@ -353,6 +360,7 @@ export default function App() {
         setSyncBanner(localWarnings.join(' '));
       }
     } catch (err) {
+      if (!isCurrentAccountSession(userRef.current?.id, requestAccountId)) return;
       const currentUser = userRef.current;
       let cachedSnapshotLoaded = false;
       if (currentUser) {
@@ -416,20 +424,32 @@ export default function App() {
   }, []);
 
   const handleSyncReconcile = useCallback(async () => {
-    if (!navigator.onLine) {
-      setSyncStatus(offlineQueue.length > 0 ? 'saved_locally' : 'offline');
+    const accountId = userRef.current?.id;
+    if (!accountId) return;
+    if (!acquireAccountSyncIfOnline(navigator.onLine, accountId, syncInFlightRef.current)) {
+      if (!navigator.onLine) {
+        setSyncStatus(offlineQueue.length > 0 ? 'saved_locally' : 'offline');
+      }
       return;
     }
-    setSyncing(true);
-    setSyncStatus('synchronizing');
     try {
-      const queued = await listOfflineMutations();
+      const capturedToken = getAuthToken();
+      setSyncing(true);
+      setSyncStatus('synchronizing');
+      const queued = await listOfflineMutations(accountId);
       if (queued === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
       }
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
+        const queuedIds = new Set<string>();
+        for (const mutation of queued) {
+          if (!mutation || mutation.account_id !== accountId || typeof mutation.id !== 'string' || !mutation.id.trim() || queuedIds.has(mutation.id)) {
+            throw new Error('Malformed or duplicate account-scoped queue entry; no queued changes were sent.');
+          }
+          queuedIds.add(mutation.id);
+        }
         const res = await apiRequest<{
           results: {
             id: string;
@@ -447,19 +467,26 @@ export default function App() {
         }>('/api/sync/reconcile', {
           method: 'POST',
           body: { mutations: queued },
+          token: capturedToken,
         });
-        if (typeof res.current_revision === 'number') {
-          setSyncRevision(res.current_revision);
-        }
+        if (!Array.isArray(res.results) || res.results.length !== queued.length) throw new Error('Incomplete reconciliation acknowledgement set; queued changes were retained.');
         const byId = new Map(queued.map((m) => [m.id, m]));
+        const acknowledged = new Map<string, (typeof res.results)[number]>();
+        const allowedStatuses = new Set(['applied', 'already_applied_idempotent', 'conflict_review', 'rejected_unauthorized', 'error']);
         for (const item of res.results) {
+          if (!item || typeof item.id !== 'string' || !byId.has(item.id) || acknowledged.has(item.id) || !allowedStatuses.has(item.status) || typeof item.message !== 'string') throw new Error('Invalid reconciliation acknowledgement set; queued changes were retained.');
+          acknowledged.set(item.id, item);
+        }
+        if (acknowledged.size !== queued.length) throw new Error('Missing reconciliation acknowledgement; queued changes were retained.');
+        if (userRef.current?.id === accountId && typeof res.current_revision === 'number') setSyncRevision(res.current_revision);
+        for (const item of queued.map((mutation) => acknowledged.get(mutation.id)!)) {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
-            await clearOfflineMutation(item.id);
+            await clearOfflineMutation(accountId, item.id);
           } else if (item.status === 'conflict_review') {
             hasConflict = true;
             if (orig) {
-              await updateOfflineMutation({
+              await updateOfflineMutation(accountId, {
                 ...orig,
                 status: 'conflict_review',
                 last_error: item.message,
@@ -468,7 +495,7 @@ export default function App() {
           } else {
             hasRetry = true;
             if (orig) {
-              await updateOfflineMutation({
+              await updateOfflineMutation(accountId, {
                 ...orig,
                 retry_count: (orig.retry_count || 0) + 1,
                 status: 'retry_required',
@@ -478,10 +505,13 @@ export default function App() {
           }
         }
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
-        setSyncBanner(summary);
+        if (isCurrentAccountSession(userRef.current?.id, accountId)) setSyncBanner(summary);
       }
-      await refreshOfflineQueue();
+      if (userRef.current?.id !== accountId) return;
+      await refreshOfflineQueue(accountId);
+      if (userRef.current?.id !== accountId) return;
       await loadEcosystem();
+      if (userRef.current?.id !== accountId) return;
       if (hasConflict) {
         setSyncStatus('conflict_review');
       } else if (hasRetry) {
@@ -491,14 +521,13 @@ export default function App() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sync reconciliation failed.';
-      if (msg.includes('401')) {
-        setSyncStatus('sign_in_required');
-      } else {
-        setSyncStatus('retry_required');
+      if (userRef.current?.id === accountId) {
+        if (msg.includes('401')) setSyncStatus('sign_in_required'); else setSyncStatus('retry_required');
+        setSyncBanner(msg);
       }
-      setSyncBanner(msg);
     } finally {
-      setSyncing(false);
+      syncInFlightRef.current.release(accountId);
+      setSyncing(syncInFlightRef.current.size > 0);
     }
   }, [loadEcosystem, offlineQueue.length, refreshOfflineQueue]);
 
@@ -523,7 +552,7 @@ export default function App() {
   useEffect(() => {
     if (user) {
       void loadEcosystem();
-      void refreshOfflineQueue();
+      void refreshOfflineQueue(user.id);
     }
   }, [user?.id, loadEcosystem, refreshOfflineQueue]);
 
@@ -552,15 +581,15 @@ export default function App() {
   );
 
   const handleSignOut = async () => {
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // Ignore network errors on sign out
-    }
+    const tokenAtSignOut = getAuthToken();
     setAuthToken(null);
+    userRef.current = null;
     setUser(null);
+    setOfflineQueue([]);
     setPolicies(null);
     setSyncStatus('sign_in_required');
+    try { await apiRequest('/api/auth/logout', { method: 'POST', token: tokenAtSignOut }); }
+    catch { /* Ignore network errors on sign out. */ }
   };
 
   if (!user || !policies) {
@@ -568,6 +597,7 @@ export default function App() {
       <AuthGate
         downloadPrompt={downloadRouteMode}
         onAuthenticated={({ user: authedUser, policies: authedPolicies, login_coin }) => {
+          userRef.current = authedUser;
           setUser(authedUser);
           setPolicies(authedPolicies);
           if (login_coin?.awarded && login_coin.amount > 0) {

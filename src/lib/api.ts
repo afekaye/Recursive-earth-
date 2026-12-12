@@ -22,15 +22,16 @@ export async function apiRequest<T>(
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     body?: unknown;
+    /** Explicit captured token for race-safe account-scoped requests. */
+    token?: string | null;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Requested-With': 'RecursiveEarthClient',
   };
-  if (memoryToken) {
-    headers['Authorization'] = `Bearer ${memoryToken}`;
-  }
+  const token = Object.prototype.hasOwnProperty.call(options, 'token') ? options.token : memoryToken;
+  if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const res = await fetch(path, {
     method: options.method || 'GET',

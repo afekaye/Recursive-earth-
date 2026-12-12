@@ -107,6 +107,7 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
     try {
       if (!isOnline) {
         await enqueueOfflineMutation({
+          account_id: user.id,
           id: crypto.randomUUID(),
           transaction_id: crypto.randomUUID(),
           base_revision: syncRevision,
@@ -162,6 +163,7 @@ export const DescendantForgeView: React.FC<DescendantForgeViewProps> = ({
     try {
       if (!isOnline) {
         await enqueueOfflineMutation({
+          account_id: user.id,
           id: crypto.randomUUID(),
           transaction_id: crypto.randomUUID(),
           base_revision: syncRevision,

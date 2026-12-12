@@ -1,0 +1,36 @@
+name: Recursive Earth offline browser verification
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/offlineSync.ts"
+      - "src/lib/accountScopedSync.ts"
+      - "src/types/recursiveEarth.ts"
+      - "tests/browser/**"
+      - ".github/workflows/offline-browser-e2e.yml"
+      - "package.json"
+      - "bun.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-offline-sync:
+    if: github.event.pull_request.head.ref != 'agent2/account-scoped-offline-queue'
+    name: Chromium IndexedDB and account-isolation verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - name: Install project dependencies
+        run: bun install --frozen-lockfile
+      - name: Install pinned Playwright runner
+        run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run real-browser offline synchronization checks
+        run: node tests/browser/offline-sync.chromium.cjs
