@@ -299,3 +299,23 @@ This section supersedes earlier status statements where this checkpoint has newe
 7. Update the Owner dashboard only from timestamped evidence with source freshness. Keep the overall project percentage unquantified until a complete launch-scope denominator and evidence model are established.
 
 **Checkpoint boundary:** no merge, production deployment, SQL/migration/Auth/RLS changes, production data writes, secret changes, protected-root changes, or `re_descendants` modifications.
+
+## 12. CI and probe follow-up — 12 December 2026, 16:05 WAT
+
+This follow-up supersedes the provisional CI statements in Section 11 where newer run evidence is available.
+
+### Consolidation PR #178
+- Updated document head: `152a52d8a32852122b8816a13d6997383d0a9ddc`.
+- Exact-head workflow runs #1489 (`48994877886`) and #1496 (`48994877895`) are now **completed successfully**.
+- Run #1489 passed its typecheck/build job, including existing hardening regression tests, TypeScript validation, focused server/registry validation, and production build.
+- Run #1496 passed server/test TypeScript, canonical application/server TypeScript, persistence/authorization tests, and production build.
+- This verifies the documentation branch at that exact commit only; PR #178 remains Draft/unmerged and no platform mutation occurred.
+
+### Descriptor fault-injection PR #191
+- Commit `53798fcdcc715918a23349cd46941c31702c89c0` had three successful Actions workflows: Linux descriptor-relative syscall probe, Linux directory descriptor lifecycle probe, and the full Recursive Earth verification suite. Those workflows did **not** compile or execute the newly added `dirfd_syscall_fault_probe.c` file; the green run was not sufficient to claim that new source was CI-tested.
+- Follow-up changes on PR #191 add five-second bounded condition-variable waits, explicit initialization/thread-creation failure cleanup, and CI steps to compile and run the new probe plus AddressSanitizer/UndefinedBehaviorSanitizer execution.
+- Latest PR #191 head is `1ac6b137eb17d3fcd167cab2f0a9b949f8510db2`; it now changes the native probe and `.github/workflows/linux-dirfd-lifecycle-probe.yml`.
+- Local strict compile/run, 300 lifecycle cycles, AddressSanitizer/UndefinedBehaviorSanitizer, and ThreadSanitizer passed in the isolated development container. The workflow for the new exact head has not yet been returned by GitHub Actions; mark the new CI wiring as **awaiting exact-head CI**, not complete.
+- The test shim returns deterministic EIO/EBADF at the syscall-wrapper boundary. This does not prove that the kernel itself generated those errors. The successful case calls real `fstatat`.
+
+No production integration is implied by these test-only probes. PR #190/#191 remain Draft/unmerged, and all protected-data and production boundaries remain in force.
