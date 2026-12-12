@@ -70,3 +70,24 @@ These tests establish the current **non-destructive** recovery contract. They do
 ## Current production boundary
 
 This design and its tests remain isolated to PR #199 / Issue #200 synthetic native archive work. No production archive callers, live backups, canonical roots, historical records, Supabase/SQL/Auth, or `re_descendants` were changed. No merge or deployment is authorized by this work.
+
+
+## Dedicated service-UID isolation qualification — test-only evidence
+
+A Linux CI qualification has been added in tests/native/qualify_service_uid_cleanup_boundary.sh, using the descriptor capability implementation in tests/native/native_dirfd_service_uid_boundary_test.c. The test creates two distinct, temporary OS accounts: a dedicated archive-service UID and an adversary UID. A root-owned, non-writable parent contains an archive directory owned by the service UID with mode 0700.
+
+The adversary UID separately attempts to rename the candidate, substitute a symlink at its name, and unlink it. Each operation must be rejected by kernel discretionary-access controls. The service UID then reopens the trusted directory through re_dir_open_trusted, verifies the original candidate contents through the descriptor API, removes it with re_dir_unlink, and syncs the directory. A sentinel outside the archive must remain unchanged.
+
+The crash-recovery part starts a separate service process, creates and syncs an unpublished .stage-crash-recovery.tmp, syncs the directory, and terminates abruptly with exit status 73. The adversary UID must still be unable to replace the stage. A fresh service process reopens the directory and inventories it; the crash-left stage must remain present. Recovery deliberately retains it rather than automatically deleting it.
+
+The native workflow runs this qualification on ubuntu-latest with temporary distinct UIDs and passwordless sudo. It is intended to demonstrate a genuine different-UID OS permission boundary and the behavior of the native descriptor operations under that boundary. It does not establish that the application has been migrated behind a dedicated service process, that deployment guarantees exclusive use of the service UID, or that a hostile process sharing that UID is contained. Root/privileged administrators remain trusted. The test is not production cleanup authorization and does not alter any existing archive data.
+
+### Operational conditions required before adopting this boundary
+
+- The archive directory and every quarantine/work directory must be owned by the dedicated service UID and inaccessible to application workers, plugins, shell sessions, and other untrusted UIDs.
+- Only the narrowly scoped archive service may run under that UID; no unrelated process or user-controlled code may share it. A cooperative lock is not a substitute.
+- The service must keep archive mutation behind a narrow request interface, validate manifest generation and object eligibility itself, and use only its pinned descriptor capabilities for cleanup.
+- Service startup, restart, credentials, process supervision, privilege dropping, filesystem ownership, backup/restore, and upgrade procedures must be specified and independently reviewed.
+- If exclusive UID ownership cannot be enforced in the actual deployment environment, retain the current non-destructive inventory policy. Do not fall back to same-UID mode-0700 workspaces or basename checks.
+
+This is a test-only qualification of the proposed OS boundary. Until the service architecture and its deployment controls are implemented and independently reviewed, general archive-root garbage collection remains blocked.
