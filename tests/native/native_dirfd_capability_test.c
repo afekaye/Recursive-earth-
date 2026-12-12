@@ -13,7 +13,8 @@
 typedef struct { re_dir *dir; pthread_barrier_t *barrier; int result; } hold_args;
 
 static void fail(const char *what, int code) {
-  fprintf(stderr, "FAIL: %s: %s (%d)\n", what, strerror(code), code);
+  fprintf(stderr, "FAIL: %s: %s (%d)
+", what, strerror(code), code);
   exit(1);
 }
 static void check(int code, const char *what) { if (code) fail(what, code); }
@@ -64,7 +65,14 @@ int main(void) {
   check(re_file_destroy(file), "destroy replacement");
   check(re_dir_publish(dir, "replacement.tmp", "published.dat", 0), "atomic replace publication");
 
-  char **listed = NULL; size_t listed_count = 0;\n  check(re_dir_list(dir, &listed, &listed_count), "descriptor-backed directory listing");\n  int saw_published = 0, saw_sub = 0;\n  for (size_t i = 0; i < listed_count; ++i) { if (!strcmp(listed[i], "published.dat")) saw_published = 1; if (!strcmp(listed[i], "sub")) saw_sub = 1; }\n  re_dir_list_free(listed, listed_count);\n  if (!saw_published || !saw_sub) fail("directory listing omitted expected entries", EIO);\n\n  check(re_dir_open_read(dir, "published.dat", &file), "open published file");
+  char **listed = NULL; size_t listed_count = 0;
+  check(re_dir_list(dir, &listed, &listed_count), "descriptor-backed directory listing");
+  int saw_published = 0, saw_sub = 0;
+  for (size_t i = 0; i < listed_count; ++i) { if (!strcmp(listed[i], "published.dat")) saw_published = 1; if (!strcmp(listed[i], "sub")) saw_sub = 1; }
+  re_dir_list_free(listed, listed_count);
+  if (!saw_published || !saw_sub) fail("directory listing omitted expected entries", EIO);
+
+  check(re_dir_open_read(dir, "published.dat", &file), "open published file");
   char buffer[64] = {0};
   size_t count = 0;
   check(re_file_read(file, buffer, sizeof(buffer), &count), "read published file");
@@ -114,6 +122,7 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
   unlink(archive); /* remove the attacker-controlled symlink at the original pathname */
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
-  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
+  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)
+", elapsed_ms);
   return 0;
 }
