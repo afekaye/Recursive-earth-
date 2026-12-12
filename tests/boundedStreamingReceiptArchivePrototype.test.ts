@@ -181,10 +181,6 @@ class BoundedStreamingArchive {
       const file = "archive-" + randomUUID() + ".jsonl";
       const tmp = path.join(this.dir, "." + file + ".tmp");
       const count = await this.reduceRuns(workDir, runs, tmp);
-      if (!runs.length) {
-        const empty = await open(tmp, "wx", 0o600);
-        try { await empty.sync(); } finally { await empty.close(); }
-      }
       const handle = await open(tmp, "r");
       const hash = createHash("sha256");
       try {
