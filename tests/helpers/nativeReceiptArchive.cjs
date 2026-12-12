@@ -316,8 +316,11 @@ class NativeReceiptArchive {
     return new NativeReceiptArchive(root, options);
   }
   async exportBackup(destinationRoot) {
+    return withNativeReadLease(this.root, () => this.exportBackupUnderLease(destinationRoot));
+  }
+  async exportBackupUnderLease(destinationRoot) {
     if (!destinationRoot || typeof destinationRoot.openReadAsync !== 'function') throw new Error('backup_destination_capability_required');
-    const manifest = await this.verify();
+    const manifest = await this.verifyUnlocked();
     let existing;
     try {
       existing = await destinationRoot.openReadAsync('manifest.json');
@@ -344,26 +347,30 @@ class NativeReceiptArchive {
       // A rename may have published the backup manifest before directory sync/ack failed.
       // Reconcile only if the complete manifest and every referenced segment verify, then sync again.
       try {
-        const observed = await new NativeReceiptArchive(destinationRoot).verify();
+        const observed = await new NativeReceiptArchive(destinationRoot).verifyUnlocked();
         if (JSON.stringify(observed) === JSON.stringify(backupManifest)) {
           await destinationRoot.syncAsync();
-          const confirmed = await new NativeReceiptArchive(destinationRoot).verify();
+          const confirmed = await new NativeReceiptArchive(destinationRoot).verifyUnlocked();
           if (JSON.stringify(confirmed) === JSON.stringify(backupManifest)) return backupManifest;
         }
       } catch {}
       throw error;
     }
     const backup = new NativeReceiptArchive(destinationRoot);
-    await backup.verify();
+    await backup.verifyUnlocked();
     return backupManifest;
   }
   async restoreBackup(sourceRoot) {
+    if (sourceRoot === this.root) throw new Error('restore_source_must_be_distinct_capability');
+    return withNativeReadLease(sourceRoot, () => this.restoreBackupUnderLease(sourceRoot));
+  }
+  async restoreBackupUnderLease(sourceRoot) {
     if (!sourceRoot || typeof sourceRoot.openReadAsync !== 'function') throw new Error('backup_source_capability_required');
     const sourceArchive = new NativeReceiptArchive(sourceRoot);
-    const backupManifest = await sourceArchive.verify();
+    const backupManifest = await sourceArchive.verifyUnlocked();
     return withNativeWriterLock(this.root, async () => {
       let current;
-      try { current = await this.verify(); }
+      try { current = await this.verifyUnlocked(); }
       catch (error) {
         if (error.message !== 'manifest_missing_or_unreadable') throw error;
         const names = await this.root.listAsync();
@@ -396,22 +403,22 @@ class NativeReceiptArchive {
         // If publication happened but acknowledgement/sync failed, verify the exact intended
         // manifest and all its segments before retrying directory sync and reporting success.
         try {
-          const observed = await this.verify();
+          const observed = await this.verifyUnlocked();
           if (JSON.stringify(observed) === JSON.stringify(backupManifest)) {
             await this.root.syncAsync();
-            const confirmed = await this.verify();
+            const confirmed = await this.verifyUnlocked();
             if (JSON.stringify(confirmed) === JSON.stringify(backupManifest)) return backupManifest;
           }
         } catch {}
         throw error;
       }
-      await this.verify();
+      await this.verifyUnlocked();
       return backupManifest;
     });
   }
   async compact() {
     return withNativeWriterLock(this.root, async () => {
-      const manifest = await this.verify();
+      const manifest = await this.verifyUnlocked();
       const runId = randomUUID();
       const stagedRefs = [];
       let records = [];
@@ -468,16 +475,16 @@ class NativeReceiptArchive {
         // Manifest publication is the commit point. Reconcile uncertain acknowledgement by
         // verifying the exact candidate and syncing the pinned directory again.
         try {
-          const observed = await this.verify();
+          const observed = await this.verifyUnlocked();
           if (JSON.stringify(observed) === JSON.stringify(next)) {
             await this.root.syncAsync();
-            const confirmed = await this.verify();
+            const confirmed = await this.verifyUnlocked();
             if (JSON.stringify(confirmed) === JSON.stringify(next)) return next;
           }
         } catch {}
         throw error;
       }
-      await this.verify();
+      await this.verifyUnlocked();
       // Old segments are intentionally retained. A separate reconciliation pass must prove
       // they are unreferenced before descriptor-relative unlink is allowed.
       return next;
@@ -486,7 +493,7 @@ class NativeReceiptArchive {
   async inspectOrphans() {
     return withNativeWriterLock(this.root, async () => {
       await this.fault?.('before_orphan_inventory_verify');
-      const manifest = await this.verify();
+      const manifest = await this.verifyUnlocked();
       await this.fault?.('after_orphan_inventory_verify');
       const report = await inspectOrphanArtifacts(this.root, manifest, this.fault);
       await this.fault?.('before_orphan_inventory_manifest_recheck');
@@ -502,7 +509,7 @@ class NativeReceiptArchive {
     this.root.assertPrivate();
     return withNativeWriterLock(this.root, async () => {
       this.root.assertPrivate();
-      await this.verify();
+      await this.verifyUnlocked();
       const candidates = (await this.root.listAsync()).filter(name =>
         /^\.stage-[a-f0-9-]{36}\.tmp$/.test(name)
       );
@@ -569,6 +576,9 @@ class NativeReceiptArchive {
     if (hash.digest('hex') !== ref.sha256) throw new Error('segment_digest_mismatch');
   }
   async verify() {
+    return withNativeReadLease(this.root, () => this.verifyUnlocked());
+  }
+  async verifyUnlocked() {
     const manifest = await this.loadManifest();
     await verifyUniqueTransactionIds(
       this.root,
@@ -581,7 +591,10 @@ class NativeReceiptArchive {
     return manifest;
   }
   async lookup(txId) {
-    const manifest = await this.verify(); let found;
+    return withNativeReadLease(this.root, () => this.lookupUnlocked(txId));
+  }
+  async lookupUnlocked(txId) {
+    const manifest = await this.verifyUnlocked(); let found;
     for (const ref of manifest.segments) for await (const row of this.iterateSegment(ref)) if (row.txId === txId) found = row;
     return found;
   }
@@ -590,9 +603,9 @@ class NativeReceiptArchive {
     const record = Buffer.from(JSON.stringify(receipt) + '\n');
     if (record.length > MAX_RECORD_BYTES) throw new Error('receipt_record_too_large');
     return this.serial(() => withNativeWriterLock(this.root, async () => {
-      const prior = await this.lookup(receipt.txId);
+      const prior = await this.lookupUnlocked(receipt.txId);
       if (prior) { if (identity(prior) !== identity(receipt)) throw new Error('conflict_review'); return 'replayed'; }
-      const manifest = await this.verify();
+      const manifest = await this.verifyUnlocked();
       const file = 'segment-' + String(manifest.generation + 1).padStart(8, '0') + '-' + randomUUID() + '.ndjson';
       await publishBytes(this.root, file, record, true, this.fault, 'segment');
       const next = { version: 3, generation: manifest.generation + 1,
