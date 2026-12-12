@@ -381,13 +381,34 @@ static void async_execute(napi_env env, void *data) {
   }
 }
 
+static const char *async_kind_label(async_kind kind) {
+  switch (kind) {
+    case ASYNC_WRITE: return "write";
+    case ASYNC_READ: return "read";
+    case ASYNC_FILE_SYNC: return "file-sync";
+    case ASYNC_DIR_SYNC: return "directory-sync";
+    case ASYNC_FILE_CLOSE: return "file-close";
+    case ASYNC_DIR_CLOSE: return "directory-close";
+    case ASYNC_DIR_OPEN_CHILD: return "open-child";
+    case ASYNC_DIR_MKDIR: return "mkdir";
+    case ASYNC_DIR_CREATE: return "create-exclusive";
+    case ASYNC_DIR_OPEN_READ: return "open-read";
+    case ASYNC_DIR_PUBLISH: return "publish";
+    case ASYNC_DIR_UNLINK: return "unlink";
+    case ASYNC_DIR_RMDIR: return "rmdir";
+    case ASYNC_DIR_LIST: return "list";
+    case ASYNC_OPEN_TRUSTED: return "open-trusted-root";
+  }
+  return "unknown";
+}
+
 static void async_complete(napi_env env, napi_status status, void *data) {
   async_request *r = data;
   if (status != napi_ok && !r->rc) r->rc = ECANCELED;
   if (r->rc) {
     napi_value message, error, code;
     char text[256];
-    snprintf(text, sizeof(text), "asynchronous native operation: %s", strerror(r->rc));
+    snprintf(text, sizeof(text), "asynchronous native operation (%s): %s", async_kind_label(r->kind), strerror(r->rc));
     napi_create_string_utf8(env, text, NAPI_AUTO_LENGTH, &message);
     napi_create_error(env, NULL, message, &error);
     napi_create_string_utf8(env, errno_name(r->rc), NAPI_AUTO_LENGTH, &code);
