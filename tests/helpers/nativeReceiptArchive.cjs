@@ -419,7 +419,7 @@ class NativeReceiptArchive {
       const next = { version: 3, generation: manifest.generation + 1,
         segments: [...manifest.segments, { file, sha256: sha256(record) }],
         baseSegmentCount: manifest.version === 3 ? manifest.baseSegmentCount : 0 };
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'compact_manifest');
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'manifest');
       return 'committed';
     }));
   }
