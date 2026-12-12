@@ -167,6 +167,26 @@ test("concurrent competing manifests cannot fork the monotonic anchor at one gen
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("co-rollback of the file-backed trust state is outside this model's protection", async () => {
+  const f = await fixture();
+  try {
+    const anchorPath = path.join(f.trustDir, "monotonic-state.json");
+    const rolledBackTrustState = await readFile(anchorPath, "utf8");
+    const generation1 = await sealNextManifest(payload(1, "one"), f.trustDir);
+    await verifyAndAdvanceAnchor(generation1, f.trustDir);
+    const generation2 = await sealNextManifest(payload(2, "two"), f.trustDir);
+    await verifyAndAdvanceAnchor(generation2, f.trustDir);
+
+    // Explicitly model an attacker who can roll back BOTH the archive and the
+    // supposedly external file-backed witness. The old signed generation is
+    // then accepted, proving why production needs a non-rollbackable witness.
+    await writeFile(anchorPath, rolledBackTrustState);
+    assert.deepEqual(await verifyAndAdvanceAnchor(generation1, f.trustDir), {
+      status: "anchor_advanced", generation: 1
+    });
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("archive-local integrity data cannot replace the independent trust directory", async () => {
   const f = await fixture();
   try {
