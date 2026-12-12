@@ -44,9 +44,10 @@ async function* readRun(root, name) {
 async function createRun(root, rows, fault) {
   rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
   const name = 'verify-run-' + randomUUID() + '.tmp';
-  let file;
+  let file, created = false;
   try {
     file = await root.createExclusiveAsync(name);
+    created = true;
     const encoded = Buffer.from(rows.map(pair => JSON.stringify(pair)).join('\n') + '\n');
     await writeAll(file, encoded);
     await fault?.('after_sort_run_write');
@@ -57,16 +58,17 @@ async function createRun(root, rows, fault) {
     return name;
   } catch (error) {
     await closeQuietly(file);
-    try { await root.unlinkAsync(name); } catch {}
+    if (created) { try { await root.unlinkAsync(name); } catch {} }
     throw error;
   }
 }
 
 async function mergeRuns(root, leftName, rightName, fault) {
   const outputName = 'verify-run-' + randomUUID() + '.tmp';
-  let output, leftIterator, rightIterator;
+  let output, leftIterator, rightIterator, created = false;
   try {
     output = await root.createExclusiveAsync(outputName);
+    created = true;
     leftIterator = readRun(root, leftName)[Symbol.asyncIterator]();
     rightIterator = readRun(root, rightName)[Symbol.asyncIterator]();
     let left = await leftIterator.next(), right = await rightIterator.next();
@@ -95,7 +97,7 @@ async function mergeRuns(root, leftName, rightName, fault) {
     return outputName;
   } catch (error) {
     await closeQuietly(output);
-    try { await root.unlinkAsync(outputName); } catch {}
+    if (created) { try { await root.unlinkAsync(outputName); } catch {} }
     throw error;
   } finally {
     await leftIterator?.return?.();
