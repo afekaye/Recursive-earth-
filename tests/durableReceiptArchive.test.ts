@@ -46,6 +46,69 @@ class ReceiptConflict extends Error {
   constructor() { super("conflict_review"); }
 }
 class ArchiveIntegrityError extends Error {}
+
+function parseJsonRejectingDuplicateKeys(source: string): unknown {
+  // JSON.parse validates the grammar first, but silently keeps the last duplicate key.
+  const parsed = JSON.parse(source) as unknown;
+  let offset = 0;
+  const whitespace = () => {
+    while (offset < source.length && /[\u0009\u000a\u000d\u0020]/.test(source[offset])) offset++;
+  };
+  const parseString = (): string => {
+    const start = offset;
+    if (source[offset] !== '"') throw new ArchiveIntegrityError("json_invalid_string");
+    offset++;
+    while (offset < source.length) {
+      const char = source[offset++];
+      if (char === '"') {
+        return JSON.parse(source.slice(start, offset)) as string;
+      }
+      if (char === "\\") offset++;
+    }
+    throw new ArchiveIntegrityError("json_invalid_string");
+  };
+  const parseValue = (depth: number): void => {
+    if (depth > 64) throw new ArchiveIntegrityError("json_nesting_too_deep");
+    whitespace();
+    const char = source[offset];
+    if (char === "{") {
+      offset++;
+      whitespace();
+      const keys = new Set<string>();
+      if (source[offset] === "}") { offset++; return; }
+      while (offset < source.length) {
+        whitespace();
+        const key = parseString();
+        if (keys.has(key)) throw new ArchiveIntegrityError("duplicate_json_object_key");
+        keys.add(key);
+        whitespace();
+        offset++; // The prior JSON.parse call guarantees this is a colon.
+        parseValue(depth + 1);
+        whitespace();
+        if (source[offset] === "}") { offset++; return; }
+        offset++; // The prior JSON.parse call guarantees this is a comma.
+      }
+      throw new ArchiveIntegrityError("json_invalid_object");
+    }
+    if (char === "[") {
+      offset++;
+      whitespace();
+      if (source[offset] === "]") { offset++; return; }
+      while (offset < source.length) {
+        parseValue(depth + 1);
+        whitespace();
+        if (source[offset] === "]") { offset++; return; }
+        offset++; // The prior JSON.parse call guarantees this is a comma.
+      }
+      throw new ArchiveIntegrityError("json_invalid_array");
+    }
+    if (char === '"') { parseString(); return; }
+    while (offset < source.length && !/[\u0009\u000a\u000d\u0020,\]}]/.test(source[offset])) offset++;
+  };
+  parseValue(0);
+  whitespace();
+  return parsed;
+}
 type PositionedWriter = {
   write(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesWritten: number }>;
 };
@@ -131,7 +194,7 @@ class SyntheticReceiptArchive {
       await handle?.close();
     }
     let parsed: unknown;
-    try { parsed = JSON.parse(raw) as unknown; }
+    try { parsed = parseJsonRejectingDuplicateKeys(raw); }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
     if (!hasExactKeys(parsed, ["version", "generation", "segments"])) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
@@ -178,7 +241,7 @@ class SyntheticReceiptArchive {
       if (bytes.length > MAX_RECEIPT_RECORD_BYTES) throw new ArchiveIntegrityError("segment_record_too_large");
       if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
       let parsed: unknown;
-      try { parsed = JSON.parse(bytes.toString("utf8")) as unknown; }
+      try { parsed = parseJsonRejectingDuplicateKeys(bytes.toString("utf8")); }
       catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
       if (!hasExactKeys(parsed, RECEIPT_KEYS)) {
         throw new ArchiveIntegrityError("segment_invalid_record");
@@ -573,6 +636,37 @@ test("RAR-13: a modified segment fails closed", async () => {
     const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
     await writeFile(path.join(f.dir, manifest.segments[0].file), JSON.stringify(makeReceipt("corrupt-1", { outcome: "tampered" })) + "\n");
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("duplicate manifest object keys are rejected, including escaped-equivalent names", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("duplicate-manifest-key"));
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const raw = await readFile(manifestPath, "utf8");
+    const duplicated = raw.replace('"generation":1', '"generation":1,"gener\\u0061tion":1');
+    assert.notEqual(duplicated, raw);
+    await writeFile(manifestPath, duplicated);
+    await assert.rejects(f.archive.verify(), /duplicate_json_object_key/);
+  } finally { await f.close(); }
+});
+
+test("duplicate receipt object keys are rejected even when the segment digest is updated", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("duplicate-receipt-key");
+    await f.archive.append(receipt);
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+    const segmentPath = path.join(f.dir, manifest.segments[0].file);
+    const original = await readFile(segmentPath, "utf8");
+    const duplicated = original.replace('"txId":"duplicate-receipt-key"', '"txId":"duplicate-receipt-key","txId":"duplicate-receipt-key"');
+    assert.notEqual(duplicated, original);
+    await writeFile(segmentPath, duplicated);
+    manifest.segments[0].sha256 = digest(duplicated);
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /duplicate_json_object_key/);
   } finally { await f.close(); }
 });
 
