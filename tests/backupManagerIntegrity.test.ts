@@ -130,6 +130,7 @@ test('AT-24F: archive descriptor close failure prevents returning restored state
   const originalOpen = fs.openSync;
   const originalClose = fs.closeSync;
   let archiveFd: number | null = null;
+  let archiveOpenCount = 0;
   let injected = false;
   try {
     const manifest = createBackupBundle({
@@ -142,7 +143,12 @@ test('AT-24F: archive descriptor close failure prevents returning restored state
     const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((filePath: fs.PathLike, ...args: unknown[]) => {
       const fd = (originalOpen as (...inner: unknown[]) => number)(filePath, ...args);
-      if (String(filePath) === archivePath) archiveFd = fd;
+      if (String(filePath) === archivePath) {
+        archiveOpenCount += 1;
+        // The verifier opens the archive internally first; capture only the
+        // second open, performed by readVerifiedBackupState itself.
+        if (archiveOpenCount === 2) archiveFd = fd;
+      }
       return fd;
     }) as typeof fs.openSync;
     (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = ((fd: number) => {
