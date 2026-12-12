@@ -69,9 +69,11 @@ try {
   const asyncChildRead = await asyncChild.openReadAsync('published.dat');
   assert.equal((await asyncChildRead.readAsync(128)).toString(), asyncStageBytes.toString());
   await asyncChildRead.closeAsync();
+  await assert.rejects(asyncChildRead.readAsync(1), { code: 'EBADF' });
   await asyncChild.unlinkAsync('published.dat');
   await asyncChild.syncAsync();
   await asyncChild.closeAsync();
+  await assert.rejects(asyncChild.listAsync(), { code: 'EBADF' });
   await asyncRoot.rmdirAsync('async-child');
   await asyncRoot.closeAsync();
 
