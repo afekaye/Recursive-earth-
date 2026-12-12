@@ -23,7 +23,7 @@ type Receipt = {
 };
 type SegmentRef = { file: string; sha256: string };
 type Manifest = { version: 2; generation: number; segments: SegmentRef[] };
-type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "diskFullDuringSegmentWrite";
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -499,9 +499,21 @@ class SyntheticReceiptArchive {
           if (existingDigest !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_name_collision");
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          await this.copySegment(sourceFile, destination, ref.sha256);
+          // Never copy into the authoritative segment name. A crash during copy
+          // leaves only an unreferenced temporary file; a retry uses a fresh temp.
+          const temp = path.join(this.dir, `.restore-${randomUUID()}.tmp`);
+          await this.copySegment(sourceFile, temp, ref.sha256);
+          const copiedDigest = await this.digestFile(temp);
+          if (copiedDigest !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_digest_mismatch");
+          await rename(temp, destination);
+          this.options.fault?.("afterRestoreSegmentRename");
+          this.options.fault?.("beforeRestoreSegmentDirectorySync");
+          await this.syncDirectory();
+          this.options.fault?.("afterRestoreSegmentDirectorySync");
         }
       }
+      // Manifest publication is last: every referenced segment is complete,
+      // flushed, renamed into place, and its directory entry has been synced.
       await this.publishManifest(backupManifest);
       this.cache.clear();
       this.cacheSize = 0;
@@ -611,6 +623,70 @@ async function fixture(options: ArchiveOptions = {}) {
   await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
   return { dir, archive, close: () => rm(dir, { recursive: true, force: true }) };
 }
+
+test("restore interrupted during a partial segment copy leaves no authoritative partial filename and retries cleanly", async () => {
+  const source = await fixture();
+  const target = await fixture({
+    fault: point => {
+      if (point === "afterSegmentPartialWrite") throw new Error("restore_partial_copy_crash");
+    }
+  });
+  try {
+    await source.archive.append(makeReceipt("restore-partial-1"));
+    await source.archive.exportBackup(path.join(source.dir, "backup"));
+    const backupDir = path.join(source.dir, "backup");
+    await assert.rejects(
+      target.archive.restoreBackup(backupDir),
+      /restore_partial_copy_crash/
+    );
+    const sourceManifest = JSON.parse(await readFile(path.join(backupDir, "manifest.json"), "utf8")) as Manifest;
+    const finalSegment = path.join(target.dir, sourceManifest.segments[0].file);
+    await assert.rejects(access(finalSegment), { code: "ENOENT" });
+    const unchanged = JSON.parse(await readFile(path.join(target.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(unchanged.generation, 0);
+    assert.equal(unchanged.segments.length, 0);
+
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    await restarted.restoreBackup(backupDir);
+    assert.deepEqual(await restarted.lookup("restore-partial-1"), makeReceipt("restore-partial-1"));
+    const verified = await restarted.verify();
+    assert.equal(verified.generation, sourceManifest.generation);
+    assert.equal(verified.segments.length, sourceManifest.segments.length);
+  } finally {
+    await source.close();
+    await target.close();
+  }
+});
+
+test("restore interrupted after segment rename keeps manifest authoritative and retry is idempotent", async () => {
+  const source = await fixture();
+  const target = await fixture({
+    fault: point => {
+      if (point === "afterRestoreSegmentRename") throw new Error("restore_after_segment_rename_crash");
+    }
+  });
+  try {
+    await source.archive.append(makeReceipt("restore-renamed-1"));
+    const backupDir = path.join(source.dir, "backup");
+    await source.archive.exportBackup(backupDir);
+    await assert.rejects(target.archive.restoreBackup(backupDir), /restore_after_segment_rename_crash/);
+
+    const backupManifest = JSON.parse(await readFile(path.join(backupDir, "manifest.json"), "utf8")) as Manifest;
+    const targetManifest = JSON.parse(await readFile(path.join(target.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(targetManifest.generation, 0);
+    assert.equal(targetManifest.segments.length, 0);
+    assert.equal(await new SyntheticReceiptArchive(target.dir).lookup("restore-renamed-1"), undefined);
+    const orphanPath = path.join(target.dir, backupManifest.segments[0].file);
+    const orphanBytes = await readFile(orphanPath);
+    assert.equal(digest(orphanBytes), backupManifest.segments[0].sha256);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    await restarted.restoreBackup(backupDir);
+    assert.deepEqual(await restarted.lookup("restore-renamed-1"), makeReceipt("restore-renamed-1"));
+  } finally {
+    await source.close();
+    await target.close();
+  }
+});
 
 test("RAR-04: segment renamed before manifest is an orphan, not a committed receipt", async () => {
   const f = await fixture({ fault: point => { if (point === "afterSegmentRename") throw new Error("simulated_crash"); } });
