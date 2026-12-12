@@ -51,6 +51,12 @@ Additional candidates/constraints reviewed:
 - **`fs-ext` remains a POSIX-oriented alternative.** Its own package notes native compilation and warns that `flock` does not lock over NFS; it recommends `fcntl` only where the Linux server supports it. This rules out assuming the same behavior on arbitrary network storage. See [fs-ext package documentation](https://www.npmjs.com/package/fs-ext).
 - **Kernel locks are advisory and inode-bound.** Linux `flock` associates a lock with an open file description and releases it when all associated descriptors close. But processes must cooperate, and path replacement can cause a later opener to reach a different inode. Keep the lock file in a private directory whose ownership and permissions are established at setup; disallow untrusted writers to that directory. See [Linux flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html).
 
+## Recursive Earth deployment context
+
+The previously recorded project context does not establish a production server OS or filesystem. The intended Netlify project `recursive-earth-app` was reported empty/unconfigured, with no verified live production worker or active deployment; the earlier Express backend and Supabase runtime direction do not establish the filesystem semantics of a deployed receipt archive. Android verification is planned, but Android client support does not imply that the server archive runs on Android/Termux.
+
+Therefore, **do not select a production lock implementation from the Ubuntu CI lane alone**. First establish where the receipt archive will physically reside and which process model accesses it. If the eventual architecture stores authoritative receipts in Supabase rather than a shared local file, a local file lock may be the wrong coordination primitive entirely; the authoritative database transaction/uniqueness/locking contract would need separate design and approval. No SQL or Supabase changes are part of this qualification task.
+
 ## Platform decision
 
 Current evidence supports only this statement: **the prototype test suite is exercised in Ubuntu GitHub Actions under Bun**. It does not tell us whether the deployed server is Linux, Windows, macOS, container-local, or using a network filesystem. Until deployment constraints are confirmed, the adapter must not claim portability. The first spike may target Linux local filesystems only, but must be labeled as such and must not be wired into production callers.
