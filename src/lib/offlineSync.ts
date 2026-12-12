@@ -284,6 +284,66 @@ export function validateOfflineReconcileResults(
   return { ok: true, results: results as OfflineReconcileResult[] };
 }
 
+
+export interface OfflineAcknowledgementStorage {
+  clear(id: string): Promise<void>;
+  update(mutation: OfflineMutation): Promise<void>;
+}
+
+export type OfflineAcknowledgementPersistence =
+  | { ok: true; completedIds: string[]; remainingIds: [] }
+  | { ok: false; completedIds: string[]; remainingIds: string[]; failedId: string; message: string };
+
+/**
+ * Apply validated acknowledgements sequentially. Each IndexedDB operation is
+ * its own durable transaction; if one fails, report exactly which queue items
+ * were processed and leave the rest available for idempotent server replay.
+ */
+export async function persistOfflineAcknowledgements(
+  queued: OfflineMutation[],
+  results: OfflineReconcileResult[],
+  storage: OfflineAcknowledgementStorage
+): Promise<OfflineAcknowledgementPersistence> {
+  const byId = new Map(queued.map((mutation) => [mutation.id, mutation]));
+  const completedIds: string[] = [];
+  for (const item of results) {
+    const original = byId.get(item.id);
+    if (!original) {
+      return {
+        ok: false,
+        completedIds,
+        remainingIds: queued.filter((mutation) => !completedIds.includes(mutation.id)).map((mutation) => mutation.id),
+        failedId: item.id,
+        message: 'Acknowledgement no longer matches a queued mutation.',
+      };
+    }
+    try {
+      if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
+        await storage.clear(item.id);
+      } else if (item.status === 'conflict_review') {
+        await storage.update({ ...original, status: 'conflict_review', last_error: item.message });
+      } else {
+        await storage.update({
+          ...original,
+          retry_count: (original.retry_count || 0) + 1,
+          status: 'retry_required',
+          last_error: item.message,
+        });
+      }
+      completedIds.push(item.id);
+    } catch (error) {
+      return {
+        ok: false,
+        completedIds,
+        remainingIds: queued.filter((mutation) => !completedIds.includes(mutation.id)).map((mutation) => mutation.id),
+        failedId: item.id,
+        message: error instanceof Error ? error.message : 'IndexedDB acknowledgement cleanup failed.',
+      };
+    }
+  }
+  return { ok: true, completedIds, remainingIds: [] };
+}
+
 export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
   try {
     const mutations = await withOfflineDb((db) =>
