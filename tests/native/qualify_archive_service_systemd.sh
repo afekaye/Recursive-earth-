@@ -105,6 +105,7 @@ LimitNOFILE=128
 KillMode=control-group
 Restart=no
 TimeoutStopSec=30s
+Environment=NODE_OPTIONS=--jitless
 Environment=RE_ARCHIVE_ROOT=/var/lib/$state_name
 Environment=RE_ARCHIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
 Environment=RE_ARCHIVE_ACCEPTOR_ADDON=$install_dir/native/native_archive_acceptor.node
