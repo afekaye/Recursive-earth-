@@ -2160,3 +2160,24 @@ test("ARCHIVE-BACKUP-04: interrupted restore after multiple segment renames retr
     }
   } finally { await source.close(); await target.close(); }
 });
+
+
+test("ARCHIVE-BACKUP-05: interrupted backup-manifest write removes only its temporary file and can retry", async () => {
+  let armed = false;
+  const source = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => { if (armed && point === "afterManifestPartialWrite") throw new Error("backup_manifest_partial_write"); }
+  });
+  const backupDir = path.join(source.dir, "manifest-write-backup");
+  try {
+    for (let i = 0; i < 5; i++) await source.archive.append(makeReceipt("backup-manifest-write-" + i));
+    await source.archive.compact();
+    armed = true;
+    await assert.rejects(source.archive.exportBackup(backupDir), /backup_manifest_partial_write/);
+    await assert.rejects(access(path.join(backupDir, "manifest.json")), { code: "ENOENT" });
+    assert.equal((await readdir(backupDir)).some(name => name.startsWith(".manifest-")), false);
+    armed = false;
+    await source.archive.exportBackup(backupDir);
+    assert.equal((await new SyntheticReceiptArchive(backupDir).verify()).segments.length, 3);
+  } finally { await source.close(); }
+});
