@@ -444,12 +444,20 @@ test('DA-007: missing, duplicated, reordered, or tampered audit events stop arch
 
   const tamperedReceipt = clone(events);
   tamperedReceipt[0].receipt.actor_id = 'actor-forged';
+  {
+    const { digest: _oldDigest, ...unsigned } = tamperedReceipt[0];
+    tamperedReceipt[0].digest = eventDigest(unsigned);
+  }
   assert.throws(
     () => rebuildLocalArchive(checkpoint, tamperedReceipt),
     /receipt actor must match event/,
   );
   const tamperedAudit = clone(events);
   tamperedAudit[0].audit.sequence = 999;
+  {
+    const { digest: _oldDigest, ...unsigned } = tamperedAudit[0];
+    tamperedAudit[0].digest = eventDigest(unsigned);
+  }
   assert.throws(
     () => rebuildLocalArchive(checkpoint, tamperedAudit),
     /audit sequence must match event/,
