@@ -80,6 +80,7 @@ test('store reports a mixed batch when one mutation cannot persist and a later m
       makeMutation('failed-first', 'Failed First'),
       makeMutation('committed-second', 'Committed Second'),
     ], owner);
+    process.stderr.write('[offline-reconcile-store-result] ' + JSON.stringify(result) + '\\n');
     assert.equal(result.persistence_failed, true, JSON.stringify(result));
     assert.equal(result.results[0].status, 'error');
     assert.equal(result.results[0].persistence_failed, true);
