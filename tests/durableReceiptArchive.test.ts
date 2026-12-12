@@ -162,6 +162,7 @@ async function openRegularFileNoFollow(file: string) {
 class SyntheticReceiptArchive {
   private cache = new Map<string, { receipt: Receipt; bytes: number }>();
   private cacheSize = 0;
+  private cacheManifestFingerprint?: string;
   private tail: Promise<unknown> = Promise.resolve();
   private readonly maxEntries: number;
   private readonly maxBytes: number;
@@ -397,6 +398,12 @@ class SyntheticReceiptArchive {
   async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
     // Cache is only an optimization: it must never mask a missing or corrupt archive.
     const manifest = await this.verify();
+    const manifestFingerprint = digest(JSON.stringify(manifest));
+    if (this.cacheManifestFingerprint !== manifestFingerprint) {
+      this.cache.clear();
+      this.cacheSize = 0;
+      this.cacheManifestFingerprint = manifestFingerprint;
+    }
     const cached = this.cache.get(txId);
     if (cached) {
       this.cache.delete(txId);
@@ -450,6 +457,7 @@ class SyntheticReceiptArchive {
         segments: [...manifest.segments, { file, sha256: digest(segmentBytes) }]
       };
       await this.publishManifest(next);
+      this.cacheManifestFingerprint = digest(JSON.stringify(next));
       this.cachePut(receipt);
       if (next.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) await this.compactUnlocked();
       return "committed";
@@ -655,6 +663,54 @@ test("restore interrupted during a partial segment copy leaves no authoritative 
   } finally {
     await source.close();
     await target.close();
+  }
+});
+
+test("a separate archive instance invalidates cached receipts after restore changes the manifest", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-cache-peer-"));
+  try {
+    await target.archive.append(makeReceipt("restore-cache-old-only"));
+    const staleView = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await staleView.lookup("restore-cache-old-only"), makeReceipt("restore-cache-old-only"));
+
+    await source.archive.append(makeReceipt("restore-cache-new-1"));
+    await source.archive.append(makeReceipt("restore-cache-new-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.restoreBackup(backup);
+
+    assert.equal(await staleView.lookup("restore-cache-old-only"), undefined);
+    assert.deepEqual(await staleView.lookup("restore-cache-new-1"), makeReceipt("restore-cache-new-1"));
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("same-instance cache is invalidated when restore manifest rename succeeds but acknowledgement is lost", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-cache-ambiguous-"));
+  let injected = false;
+  try {
+    await target.archive.append(makeReceipt("restore-cache-ambiguous-old"));
+    await source.archive.append(makeReceipt("restore-cache-ambiguous-new-1"));
+    await source.archive.append(makeReceipt("restore-cache-ambiguous-new-2"));
+    await source.archive.exportBackup(backup);
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => {
+        if (point === "afterManifestRename" && !injected) {
+          injected = true;
+          throw new Error("restore_cache_manifest_ack_lost");
+        }
+      }
+    });
+    assert.deepEqual(await failing.lookup("restore-cache-ambiguous-old"), makeReceipt("restore-cache-ambiguous-old"));
+    await assert.rejects(failing.restoreBackup(backup), /restore_cache_manifest_ack_lost/);
+    assert.equal(await failing.lookup("restore-cache-ambiguous-old"), undefined);
+    assert.deepEqual(await failing.lookup("restore-cache-ambiguous-new-1"), makeReceipt("restore-cache-ambiguous-new-1"));
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
   }
 });
 
