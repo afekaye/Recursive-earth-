@@ -168,3 +168,23 @@ test('RP-006: concurrent duplicate preparations serialize and only one may appen
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('RP-007: malformed append input is rejected before it can poison the journal', async () => {
+  const f = fixture();
+  try {
+    await assert.rejects(
+      f.journal.append({
+        transaction_id: 'rp-007-tx',
+        actor_id: 'synthetic-actor',
+        request_fingerprint: 'not-a-sha256-digest',
+        status: 'PREPARED',
+      }),
+      /request_fingerprint must be/
+    );
+    assert.equal(fs.existsSync(f.file), false, 'invalid input must not create a journal file');
+    assert.equal((await f.journal.verify()).head_sequence, 0);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
