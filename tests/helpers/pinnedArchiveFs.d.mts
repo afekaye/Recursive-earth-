@@ -13,6 +13,12 @@ export interface PinnedDirectory {
 }
 
 export interface TrustedDirectoryChainOptions {
+  beforeComponentOpen?: (details: {
+    component: string;
+    index: number;
+    parentDev: number;
+    parentIno: number;
+  }) => Promise<void> | void;
   afterComponentOpen?: (details: {
     component: string;
     index: number;
