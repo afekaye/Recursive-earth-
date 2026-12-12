@@ -601,6 +601,7 @@ class NativeReceiptArchive {
       const recovered = [];
       for (const name of candidates) {
         const workspace = await this.root.openChildAsync(name);
+        workspace.assertPrivate();
         let removed = 0;
         try {
           const entries = await workspace.listAsync();
