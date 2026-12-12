@@ -89,6 +89,17 @@ static void dir_release(re_dir *dir) {
   pthread_mutex_unlock(&dir->mutex);
 }
 
+int re_dir_assert_private(re_dir *dir) {
+  int fd = -1;
+  int rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  struct stat st;
+  if (fstat(fd, &st) < 0) rc = errno;
+  else if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) rc = EPERM;
+  dir_release(dir);
+  return rc;
+}
+
 static int file_acquire(re_file *file, int *fd) {
   if (!file || !fd) return EINVAL;
   int rc = pthread_mutex_lock(&file->mutex);
