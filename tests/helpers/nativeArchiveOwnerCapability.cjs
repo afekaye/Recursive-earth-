@@ -73,6 +73,7 @@ function verifyOwnerCapability(capability, publicKeyInput, expected, nowMs = Dat
     fail('owner_capability_invalid_payload');
   }
   if (payload.version !== 1 || !NONCE_RE.test(payload.nonce || '') ||
+      canonicalPayload(payload) !== JSON.stringify(payload) ||
       typeof payload.issuedAt !== 'string' || typeof payload.expiresAt !== 'string' ||
       payload.operation !== 'archive.verify' || payload.storageDomain !== 'receipt-archive' ||
       typeof payload.archiveId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(payload.archiveId) ||
@@ -83,6 +84,8 @@ function verifyOwnerCapability(capability, publicKeyInput, expected, nowMs = Dat
   const issuedAt = Date.parse(payload.issuedAt);
   const expiresAt = Date.parse(payload.expiresAt);
   if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
+      new Date(issuedAt).toISOString() !== payload.issuedAt ||
+      new Date(expiresAt).toISOString() !== payload.expiresAt ||
       issuedAt > nowMs + 30_000 || expiresAt <= nowMs ||
       expiresAt <= issuedAt || expiresAt - issuedAt > 60_000) {
     fail('owner_capability_expired_or_invalid_time');
@@ -152,6 +155,7 @@ async function readCapabilityLedger(directory) {
     let parsed;
     try { parsed = JSON.parse(bytes.toString('utf8')); }
     catch { return { status: 'invalid_record_json', records }; }
+    if (bytes.toString('utf8') !== JSON.stringify(parsed) + '\\n') return { status: 'noncanonical_record', records };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
         Object.keys(parsed).length !== RECORD_KEYS.length ||
         RECORD_KEYS.some(key => !Object.hasOwn(parsed, key)) ||
