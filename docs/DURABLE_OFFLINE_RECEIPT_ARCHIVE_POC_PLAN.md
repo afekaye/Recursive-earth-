@@ -206,3 +206,19 @@ Exact-head verification for commit `8e0282ef84c4479f460e526f1e7098f45dca1e1d`, A
 - The three `PDR` experiments and two `PATH-RACE` exploit tests all passed as expected.
 
 No production lock/archive code was changed by this qualification. The demonstrated lock-cleanup issue remains open and must be fixed in the isolated prototype before any claim of parent-directory race resistance. No production integration, SQL/Supabase changes, deployment, merge, protected-root changes, or `re_descendants` changes were made.
+
+
+### 0D follow-up — pinned lock-directory operations
+
+The isolated test-only `withReceiptWriterLock` helper has now been changed to open and identity-check the supplied archive directory, then route lock creation, owner-file access, and cleanup through `/proc/self/fd/<directory-fd>/`. It fails closed when Linux/procfs pinning is unavailable; it no longer falls back to the mutable archive pathname. The lock helper still assumes the supplied archive directory's ancestor chain is trusted at the point the directory handle is opened.
+
+The race tests now separate the vulnerable algorithm from the mitigation regression:
+- `PATH-RACE-01` reproduces the old path-based cleanup algorithm and proves it can delete an outside lock directory after parent substitution.
+- `PATH-RACE-03` performs the same parent substitution while using the pinned helper and proves the outside sentinel survives, the lock work completes, and cleanup removes the lock from the displaced original archive directory.
+- `PATH-RACE-02` and `PDR-01` through `PDR-03` continue to demonstrate leaf-only no-follow limits, pinned directory behavior, and the requirement that every sensitive operation use the pinned reference.
+
+Exact-head verification for commit `4a8c62f81f1b63fa5d3d7615bb5419a2da9718ad`, Actions run [#48970975969](https://github.com/afekaye/Recursive-earth-/actions/runs/48970975969):
+- **283 passed, 0 failed, 0 skipped**.
+- All four CI jobs passed: persistence/authorization tests, production build, server/test TypeScript validation, and canonical application/server TypeScript validation.
+
+Qualification limits remain: this is a Linux/procfs-specific test helper, not a portable `openat`/directory-capability abstraction. It does not yet pin the full ancestor chain before the archive directory is opened, nor does it protect against an attacker who can replace children inside the pinned archive directory. Windows, Android variants without accessible procfs, macOS, network filesystems, and other filesystem/mount configurations remain unqualified. The archive implementation's other path-based reads, writes, renames, deletes, restore operations, and directory syncs have not been converted to this pinned-directory model. Therefore parent-directory race resistance is demonstrated only for this isolated lock-helper path, not for the receipt archive as a whole.
