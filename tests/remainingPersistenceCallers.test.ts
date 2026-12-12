@@ -565,6 +565,19 @@ test('AT-126: external-sharing permission denial remains fail-closed when its au
 });
 
 
+test('AT-160: session revocation exposes durable write failure separately from invalid session state', () => {
+  const f = fixture();
+  try {
+    const sid = 'at-160-session-revocation';
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.revokeSessionWithOutcome(sid));
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.deepEqual(attempt.result, { ok: false, persistenceFailed: true });
+    assert.equal(f.store.isSessionRevoked(sid), false, 'failed durable revocation must leave session active');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('AT-127: failed session revocation preserves active session state and recovery files', () => {
   const f = fixture();
   try {
@@ -963,15 +976,36 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result?.active, true, 'failed expiry persistence must not lift the active restriction');
     assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+    assert.equal(
+      f.store.getIpProtectionSnapshot().active_isolations.some((item) => item.actor_key === actorKey),
+      true,
+      'an expired-but-still-active restriction must remain visible until expiry is durably committed'
+    );
     assert.ok(
       internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
       'the expiry persistence failure must remain visible in memory'
     );
-    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.equal(
+      internals.state.audit_logs.some(
+        (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && (entry as { resource_id?: string }).resource_id === actorKey
+      ),
+      false,
+      'a failed expiry must not leave behind an audit claiming the restriction was released'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed expiry must preserve primary bytes before restart');
     assert.deepEqual(
       fs.readFileSync(`${f.dataFile}.last-good`),
       beforeLastGood,
-      'last-good state must remain byte-for-byte unchanged'
+      'failed expiry must preserve last-good bytes before restart'
+    );
+    const restarted = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    });
+    assert.equal(
+      restarted.getIpProtectionSnapshot().active_isolations.some((item) => item.actor_key === actorKey),
+      true,
+      'restart must load the still-active restriction from the durable state'
     );
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
@@ -1465,3 +1499,312 @@ test('AT-155: Owner claim aborts before credential mutation when mandatory pre-o
   }
 });
 
+
+
+test('AT-156: failed incident commit rolls back audit, automatic isolation, and anomaly-monitor history as one transaction', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-156-actor';
+    const actorEmail = 'at-156@example.invalid';
+    const input = {
+      category: 'api_enumeration' as const,
+      severity: 'warning' as const,
+      actor_id: actorKey,
+      actor_email: actorEmail,
+      source_ip: '192.0.2.156',
+      endpoint: '/api/at-156-probe',
+      details: 'Synthetic anomaly transaction boundary test.',
+      action_taken: 'rate_limited_429' as const,
+      trackAnomaly: true,
+    };
+
+    for (let index = 0; index < 14; index += 1) {
+      const committed = f.store.recordSecurityIncident(input);
+      assert.equal(committed.persistenceFailed, undefined, 'the first fourteen probes must commit');
+      assert.equal(committed.temporaryIsolationApplied, false);
+    }
+
+    const internals = f.store as unknown as {
+      state: {
+        security_incidents: Array<{ id: string; category: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+        actor_isolations: Record<string, { active: boolean; reason?: string }>;
+      };
+    };
+    const beforeIncidentIds = internals.state.security_incidents.map((item) => item.id);
+    const beforeSecurityAuditIds = internals.state.audit_logs
+      .filter((item) => item.event_type === 'SEC_API_ENUMERATION')
+      .map((item) => item.resource_id);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+
+    const failed = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.recordSecurityIncident(input)
+    );
+
+    assert.equal(failed.injected, true, 'the automatic-isolation transaction must reach the injected disk failure');
+    assert.equal(failed.result.persistenceFailed, true);
+    assert.equal(failed.result.temporaryIsolationApplied, false, 'uncommitted isolation must not be reported as applied');
+    assert.deepEqual(
+      internals.state.security_incidents.map((item) => item.id),
+      beforeIncidentIds,
+      'the incident must roll back with the failed transaction'
+    );
+    assert.deepEqual(
+      internals.state.audit_logs
+        .filter((item) => item.event_type === 'SEC_API_ENUMERATION')
+        .map((item) => item.resource_id),
+      beforeSecurityAuditIds,
+      'the incident audit must roll back with the failed transaction'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the failed write diagnostic may remain, but the incident audit must not'
+    );
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, undefined);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed transaction must preserve primary bytes');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'failed transaction must preserve last-good bytes');
+
+    const retry = f.store.recordSecurityIncident(input);
+    assert.equal(retry.persistenceFailed, undefined, 'the retried threshold probe must commit');
+    assert.equal(retry.temporaryIsolationApplied, true, 'monitor history must roll back so this remains the fifteenth probe');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+    assert.match(
+      internals.state.actor_isolations[actorKey]?.reason || '',
+      /15 suspicious probes/,
+      'the failed threshold increment must be rolled back before the successful retry'
+    );
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      security_incidents: Array<{ id: string }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      actor_isolations: Record<string, { active: boolean }>;
+    };
+    const committedIncident = diskState.security_incidents[0];
+    assert.ok(committedIncident, 'the incident must be present in the committed state');
+    assert.equal(
+      diskState.audit_logs.some((entry) => entry.event_type === 'SEC_API_ENUMERATION' && entry.resource_id === committedIncident.id),
+      true,
+      'the incident audit must share the same durable commit'
+    );
+    assert.equal(diskState.actor_isolations[actorKey]?.active, true, 'automatic isolation must share the same durable commit');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-157: successful isolation expiry commits the release and its audit together', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-157-expired-actor';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-157@example.invalid',
+      reason: 'Synthetic successful-expiry fixture',
+      isolated_until: new Date(Date.now() - 60_000).toISOString(),
+      strike_count: 1,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'expired active isolation must be durably seeded');
+
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null, 'successfully committed expiry must release the isolation');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, false);
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      actor_isolations: Record<string, { active: boolean }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+    };
+    assert.equal(diskState.actor_isolations[actorKey]?.active, false, 'release must be present in durable state');
+    assert.equal(
+      diskState.audit_logs.some((entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey),
+      true,
+      'expiry audit must be present in the same durable state commit'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-158: isolation expiry is idempotent across repeated lookups and store restart', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-158-expired-actor';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-158@example.invalid',
+      reason: 'Synthetic idempotent-expiry fixture',
+      isolated_until: new Date(Date.now() - 60_000).toISOString(),
+      strike_count: 1,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'expired active isolation must be durably seeded');
+
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null);
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null, 'repeated lookup must remain released');
+    const expiryAudits = () => internals.state.audit_logs.filter(
+      (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey
+    );
+    assert.equal(expiryAudits().length, 1, 'repeated lookup must not duplicate the expiry audit');
+
+    const restarted = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    });
+    assert.equal(restarted.getActiveActorIsolation(actorKey), null, 'restart must preserve the committed release');
+    const restartedInternals = restarted as unknown as {
+      state: { audit_logs: Array<{ event_type: string; resource_id: string | null }> };
+    };
+    assert.equal(
+      restartedInternals.state.audit_logs.filter(
+        (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey
+      ).length,
+      1,
+      'restart must retain exactly one durable expiry audit'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-159: same-actor security-event burst preserves every incident and matching audit', async () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-159-burst-actor';
+    const total = 24;
+    const input = (index: number) => ({
+      category: 'api_enumeration' as const,
+      severity: 'warning' as const,
+      actor_id: actorKey,
+      actor_email: 'at-159@example.invalid',
+      source_ip: '192.0.2.159',
+      endpoint: `/api/at-159-probe/${index}`,
+      details: `Synthetic burst event ${index}`,
+      action_taken: 'rate_limited_429' as const,
+      trackAnomaly: true,
+    });
+
+    const outcomes = await Promise.all(
+      Array.from({ length: total }, (_, index) => Promise.resolve().then(() => f.store.recordSecurityIncident(input(index))))
+    );
+    assert.equal(outcomes.length, total);
+    assert.equal(outcomes.every((outcome) => outcome.persistenceFailed !== true), true);
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      security_incidents: Array<{ id: string; endpoint: string }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      actor_isolations: Record<string, { active: boolean; strike_count: number }>;
+    };
+    const incidentIds = new Set(diskState.security_incidents.map((item) => item.id));
+    const burstIncidents = diskState.security_incidents.filter((item) => item.endpoint.startsWith('/api/at-159-probe/'));
+    const burstAudits = diskState.audit_logs.filter(
+      (item) => item.event_type === 'SEC_API_ENUMERATION' && item.resource_id !== null && incidentIds.has(item.resource_id)
+    ).filter((item) => {
+      const incident = burstIncidents.find((candidate) => candidate.id === item.resource_id);
+      return Boolean(incident);
+    });
+
+    assert.equal(burstIncidents.length, total, 'every successful burst event must survive the durable commit sequence');
+    assert.equal(burstAudits.length, total, 'every burst incident must have exactly one corresponding durable audit');
+    assert.equal(new Set(burstAudits.map((item) => item.resource_id)).size, total, 'audits must map one-to-one to incidents');
+    assert.equal(diskState.actor_isolations[actorKey]?.active, true, 'threshold isolation must remain committed for the shared actor');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-161: checkpoint restore commit failure is explicitly classified as persistence failure', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const created = f.store.createEcosystemCheckpoint('positive', 'AT-161 durable restore fixture', owner);
+    assert.equal(created.ok, true, 'synthetic checkpoint must be durably created before failure injection');
+    assert.ok(created.checkpoint);
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; version: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const beforeDescendants = structuredClone(internals.state.descendants);
+    let beforePrimary = Buffer.alloc(0);
+    let beforeLastGood = Buffer.alloc(0);
+    const originalRename = fs.renameSync;
+    let commitFailureArmed = false;
+    let injected = false;
+    const storeInternals = f.store as unknown as {
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    const originalCreateBackup = storeInternals.createPreOperationBackup.bind(f.store);
+    storeInternals.createPreOperationBackup = (...args: unknown[]) => {
+      const backup = originalCreateBackup(...args);
+      assert.ok(backup, 'mandatory pre-operation backup must succeed before injecting the restore commit failure');
+      beforePrimary = fs.readFileSync(f.dataFile);
+      beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+      commitFailureArmed = true;
+      return backup;
+    };
+    let attempt: ReturnType<typeof f.store.restoreEcosystemCheckpoint>;
+    try {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+        if (commitFailureArmed && !injected && String(newPath) === f.dataFile) {
+          injected = true;
+          const error = new Error('Injected checkpoint restore state commit failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalRename(oldPath, newPath);
+      }) as typeof fs.renameSync;
+      attempt = f.store.restoreEcosystemCheckpoint(created.checkpoint!.id, owner);
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    }
+
+    assert.equal(injected, true, 'restore must reach the injected primary-state commit failure');
+    assert.ok(beforePrimary.length > 0, 'post-backup primary baseline must be captured');
+    assert.ok(beforeLastGood.length > 0, 'post-backup last-good baseline must be captured');
+    assert.equal(attempt!.ok, false);
+    assert.equal(attempt!.status_code, 503, 'durable commit failure must not be reported as a business conflict');
+    assert.equal(attempt!.persistenceFailed, true, 'restore outcome must explicitly identify failed persistence');
+    assert.deepEqual(internals.state.descendants, beforeDescendants, 'failed restore must roll back descendant state');
+    assert.equal(
+      internals.state.audit_logs.some(
+        (entry) => entry.event_type === 'ECOSYSTEM_CHECKPOINT_RESTORED' && entry.resource_id === created.checkpoint!.id
+      ),
+      false,
+      'uncommitted restore audit must not survive rollback'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed restore must preserve primary bytes');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'failed restore must preserve last-good bytes');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});

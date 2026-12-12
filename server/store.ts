@@ -3027,8 +3027,12 @@ export class RecursiveEarthStore {
   }
 
   public revokeSession(sid: string): boolean {
-    if (!sid.trim()) return false;
-    if (this.state.revoked_session_ids.includes(sid)) return true;
+    return this.revokeSessionWithOutcome(sid).ok;
+  }
+
+  public revokeSessionWithOutcome(sid: string): { ok: boolean; persistenceFailed?: boolean } {
+    if (!sid.trim()) return { ok: false };
+    if (this.state.revoked_session_ids.includes(sid)) return { ok: true };
 
     const previousState = structuredClone(this.state);
     this.state.revoked_session_ids.push(sid);
@@ -3043,9 +3047,9 @@ export class RecursiveEarthStore {
         this.state.audit_logs.unshift(failureAudit);
         this.enforceAuditRetentionWithArchival(this.state);
       }
-      return false;
+      return { ok: false, persistenceFailed: true };
     }
-    return true;
+    return { ok: true };
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
@@ -5597,7 +5601,7 @@ export class RecursiveEarthStore {
   public updateAntiRePolicy(
     patch: Partial<AntiReverseEngineeringPolicy>,
     actor: EcosystemUser
-  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string } {
+  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string; persistenceFailed?: boolean } {
     const previousState = structuredClone(this.state);
     const current = this.getAntiRePolicy();
     const next: AntiReverseEngineeringPolicy = {
@@ -5650,6 +5654,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Anti-RE policy update was not committed to durable storage.',
       };
     }
@@ -5801,12 +5806,23 @@ export class RecursiveEarthStore {
     if (new Date(entry.isolated_until).getTime() <= Date.now()) {
       const previousState = structuredClone(this.state);
       entry.active = false;
+      const expiryAudit = this.pushAuditNoPersist(this.state, {
+        actor_id: null,
+        actor_email: entry.actor_email,
+        event_type: 'ACTOR_ISOLATION_EXPIRED',
+        severity: 'info',
+        resource_type: 'ip_protection',
+        resource_id: actorKey,
+        outcome: 'allowed',
+        details: `Temporary actor isolation expired and was durably released for actor key ${actorKey}.`,
+      });
       if (!this.persistToDisk()) {
         this.restoreStateAfterFailedPersistence(previousState);
-        // Expiry is not effective until durably committed: retain the active
-        // isolation so a transient disk failure cannot silently lift a restriction.
+        // Expiry and its audit are one transaction. Neither may take effect
+        // until the durable state write succeeds.
         return this.state.actor_isolations?.[actorKey] || entry;
       }
+      void syncAuditLogToSupabase(expiryAudit);
       return null;
     }
     return entry;
@@ -5887,10 +5903,14 @@ export class RecursiveEarthStore {
 
     let anomalyTriggeredRateLimit = false;
     let temporaryIsolationApplied = false;
+    let anomalyActorKey: string | null = null;
+    let previousAnomalyHistory: number[] | null = null;
 
     const policy = this.getAntiRePolicy();
     if (params.trackAnomaly && params.actor_email !== this.state.owner_email) {
       const actorKey = params.actor_id || `ip:${params.source_ip}`;
+      anomalyActorKey = actorKey;
+      previousAnomalyHistory = this.anomalyMonitor.snapshotSuspiciousProbeHistory(actorKey);
       const res = this.anomalyMonitor.recordSuspiciousProbe(
         actorKey,
         policy.enumeration_threshold_rpm
@@ -5929,9 +5949,12 @@ export class RecursiveEarthStore {
 
     if (!this.persistToDisk()) {
       this.restoreStateAfterFailedPersistence(previousState);
+      if (anomalyActorKey !== null) {
+        this.anomalyMonitor.restoreSuspiciousProbeHistory(anomalyActorKey, previousAnomalyHistory);
+      }
       return {
         incident,
-        anomalyTriggeredRateLimit,
+        anomalyTriggeredRateLimit: false,
         temporaryIsolationApplied: false,
         persistenceFailed: true,
       };
@@ -6032,9 +6055,9 @@ export class RecursiveEarthStore {
   }
 
   public getIpProtectionSnapshot() {
-    const isolations = Object.values(this.state.actor_isolations || {}).filter(
-      (i) => i.active && new Date(i.isolated_until).getTime() > Date.now()
-    );
+    // An expired timestamp does not lift an active restriction until the
+    // expiry transition itself has been durably committed by getActiveActorIsolation.
+    const isolations = Object.values(this.state.actor_isolations || {}).filter((i) => i.active);
     return {
       policy: this.getAntiRePolicy(),
       vault_integrity: verifyIpVaultIntegrity(),
@@ -6483,7 +6506,7 @@ export class RecursiveEarthStore {
     checkpoint?: EcosystemCheckpoint;
     conflict_report?: CheckpointConflictReport;
     displaced_archive?: DisplacedCheckpointArchiveMeta;
-    status_code?: 400 | 403 | 404 | 409;
+    status_code?: 400 | 403 | 404 | 409 | 503;
     error?: string;
     persistenceFailed?: boolean;
   } {
@@ -6787,7 +6810,8 @@ export class RecursiveEarthStore {
       for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
       return {
         ok: false,
-        status_code: 409,
+        status_code: 503,
+        persistenceFailed: true,
         conflict_report: conflictReport,
         error: this.lastPersistError || 'Checkpoint restoration was not committed to durable storage.',
       };
