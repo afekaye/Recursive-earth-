@@ -42,7 +42,7 @@ Each consumption publishes one immutable, sequenced, hash-chained record:
 
 Startup syncs and validates the complete sequence and hash chain before opening the listener. A staged, torn, malformed, unexpected, duplicated, or noncanonical record blocks service startup. The journal is append-only, bounded at 8,192 records in this test slice, and has no compaction or deletion path. Capacity exhaustion fails closed.
 
-The service holds the native archive writer lock while checking the exact manifest bytes and consuming the nonce. Concurrent uses of the same capability therefore serialize: one can commit the nonce; the other must observe it as replayed. A crash after the capability record and journal-directory sync but before the response leaves the nonce spent. The client must request a new capability rather than retrying the old one.
+The service holds the native archive writer lock while checking the exact manifest bytes and consuming the nonce. Concurrent uses of the same capability therefore serialize: one can commit the nonce; the other must observe it as replayed. A crash after the capability record and journal-directory sync, after the native writer lock has been released but before the response, leaves the nonce spent. The client must request a new capability rather than retrying the old one.
 
 ## Qualification cases
 
@@ -51,7 +51,7 @@ The disposable service-runtime test covers:
 - authorized peer identity plus valid signed verification capability;
 - absent/invalid/tampered signature, expiry, and wrong archive/generation/digest scope;
 - capability consumption before response acknowledgement;
-- forced process exit immediately after the capability-journal directory fsync;
+- forced process exit after the capability-journal directory fsync and writer-lock release, but before response acknowledgement;
 - restart against the same synthetic archive and rejection of the previously consumed nonce;
 - acceptance of a new capability after restart;
 - concurrent submission of the same capability, with exactly one success and one replay rejection;
