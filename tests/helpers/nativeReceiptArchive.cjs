@@ -112,6 +112,7 @@ async function withNativeWriterLock(root, work, options = {}) {
         if (acquired) {
           if (lock) { try { await lock.unlinkAsync('owner.json'); } catch {} try { await lock.closeAsync(); } catch {} }
           try { await root.rmdirAsync('.receipt-writer.lock'); await root.syncAsync(); } catch {}
+          acquired = false;
           throw error;
         }
         if (error.code !== 'EEXIST') throw error;
