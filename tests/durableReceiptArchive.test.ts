@@ -195,7 +195,10 @@ class SyntheticReceiptArchive {
     }
     let parsed: unknown;
     try { parsed = parseJsonRejectingDuplicateKeys(raw); }
-    catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
+    catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      throw new ArchiveIntegrityError("manifest_invalid_json");
+    }
     if (!hasExactKeys(parsed, ["version", "generation", "segments"])) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
     }
@@ -242,7 +245,10 @@ class SyntheticReceiptArchive {
       if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
       let parsed: unknown;
       try { parsed = parseJsonRejectingDuplicateKeys(bytes.toString("utf8")); }
-      catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
+      catch (error) {
+        if (error instanceof ArchiveIntegrityError) throw error;
+        throw new ArchiveIntegrityError("segment_invalid_json");
+      }
       if (!hasExactKeys(parsed, RECEIPT_KEYS)) {
         throw new ArchiveIntegrityError("segment_invalid_record");
       }
