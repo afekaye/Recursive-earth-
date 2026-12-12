@@ -73,6 +73,6 @@ For deployments behind a reverse proxy, set `RECURSIVE_EARTH_TRUST_PROXY_HOPS` t
 
 ## Deployment and release status
 
-The existing Netlify site is `recursive-earth-app`, but the latest inspected Netlify state had no published deploy. Do not infer that a public production release exists from the presence of a Netlify project or AI Studio workspace.
+The existing Netlify site is `recursive-earth-app`, but it is currently an unconfigured shell with no GitHub repository link, build settings, environment variables, or published deploy. The app is an Express server with local durable state; a static-only Vite deployment would omit its API, and ephemeral server storage must not be treated as durable. Netlify Server (Early Access) is a possible long-lived Express hosting path to evaluate, but it requires Node.js 24+ and a separately approved durable-storage/authority design. Do not infer that a public production release exists from the presence of a Netlify project or AI Studio workspace.
 
 Use a review branch and pull request for changes. Keep draft prototypes unmerged and production integrations disabled until their dependencies, preservation checks, tests, and Owner approval gates are satisfied. Never deploy a prototype or change live database state as a shortcut to make a status indicator appear green.
