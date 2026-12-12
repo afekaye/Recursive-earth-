@@ -1,0 +1,131 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const RUN_RECORD_LIMIT = 4096;
+const RUN_BYTE_LIMIT = 4 * 1024 * 1024;
+const MAX_RUN_LINE = 64 * 1024;
+
+async function writeAll(file, bytes) {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const count = await file.writeAsync(bytes.subarray(offset));
+    if (!Number.isSafeInteger(count) || count <= 0 || count > bytes.length - offset) throw new Error('archive_write_no_progress');
+    offset += count;
+  }
+}
+async function closeQuietly(file) { if (file) { try { await file.closeAsync(); } catch {} } }
+
+async function* readRun(root, name) {
+  const file = await root.openReadAsync(name);
+  let pending = Buffer.alloc(0);
+  try {
+    while (true) {
+      const chunk = await file.readAsync(64 * 1024);
+      if (!chunk.length) break;
+      const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      let start = 0;
+      while (true) {
+        const newline = data.indexOf(0x0a, start);
+        if (newline < 0) break;
+        const line = data.subarray(start, newline);
+        if (!line.length || line.length > MAX_RUN_LINE) throw new Error('verify_run_invalid');
+        let pair;
+        try { pair = JSON.parse(line.toString('utf8')); } catch { throw new Error('verify_run_invalid'); }
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') throw new Error('verify_run_invalid');
+        yield pair;
+        start = newline + 1;
+      }
+      pending = Buffer.from(data.subarray(start));
+      if (pending.length > MAX_RUN_LINE) throw new Error('verify_run_line_too_large');
+    }
+    if (pending.length) throw new Error('verify_run_incomplete');
+  } finally { await closeQuietly(file); }
+}
+
+async function createRun(root, rows) {
+  rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+  const name = 'verify-run-' + randomUUID() + '.tmp';
+  let file;
+  try {
+    file = await root.createExclusiveAsync(name);
+    for (const pair of rows) await writeAll(file, Buffer.from(JSON.stringify(pair) + '\n'));
+    await file.syncAsync();
+    await file.closeAsync(); file = undefined;
+    return name;
+  } catch (error) {
+    await closeQuietly(file);
+    try { await root.unlinkAsync(name); } catch {}
+    throw error;
+  }
+}
+
+async function mergeRuns(root, leftName, rightName) {
+  const outputName = 'verify-run-' + randomUUID() + '.tmp';
+  let output, leftIterator, rightIterator;
+  try {
+    output = await root.createExclusiveAsync(outputName);
+    leftIterator = readRun(root, leftName)[Symbol.asyncIterator]();
+    rightIterator = readRun(root, rightName)[Symbol.asyncIterator]();
+    let left = await leftIterator.next(), right = await rightIterator.next();
+    while (!left.done || !right.done) {
+      let selected;
+      if (right.done || (!left.done && (left.value[0] < right.value[0] ||
+          (left.value[0] === right.value[0] && left.value[1] <= right.value[1])))) {
+        selected = left.value; left = await leftIterator.next();
+      } else { selected = right.value; right = await rightIterator.next(); }
+      await writeAll(output, Buffer.from(JSON.stringify(selected) + '\n'));
+    }
+    await output.syncAsync();
+    await output.closeAsync(); output = undefined;
+    return outputName;
+  } catch (error) {
+    await closeQuietly(output);
+    try { await root.unlinkAsync(outputName); } catch {}
+    throw error;
+  } finally {
+    await leftIterator?.return?.();
+    await rightIterator?.return?.();
+  }
+}
+
+async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
+  let rows = [], bytes = 0;
+  const runs = new Set();
+  try {
+    for await (const receipt of iterateReceipts()) {
+      const pair = [receipt.txId, identityOf(receipt)];
+      const size = Buffer.byteLength(JSON.stringify(pair)) + 1;
+      if (rows.length && (rows.length >= RUN_RECORD_LIMIT || bytes + size > RUN_BYTE_LIMIT)) {
+        runs.add(await createRun(root, rows)); rows = []; bytes = 0;
+      }
+      rows.push(pair); bytes += size;
+    }
+    if (rows.length) runs.add(await createRun(root, rows));
+    let active = [...runs];
+    while (active.length > 1) {
+      const next = [];
+      for (let i = 0; i < active.length; i += 2) {
+        if (i + 1 === active.length) { next.push(active[i]); continue; }
+        const merged = await mergeRuns(root, active[i], active[i + 1]);
+        runs.add(merged);
+        await root.unlinkAsync(active[i]);
+        await root.unlinkAsync(active[i + 1]);
+        runs.delete(active[i]); runs.delete(active[i + 1]);
+        next.push(merged);
+      }
+      active = next;
+    }
+    if (active.length) {
+      let prior;
+      for await (const pair of readRun(root, active[0])) {
+        if (prior && prior[0] === pair[0]) {
+          if (prior[1] !== pair[1]) throw new Error('duplicate_id_identity_conflict');
+          throw new Error('duplicate_id');
+        }
+        prior = pair;
+      }
+    }
+  } finally {
+    for (const name of runs) { try { await root.unlinkAsync(name); } catch {} }
+  }
+}
+module.exports = { verifyUniqueTransactionIds };
