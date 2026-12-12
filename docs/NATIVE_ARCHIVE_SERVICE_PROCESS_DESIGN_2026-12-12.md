@@ -15,25 +15,25 @@ The trust boundary does not defend against host root, kernel compromise, a malic
 
 ### Archive service
 
-Run one service under a systemd-managed dynamic identity, not the application account and not a shared static application UID. The preferred deployment primitive is `DynamicUser=yes` with systemd-managed persistent `StateDirectory=` and private `RuntimeDirectory=`. systemd allocates the UID, owns the state-directory mapping, and releases the identity when the unit stops. No interactive login, shell, SSH key, cron entry, user-controlled executable, or plugin runs under this identity.
+Run one service under a dedicated, non-login static service UID/GID that is distinct from every application, plugin, worker, shell, and other untrusted process. Do not use `DynamicUser=yes` for this Linux `openat2` implementation: systemd makes `DynamicUser=yes` imply `RestrictSUIDSGID=no`, whose seccomp policy returns `ENOSYS` for `openat2` because it cannot inspect the indirect `struct open_how` argument. The exact-head qualification therefore uses `DynamicUser=no`, explicit `User=`/`Group=`, and `RestrictSUIDSGID=no`. Keep `NoNewPrivileges=yes`, an empty capability set, a private mode-0700 `StateDirectory=`, and no supplementary groups. Provision and protect the dedicated account as an OS-level service identity; never reuse an application account. No interactive login, shell, SSH key, cron entry, user-controlled executable, or plugin runs under it.
 
 The service is the only process allowed to open the configured archive root. Its startup sequence is:
 
 1. systemd creates the private state/runtime directories with mode 0700.
-2. The service drops/starts directly under its dynamic UID with no ambient or bounding capabilities.
+2. The service starts directly under its dedicated service UID/GID with no ambient or bounding capabilities.
 3. It opens the archive root by trusted ancestor traversal and verifies the pinned descriptor with `fstat`: directory, effective UID owner, and no group/other permission bits.
 4. It opens the quarantine and journal directories through child capabilities and applies the same private-root check.
 5. It acquires the archive writer lock, verifies the manifest and every referenced segment, replays the recovery journal read-only, and resolves only safe no-collision restoration cases under the rules below.
 6. Any malformed/partial journal tail, generation mismatch, identity mismatch, ambiguous filesystem result, or restore collision sets a durable unresolved-recovery state. The service remains read-only for cleanup and does not unlink or overwrite candidates.
 7. Only after successful recovery validation does it notify systemd that it is ready to accept archive-domain requests.
 
-Do not use PID scans or a process-name allowlist as proof that the UID is exclusive. They are race-prone observations. The enforceable boundary is the OS-managed dynamic identity, service-manager launch policy, private state/runtime directory ownership, no login/group membership, and the fact that untrusted code has no ability to request setuid execution or launch under the service identity. Host root remains trusted.
+Do not use PID scans or a process-name allowlist as proof that the UID is exclusive. They are race-prone observations. The enforceable boundary is the dedicated non-login service account, service-manager launch policy, private state/runtime directory ownership, no supplementary groups or login access, `NoNewPrivileges=yes`, and the fact that untrusted code cannot launch under the service identity. `RestrictSUIDSGID=no` is required for this `openat2` systemd profile; it is not treated as a privilege boundary because `NoNewPrivileges=yes` and the empty capability set remain enforced. Host root remains trusted.
 
 ### Application and plugin processes
 
 The application backend, plugin workers, desktop workers, and user-facing processes must run under identities distinct from the archive service. A plugin must never be loaded into the archive service process. The archive service must not load application modules, plugins, scripts, templates, user-provided native libraries, or dynamically selected executables.
 
-The CI fixture uses a separate application/plugin UID and proves that it cannot read, rename, replace, or unlink the service-owned archive. A deployment qualification must additionally inspect the running systemd unit and process credentials: `DynamicUser=yes`, dynamic UID differs from every application/plugin UID, `NoNewPrivileges=yes`, zero capabilities, no supplementary groups, private StateDirectory/RuntimeDirectory, and no untrusted process in the service cgroup. A host-level test must verify the effective, real, saved and filesystem UIDs from `/proc/<pid>/status` while the service is running.
+The CI fixture uses a separate application/plugin UID and proves that it cannot read, rename, replace, or unlink the service-owned archive. The real-systemd qualification additionally checks `DynamicUser=no`, the configured dedicated `User=`/`Group=`, `RestrictSUIDSGID=no`, `NoNewPrivileges=yes`, zero capabilities, private state ownership, socket ACLs, peer UID rejection, and stop/restart replay. A deployment qualification must also inspect supplementary groups, cgroup membership, and the effective, real, saved and filesystem UIDs from `/proc/<pid>/status` while the service is running.
 
 A UID boundary does not distinguish two pieces of code running inside the same application process. If plugin code is untrusted, it must not execute inside a trusted broker process. It must run in a separate sandboxed process with a separate UID and constrained IPC. The archive service still exposes only the small protocol below; it does not trust the application to provide paths or object identity.
 
@@ -44,7 +44,10 @@ The service unit should be reviewed against the target distribution/systemd vers
 ```ini
 [Service]
 Type=notify
-DynamicUser=yes
+DynamicUser=no
+User=recursive-earth-archive
+Group=recursive-earth-archive
+SupplementaryGroups=
 StateDirectory=recursive-earth-archive
 StateDirectoryMode=0700
 RuntimeDirectory=recursive-earth-archive
@@ -62,7 +65,7 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 ProtectProc=invisible
 ProcSubset=pid
-RestrictSUIDSGID=yes
+RestrictSUIDSGID=no
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
@@ -144,9 +147,9 @@ The journal records intent before mutation and completion only after directory d
 
 ### Deployment qualification (not yet available)
 
-- Run under systemd with `DynamicUser=yes` on each supported target distro/filesystem.
-- Inspect systemd properties, `/proc/<pid>/status`, cgroup membership, capability sets, supplementary groups, state/runtime ownership and socket ACLs.
-- Demonstrate no application/plugin process runs under the dynamic service UID and cannot access StateDirectory/RuntimeDirectory.
+- Run under systemd with the dedicated static service UID/GID and the `openat2`-compatible syscall profile on each supported target distro/filesystem.
+- Inspect `DynamicUser=no`, `User=`/`Group=`, `RestrictSUIDSGID=no`, syscall filters, `/proc/<pid>/status`, cgroup membership, capability sets, supplementary groups, state/runtime ownership and socket ACLs.
+- Demonstrate no application/plugin process runs under the dedicated service UID and cannot access StateDirectory/RuntimeDirectory.
 - Verify socket peer credentials and protocol rejection cases.
 - Test service crash/restart and actual filesystem behavior on supported filesystems; process exit tests do not prove power-loss durability.
 - Independent security review of unit, IPC, protocol, journal, lock/reader fencing, backup/restore, upgrade and operational recovery.
@@ -154,7 +157,7 @@ The journal records intent before mutation and completion only after directory d
 
 ## 7. Current decision
 
-The current CI proves a distinct-UID filesystem permission boundary in a test fixture and private-root enforcement in the native capability open path. It does not prove systemd DynamicUser deployment, a running archive service, protocol authorization, cgroup/process isolation, journal replay, or power-loss durability.
+The current exact-head CI proves a distinct-UID filesystem permission boundary and a disposable real-systemd service using a dedicated static UID, socket activation, peer-credential rejection, and stop/restart replay. It does not prove production deployment, production archive callers, cgroup/process isolation on a target host, or power-loss durability.
 
 The new cross-directory no-replace primitive and collision/restart tests are test-only building blocks. Until the service and journal state machine are implemented, reviewed and qualified on the target environment, general archive-root garbage collection remains blocked. The existing read-only inventory/retention policy remains in force.
 
