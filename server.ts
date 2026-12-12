@@ -1249,7 +1249,7 @@ async function startServer() {
     };
 
     if (!store.addQuantumExperiment(record)) {
-      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      res.status(503).json({ error: 'Quantum experiment was not committed to durable local storage.' });
       return;
     }
     const audit = store.recordAuditDurably({
@@ -2089,7 +2089,7 @@ async function startServer() {
     const owner = req.authUser!;
     const out = store.updateAntiRePolicy(req.body ?? {}, owner);
     if (!out.ok || !out.policy) {
-      res.status(409).json({ error: out.error || 'Anti-RE policy update was not committed.' });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error || 'Anti-RE policy update was not committed.' });
       return;
     }
     res.json({ policy: out.policy });
@@ -3190,7 +3190,7 @@ async function startServer() {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.removeOwnerPasskeyMeta(id, owner);
-    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
+    res.status(out.ok ? 200 : out.notFound ? 404 : out.persistenceFailed ? 503 : 403).json(out);
   });
 
   // Unmatched API enumeration boundary is shared with isolated HTTP tests.
