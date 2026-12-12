@@ -95,6 +95,9 @@ class SyntheticReceiptArchive {
       }
     } catch (error) {
       if (error instanceof ArchiveIntegrityError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new ArchiveIntegrityError("referenced_segment_missing");
+      }
       throw new ArchiveIntegrityError("segment_unreadable");
     } finally {
       lines.close();
@@ -131,16 +134,20 @@ class SyntheticReceiptArchive {
     const output = await open(destinationFile, "wx");
     try {
       let firstChunk = true;
+      let writePosition = 0;
       for await (const chunk of input) {
         hash.update(chunk);
         if (firstChunk && this.options.fault) {
           this.options.fault("diskFullDuringSegmentWrite");
-          await output.write(chunk.subarray(0, Math.max(1, Math.floor(chunk.length / 2))));
+          const partial = chunk.subarray(0, Math.max(1, Math.floor(chunk.length / 2)));
+          await output.write(partial, 0, partial.length, writePosition);
           this.options.fault("afterSegmentPartialWrite");
           await output.truncate(0);
+          writePosition = 0;
           firstChunk = false;
         }
-        await output.write(chunk);
+        await output.write(chunk, 0, chunk.length, writePosition);
+        writePosition += chunk.length;
       }
       if (hash.digest("hex") !== expectedDigest) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
       this.options.fault?.("beforeSegmentFlush");
@@ -306,18 +313,22 @@ class SyntheticReceiptArchive {
     const output = await open(temp, "wx");
     const hash = createHash("sha256");
     let firstRecord = true;
+    let writePosition = 0;
     try {
       for (const ref of manifest.segments) {
         for await (const row of this.iterateSegment(ref)) {
           const bytes = Buffer.from(JSON.stringify(row) + "\n");
           if (firstRecord && this.options.fault) {
             this.options.fault("diskFullDuringSegmentWrite");
-            await output.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+            const partial = bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2)));
+            await output.write(partial, 0, partial.length, writePosition);
             this.options.fault("afterSegmentPartialWrite");
             await output.truncate(0);
+            writePosition = 0;
             firstRecord = false;
           }
-          await output.write(bytes);
+          await output.write(bytes, 0, bytes.length, writePosition);
+          writePosition += bytes.length;
           hash.update(bytes);
         }
       }
@@ -422,7 +433,7 @@ test("RAR-13: a modified segment fails closed", async () => {
   try {
     await f.archive.append(makeReceipt("corrupt-1"));
     const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
-    await writeFile(path.join(f.dir, manifest.segments[0].file), "[]");
+    await writeFile(path.join(f.dir, manifest.segments[0].file), JSON.stringify(makeReceipt("corrupt-1", { outcome: "tampered" })) + "\n");
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_digest_mismatch/);
   } finally { await f.close(); }
 });
