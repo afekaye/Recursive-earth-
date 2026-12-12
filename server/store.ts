@@ -2658,7 +2658,9 @@ export class RecursiveEarthStore {
           fs.fsyncSync(dirFd);
         } catch (err) {
           const code = (err as NodeJS.ErrnoException)?.code;
-          if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EBADF', 'EISDIR'].includes(code || '')) {
+          // Only explicitly unsupported directory-sync errors are tolerated.
+          // EBADF/EISDIR must fail rollback rather than masquerade as portability.
+          if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP'].includes(code || '')) {
             throw err;
           }
         } finally {
