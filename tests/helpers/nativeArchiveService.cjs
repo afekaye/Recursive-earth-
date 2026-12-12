@@ -65,7 +65,7 @@ async function prepareArchive({ native, rootPath }) {
 
 
 function safeResponse(socket, response) {
-  if (!socket.destroyed) socket.end(JSON.stringify(response) + '\\n');
+  if (!socket.destroyed) socket.end(JSON.stringify(response) + '\n');
 }
 
 function createArchiveService({ native, acceptor, rootPath, socketPath, allowedUid, allowedGid }) {
@@ -180,7 +180,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       stopping = true;
       if (process.env.NOTIFY_SOCKET) {
         const notify = spawnSync('/usr/bin/systemd-notify', ['--stopping'], { encoding: 'utf8' });
-        if (notify.error || notify.status !== 0) process.stderr.write('archive_service_stopping_notification_failed\\n');
+        if (notify.error || notify.status !== 0) process.stderr.write('archive_service_stopping_notification_failed\n');
       }
       try { await acceptTask; } catch {}
       if (listenerFd >= 0) {
@@ -209,7 +209,7 @@ async function main() {
     rootPath, socketPath, allowedUid, allowedGid
   });
   const state = await service.start();
-  process.stdout.write(JSON.stringify({ event: 'archive_service_ready', recovery: state.status, cleanupEnabled: false }) + '\\n');
+  process.stdout.write(JSON.stringify({ event: 'archive_service_ready', recovery: state.status, cleanupEnabled: false }) + '\n');
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
@@ -222,7 +222,7 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => {
-  process.stderr.write('archive_service_start_failed: ' + String(error.message || error) + '\\n');
+  process.stderr.write('archive_service_start_failed: ' + String(error.message || error) + '\n');
   process.exit(1);
 });
 
