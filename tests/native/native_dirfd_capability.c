@@ -57,7 +57,7 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
 }
 
 static int valid_name(const char *name) {
-  if (!name || !name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+  if (!name || !name[0] || strnlen(name, 181) > 180 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
   for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
     if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
            (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-' )) return 0;
