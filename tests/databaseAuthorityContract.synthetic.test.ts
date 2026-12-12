@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import test from 'node:test';
 
 /**
@@ -534,4 +534,159 @@ test('DA-010: checkpoint compaction retains historical receipt identity across s
     'historical transaction ID must not be duplicated after restart',
   );
   assert.equal(compacted.retainedEvents.length, 2);
+});
+
+
+type DurableTombstone = {
+  transaction_id: string;
+  actor_id: string;
+  fingerprint: string;
+  committed_sequence: number;
+};
+
+type RetryResolution = 'new' | 'already_committed' | 'already_committed_receipt_expired' | 'conflict' | 'indeterminate';
+
+/**
+ * Synthetic authoritative idempotency index. Receipt payloads may expire,
+ * but transaction identity tombstones do not. An incomplete index fails
+ * closed: absence is not proof that an identifier was never committed.
+ */
+class SyntheticDurableIdempotencyLedger {
+  private tombstones = new Map<string, DurableTombstone>();
+  private receipts = new Map<string, Receipt>();
+
+  constructor(private indexIsComplete = true) {}
+
+  record(receipt: Receipt): void {
+    const tombstone: DurableTombstone = {
+      transaction_id: receipt.transaction_id,
+      actor_id: receipt.actor_id,
+      fingerprint: receipt.fingerprint,
+      committed_sequence: receipt.sequence,
+    };
+    const prior = this.tombstones.get(receipt.transaction_id);
+    if (prior && (prior.actor_id !== tombstone.actor_id || prior.fingerprint !== tombstone.fingerprint)) {
+      throw new Error('TRANSACTION_ID_CONFLICT');
+    }
+    this.tombstones.set(receipt.transaction_id, tombstone);
+    this.receipts.set(receipt.transaction_id, clone(receipt));
+  }
+
+  expireReceipt(transactionId: string): void {
+    this.receipts.delete(transactionId);
+  }
+
+  resolve(request: CommitRequest): RetryResolution {
+    const tombstone = this.tombstones.get(request.transaction_id);
+    if (!tombstone) return this.indexIsComplete ? 'new' : 'indeterminate';
+    if (tombstone.actor_id !== request.actor_id || tombstone.fingerprint !== fingerprint(request)) return 'conflict';
+    return this.receipts.has(request.transaction_id) ? 'already_committed' : 'already_committed_receipt_expired';
+  }
+
+  compactReceiptPayloads(transactionIds: string[]): void {
+    for (const id of transactionIds) this.expireReceipt(id);
+    // Tombstones intentionally remain in the authoritative uniqueness index.
+  }
+
+  snapshotTombstones(): DurableTombstone[] {
+    return clone([...this.tombstones.values()]);
+  }
+}
+
+type SignedCheckpoint = {
+  checkpoint: Checkpoint;
+  signature: string;
+};
+
+function signCheckpoint(checkpoint: Checkpoint, authorityKey: string): SignedCheckpoint {
+  return {
+    checkpoint: clone(checkpoint),
+    signature: createHmac('sha256', authorityKey).update(checkpoint.digest).digest('hex'),
+  };
+}
+
+function verifySignedCheckpoint(signed: SignedCheckpoint, authorityKey: string): boolean {
+  const { digest, ...unsigned } = signed.checkpoint;
+  if (checkpointDigest(unsigned) !== digest) return false;
+  const expected = createHmac('sha256', authorityKey).update(digest).digest();
+  let supplied: Buffer;
+  try { supplied = Buffer.from(signed.signature, 'hex'); } catch { return false; }
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+test('DA-011: expired receipt payloads cannot make a committed transaction ID executable again', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const originalRequest = requestFor('receipt-expired-id', 41);
+  const originalCommit = await db.commit(originalRequest);
+  const ledger = new SyntheticDurableIdempotencyLedger();
+  ledger.record(originalCommit.receipt);
+
+  ledger.compactReceiptPayloads([originalRequest.transaction_id]);
+  assert.equal(ledger.resolve(originalRequest), 'already_committed_receipt_expired');
+
+  const sameIdDifferentAmount = requestFor('receipt-expired-id', 999);
+  assert.equal(ledger.resolve(sameIdDifferentAmount), 'conflict');
+
+  const sameIdDifferentActor = requestFor('receipt-expired-id', 41, 'actor-B');
+  assert.equal(ledger.resolve(sameIdDifferentActor), 'conflict');
+
+  // Simulated process restart: a fresh resolver is reconstructed from the
+  // durable tombstone index, not from the expired receipt payload archive.
+  const restartedLedger = new SyntheticDurableIdempotencyLedger();
+  for (const tombstone of ledger.snapshotTombstones()) {
+    restartedLedger.restoreTombstoneForTest(tombstone);
+  }
+  assert.equal(restartedLedger.resolve(originalRequest), 'already_committed_receipt_expired');
+  assert.equal(restartedLedger.snapshotTombstones().length, 1);
+  assert.deepEqual(db.snapshot().business, [originalCommit.receipt.result]);
+});
+
+test('DA-012: an incomplete idempotency index treats missing transaction IDs as indeterminate, not new', () => {
+  const incompleteLedger = new SyntheticDurableIdempotencyLedger(false);
+  assert.equal(incompleteLedger.resolve(requestFor('possibly-previously-committed')), 'indeterminate');
+});
+
+test('DA-013: signed checkpoints reject altered content and signatures from another authority', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('signed-checkpoint-seed'));
+  const checkpoint = db.authoritativeCheckpoint();
+  const signed = signCheckpoint(checkpoint, 'synthetic-authority-key-A');
+
+  assert.equal(verifySignedCheckpoint(signed, 'synthetic-authority-key-A'), true);
+  assert.equal(verifySignedCheckpoint(signed, 'synthetic-authority-key-B'), false);
+
+  const alteredSnapshot = clone(signed);
+  alteredSnapshot.checkpoint.snapshot.business[0].amount += 1;
+  assert.equal(verifySignedCheckpoint(alteredSnapshot, 'synthetic-authority-key-A'), false);
+
+  const alteredSequence = clone(signed);
+  alteredSequence.checkpoint.sequence += 1;
+  assert.equal(verifySignedCheckpoint(alteredSequence, 'synthetic-authority-key-A'), false);
+
+  const malformedSignature = { ...signed, signature: 'not-a-valid-signature' };
+  assert.equal(verifySignedCheckpoint(malformedSignature, 'synthetic-authority-key-A'), false);
+});
+
+test('DA-014: every interrupted reconstruction prefix preserves the prior archive; only the complete stream publishes', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('crash-recovery-seed'));
+  const checkpoint = db.authoritativeCheckpoint();
+  for (let index = 0; index < 12; index += 1) {
+    await db.commit(requestFor(`crash-recovery-${index}`, index + 1));
+  }
+  const completeStream = db.authoritativeEventsAfter(checkpoint.sequence);
+  const lastKnownGood: AuthorityState = {
+    sequence: 900,
+    business: [{ id: 'preserved', actor_id: 'local', amount: 7, description: 'last known good' }],
+    receipts: [],
+    audit: [],
+  };
+
+  for (let cut = 0; cut < completeStream.length; cut += 1) {
+    const interrupted = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream.slice(0, cut));
+    assert.deepEqual(interrupted, lastKnownGood, `crash after ${cut} events must not publish a partial archive`);
+  }
+
+  const completed = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream);
+  assert.deepEqual(completed, db.snapshot(), 'complete validated stream may be atomically published');
 });
