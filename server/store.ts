@@ -5801,12 +5801,23 @@ export class RecursiveEarthStore {
     if (new Date(entry.isolated_until).getTime() <= Date.now()) {
       const previousState = structuredClone(this.state);
       entry.active = false;
+      const expiryAudit = this.pushAuditNoPersist(this.state, {
+        actor_id: null,
+        actor_email: entry.actor_email,
+        event_type: 'ACTOR_ISOLATION_EXPIRED',
+        severity: 'info',
+        resource_type: 'ip_protection',
+        resource_id: actorKey,
+        outcome: 'allowed',
+        details: `Temporary actor isolation expired and was durably released for actor key ${actorKey}.`,
+      });
       if (!this.persistToDisk()) {
         this.restoreStateAfterFailedPersistence(previousState);
-        // Expiry is not effective until durably committed: retain the active
-        // isolation so a transient disk failure cannot silently lift a restriction.
+        // Expiry and its audit are one transaction. Neither may take effect
+        // until the durable state write succeeds.
         return this.state.actor_isolations?.[actorKey] || entry;
       }
+      void syncAuditLogToSupabase(expiryAudit);
       return null;
     }
     return entry;
