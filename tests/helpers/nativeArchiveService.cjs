@@ -203,7 +203,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
     let requestHandled = false;
     socket.once('close', () => { activeConnections--; });
     socket.once('error', () => {});
-    socket.setTimeout(3000, () => socket.destroy());
+    socket.setTimeout(10000, () => socket.destroy());
 
     // Credentials were captured by SO_PEERCRED in the native accept worker,
     // before the accepted descriptor was exposed to JavaScript.
