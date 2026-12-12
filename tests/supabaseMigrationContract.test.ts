@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { appendSyncEvent, writeSyncRecord } from '../server/supabaseBridge.ts';
 
 const root = process.cwd();
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -126,4 +127,270 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   const startup = serverSource.slice(start, end);
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
+});
+
+
+test('bridge writes validate runtime payloads and schema version before duplicate success', () => {
+  const start = bridgeSource.indexOf('export async function writeSyncRecord(');
+  const end = bridgeSource.indexOf('export async function appendSyncEvent(', start);
+  const writeFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(writeFn, /allowedRecordTypes\.includes\(input\.recordType\)/);
+  assert.match(writeFn, /Array\.isArray\(input\.payload\)/);
+  assert.match(writeFn, /Object\.getPrototypeOf\(input\.payload\)/);
+  assert.match(writeFn, /JSON\.stringify\(input\.payload\)/);
+  const schemaCheck = writeFn.indexOf('if (Number(existing.schema_version) !== 1) return false;');
+  const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) {');
+  assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate compatibility checks');
+});
+
+test('append-only audit writes validate event fields and JSON details at runtime', () => {
+  const start = bridgeSource.indexOf('export async function appendSyncEvent(');
+  const end = bridgeSource.indexOf('export async function readSyncRecords(', start);
+  const appendFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(appendFn, /allowedSeverities/);
+  assert.match(appendFn, /allowedOutcomes/);
+  assert.match(appendFn, /Number\.isFinite\(Date\.parse\(input\.occurredAt\)\)/);
+  assert.match(appendFn, /Object\.getPrototypeOf\(input\.details\)/);
+  assert.match(appendFn, /JSON\.stringify\(input\.details\)/);
+  assert.match(appendFn, /\.insert\(/);
+  assert.doesNotMatch(appendFn, /\.upsert\(|\.update\(|\.delete\(/);
+});
+
+
+test('writeSyncRecord rejects unsupported stored schema even when ignoreDuplicates is true', async () => {
+  const makeClient = (schemaVersion: number) => ({
+    from: () => ({
+      select: () => ({
+        match: () => ({
+          maybeSingle: async () => ({
+            data: {
+              schema_version: schemaVersion,
+              record_version: 1,
+              identity_id: null,
+              payload: { name: 'Example' },
+              source_updated_at: '2026-12-10T10:00:00.000Z',
+            },
+            error: null,
+          }),
+        }),
+      }),
+    }),
+  });
+  const baseInput = {
+    recordType: 'sector' as const,
+    recordId: 'sector-1',
+    payload: { name: 'Example' },
+    ignoreDuplicates: true,
+  };
+  assert.equal(await writeSyncRecord(makeClient(2) as never, baseInput), false);
+  assert.equal(await writeSyncRecord(makeClient(1) as never, baseInput), true);
+});
+
+test('writeSyncRecord rejects malformed runtime payloads before database access', async () => {
+  let databaseAccessed = false;
+  const client = {
+    from: () => {
+      databaseAccessed = true;
+      throw new Error('database should not be accessed for malformed payload');
+    },
+  };
+  const result = await writeSyncRecord(client as never, {
+    recordType: 'sector',
+    recordId: 'sector-1',
+    payload: [] as never,
+  });
+  assert.equal(result, false);
+  assert.equal(databaseAccessed, false);
+});
+
+test('appendSyncEvent rejects unsupported outcome before database access', async () => {
+  let databaseAccessed = false;
+  const client = {
+    from: () => {
+      databaseAccessed = true;
+      throw new Error('database should not be accessed for invalid event');
+    },
+  };
+  const result = await appendSyncEvent(client as never, {
+    id: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    actorEmail: 'owner@example.invalid',
+    eventType: 'SYNC_TEST',
+    severity: 'info',
+    resourceType: 'sync',
+    resourceId: null,
+    outcome: 'unknown' as never,
+    details: {},
+    occurredAt: '2026-12-10T00:00:00.000Z',
+  });
+  assert.equal(result, false);
+  assert.equal(databaseAccessed, false);
+});
+
+
+function recordReadClient(existing: Record<string, unknown>) {
+  return {
+    from: () => ({
+      select: () => ({
+        match: () => ({
+          maybeSingle: async () => ({ data: existing, error: null }),
+        }),
+      }),
+      update: () => {
+        throw new Error('update must not run for duplicate or stale-source checks');
+      },
+    }),
+  };
+}
+
+test('record duplicate replay accepts identical content independent of object key order', async () => {
+  const client = recordReadClient({
+    schema_version: 1,
+    record_version: 3,
+    identity_id: null,
+    payload: { nested: { b: 2, a: 1 }, name: 'Example' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  });
+  assert.equal(await writeSyncRecord(client as never, {
+    recordType: 'sector',
+    recordId: 'sector-replay',
+    payload: { name: 'Example', nested: { a: 1, b: 2 } },
+    sourceUpdatedAt: '2026-12-10T11:00:00+01:00',
+    ignoreDuplicates: true,
+  }), true);
+});
+
+test('record duplicate replay rejects divergent payload or identity', async () => {
+  const existing = {
+    schema_version: 1,
+    record_version: 2,
+    identity_id: null,
+    payload: { name: 'Original' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-divergent',
+    payload: { name: 'Changed' },
+    ignoreDuplicates: true,
+  }), false);
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-divergent',
+    payload: { name: 'Original' },
+    identityId: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    ignoreDuplicates: true,
+  }), false);
+});
+
+test('older source revisions and equal-timestamp divergent content fail closed', async () => {
+  const existing = {
+    schema_version: 1,
+    record_version: 5,
+    identity_id: null,
+    payload: { name: 'Newer' },
+    source_updated_at: '2026-12-10T12:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-order',
+    payload: { name: 'Older' },
+    sourceUpdatedAt: '2026-12-10T11:59:59.000Z',
+  }), false);
+  assert.equal(await writeSyncRecord(recordReadClient(existing) as never, {
+    recordType: 'sector',
+    recordId: 'sector-order',
+    payload: { name: 'Different at same revision time' },
+    sourceUpdatedAt: '2026-12-10T12:00:00.000Z',
+  }), false);
+});
+
+test('audit duplicate replay compares canonical JSON and normalized timestamps', async () => {
+  const existing = {
+    actor_email: 'owner@example.invalid',
+    event_type: 'SYNC_TEST',
+    severity: 'info',
+    resource_type: 'sync',
+    resource_id: null,
+    outcome: 'recorded',
+    details: { nested: { b: 2, a: 1 }, action: 'saved' },
+    occurred_at: '2026-12-10T10:00:00.000Z',
+  };
+  const client = {
+    from: () => ({
+      insert: async () => ({ error: { code: '23505' } }),
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: existing, error: null }),
+        }),
+      }),
+    }),
+  };
+  assert.equal(await appendSyncEvent(client as never, {
+    id: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    actorEmail: 'owner@example.invalid',
+    eventType: 'SYNC_TEST',
+    severity: 'info',
+    resourceType: 'sync',
+    resourceId: null,
+    outcome: 'recorded',
+    details: { action: 'saved', nested: { a: 1, b: 2 } },
+    occurredAt: '2026-12-10T11:00:00+01:00',
+  }), true);
+});
+
+
+test('concurrent record insert accepts only a compatible unique-key winner', async () => {
+  const winner = {
+    schema_version: 1,
+    record_version: 1,
+    identity_id: null,
+    payload: { name: 'Stable' },
+    source_updated_at: '2026-12-10T10:00:00.000Z',
+  };
+  const makeRacingClient = (stored: Record<string, unknown>) => {
+    let reads = 0;
+    return {
+      from: () => ({
+        select: () => ({
+          match: () => ({
+            maybeSingle: async () => {
+              reads += 1;
+              return reads === 1
+                ? { data: null, error: null }
+                : { data: stored, error: null };
+            },
+          }),
+        }),
+        insert: async () => ({ error: { code: '23505' } }),
+      }),
+    };
+  };
+  const input = {
+    recordType: 'sector' as const,
+    recordId: 'sector-race',
+    payload: { name: 'Stable' },
+    sourceUpdatedAt: '2026-12-10T10:00:00.000Z',
+  };
+  assert.equal(await writeSyncRecord(makeRacingClient(winner) as never, input), true);
+  assert.equal(await writeSyncRecord(makeRacingClient({
+    ...winner,
+    payload: { name: 'Conflicting winner' },
+  }) as never, input), false);
+});
+
+test('record replay rejects a malformed stored source timestamp', async () => {
+  assert.equal(await writeSyncRecord(recordReadClient({
+    schema_version: 1,
+    record_version: 1,
+    identity_id: null,
+    payload: { name: 'Stable' },
+    source_updated_at: 'not-a-timestamp',
+  }) as never, {
+    recordType: 'sector',
+    recordId: 'sector-corrupt-time',
+    payload: { name: 'New attempt' },
+    sourceUpdatedAt: '2026-12-10T11:00:00.000Z',
+  }), false);
 });

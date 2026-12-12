@@ -26,6 +26,31 @@ export function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
 
+function canonicalJson(value: unknown): string | null {
+  try {
+    const parsed = JSON.parse(JSON.stringify(value));
+    const normalize = (item: unknown): unknown => {
+      if (Array.isArray(item)) return item.map(normalize);
+      if (item && typeof item === 'object') {
+        const source = item as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.keys(source).sort().map((key) => [key, normalize(source[key])])
+        );
+      }
+      return item;
+    };
+    return JSON.stringify(normalize(parsed));
+  } catch {
+    return null;
+  }
+}
+
+function normalizedTimestamp(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
 /**
  * Resolve a verified Supabase Auth UUID to the separate Recursive Earth
  * internal identity UUID. Never assume the two UUIDs are interchangeable.
@@ -63,7 +88,34 @@ export async function writeSyncRecord(
     ignoreDuplicates?: boolean;
   }
 ): Promise<boolean> {
-  if (!input.recordId.trim()) return false;
+  const allowedRecordTypes: readonly SyncRecordType[] = [
+    'profile_projection',
+    'sector',
+    'reverse_engineering_case',
+    'quantum_experiment_projection',
+    'afekaye_session_projection',
+    'platform_policy_projection',
+  ];
+  if (
+    !allowedRecordTypes.includes(input.recordType) ||
+    typeof input.recordId !== 'string' ||
+    !input.recordId.trim() ||
+    input.recordId.length > 256 ||
+    !input.payload ||
+    typeof input.payload !== 'object' ||
+    Array.isArray(input.payload) ||
+    (Object.getPrototypeOf(input.payload) !== Object.prototype &&
+      Object.getPrototypeOf(input.payload) !== null) ||
+    (input.identityId != null && !isUuid(input.identityId))
+  ) {
+    return false;
+  }
+  try {
+    if (typeof JSON.stringify(input.payload) !== 'string') return false;
+  } catch {
+    return false;
+  }
+  if (input.sourceUpdatedAt != null && !normalizedTimestamp(input.sourceUpdatedAt)) return false;
 
   const key = {
     record_type: input.recordType,
@@ -72,7 +124,7 @@ export async function writeSyncRecord(
 
   const { data: existing, error: readError } = await sb
     .from('recursive_earth_sync_records')
-    .select('record_version,schema_version')
+    .select('record_version,schema_version,identity_id,payload,source_updated_at')
     .match(key)
     .maybeSingle();
 
@@ -90,14 +142,58 @@ export async function writeSyncRecord(
       created_at: now,
       updated_at: now,
     });
-    return !error;
+    if (!error) return true;
+    // Concurrent first writers may race on the unique key. Re-read the winner
+    // and accept only a semantically identical projection.
+    if (String((error as { code?: string }).code || '') !== '23505') return false;
+    const { data: winner, error: winnerReadError } = await sb
+      .from('recursive_earth_sync_records')
+      .select('schema_version,record_version,identity_id,payload,source_updated_at')
+      .match(key)
+      .maybeSingle();
+    if (winnerReadError || !winner || Number(winner.schema_version) !== 1 ||
+        !Number.isSafeInteger(Number(winner.record_version)) ||
+        Number(winner.record_version) < 1) return false;
+    const winnerPayload = canonicalJson(winner.payload);
+    const attemptedPayload = canonicalJson(input.payload);
+    return winnerPayload !== null && winnerPayload === attemptedPayload &&
+      (winner.identity_id ?? null) === (input.identityId ?? null) &&
+      (input.sourceUpdatedAt == null ||
+        normalizedTimestamp(winner.source_updated_at) === normalizedTimestamp(input.sourceUpdatedAt));
   }
 
-  if (input.ignoreDuplicates) return true;
+  // Validate stored schema/revision metadata before treating an existing
+  // row as an idempotent duplicate. Unknown versions must always fail closed.
   if (Number(existing.schema_version) !== 1) return false;
 
   const expectedVersion = Number(existing.record_version);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) return false;
+
+  const attemptedPayload = canonicalJson(input.payload);
+  const storedPayload = canonicalJson(existing.payload);
+  if (attemptedPayload === null || storedPayload === null) return false;
+  const attemptedIdentity = input.identityId ?? null;
+  const storedIdentity = existing.identity_id ?? null;
+  const requestedSourceAt = input.sourceUpdatedAt == null
+    ? null
+    : normalizedTimestamp(input.sourceUpdatedAt);
+  const storedSourceAt = normalizedTimestamp(existing.source_updated_at);
+  if (existing.source_updated_at != null && storedSourceAt === null) return false;
+
+  if (input.ignoreDuplicates) {
+    return attemptedPayload === storedPayload &&
+      attemptedIdentity === storedIdentity &&
+      (requestedSourceAt === null || requestedSourceAt === storedSourceAt);
+  }
+
+  // A delayed source event must never replace a newer projection. Equal source
+  // timestamps with different content are ambiguous and fail closed.
+  if (requestedSourceAt && storedSourceAt) {
+    if (requestedSourceAt < storedSourceAt) return false;
+    if (requestedSourceAt === storedSourceAt) {
+      return attemptedPayload === storedPayload && attemptedIdentity === storedIdentity;
+    }
+  }
 
   const { data: updated, error: updateError } = await sb
     .from('recursive_earth_sync_records')
@@ -131,7 +227,38 @@ export async function appendSyncEvent(
     occurredAt: string;
   }
 ): Promise<boolean> {
-  if (!isUuid(input.id)) return false;
+  const allowedSeverities = ['info', 'warning', 'critical'] as const;
+  const allowedOutcomes = ['allowed', 'denied', 'recorded'] as const;
+  if (
+    !isUuid(input.id) ||
+    typeof input.actorEmail !== 'string' ||
+    !input.actorEmail.trim() ||
+    input.actorEmail.length > 320 ||
+    typeof input.eventType !== 'string' ||
+    !input.eventType.trim() ||
+    input.eventType.length > 128 ||
+    !allowedSeverities.includes(input.severity) ||
+    typeof input.resourceType !== 'string' ||
+    !input.resourceType.trim() ||
+    input.resourceType.length > 128 ||
+    (input.resourceId !== null &&
+      (typeof input.resourceId !== 'string' || input.resourceId.length > 256)) ||
+    !allowedOutcomes.includes(input.outcome) ||
+    !input.details ||
+    typeof input.details !== 'object' ||
+    Array.isArray(input.details) ||
+    (Object.getPrototypeOf(input.details) !== Object.prototype &&
+      Object.getPrototypeOf(input.details) !== null) ||
+    typeof input.occurredAt !== 'string' ||
+    !Number.isFinite(Date.parse(input.occurredAt))
+  ) {
+    return false;
+  }
+  try {
+    if (typeof JSON.stringify(input.details) !== 'string') return false;
+  } catch {
+    return false;
+  }
 
   const { error } = await sb.from('recursive_earth_sync_events').insert({
     id: input.id,
@@ -165,8 +292,9 @@ export async function appendSyncEvent(
     existing.resource_type === input.resourceType &&
     existing.resource_id === input.resourceId &&
     existing.outcome === input.outcome &&
-    existing.occurred_at === input.occurredAt &&
-    JSON.stringify(existing.details) === JSON.stringify(input.details)
+    normalizedTimestamp(existing.occurred_at) === normalizedTimestamp(input.occurredAt) &&
+    canonicalJson(existing.details) !== null &&
+    canonicalJson(existing.details) === canonicalJson(input.details)
   );
 }
 
