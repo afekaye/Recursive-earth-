@@ -40,6 +40,21 @@ An OS advisory lock is not protection against an actor who can rename or replace
 
 **Decision:** retain the existing test-only fail-closed behavior. Do not add `fs-ext`, `proper-lockfile`, or `@osdlc/file-lock` yet. First verify the intended deployment OS/filesystem matrix and native build constraints, then prototype a descriptor-lock adapter in a separate isolated test file and run independent-process tests. If cross-platform requirements cannot be met by one reviewed primitive, keep production integration blocked rather than silently switching lock protocols.
 
+## Runtime and CI platform findings
+
+The current `.github/workflows/ci.yml` runs all five jobs on `ubuntu-latest` with Bun. This proves only the Linux CI lane; it does not establish that the eventual Recursive Earth host, user devices, or any network-mounted archive directory use the same OS/filesystem. Do not infer cross-platform support from this workflow.
+
+Additional candidates/constraints reviewed:
+
+- **Node `navigator.locks` is not a cross-process solution.** Node documents it as experimental and scoped to resources shared across threads within one process. It is not a durable file lock and cannot coordinate separate server processes. Bun's compatibility reference does not list an implemented `navigator.locks` API. Exclude it from the archive lock design. See [Node global API](https://nodejs.org/api/globals.html) and [Bun Node compatibility](https://bun.com/docs/runtime/nodejs-compat).
+- **`fs-ext-extra-prebuilt` is a candidate for a separate spike, not an approved dependency.** Its package documentation advertises prebuilt binaries for Linux/macOS/Windows and Windows `LockFileEx` in addition to POSIX `flock`, but that is package-author documentation, not independent verification of the Recursive Earth Bun runtime, process-death behavior, ABI compatibility, or filesystems. It must be installed and tested under the exact pinned Bun version before consideration. See [package documentation](https://www.npmjs.com/package/fs-ext-extra-prebuilt).
+- **`fs-ext` remains a POSIX-oriented alternative.** Its own package notes native compilation and warns that `flock` does not lock over NFS; it recommends `fcntl` only where the Linux server supports it. This rules out assuming the same behavior on arbitrary network storage. See [fs-ext package documentation](https://www.npmjs.com/package/fs-ext).
+- **Kernel locks are advisory and inode-bound.** Linux `flock` associates a lock with an open file description and releases it when all associated descriptors close. But processes must cooperate, and path replacement can cause a later opener to reach a different inode. Keep the lock file in a private directory whose ownership and permissions are established at setup; disallow untrusted writers to that directory. See [Linux flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html).
+
+## Platform decision
+
+Current evidence supports only this statement: **the prototype test suite is exercised in Ubuntu GitHub Actions under Bun**. It does not tell us whether the deployed server is Linux, Windows, macOS, container-local, or using a network filesystem. Until deployment constraints are confirmed, the adapter must not claim portability. The first spike may target Linux local filesystems only, but must be labeled as such and must not be wired into production callers.
+
 ## Mandatory qualification matrix
 
 1. **Mutual exclusion:** two independent OS processes contend for the same archive; exactly one enters the critical section.
