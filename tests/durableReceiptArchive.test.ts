@@ -46,6 +46,21 @@ class ReceiptConflict extends Error {
   constructor() { super("conflict_review"); }
 }
 class ArchiveIntegrityError extends Error {}
+type PositionedWriter = {
+  write(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesWritten: number }>;
+};
+async function writeAll(handle: PositionedWriter, bytes: Buffer, position: number): Promise<void> {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    const result = await handle.write(bytes, offset, remaining, position + offset);
+    if (!Number.isSafeInteger(result.bytesWritten) ||
+        result.bytesWritten <= 0 || result.bytesWritten > remaining) {
+      throw new ArchiveIntegrityError("filesystem_write_no_progress");
+    }
+    offset += result.bytesWritten;
+  }
+}
 
 class SyntheticReceiptArchive {
   private cache = new Map<string, { receipt: Receipt; bytes: number }>();
@@ -201,13 +216,13 @@ class SyntheticReceiptArchive {
         if (firstChunk && this.options.fault) {
           this.options.fault("diskFullDuringSegmentWrite");
           const partial = chunk.subarray(0, Math.max(1, Math.floor(chunk.length / 2)));
-          await output.write(partial, 0, partial.length, writePosition);
+          await writeAll(output, partial, writePosition);
           this.options.fault("afterSegmentPartialWrite");
           await output.truncate(0);
           writePosition = 0;
           firstChunk = false;
         }
-        await output.write(chunk, 0, chunk.length, writePosition);
+        await writeAll(output, chunk, writePosition);
         writePosition += chunk.length;
       }
       if (hash.digest("hex") !== expectedDigest) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
@@ -392,13 +407,13 @@ class SyntheticReceiptArchive {
           if (firstRecord && this.options.fault) {
             this.options.fault("diskFullDuringSegmentWrite");
             const partial = bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2)));
-            await output.write(partial, 0, partial.length, writePosition);
+            await writeAll(output, partial, writePosition);
             this.options.fault("afterSegmentPartialWrite");
             await output.truncate(0);
             writePosition = 0;
             firstRecord = false;
           }
-          await output.write(bytes, 0, bytes.length, writePosition);
+          await writeAll(output, bytes, writePosition);
           writePosition += bytes.length;
           hash.update(bytes);
         }
@@ -427,14 +442,14 @@ class SyntheticReceiptArchive {
     try {
       if (kind === "segment" && this.options.fault) {
         this.options.fault("diskFullDuringSegmentWrite");
-        await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+        await writeAll(handle, bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))), 0);
         this.options.fault("afterSegmentPartialWrite");
       } else if (kind === "manifest" && this.options.fault) {
-        await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+        await writeAll(handle, bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))), 0);
         this.options.fault("afterManifestPartialWrite");
       }
       await handle.truncate(0);
-      await handle.write(bytes, 0, bytes.length, 0);
+      await writeAll(handle, bytes, 0);
       this.options.fault?.(kind === "segment" ? "beforeSegmentFlush" : "beforeManifestFlush");
       await handle.sync();
     } finally { await handle.close(); }
@@ -1047,4 +1062,31 @@ test("receipt schema rejects null and array records as typed integrity failures"
       await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_record/);
     }
   } finally { await f.close(); }
+});
+
+
+test("writeAll retries short writes until the complete buffer is persisted", async () => {
+  const target = Buffer.alloc(6);
+  let calls = 0;
+  const shortWriter = {
+    async write(buffer: Buffer, offset: number, length: number, position: number) {
+      const bytesWritten = Math.min(2, length);
+      buffer.copy(target, position, offset, offset + bytesWritten);
+      calls++;
+      return { bytesWritten };
+    }
+  };
+  await writeAll(shortWriter, Buffer.from("abcdef"), 0);
+  assert.equal(target.toString(), "abcdef");
+  assert.equal(calls, 3);
+});
+
+test("writeAll fails closed when a filesystem writer makes zero progress", async () => {
+  const stalledWriter = {
+    async write() { return { bytesWritten: 0 }; }
+  };
+  await assert.rejects(
+    writeAll(stalledWriter, Buffer.from("cannot-progress"), 0),
+    /filesystem_write_no_progress/
+  );
 });
