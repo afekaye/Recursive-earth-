@@ -1080,17 +1080,24 @@ test('AT-50: failed IP exception grant is rolled back and cannot report success'
   const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
   const target = store.listUsersForOwner().find((user) => user.role !== 'owner')!;
   const beforeState = JSON.stringify(internals.state);
-  const beforePrimary = fs.readFileSync(dataFile);
+  let primaryWrites = 0;
+  let durableAfterBackup: Buffer | null = null;
   const originalRename = fs.renameSync;
   let injected = false;
 
   try {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && String(newPath) === dataFile) {
-        injected = true;
-        const error = new Error('Injected IP exception grant failure') as NodeJS.ErrnoException;
+      if (String(newPath) === dataFile) {
+        primaryWrites += 1;
+        if (primaryWrites === 2) {
+          injected = true;
+          const error = new Error('Injected IP exception grant failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
+        }
+        const committed = originalRename(oldPath, newPath);
+        if (primaryWrites === 1) durableAfterBackup = fs.readFileSync(dataFile);
+        return committed;
       }
       return originalRename(oldPath, newPath);
     }) as typeof fs.renameSync;
@@ -1106,9 +1113,10 @@ test('AT-50: failed IP exception grant is rolled back and cannot report success'
     assert.match(result.error || '', /Injected IP exception grant failure/);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
     assert.deepEqual(after, before, 'exception grant and success audit must roll back together');
-    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
+    assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -1137,17 +1145,24 @@ test('AT-51: failed IP exception revocation restores the prior access exception'
   assert.equal(granted.ok, true);
   const exceptionId = granted.exception!.id;
   const beforeState = JSON.stringify(internals.state);
-  const beforePrimary = fs.readFileSync(dataFile);
+  let primaryWrites = 0;
+  let durableAfterBackup: Buffer | null = null;
   const originalRename = fs.renameSync;
   let injected = false;
 
   try {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && String(newPath) === dataFile) {
-        injected = true;
-        const error = new Error('Injected IP exception revoke failure') as NodeJS.ErrnoException;
+      if (String(newPath) === dataFile) {
+        primaryWrites += 1;
+        if (primaryWrites === 2) {
+          injected = true;
+          const error = new Error('Injected IP exception revoke failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
+        }
+        const committed = originalRename(oldPath, newPath);
+        if (primaryWrites === 1) durableAfterBackup = fs.readFileSync(dataFile);
+        return committed;
       }
       return originalRename(oldPath, newPath);
     }) as typeof fs.renameSync;
@@ -1159,9 +1174,10 @@ test('AT-51: failed IP exception revocation restores the prior access exception'
     assert.equal(internals.state.ip_exceptions.find((item) => item.id === exceptionId)?.revoked, false);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
     assert.deepEqual(after, before, 'failed revocation must preserve the active exception and omit success audit');
-    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
+    assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -1182,17 +1198,24 @@ test('AT-52: failed Anti-RE policy update restores the prior security policy', (
   };
   const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
   const beforeState = JSON.stringify(internals.state);
-  const beforePrimary = fs.readFileSync(dataFile);
+  let primaryWrites = 0;
+  let durableAfterBackup: Buffer | null = null;
   const originalRename = fs.renameSync;
   let injected = false;
 
   try {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && String(newPath) === dataFile) {
-        injected = true;
-        const error = new Error('Injected Anti-RE policy commit failure') as NodeJS.ErrnoException;
+      if (String(newPath) === dataFile) {
+        primaryWrites += 1;
+        if (primaryWrites === 2) {
+          injected = true;
+          const error = new Error('Injected Anti-RE policy commit failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
+        }
+        const committed = originalRename(oldPath, newPath);
+        if (primaryWrites === 1) durableAfterBackup = fs.readFileSync(dataFile);
+        return committed;
       }
       return originalRename(oldPath, newPath);
     }) as typeof fs.renameSync;
@@ -1203,9 +1226,10 @@ test('AT-52: failed Anti-RE policy update restores the prior security policy', (
     assert.match(result.error || '', /Injected Anti-RE policy commit failure/);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
     assert.deepEqual(after, before, 'security policy and success audit must roll back together');
-    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
+    assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(fixture.root, { recursive: true, force: true });
@@ -1244,17 +1268,24 @@ test('AT-53: failed Owner isolation release preserves the active security restri
   };
   assert.equal(internals.persistToDisk(), true);
   const beforeState = JSON.stringify(internals.state);
-  const beforePrimary = fs.readFileSync(dataFile);
+  let primaryWrites = 0;
+  let durableAfterBackup: Buffer | null = null;
   const originalRename = fs.renameSync;
   let injected = false;
 
   try {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && String(newPath) === dataFile) {
-        injected = true;
-        const error = new Error('Injected actor-isolation release failure') as NodeJS.ErrnoException;
+      if (String(newPath) === dataFile) {
+        primaryWrites += 1;
+        if (primaryWrites === 2) {
+          injected = true;
+          const error = new Error('Injected actor-isolation release failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
+        }
+        const committed = originalRename(oldPath, newPath);
+        if (primaryWrites === 1) durableAfterBackup = fs.readFileSync(dataFile);
+        return committed;
       }
       return originalRename(oldPath, newPath);
     }) as typeof fs.renameSync;
@@ -1266,9 +1297,10 @@ test('AT-53: failed Owner isolation release preserves the active security restri
     assert.equal(internals.state.actor_isolations[actorKey].active, true);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED');
+    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
     assert.deepEqual(after, before, 'failed release must preserve isolation and omit success audit');
-    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary);
+    assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
+    assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(fixture.root, { recursive: true, force: true });
