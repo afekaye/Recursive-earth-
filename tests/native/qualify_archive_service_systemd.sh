@@ -53,7 +53,7 @@ sudo install -d -o root -g root -m 0755 "$install_dir" "$install_dir/helpers" "$
 sudo install -m 0644 /tmp/native_dirfd_capability.node "$install_dir/native/"
 sudo install -m 0644 /tmp/native_archive_acceptor.node "$install_dir/native/"
 repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
-sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveService.cjs" "$install_dir/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveService.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptArchive.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveQuarantineJournal.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
@@ -102,7 +102,7 @@ Environment=RE_ARCHIVE_ALLOWED_UID=$client_uid
 Environment=RE_ARCHIVE_ALLOWED_GID=$client_gid
 Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
 ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
-ExecStart=/usr/bin/node $install_dir/nativeArchiveService.cjs
+ExecStart=/usr/bin/node $install_dir/helpers/nativeArchiveService.cjs
 UNIT
 
 sudo tee "$socket_file" >/dev/null <<UNIT
