@@ -847,6 +847,14 @@ async function startServer() {
       });
       securityIncidentPersisted = !incident.persistenceFailed;
     }
+    if (securityIncidentPersisted === false) {
+      res.status(503).json({
+        integrity,
+        security_incident_persisted: false,
+        error: 'Manifest tampering was detected, but its critical security incident could not be committed to durable storage.',
+      });
+      return;
+    }
     res.json({ integrity, security_incident_persisted: securityIncidentPersisted });
   });
 
@@ -1990,14 +1998,21 @@ async function startServer() {
         action_taken: 'blocked_403',
         trackAnomaly: true,
       });
-      if (outcome.anomalyTriggeredRateLimit) {
-        res.status(429).json({
-          error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
-          security_incident_persisted: !outcome.persistenceFailed,
+      if (outcome.persistenceFailed) {
+        res.status(503).json({
+          error: 'Security incident could not be committed to durable storage; the request remains denied.',
+          security_incident_persisted: false,
         });
         return;
       }
-      res.status(outcome.persistenceFailed ? 503 : 403).json({
+      if (outcome.anomalyTriggeredRateLimit) {
+        res.status(429).json({
+          error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
+          security_incident_persisted: true,
+        });
+        return;
+      }
+      res.status(403).json({
         error: 'Access denied: Verified Original Owner authority is strictly required.',
         security_incident_persisted: !outcome.persistenceFailed,
       });
