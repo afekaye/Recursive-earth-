@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - repair/test-foundation-game-authorization-2026-12-05
+      - agent2/receipt-archive-schema-cache-hardening-2026-12-12
 
 permissions:
   contents: read
