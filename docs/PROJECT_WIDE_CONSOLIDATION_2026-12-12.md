@@ -135,6 +135,19 @@ Latest CI run #1414:
 
 The streaming archive prototype adds bounded external duplicate validation and staged multi-segment compaction. It must be run by CI on the latest index base before being accepted. It does not yet establish OS-level parent-directory race protection, hostile lock-path protection, cross-platform durability, authenticated anti-rollback, or database atomicity.
 
+### Production local-reconciliation vs. cloud-authority gap
+
+A read-only source comparison on the inspected `main` baseline found these exact differences:
+
+- `server/store.ts::reconcileOfflineMutations` uses `processed_tx_ids` as a bounded 2,000-entry recent-ID list. A retained ID is treated as idempotent without comparing a canonical actor/payload/endpoint/method/base-revision identity. Once an ID is evicted, replay may no longer be recognized by this guard. This is the open replay/eviction class tracked in the persistence hardening work; do not treat the recent-ID list as a durable receipt ledger.
+- For the supported offline descendant-create/evolve mutations, the local business mutation and processed-ID update are persisted through the local store writer. The batch-level `OFFLINE_SYNC_RECONCILED` audit event is recorded afterward, as a separate operation. A local disk failure rolls back in-memory state and returns an error, but there is no atomic local business-state + durable receipt + audit transaction.
+- `server/supabaseSync.ts` syncs entity projections and audit events, not a general receipt/transaction authority. `CLOUD_SYNC_ENABLED = false`; cloud writes and hydration remain fail-closed.
+- `server/supabaseBridge.ts` has a revision-checked JSONB projection write and append-only audit-event helper. Its expected bridge relations and identity-resolution RPC are absent from the live schema inventory, and these helpers do not atomically commit a business mutation with a transaction receipt and audit record.
+- The live `commit_recursive_earth_recoin_snapshot` RPC provides a useful domain-specific atomic snapshot/revision/idempotency boundary for RECOIN. It is not a general transaction-receipt API covering descendant/business state, receipt, audit, and outbox in one authoritative database transaction.
+- The local receipt archive prototype's manifest can be authoritative for which local replica files are visible, but it cannot establish global transaction completion. Only the accepted Supabase/PostgreSQL authority path can do that once a reviewed production transaction contract is implemented.
+
+Therefore the exact production gap is not simply “add a receipt table.” It is to define and test the transaction envelope, actor/identity mapping, canonical payload digest, durable idempotency key, business-state mutation, receipt, audit/outbox, concurrent submission behavior, acknowledgement recovery, and local replica checkpoint/rebuild as one database transaction. PR #176 is an isolated synthetic contract, not evidence that this production transaction already exists.
+
 ### Required next qualification gates
 
 1. Run PR #177's new streaming archive tests in the normal persistence suite and resolve every failure.
