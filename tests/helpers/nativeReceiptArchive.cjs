@@ -5,8 +5,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
 const MAX_RECORD_BYTES = 64 * 1024;
-// Temporary bounded in-memory verification ceiling; replace with external descriptor-backed sort runs before large-archive acceptance.
-const MAX_VERIFY_RECEIPTS = 250000;
+const { verifyUniqueTransactionIds } = require('./nativeReceiptExternalSort.cjs');
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
 const RECEIPT_KEYS = ['txId', 'actorId', 'fingerprint', 'endpoint', 'method', 'baseRevision', 'committedAt', 'outcome'];
 
@@ -454,16 +453,14 @@ class NativeReceiptArchive {
     if (hash.digest('hex') !== ref.sha256) throw new Error('segment_digest_mismatch');
   }
   async verify() {
-    const manifest = await this.loadManifest(), ids = new Map();
-    for (const ref of manifest.segments) for await (const row of this.iterateSegment(ref)) {
-      const prior = ids.get(row.txId);
-      if (prior !== undefined) {
-        if (prior !== identity(row)) throw new Error('duplicate_id_identity_conflict');
-        throw new Error('duplicate_id');
-      }
-      if (ids.size >= MAX_VERIFY_RECEIPTS) throw new Error('archive_verification_record_limit');
-      ids.set(row.txId, identity(row));
-    }
+    const manifest = await this.loadManifest();
+    await verifyUniqueTransactionIds(
+      this.root,
+      async function* () {
+        for (const ref of manifest.segments) yield* this.iterateSegment(ref);
+      }.bind(this),
+      identity
+    );
     return manifest;
   }
   async lookup(txId) {
