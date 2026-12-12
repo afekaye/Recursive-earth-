@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -63,23 +64,55 @@ static napi_value create_listener(napi_env env, napi_callback_info info) {
     return NULL;
   }
 
+  /* Require a private parent directory: no group/other writer may replace
+   * the bound socket while its access mode and group are being established. */
+  char parent[sizeof(path)], base[sizeof(path)];
+  memcpy(parent, path, path_len + 1);
+  char *slash = strrchr(parent, '/');
+  if (!slash || slash[1] == '\0') {
+    napi_throw_type_error(env, "ERR_PATH", "socket path must have a parent and basename");
+    return NULL;
+  }
+  snprintf(base, sizeof(base), "%s", slash + 1);
+  if (slash == parent) slash[1] = '\0'; else *slash = '\0';
+  int parent_fd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (parent_fd < 0) return throw_errno(env, errno, "open_socket_parent");
+  struct stat parent_stat;
+  if (fstat(parent_fd, &parent_stat) != 0 || !S_ISDIR(parent_stat.st_mode) ||
+      parent_stat.st_uid != geteuid() || (parent_stat.st_mode & 0022) != 0) {
+    int error = errno ? errno : EPERM;
+    close(parent_fd);
+    return throw_errno(env, error, "socket_parent_not_private");
+  }
+
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-  if (fd < 0) return throw_errno(env, errno, "socket");
+  if (fd < 0) { int error = errno; close(parent_fd); return throw_errno(env, error, "socket"); }
   struct sockaddr_un address;
   memset(&address, 0, sizeof(address));
   address.sun_family = AF_UNIX;
   memcpy(address.sun_path, path, path_len + 1);
   socklen_t address_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + path_len + 1);
   if (bind(fd, (struct sockaddr *)&address, address_len) != 0) {
-    int error = errno; close(fd); return throw_errno(env, error, "bind");
+    int error = errno; close(fd); close(parent_fd); return throw_errno(env, error, "bind");
   }
-  if (fchown(fd, (uid_t)-1, (gid_t)gid) != 0 || fchmod(fd, (mode_t)mode) != 0 ||
+  struct stat before, after;
+  if (fstatat(parent_fd, base, &before, AT_SYMLINK_NOFOLLOW) != 0 ||
+      !S_ISSOCK(before.st_mode) || before.st_uid != geteuid() ||
+      fchownat(parent_fd, base, (uid_t)-1, (gid_t)gid, AT_SYMLINK_NOFOLLOW) != 0 ||
+      fchmodat(parent_fd, base, (mode_t)mode, 0) != 0 ||
+      fstatat(parent_fd, base, &after, AT_SYMLINK_NOFOLLOW) != 0 ||
+      before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
+      !S_ISSOCK(after.st_mode) || after.st_uid != geteuid() ||
+      after.st_gid != (gid_t)gid || (after.st_mode & 0777) != (mode_t)mode ||
       listen(fd, 64) != 0) {
-    int error = errno;
-    close(fd);
-    unlink(path);
+    int error = errno ? errno : ESTALE;
+    if (fstatat(parent_fd, base, &after, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISSOCK(after.st_mode) && before.st_dev == after.st_dev && before.st_ino == after.st_ino)
+      unlinkat(parent_fd, base, 0);
+    close(fd); close(parent_fd);
     return throw_errno(env, error, "configure_listener");
   }
+  close(parent_fd);
   napi_create_int32(env, fd, &result);
   return result;
 }
