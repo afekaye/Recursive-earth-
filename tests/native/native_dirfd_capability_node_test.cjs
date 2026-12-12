@@ -67,7 +67,7 @@ try {
       parentPort.postMessage('done');
     })().catch(e => { parentPort.postMessage({ error: e.message, code: e.code }); });`;
   const addonResolved = require.resolve(addonPath);
-  const worker = new Worker(workerSource, { eval: true, workerData: { addonPath: addonResolved, root: archive, name: 'worker.dat', size: 2 * 1024 * 1024 } });
+  const worker = new Worker(workerSource, { eval: true, workerData: { addonPath: addonResolved, root: displaced, name: 'worker.dat', size: 2 * 1024 * 1024 } });
   const messages = [];
   await new Promise((resolve, reject) => {
     worker.on('message', message => { messages.push(message); if (message === 'done') resolve(); else if (message && message.error) reject(new Error(message.error)); });
@@ -83,4 +83,7 @@ try {
   if (dir) { try { dir.close(); } catch {} }
   fs.rmSync(root, { recursive: true, force: true });
 }
-process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed\n');
+process.stdout.write('PASS: Node-API opaque capabilities, sync/async I/O, async fsync, Worker lifecycle, traversal/symlink rejection and closed-state checks passed\n');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
