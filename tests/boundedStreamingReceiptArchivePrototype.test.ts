@@ -1,0 +1,269 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import test from "node:test";
+
+/**
+ * Isolated test-only archive protocol. Source and compacted generations are
+ * JSONL. Verification externally sorts bounded chunks by the full transaction
+ * ID, then checks duplicates in a bounded-fan-in merge. No production imports.
+ */
+type Receipt = { txId: string; actorId: string; fingerprint: string; endpoint: string;
+  method: string; baseRevision: number; committedAt: string; outcome: string };
+type Options = { chunkRecords?: number; fanIn?: number; readBytes?: number; maxLineBytes?: number;
+  fault?: (point: "afterRunFlush" | "duringFinalWrite" | "beforeManifestRename") => void };
+type Row = { txId: string; receipt: Receipt };
+const valid = (v: unknown): v is Receipt => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const keys = ["txId","actorId","fingerprint","endpoint","method","baseRevision","committedAt","outcome"];
+  return Object.keys(r).length === keys.length && keys.every(k => Object.hasOwn(r,k)) &&
+    ["txId","actorId","fingerprint","endpoint","method","committedAt","outcome"].every(k => typeof r[k] === "string" && !!(r[k] as string).trim()) &&
+    Number.isSafeInteger(r.baseRevision) && (r.baseRevision as number) >= 0 &&
+    Number.isFinite(Date.parse(r.committedAt as string));
+};
+const line = (r: Receipt) => Buffer.from(JSON.stringify(r) + "\n");
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+class BoundedStreamingArchive {
+  private readonly chunk: number;
+  private readonly fanIn: number;
+  private readonly readBytes: number;
+  private readonly maxLine: number;
+  private metrics = { maxBufferedRecords: 0, maxOpenReaders: 0, maxReadBytes: 0, recordsProcessed: 0 };
+  constructor(private readonly dir: string, private readonly options: Options = {}) {
+    this.chunk = options.chunkRecords ?? 32; this.fanIn = options.fanIn ?? 4;
+    this.readBytes = options.readBytes ?? 1024; this.maxLine = options.maxLineBytes ?? 4096;
+    if (!Number.isSafeInteger(this.chunk) || this.chunk < 1 || !Number.isSafeInteger(this.fanIn) || this.fanIn < 2 ||
+      !Number.isSafeInteger(this.readBytes) || this.readBytes < 1 || !Number.isSafeInteger(this.maxLine) || this.maxLine < 128)
+      throw new Error("invalid_resource_bounds");
+  }
+  stats() { return { ...this.metrics }; }
+  private async *readLines(file: string): AsyncGenerator<Buffer> {
+    const h = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let carry = Buffer.alloc(0);
+    try {
+      const buf = Buffer.alloc(this.readBytes);
+      while (true) {
+        const { bytesRead } = await h.read(buf, 0, buf.length, null);
+        if (!bytesRead) break;
+        this.metrics.maxReadBytes = Math.max(this.metrics.maxReadBytes, bytesRead);
+        const joined = carry.length ? Buffer.concat([carry, buf.subarray(0, bytesRead)]) : Buffer.from(buf.subarray(0, bytesRead));
+        let start = 0;
+        for (let i = 0; i < joined.length; i++) if (joined[i] === 10) {
+          const part = joined.subarray(start, i);
+          if (!part.length || part.length > this.maxLine) throw new Error("archive_record_invalid_size");
+          yield Buffer.from(part); start = i + 1;
+        }
+        carry = Buffer.from(joined.subarray(start));
+        if (carry.length > this.maxLine) throw new Error("archive_record_oversized");
+      }
+      if (carry.length) {
+        if (carry.length > this.maxLine) throw new Error("archive_record_oversized");
+        yield carry;
+      }
+    } finally { await h.close(); }
+  }
+  private async *readRun(file: string): AsyncGenerator<Row> {
+    const stream = createReadStream(file, { highWaterMark: this.readBytes });
+    const rl = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      for await (const raw of rl) {
+        if (Buffer.byteLength(raw) > this.maxLine) throw new Error("archive_run_record_oversized");
+        const value = JSON.parse(raw) as Row;
+        if (!value || typeof value.txId !== "string" || !valid(value.receipt) || value.txId !== value.receipt.txId)
+          throw new Error("archive_run_invalid");
+        yield value;
+      }
+    } finally { rl.close(); stream.destroy(); }
+  }
+  private async writeRun(rows: Row[], file: string) {
+    rows.sort((a,b) => a.txId.localeCompare(b.txId));
+    const h = await open(file, "wx", 0o600);
+    try {
+      for (const row of rows) await h.write(line(row.receipt));
+      await h.sync();
+    } finally { await h.close(); }
+    this.options.fault?.("afterRunFlush");
+  }
+  private async mergeGroup(inputs: string[], output?: string): Promise<number> {
+    const iterators = inputs.map(p => this.readRun(p)[Symbol.asyncIterator]());
+    this.metrics.maxOpenReaders = Math.max(this.metrics.maxOpenReaders, iterators.length);
+    const current = await Promise.all(iterators.map(i => i.next()));
+    const out = output ? await open(output, "wx", 0o600) : undefined;
+    let previous: string | undefined, count = 0;
+    try {
+      while (true) {
+        let selected = -1;
+        for (let i = 0; i < current.length; i++)
+          if (!current[i].done && (selected < 0 || current[i].value.txId < current[selected].value.txId)) selected = i;
+        if (selected < 0) break;
+        const row = current[selected].value;
+        if (row.txId === previous) throw new Error("duplicate_receipt_id");
+        previous = row.txId; count++;
+        if (out) {
+          const bytes = line(row.receipt);
+          await out.write(bytes);
+          this.options.fault?.("duringFinalWrite");
+        }
+        current[selected] = await iterators[selected].next();
+      }
+      if (out) await out.sync();
+      return count;
+    } finally {
+      await out?.close();
+      await Promise.all(iterators.map(i => i.return?.()));
+    }
+  }
+  private async buildRuns(source: string): Promise<string[]> {
+    const paths: string[] = []; let rows: Row[] = [];
+    for await (const bytes of this.readLines(source)) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("archive_record_invalid_json"); }
+      if (!valid(parsed)) throw new Error("archive_receipt_invalid");
+      rows.push({ txId: parsed.txId, receipt: parsed });
+      this.metrics.recordsProcessed++;
+      this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, rows.length);
+      if (rows.length >= this.chunk) {
+        const p = path.join(this.dir, ".verify-run-" + randomUUID());
+        await this.writeRun(rows, p); paths.push(p); rows = [];
+      }
+    }
+    if (rows.length) {
+      const p = path.join(this.dir, ".verify-run-" + randomUUID());
+      await this.writeRun(rows, p); paths.push(p);
+    }
+    return paths;
+  }
+  private async reduceRuns(initial: string[], finalPath?: string): Promise<number> {
+    let paths = initial, pass = 0;
+    while (paths.length > this.fanIn) {
+      const next: string[] = [];
+      for (let i = 0; i < paths.length; i += this.fanIn) {
+        const group = paths.slice(i, i + this.fanIn);
+        const merged = path.join(this.dir, ".verify-merge-" + pass + "-" + next.length);
+        await this.mergeGroup(group, merged);
+        await Promise.all(group.map(p => rm(p, { force: true })));
+        next.push(merged);
+      }
+      paths = next; pass++;
+    }
+    return this.mergeGroup(paths, finalPath);
+  }
+  private async cleanup() {
+    const d = await opendir(this.dir);
+    for await (const e of d) if (e.name.startsWith(".verify-run-") || e.name.startsWith(".verify-merge-") || e.name.endsWith(".tmp"))
+      await rm(path.join(this.dir,e.name), { force: true });
+  }
+  async verify(source: string): Promise<number> {
+    try {
+      const runs = await this.buildRuns(source);
+      return runs.length ? await this.reduceRuns(runs) : 0;
+    } finally { await this.cleanup(); }
+  }
+  async compact(source: string): Promise<{ generation: number; count: number; file: string; sha256: string }> {
+    try {
+      const runs = await this.buildRuns(source);
+      const file = "archive-" + randomUUID() + ".jsonl";
+      const tmp = path.join(this.dir, "." + file + ".tmp");
+      const count = runs.length ? await this.reduceRuns(runs, tmp) : 0;
+      const bytes = await readFile(tmp).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && count === 0) return Buffer.alloc(0);
+        throw error;
+      });
+      const handle = await open(tmp, "r");
+      const hash = createHash("sha256");
+      try {
+        const buf = Buffer.alloc(this.readBytes);
+        while (true) { const {bytesRead}=await handle.read(buf,0,buf.length,null); if(!bytesRead) break; hash.update(buf.subarray(0,bytesRead)); }
+      } finally { await handle.close(); }
+      await rename(tmp, path.join(this.dir,file));
+      const prior = JSON.parse(await readFile(path.join(this.dir,"manifest.json"),"utf8")) as {generation:number};
+      const next = { version: 1, generation: prior.generation + 1, file, count, sha256: hash.digest("hex") };
+      const manifestTmp = path.join(this.dir,".manifest-" + randomUUID() + ".tmp");
+      await writeFile(manifestTmp, JSON.stringify(next), { flag:"wx", mode:0o600 });
+      const mh = await open(manifestTmp,"r"); try { await mh.sync(); } finally { await mh.close(); }
+      this.options.fault?.("beforeManifestRename");
+      await rename(manifestTmp,path.join(this.dir,"manifest.json"));
+      const dh = await open(this.dir,constants.O_RDONLY); try { await dh.sync(); } finally { await dh.close(); }
+      return { generation: next.generation, count, file, sha256: next.sha256 };
+    } finally { await this.cleanup(); }
+  }
+  async lookup(file: string, txId: string): Promise<Receipt | undefined> {
+    for await (const bytes of this.readLines(path.join(this.dir,file))) {
+      const value = JSON.parse(bytes.toString("utf8")) as Receipt;
+      if (!valid(value)) throw new Error("archive_receipt_invalid");
+      if (value.txId === txId) return value;
+    }
+    return undefined;
+  }
+}
+
+const receipt = (txId: string, n = 0): Receipt => ({ txId, actorId:"actor", fingerprint:"fp-"+n,
+  endpoint:"/api/reconcile", method:"POST", baseRevision:n, committedAt:"2026-12-12T00:00:00.000Z", outcome:"committed-"+n });
+async function fixture(options: Options = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(),"re-stream-"));
+  const source = path.join(dir,"source.jsonl");
+  await writeFile(path.join(dir,"manifest.json"),JSON.stringify({version:1,generation:0}));
+  return { dir, source, archive:new BoundedStreamingArchive(dir,options), close:()=>rm(dir,{recursive:true,force:true}) };
+}
+
+test("BRSA-01: verification checks exact duplicate IDs using bounded chunks and merge fan-in", async () => {
+  const f=await fixture({chunkRecords:7,fanIn:3,readBytes:97});
+  try {
+    const h=await open(f.source,"wx");
+    try { for(let i=0;i<503;i++) await h.write(line(receipt("receipt-"+String(i).padStart(4,"0"),i))); await h.sync(); }
+    finally { await h.close(); }
+    assert.equal(await f.archive.verify(f.source),503);
+    const stats=f.archive.stats();
+    assert.ok(stats.maxBufferedRecords<=7);
+    assert.ok(stats.maxOpenReaders<=3);
+    assert.ok(stats.maxReadBytes<=97);
+  } finally { await f.close(); }
+});
+
+test("BRSA-02: exact historical lookup survives sorted compaction and restart", async () => {
+  const f=await fixture({chunkRecords:5,fanIn:2});
+  try {
+    const h=await open(f.source,"wx");
+    try { for(let i=99;i>=0;i--) await h.write(line(receipt("id-"+i,i))); await h.sync(); }
+    finally { await h.close(); }
+    const result=await f.archive.compact(f.source);
+    const restarted=new BoundedStreamingArchive(f.dir,{chunkRecords:4,fanIn:2});
+    assert.equal((await restarted.lookup(result.file,"id-37"))?.txId,"id-37");
+    assert.equal(await restarted.lookup(result.file,"absent"),undefined);
+    assert.equal(result.count,100);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,1);
+  } finally { await f.close(); }
+});
+
+test("BRSA-03: duplicate transaction identity fails closed without publishing a generation", async () => {
+  const f=await fixture({chunkRecords:2,fanIn:2});
+  try {
+    await writeFile(f.source,Buffer.concat([line(receipt("dup",1)),line(receipt("other",2)),line(receipt("dup",3))]));
+    await assert.rejects(f.archive.compact(f.source),/duplicate_receipt_id/);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
+  } finally { await f.close(); }
+});
+
+test("BRSA-04: interrupted final write leaves manifest generation unchanged", async () => {
+  const f=await fixture({chunkRecords:1,fault:p=>{if(p==="duringFinalWrite") throw new Error("injected_enospc");}});
+  try {
+    await writeFile(f.source,Buffer.concat([line(receipt("one")),line(receipt("two"))]));
+    await assert.rejects(f.archive.compact(f.source),/injected_enospc/);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
+  } finally { await f.close(); }
+});
+
+test("BRSA-05: manifest publication failure preserves prior committed generation", async () => {
+  const f=await fixture({fault:p=>{if(p==="beforeManifestRename") throw new Error("manifest_publish_failed");}});
+  try {
+    await writeFile(f.source,line(receipt("one")));
+    await assert.rejects(f.archive.compact(f.source),/manifest_publish_failed/);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
+  } finally { await f.close(); }
+});
