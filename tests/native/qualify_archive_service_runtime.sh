@@ -125,6 +125,7 @@ stop_service() {
     sleep 0.05
   done
   sudo rm -f -- "$socket_path" # disposable runtime socket only; simulates RuntimeDirectory cleanup
+  if [[ -n "$service_pid" ]]; then wait "$service_pid" || true; service_pid=""; fi
 }
 
 start_service 0
