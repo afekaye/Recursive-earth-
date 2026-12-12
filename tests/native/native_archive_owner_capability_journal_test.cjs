@@ -27,6 +27,7 @@ const expected = {
   expectedManifestSha256: manifestSha256,
 };
 const keys = crypto.generateKeyPairSync('ed25519');
+const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
 
 function token() {
   const now = Date.now();
@@ -75,7 +76,7 @@ async function expectFault(rootPath, point, expectedStatus) {
       consumeOwnerCapability({
         directory: layout.journal,
         capability: token(),
-        publicKey: keys.publicKey,
+        publicKey: publicKeyPem,
         expected,
         fault: async observed => {
           if (observed === point) throw new Error('injected_capability_boundary:' + point);
@@ -95,7 +96,7 @@ async function expectFault(rootPath, point, expectedStatus) {
         consumeOwnerCapability({
           directory: layout.journal,
           capability: JSON.parse(JSON.stringify(tokenForRecord(record))),
-          publicKey: keys.publicKey,
+          publicKey: publicKeyPem,
           expected,
         }),
         error => error.code === 'owner_capability_replayed'
@@ -151,7 +152,7 @@ async function runTornAndTamperChecks() {
     await consumeOwnerCapability({
       directory: layout.journal,
       capability: token(),
-      publicKey: keys.publicKey,
+      publicKey: publicKeyPem,
       expected,
     });
     const file = await layout.journal.openReadAsync('oc-000000000001.rec');
@@ -173,7 +174,7 @@ async function runInvalidKeyChecks() {
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const signed = token();
   assert.throws(
-    () => verifyOwnerCapability(signed, rsa.publicKey, expected),
+    () => verifyOwnerCapability(signed, rsa.publicKey.export({ type: 'spki', format: 'pem' }), expected),
     error => error.code === 'owner_capability_verification_key_invalid'
   );
   assert.throws(
@@ -183,7 +184,7 @@ async function runInvalidKeyChecks() {
       rootPath: '/tmp/recursive-earth-invalid-key-fixture',
       allowedUid: process.getuid() + 1,
       allowedGid: process.getgid(),
-      ownerCapabilityPublicKey: rsa.publicKey,
+      ownerCapabilityPublicKey: rsa.publicKey.export({ type: 'spki', format: 'pem' }),
     }),
     /archive_service_owner_capability_public_key_invalid/
   );
@@ -209,7 +210,7 @@ async function runCapacityCheck() {
     consumeOwnerCapability({
       directory: fullDirectory,
       capability: token(),
-      publicKey: keys.publicKey,
+      publicKey: publicKeyPem,
       expected,
     }),
     error => error.code === 'owner_capability_journal_ledger_capacity_exceeded'
