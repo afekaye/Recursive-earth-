@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  atomicWriteFile,
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
   verifyBackupRestorability,
@@ -3731,5 +3732,78 @@ test('AT-131: tampered descendant launch remains blocked and reports failed inci
     assert.match(attempt.result.error || '', /critical security incident could not be durably recorded/i);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+function withDirectoryFsyncError<T>(
+  code: string,
+  action: () => T
+): { result?: T; error?: unknown; injected: boolean; calls: number } {
+  const originalFsync = fs.fsyncSync;
+  let calls = 0;
+  let injected = false;
+  let result: T | undefined;
+  let error: unknown;
+  try {
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      calls++;
+      // atomicWriteFile fsyncs the staged file first, then the parent directory.
+      if (calls === 2 && !injected) {
+        injected = true;
+        const failure = new Error(`Injected directory fsync ${code}`) as NodeJS.ErrnoException;
+        failure.code = code;
+        throw failure;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+    try {
+      result = action();
+    } catch (caught) {
+      error = caught;
+    }
+  } finally {
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+  }
+  return { result, error, injected, calls };
+}
+
+test('AT-132: unexpected EBADF and EISDIR directory-sync errors fail closed and roll back state', () => {
+  for (const code of ['EBADF', 'EISDIR']) {
+    const fixture = isolatedBackupState();
+    const dataFile = path.join(fixture.root, '.recursive-earth-state.json');
+    const store = new RecursiveEarthStore({
+      dataFile,
+      backupRoot: path.join(fixture.root, 'backups'),
+    });
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforePreferences = store.getDesktopPreferences('fsync-test-user');
+    try {
+      const attempt = withDirectoryFsyncError(code, () =>
+        store.updateDesktopPreferences('fsync-test-user', { theme: 'earth-heritage' })
+      );
+      assert.equal(attempt.injected, true, `${code} must be injected at the directory fsync boundary`);
+      assert.ok(attempt.error instanceof Error, `${code} must not be treated as unsupported`);
+      assert.match((attempt.error as Error).message, /Directory durability sync failed/i);
+      assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state bytes must be restored');
+      assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good bytes must remain unchanged');
+      assert.deepEqual(store.getDesktopPreferences('fsync-test-user'), beforePreferences, 'uncommitted preferences must not remain in memory');
+    } finally {
+      fs.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('AT-133: recognized unsupported EINVAL directory fsync remains a documented portability exception', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-directory-fsync-unsupported-'));
+  const target = path.join(root, 'state.json');
+  try {
+    const attempt = withDirectoryFsyncError('EINVAL', () => atomicWriteFile(target, 'durable-test'));
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.error, undefined, 'EINVAL is explicitly classified as unsupported by this adapter');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'durable-test');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
