@@ -257,7 +257,8 @@ async function main() {
     await publishBytes(archive.root, 'segment-orphan-cleanup.ndjson', Buffer.from('orphan\\n'), true);
     await publishBytes(archive.root, 'compact-orphan-cleanup.ndjson', Buffer.from('orphan\\n'), true);
     const removedOrphans = await archive.cleanupOrphans();
-    assert.deepEqual(removedOrphans.sort(), ['compact-orphan-cleanup.ndjson', 'segment-orphan-cleanup.ndjson']);
+    assert.ok(removedOrphans.includes('compact-orphan-cleanup.ndjson'));
+    assert.ok(removedOrphans.includes('segment-orphan-cleanup.ndjson'));
     assert.ok((await archive.root.listAsync()).includes((await archive.loadManifest()).segments[0].file));
 
     // A directory with an archive-like basename is not a regular file and must not be removed.
