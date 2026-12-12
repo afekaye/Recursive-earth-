@@ -97,3 +97,37 @@ test("PINNED-FS-03: adapter fails closed off Linux and after its descriptor is c
   }
   await rm(root, { recursive: true, force: true });
 });
+
+test("PINNED-FS-04: opening through a pre-existing symlinked ancestor follows that ancestor", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-fs-ancestor-"));
+  const realParent = path.join(root, "real-parent");
+  const aliasParent = path.join(root, "trusted-looking-alias");
+  const archive = path.join(realParent, "archive");
+  const throughAlias = path.join(aliasParent, "archive");
+  await mkdir(archive, { recursive: true });
+  await symlink(realParent, aliasParent, "dir");
+  await writeFile(path.join(archive, "marker.txt"), "resolved-through-ancestor");
+  try {
+    // openPinnedDirectory rejects a symlink at the final archive component,
+    // but lstat/open of that component still traverse an existing symlink in
+    // an ancestor. The descriptor therefore pins the resolved target, not
+    // proof that the supplied path's complete ancestor chain was trusted.
+    const pinned = await openPinnedDirectory(throughAlias);
+    try {
+      const marker = await pinned.openRead("marker.txt");
+      try {
+        assert.equal(await marker.readFile("utf8"), "resolved-through-ancestor");
+      } finally {
+        await marker.close();
+      }
+    } finally {
+      await pinned.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
