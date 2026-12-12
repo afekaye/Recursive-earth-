@@ -48,10 +48,11 @@ jobs:
       - run: bun run build
 
   receipt-index-memory-benchmark:
-    name: Bounded receipt index RSS/heap benchmark (10k and 100k)
+    name: Bounded receipt index RSS/heap benchmark (10k, 100k and 1m)
     runs-on: ubuntu-latest
     env:
       RECEIPT_INDEX_MEMORY_BENCHMARK: "1"
+      RECEIPT_INDEX_MEMORY_INCLUDE_1M: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
