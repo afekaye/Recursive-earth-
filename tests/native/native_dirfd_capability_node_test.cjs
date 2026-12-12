@@ -72,6 +72,7 @@ try {
   await asyncChild.unlinkAsync('published.dat');
   await asyncChild.syncAsync();
   await asyncChild.closeAsync();
+  await asyncRoot.rmdirAsync('async-child');
   await asyncRoot.closeAsync();
 
   /* Exercise per-Worker addon state and asynchronous work completion. */
