@@ -197,6 +197,6 @@ async function main() {
   await quarantineReplacementTest();
   await hostileReplacementTest();
   await collisionTest();
-  process.stdout.write('PASS: '+FAULTS.length+' restore-operation boundaries and '+recoveryCases.length+' recovery boundaries; hostile replacement detection, identity retention and collision rejection; reclamation disabled.\\n');
+  process.stdout.write('PASS: '+FAULTS.length+' restore-operation boundaries and '+recoveryCases.length+' recovery boundaries; hostile replacement detection, identity retention and collision rejection; reclamation disabled.\n');
 }
 main().catch(e=>{process.stderr.write(String(e.stack||e)+'\\n');process.exitCode=1;});
