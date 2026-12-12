@@ -570,3 +570,51 @@ test("RAR-22: restoring an older backup cannot roll the target generation backwa
     assert.equal(await target.archive.lookup("stale-backup-1"), undefined);
   } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
 });
+
+
+test("RAR-12: disk full during compaction preserves the old committed generation and every receipt", async () => {
+  const f = await fixture();
+  try {
+    const receipts = [makeReceipt("compact-enospc-1"), makeReceipt("compact-enospc-2"), makeReceipt("compact-enospc-3")];
+    for (const receipt of receipts) await f.archive.append(receipt);
+    const before = await f.archive.verify();
+    const oldFiles = before.segments.map(segment => segment.file);
+    const failing = new SyntheticReceiptArchive(f.dir, {
+      fault: point => {
+        if (point === "diskFullDuringSegmentWrite") {
+          const error = new Error("ENOSPC: no space left during compaction");
+          Object.assign(error, { code: "ENOSPC" });
+          throw error;
+        }
+      }
+    });
+    await assert.rejects(failing.compact(), /ENOSPC/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    const after = await restarted.verify();
+    assert.equal(after.generation, before.generation);
+    assert.deepEqual(after.segments.map(segment => segment.file), oldFiles);
+    for (const receipt of receipts) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+  } finally { await f.close(); }
+});
+
+test("RAR-25: restart during recovery ignores temporary files and unreferenced segments repeatably", async () => {
+  const f = await fixture();
+  try {
+    const committed = [makeReceipt("recover-committed-1"), makeReceipt("recover-committed-2")];
+    for (const receipt of committed) await f.archive.append(receipt);
+    const manifestBefore = await f.archive.verify();
+    const orphanBytes = Buffer.from(JSON.stringify([makeReceipt("recover-orphan-1")]));
+    await writeFile(path.join(f.dir, "orphan-after-crash.json"), orphanBytes);
+    await writeFile(path.join(f.dir, ".manifest-interrupted.tmp"), "{partial");
+    await writeFile(path.join(f.dir, ".segment-interrupted.tmp"), "[");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const restarted = new SyntheticReceiptArchive(f.dir);
+      const recovered = await restarted.verify();
+      assert.deepEqual(recovered, manifestBefore);
+      for (const receipt of committed) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+      assert.equal(await restarted.lookup("recover-orphan-1"), undefined);
+      assert.equal(await restarted.append(committed[0]), "replayed");
+      assert.equal((await restarted.verify()).generation, manifestBefore.generation);
+    }
+  } finally { await f.close(); }
+});
