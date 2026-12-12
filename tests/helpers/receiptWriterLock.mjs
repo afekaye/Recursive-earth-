@@ -17,17 +17,24 @@ async function openPinnedArchiveDirectory(archiveDir) {
   if (process.platform !== "linux") {
     throw new Error("writer_lock_pinned_directory_unavailable_fail_closed");
   }
-  const before = await lstat(archiveDir);
-  if (before.isSymbolicLink() || !before.isDirectory()) {
+  // A trusted caller may pass the exact /proc/self/fd path exported by the
+  // test-only PinnedDirectory capability. Opening that magic link duplicates
+  // the already-held directory reference; lstat would incorrectly classify
+  // the procfs descriptor link itself as a symlink. Arbitrary paths retain
+  // the stricter lstat/O_NOFOLLOW/fstat acquisition below.
+  const isHeldDirectoryFd = /^\/proc\/self\/fd\/[0-9]+$/.test(archiveDir);
+  const before = isHeldDirectoryFd ? undefined : await lstat(archiveDir);
+  if (before && (before.isSymbolicLink() || !before.isDirectory())) {
     throw new Error("writer_lock_archive_directory_not_regular_directory");
   }
   const directory = await open(
     archiveDir,
-    constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0)
+    constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) |
+      (isHeldDirectoryFd ? 0 : (constants.O_NOFOLLOW ?? 0))
   );
   try {
     const after = await directory.stat();
-    if (!after.isDirectory() || after.dev !== before.dev || after.ino !== before.ino) {
+    if (!after.isDirectory() || (before && (after.dev !== before.dev || after.ino !== before.ino))) {
       throw new Error("writer_lock_archive_directory_changed_during_open");
     }
     // Probe procfs while the directory descriptor is live. Never fall back to

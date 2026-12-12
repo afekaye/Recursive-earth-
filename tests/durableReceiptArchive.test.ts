@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
+import { openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
 /**
  * Isolated filesystem protocol model. Deliberately not imported by production.
@@ -988,6 +989,22 @@ async function fixture(options: ArchiveOptions = {}) {
   // Empty archive is represented by an explicit, verified generation-zero manifest.
   await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
   return { dir, archive, close: () => rm(dir, { recursive: true, force: true }) };
+}
+
+async function pinnedFixture(options: ArchiveOptions = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-pinned-"));
+  const pinned = await openTrustedDirectoryChain(dir);
+  const archive = new SyntheticReceiptArchive(pinned.path, options);
+  await writeFile(path.join(pinned.path, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+  return {
+    dir,
+    pinned,
+    archive,
+    close: async () => {
+      await pinned.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
 }
 
 
@@ -2191,4 +2208,67 @@ test("ARCHIVE-BACKUP-05: interrupted backup-manifest write removes only its temp
     await source.archive.exportBackup(backupDir);
     assert.equal((await new SyntheticReceiptArchive(backupDir).verify()).segments.length, 3);
   } finally { await source.close(); }
+});
+
+test("ARCHIVE-PINNED-01: append, lookup, compaction, backup and restore remain anchored after ancestor substitution", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-archive-pinned-integration-"));
+  const trustedParent = path.join(root, "trusted-parent");
+  const displacedParent = path.join(root, "trusted-parent-displaced");
+  const attackerParent = path.join(root, "attacker-parent");
+  const sourceDir = path.join(trustedParent, "source");
+  const targetDir = path.join(trustedParent, "target");
+  const attackerSource = path.join(attackerParent, "source");
+  const attackerTarget = path.join(attackerParent, "target");
+  const backupDir = path.join(root, "backup");
+  await mkdir(sourceDir, { recursive: true });
+  await mkdir(targetDir, { recursive: true });
+  await mkdir(attackerSource, { recursive: true });
+  await mkdir(attackerTarget, { recursive: true });
+  const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+  await writeFile(path.join(sourceDir, "manifest.json"), empty);
+  await writeFile(path.join(targetDir, "manifest.json"), empty);
+  await writeFile(path.join(attackerSource, "manifest.json"), empty);
+  await writeFile(path.join(attackerTarget, "manifest.json"), empty);
+
+  const sourcePinned = await openTrustedDirectoryChain(sourceDir);
+  const targetPinned = await openTrustedDirectoryChain(targetDir);
+  const source = new SyntheticReceiptArchive(sourcePinned.path, { maxSegmentRecords: 2 });
+  const target = new SyntheticReceiptArchive(targetPinned.path, { maxSegmentRecords: 2 });
+  try {
+    await rename(trustedParent, displacedParent);
+    await symlink(attackerParent, trustedParent, "dir");
+
+    for (let i = 0; i < 5; i++) await source.append(makeReceipt("pinned-integration-" + i));
+    await source.compact();
+    const sourceManifest = await source.verify();
+    assert.ok(sourceManifest.segments.length >= 2);
+    assert.deepEqual(await source.lookup("pinned-integration-3"), makeReceipt("pinned-integration-3"));
+
+    await source.exportBackup(backupDir);
+    const backupArchive = new SyntheticReceiptArchive(backupDir);
+    const backupManifest = await backupArchive.verify();
+    assert.equal(backupManifest.segments.length, sourceManifest.segments.length);
+
+    await target.restoreBackup(backupDir);
+    const restored = await target.verify();
+    assert.equal(restored.generation, sourceManifest.generation);
+    assert.deepEqual(await target.lookup("pinned-integration-4"), makeReceipt("pinned-integration-4"));
+
+    const attackedSource = JSON.parse(await readFile(path.join(attackerSource, "manifest.json"), "utf8")) as Manifest;
+    const attackedTarget = JSON.parse(await readFile(path.join(attackerTarget, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(attackedSource.generation, 0);
+    assert.equal(attackedTarget.generation, 0);
+    const anchoredSource = JSON.parse(await readFile(path.join(displacedParent, "source", "manifest.json"), "utf8")) as Manifest;
+    const anchoredTarget = JSON.parse(await readFile(path.join(displacedParent, "target", "manifest.json"), "utf8")) as Manifest;
+    assert.ok(anchoredSource.generation > 0);
+    assert.ok(anchoredTarget.generation > 0);
+  } finally {
+    await sourcePinned.close();
+    await targetPinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
