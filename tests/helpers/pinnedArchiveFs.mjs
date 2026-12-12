@@ -7,6 +7,11 @@ import { lstat, open, mkdir, rename, unlink, readdir, link } from "node:fs/promi
  * by application/production code and does not pin the directory's ancestors.
  */
 const SAFE_CHILD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
+const PINNED_DIRECTORY_CAPABILITIES = new WeakSet();
+
+export function isPinnedDirectoryCapability(value) {
+  return value !== null && typeof value === "object" && PINNED_DIRECTORY_CAPABILITIES.has(value) && value.isOpen();
+}
 
 function childName(name) {
   if (typeof name !== "string" || !SAFE_CHILD.test(name) || name === "." || name === "..") {
@@ -51,7 +56,9 @@ class PinnedDirectory {
   constructor(handle) {
     this.#handle = handle;
     this.path = `/proc/self/fd/${handle.fd}`;
+    PINNED_DIRECTORY_CAPABILITIES.add(this);
   }
+  isOpen() { return !this.#closed; }
   #child(name) {
     if (this.#closed) throw new Error("pinned_fs_handle_closed");
     return `${this.path}/${childName(name)}`;
