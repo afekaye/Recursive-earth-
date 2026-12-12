@@ -100,7 +100,7 @@ stop_service() {
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_client_test.cjs" authorized
-RE_ARCHIVE_SOCKET="$socket_path" node "$repo_root/tests/native/native_archive_service_client_test.cjs" unauthorized
+RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
 if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; then
   echo "FAIL: IPC client UID can read service-private archive state." >&2; exit 1
 fi
@@ -109,7 +109,7 @@ stop_service
 : > "$service_log"
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  node "$repo_root/tests/native/native_archive_service_client_test.cjs" authorized
+  node "$test_root/native/native_archive_service_client_test.cjs" authorized
 stop_service
 
 echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, read-only operations, and stop/restart behavior."
