@@ -103,3 +103,12 @@ The fail-closed policy and its threat model are recorded in [NATIVE_ARCHIVE_CLEA
 
 
 The C lifecycle harness additionally demonstrates the precise basename-unlink race: after the originally inspected inode is moved aside and a replacement occupies the same name, `re_dir_unlink(name)` deletes the replacement name occupant. This test is intentionally a negative security qualification, not an accepted cleanup behavior. The current recovery policy therefore retains archive-root candidates.
+
+
+## Dedicated service-UID boundary qualification (test-only)
+
+The native CI now runs tests/native/qualify_service_uid_cleanup_boundary.sh with tests/native/native_dirfd_service_uid_boundary_test.c. On exact PR head cf80472a23fb5fdd18d6ab89bb11cd3d1a01034b, the test passed: two distinct temporary UIDs were created; the adversary UID could not rename, symlink-substitute, or unlink a service-owned candidate in a mode-0700 archive directory; the service UID verified the original bytes and performed descriptor-relative cleanup; and an abrupt process exit after staging-file and directory sync was followed by a fresh service process that retained the unpublished stage. The external sentinel remained unchanged.
+
+Exact-head CI passed: native descriptor workflow [49010513410](https://github.com/afekaye/Recursive-earth-/actions/runs/49010513410) and full Recursive Earth verification [49010513412](https://github.com/afekaye/Recursive-earth-/actions/runs/49010513412).
+
+This proves only a Linux different-UID discretionary-access boundary in the CI fixture. It does not implement the archive service in the application, guarantee exclusive service-UID use in production, protect against a hostile process sharing that UID, or qualify power-loss durability. General archive-root cleanup remains blocked until the service architecture and deployment controls are implemented and independently reviewed. Existing archive candidates continue to be retained by read-only inventory; no production archive data was modified.
