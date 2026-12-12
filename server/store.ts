@@ -6101,7 +6101,9 @@ export class RecursiveEarthStore {
   }
 
   public updateRecoinPolicy(patch: Partial<RecoinPolicy>, owner: EcosystemUser): RecoinPolicy {
-    this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy');
+    if (!this.createPreOperationBackup('pre_recoin_policy', owner.email, 'updateRecoinPolicy')) {
+      throw new Error('RECOIN policy update aborted because the mandatory pre-operation safety backup could not be created. No RECOIN policy was changed.');
+    }
     const current = this.getRecoinState().policy;
     const next: RecoinPolicy = {
       ...current,
@@ -7326,11 +7328,13 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may modify Creation Registry lifecycles.' };
     }
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_creation_lifecycle',
       owner.email,
       `updateCreationLifecycle(${action}:${sourceId})`
-    );
+    )) {
+      return { ok: false, error: 'Creation Registry lifecycle update aborted because the mandatory pre-operation safety backup could not be created. No lifecycle state was changed.' };
+    }
     if (!this.state.creation_overrides) this.state.creation_overrides = {};
     const now = new Date().toISOString();
     const map: Record<
