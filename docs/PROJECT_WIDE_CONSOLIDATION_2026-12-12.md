@@ -447,3 +447,14 @@ The latest documentation head `647b9a655a3c38e8ad6d62e96efe765051213daa` passed 
 - Run #1510 (`48996626903`): persistence/authorization tests, server/test TypeScript, canonical application/server TypeScript and production build — passed.
 
 PR #178 remains Draft/open/unmerged. This verifies the current Agent 2 consolidation artifact and its Netlify run-attribution correction; it does not link or deploy the Netlify shell.
+
+## 23. Combined durability + identity integration candidate — 12 December 2026, 16:22 WAT
+
+To verify that the independent PR #192 and PR #193 fixes coexist, created Draft PR #194 stacked on PR #158:
+- PR: https://github.com/afekaye/Recursive-earth-/pull/194
+- Head: `cfd41602552d293310ca30bb526453b1742d4e88`
+- Combined scope: backup/store directory-fsync error classification and rollback tests; verified Supabase subject/session claims, stable session revocation, canonical internal identity lookup, Owner archive-path enforcement, and regression suites.
+- Exact-head Actions run #1513 (`48996931804`) passed: full `bun run test`, server/test TypeScript validation, canonical application/server TypeScript validation, and production build.
+- The preceding combined commit failed because the legacy hardening test update had not yet been copied; the corrected head above is the one that passed. Keep the failure in historical evidence.
+
+This is a combined integration candidate, not a production integration. The live `resolve_recursive_earth_sync_identity` RPC is still absent; direct Supabase JWT authentication remains fail-closed until its separate migration is approved and tested against the live project. No SQL/Supabase change, deployment, merge, or protected-data modification occurred.
