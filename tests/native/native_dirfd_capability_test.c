@@ -24,6 +24,37 @@ static void *hold_active_operation(void *opaque) {
   return NULL;
 }
 
+
+typedef struct { re_dir *dir; pthread_barrier_t *barrier; int worker_id; int result; } race_args;
+
+static void *enumerate_and_mutate(void *opaque) {
+  race_args *args = opaque;
+  int br = pthread_barrier_wait(args->barrier);
+  if (br != 0 && br != PTHREAD_BARRIER_SERIAL_THREAD) { args->result = br; return NULL; }
+  for (int i = 0; i < 120; ++i) {
+    char name[80];
+    snprintf(name, sizeof(name), "race-%d-%d.tmp", args->worker_id, i);
+    re_file *file = NULL;
+    int rc = re_dir_create_exclusive(args->dir, name, 0600, &file);
+    if (rc) { args->result = rc; return NULL; }
+    rc = re_file_close(file);
+    if (!rc) rc = re_file_destroy(file);
+    if (rc) { args->result = rc; return NULL; }
+    char **names = NULL; size_t count = 0;
+    rc = re_dir_list(args->dir, &names, &count);
+    if (rc) { args->result = rc; return NULL; }
+    for (size_t n = 0; n < count; ++n) {
+      if (!names[n] || !names[n][0] || strchr(names[n], '/')) {
+        re_dir_list_free(names, count); args->result = EIO; return NULL;
+      }
+    }
+    re_dir_list_free(names, count);
+    rc = re_dir_unlink(args->dir, name);
+    if (rc) { args->result = rc; return NULL; }
+  }
+  return NULL;
+}
+
 int main(void) {
   char root[] = "/tmp/re-native-cap-XXXXXX";
   if (!mkdtemp(root)) { perror("mkdtemp"); return 1; }
@@ -89,6 +120,25 @@ int main(void) {
   check(re_file_close(file), "close after-substitution file");
   check(re_file_destroy(file), "destroy after-substitution file capability");
   check(re_dir_sync(dir), "directory fsync");
+
+  /* Concurrent enumeration and descriptor-relative mutation on independent threads. */
+  pthread_barrier_t race_barrier;
+  int race_rc = pthread_barrier_init(&race_barrier, NULL, 5);
+  if (race_rc) fail("initialize enumeration/mutation barrier", race_rc);
+  pthread_t racers[4];
+  race_args race_workers[4];
+  for (int i = 0; i < 4; ++i) {
+    race_workers[i] = (race_args){ .dir = dir, .barrier = &race_barrier, .worker_id = i, .result = 0 };
+    race_rc = pthread_create(&racers[i], NULL, enumerate_and_mutate, &race_workers[i]);
+    if (race_rc) fail("start enumeration/mutation worker", race_rc);
+  }
+  int race_wait = pthread_barrier_wait(&race_barrier);
+  if (race_wait != 0 && race_wait != PTHREAD_BARRIER_SERIAL_THREAD) fail("release enumeration/mutation workers", race_wait);
+  for (int i = 0; i < 4; ++i) {
+    if (pthread_join(racers[i], NULL) != 0) fail("join enumeration/mutation worker", EIO);
+    if (race_workers[i].result) fail("concurrent enumeration/mutation operation", race_workers[i].result);
+  }
+  pthread_barrier_destroy(&race_barrier);
 
   pthread_barrier_t barrier;
   int rc = pthread_barrier_init(&barrier, NULL, 2);
