@@ -470,7 +470,7 @@ async function startServer() {
         trackAnomaly: true,
       });
       if (failedClaim.persistenceFailed) {
-        res.status(409).json({
+        res.status(503).json({
           error: 'Owner claim was rejected, but its security incident could not be committed to durable storage.',
           owner_claim_persisted: result.persistenceFailed === true ? false : null,
           security_incident_persisted: false,
@@ -602,7 +602,7 @@ async function startServer() {
       trackAnomaly: true,
     });
     if (failedSignIn.persistenceFailed || result.persistenceFailed) {
-      res.status(409).json({
+      res.status(503).json({
         error: result.persistenceFailed
           ? 'Sign-in was rejected, but its authentication audit could not be committed to durable storage.'
           : 'Sign-in was rejected, but its security incident could not be committed to durable storage.',
@@ -930,7 +930,7 @@ async function startServer() {
       trackAnomaly: false,
     });
     if (recorded.persistenceFailed) {
-      res.status(409).json({
+      res.status(503).json({
         recorded: false,
         error: 'Security telemetry could not be committed to durable storage.',
       });
