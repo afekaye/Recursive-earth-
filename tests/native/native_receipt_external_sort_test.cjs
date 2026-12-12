@@ -69,6 +69,19 @@ async function main() {
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
       version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
     })), false);
+    let injectedSortFailure = false;
+    archive.fault = async point => {
+      if (!injectedSortFailure && point === 'after_sort_run_write') {
+        injectedSortFailure = true;
+        throw new Error('injected_sort_failure');
+      }
+    };
+    await assert.rejects(() => archive.verify(), /injected_sort_failure/);
+    assert.equal(injectedSortFailure, true);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+      'sort write failure closes and removes the private workspace');
+    archive.fault = undefined;
+
     await assert.rejects(() => archive.verify(), /duplicate_id/);
     assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
       'duplicate rejection removes its private sort workspace');
