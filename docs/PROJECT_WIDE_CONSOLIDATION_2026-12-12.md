@@ -510,3 +510,41 @@ This is a combined integration candidate, not a production integration. The live
 - Until the AI Studio source archive is accessible, continue the independent native archive/backup hardening and PR dependency review already in progress.
 
 **Disposition:** current GitHub main is buildable; AI Studio contains additional unintegrated domain work; Supabase remains read-only and gated; Netlify Agent Runner is credit-blocked; no provider is treated as a substitute source of truth for another. This addendum is an evidence update, not a merge, deployment, clinical release, or database migration.
+
+
+## 25. Native IPC acceptor and systemd qualification — 13 December 2026
+
+### Native acceptor priority — implemented in the review branch
+
+The previously requested replacement for Node's private `socket._handle.fd` dependency is now present in the PR #201 stack:
+
+- `tests/native/native_archive_acceptor_napi.c` creates a private AF_UNIX listener for the disposable CI harness or adopts a validated systemd socket-activation listener.
+- Accept and peer-credential capture run in a Node-API asynchronous worker. `SO_PEERCRED` supplies PID/UID/GID before the accepted descriptor is handed to JavaScript.
+- The service wraps the accepted descriptor with the documented public `net.Socket({ fd })` API. The service helper contains no `socket._handle.fd` access and no longer uses the separate peer-credential addon.
+- The systemd example uses a dedicated non-login static service UID/GID, a systemd-owned socket with mode 0660, no ambient capabilities, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`, and an explicit filesystem syscall allowlist. `DynamicUser=yes` was replaced with a dedicated static service identity because the tested systemd/seccomp profile made `openat2` unavailable under the implied `RestrictSUIDSGID=yes`.
+
+### Exact-head evidence
+
+PR #201 head `c1288010eb7cbbfe5defcd89e361ccd928bbf594` remains Draft/open/unmerged. Both exact-head workflows passed:
+
+- Native Linux descriptor workflow [49031158842](https://github.com/afekaye/Recursive-earth-/actions/runs/49031158842): `native-dirfd-core` and `systemd-isolation` both succeeded.
+- Application verification workflow [49031158819](https://github.com/afekaye/Recursive-earth-/actions/runs/49031158819): persistence/authorization tests, server/test TypeScript, canonical application/server TypeScript, and production build all succeeded.
+
+This qualifies the stable native acceptor and real-systemd isolation in a disposable CI environment. It is not a production-host deployment or a live archive migration.
+
+### Scope still test/development-only
+
+- The broker remains a test/development runtime with a health-only IPC allowlist. It does not expose append, backup, restore, quarantine, cleanup, arbitrary path access, or execution.
+- The native archive service has not replaced the production application backup, restore, audit, checkpoint, quarantine, or state persistence callers. The existing `server/backupManager.ts` and `server/store.ts` still require a staged migration plan and adapter integration tests.
+- The native addon is Linux-specific. Unsupported platforms must fail closed; Android/Termux, macOS and Windows support remain separate qualification gates.
+- The systemd qualification uses disposable service/client identities and temporary state. It does not establish that a production host has been configured.
+
+### Native capability review note
+
+A read-only review examined the root/child directory trust checks. The low-level open operation can return a directory capability before the caller separately invokes `assertPrivate()`; the actual `NativeReceiptArchive.open` path requires `root.assertPrivate()`, and the service also asserts private mode on its quarantine and journal child directories. Mutation/publication helpers independently enforce private-directory checks. The observed `trusted_mode` allowance for a root-owned sticky ancestor therefore was not confirmed as a bypass in the current archive-service call path. Keep the call-site assertion contract explicit and add focused regression coverage before broadening the native API to new callers; do not report this review as an exploit or as proof that every possible caller is safe.
+
+### AI Studio ownership and source-export caveat
+
+The AI Studio page displayed a notice that the app is from another developer. The existing app ID and read-only Code view are accessible, but the account's ownership/edit authority is not independently established. The private ZIP export action was triggered, yet no archive bytes or working-environment path were returned. Do not edit, replace, or connect that workspace until the Owner's write authority is confirmed and the exact archive is available for review.
+
+**Next engineering priority:** begin the staged production-caller migration only after the native adapter contract is independently reviewed: first a read-only application adapter, then backup verification/export, then staged restore/recovery, followed by audit/checkpoint/quarantine. Keep each storage domain's format and validation semantics distinct. Do not merge PR #201 or deploy the service as a shortcut.
