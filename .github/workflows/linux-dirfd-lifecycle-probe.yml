@@ -18,3 +18,11 @@ jobs:
         run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/native/pinned_dirfd_lifecycle_probe.c -o /tmp/pinned_dirfd_lifecycle_probe
       - name: Exercise close and in-flight operation semantics
         run: /tmp/pinned_dirfd_lifecycle_probe
+      - name: Compile syscall fault-injection probe with warnings as errors
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/native/dirfd_syscall_fault_probe.c -o /tmp/dirfd_syscall_fault_probe
+      - name: Exercise bounded syscall fault-injection lifecycle cycles
+        run: /tmp/dirfd_syscall_fault_probe
+      - name: Compile syscall fault-injection probe with address and undefined-behavior sanitizers
+        run: cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread tests/native/dirfd_syscall_fault_probe.c -o /tmp/dirfd_syscall_fault_probe_sanitized
+      - name: Exercise syscall fault-injection probe under address and undefined-behavior sanitizers
+        run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/dirfd_syscall_fault_probe_sanitized
