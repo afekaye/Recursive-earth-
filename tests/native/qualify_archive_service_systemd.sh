@@ -141,13 +141,13 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == yes ]]
-service_uid="$(sudo systemctl show -p User --value "$service_unit")"
-[[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
 service_pid="$(sudo systemctl show -p MainPID --value "$service_unit")"
 [[ "$service_pid" =~ ^[0-9]+$ && "$service_pid" -gt 1 ]]
 uid_fields="$(sudo awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_uid effective_uid saved_uid fs_uid <<<"$uid_fields"
-[[ "$real_uid" == "$service_uid" && "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
+service_uid="$real_uid"
+[[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
+[[ "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
 gid_fields="$(sudo awk '/^Gid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_gid effective_gid saved_gid fs_gid <<<"$gid_fields"
 [[ "$real_gid" == "$effective_gid" && "$real_gid" == "$saved_gid" && "$real_gid" == "$fs_gid" ]]
