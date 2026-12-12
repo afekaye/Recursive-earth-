@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const RUN_RECORD_LIMIT = 4096;
 const RUN_BYTE_LIMIT = 4 * 1024 * 1024;
 const MAX_RUN_LINE = 512 * 1024;
+const nameFactory = () => 'verify-run-' + randomUUID() + '.tmp';
 
 async function writeAll(file, bytes) {
   let offset = 0;
