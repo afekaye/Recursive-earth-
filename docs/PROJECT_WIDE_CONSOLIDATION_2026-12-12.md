@@ -431,3 +431,11 @@ This section corrects the run attribution in Section 11. It does not change the 
 
 ### Netlify integration decision still open
 To make the existing shell serve the established application, a future Owner-approved configuration would need to link the existing GitHub repository and explicitly set the production branch, build command and publish directory, then add only verified required secrets. The likely source values are `main`, `bun run build`, and `dist`, but these are proposals, not settings already applied. No deploy should occur until a separate release check confirms durable runtime persistence, environment secrets, health checks and rollback.
+
+## 21. Corrected Agent 2 consolidation head CI — 12 December 2026, 16:19 WAT
+
+Latest documentation head `21714612a7a854f417bd76b6a46cf390073f6c01` passed both exact-head workflow runs:
+- Run #1497 (`48996550922`): source revision/template check, locked dependency install, existing hardening regression tests, TypeScript validation, focused server/registry checks and production build — passed.
+- Run #1509 (`48996550972`): server/test TypeScript, canonical application/server TypeScript, persistence/authorization tests and production build — passed.
+
+PR #178 remains Draft/open/unmerged. The Agent 2 attribution correction, Netlify unconfigured-shell finding, PR #192/#193 review findings, and canonical ledger status are now included in a CI-verified documentation head. This is a review artifact, not a merge or deployment.
