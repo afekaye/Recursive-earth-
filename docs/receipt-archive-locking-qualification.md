@@ -78,3 +78,50 @@ The gate can be reconsidered only after a primitive is selected and reviewed, th
 ## Current CI evidence
 
 At the time this note was added, the latest workflow had passed persistence/authorization tests, application/server TypeScript validation, server/test TypeScript validation, and production build. The dedicated 10k/100k/1m RSS/heap benchmark was still running. See workflow run [48963967217](https://github.com/afekaye/Recursive-earth-/actions/runs/48963967217); do not treat an in-progress benchmark as a pass.
+
+
+## Architecture decision — database authority plus local derived archive
+
+**Selected direction: use both, with PostgreSQL/Supabase as the sole authoritative commit point.** This is an architecture decision for the prototype and test plan only. It does not authorize schema changes, SQL execution, migrations, production wiring, or deployment.
+
+### Authority boundary
+
+- **Authoritative receipt ledger:** PostgreSQL reached through the approved server-side Supabase connection. A receipt is globally committed only after the database transaction commits successfully.
+- **Local archive/index:** derived, append-only replica and bounded lookup accelerator. It may be rebuilt from verified authoritative records and may be used for local historical lookup only when its generation/digest is known to match a trusted database checkpoint.
+- **Offline state:** queued intent is explicitly `pending` / `not_committed`. It must not be represented as a committed receipt, final transaction, audit completion, or completed isolation action until the database confirms commit.
+- **Reconciliation:** replay uses a stable idempotency/transaction ID. A retry must return the original committed result or create exactly one receipt; it must never create a second financial/security effect.
+- **Cache failure:** local archive/index write failure after database commit does not reverse or erase the database commit. It creates a durable reconciliation task/health signal and the cache is rebuilt later.
+- **Database failure:** failure or ambiguous acknowledgement must not be reported as success. Resolve ambiguity by querying the same idempotency key before retrying; if the authoritative outcome cannot be established, fail closed and retain a pending/unknown state.
+- **No authority inversion:** a local receipt, export, backup, stale cache, or client-generated receipt can never advance the authoritative database generation or override a conflicting committed database row.
+
+### Database transaction contract to prototype (no SQL executed)
+
+A future server-side transaction should atomically:
+1. validate the caller's authorization and the operation's expected state;
+2. claim the stable transaction/idempotency key under a database-enforced unique constraint;
+3. write the authoritative receipt and all required audit/outbox records in the same transaction;
+4. apply the associated business-state mutation in that same transaction where the domain requires atomicity;
+5. commit once, returning the canonical receipt identity and commit result.
+
+A duplicate idempotency key must be handled by comparing the canonical request digest and returning the prior result only when the request is identical. Reuse of the same key with a different request digest is a hard conflict, not a second execution. Do not rely on a prior SELECT-only existence check for uniqueness under concurrency. Use database constraints and transaction semantics; retry serialization/deadlock failures only with bounded, classified retries. PostgreSQL documents that serializable transactions can abort with serialization failures and require retry handling, and that uniqueness conflicts remain possible under concurrency. See [transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html), [transaction modes](https://www.postgresql.org/docs/current/sql-set-transaction.html), and [locking](https://www.postgresql.org/docs/current/explicit-locking.html).
+
+### Local replica contract
+
+The local archive retains its current bounded index and append-only journal design as a rebuildable projection. Its file-lock qualification remains separate: a local file lock may coordinate processes sharing one supported local filesystem, but it is not the cross-instance authority mechanism for the database ledger. The current token/unlink lock remains test-only and is not qualified for production. A local replica must record source database identity, committed checkpoint/generation, canonical receipt digest, and verification status; stale or unverifiable projections are not served as authoritative history.
+
+### Required isolated failure-injection tests before any integration proposal
+
+1. Database transaction aborts before commit: no authoritative receipt, business mutation, audit/outbox row, or local `committed` status appears.
+2. Database commits but response acknowledgement is lost: retry with same key discovers and returns the original canonical receipt; no duplicate effect.
+3. Two concurrent requests use the same key and same digest: exactly one logical receipt/effect; both callers resolve to the same canonical result.
+4. Same key with different request digest: deterministic conflict; no second receipt/effect.
+5. Concurrent requests use different keys against the same constrained business state: database constraints/transaction isolation prevent invariant violation.
+6. Database commit succeeds, local archive append fails/ENOSPC: database remains authoritative; replica marked stale/rebuild-required; no false rollback claim.
+7. Local append succeeds but database transaction aborts: local entry is rejected/quarantined as uncommitted and never served as authoritative.
+8. Process dies between database commit and local projection: restart reconciles from database checkpoint and restores the missing projection idempotently.
+9. Network timeout before commit versus after commit: both ambiguity paths are tested separately; neither is guessed to be success.
+10. Cache/index tampering or rollback: verification fails against the authoritative checkpoint; rebuild from database, never promote the local generation.
+
+### Scope and approval boundary
+
+This direction resolves the storage-placement question at the architecture level. It does **not** establish that the existing Supabase project has a receipt schema, suitable constraints, required transactional RPC, RLS policies, or deployed server credentials. Those must be inspected and separately proposed before any implementation. No database was queried or changed for this decision; no SQL, migration, production adapter, deployment, or protected Recursive Earth root was touched.
