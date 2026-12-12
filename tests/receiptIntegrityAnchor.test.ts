@@ -103,6 +103,25 @@ test("missing external trust state is never treated as an empty archive", async 
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("concurrent competing manifests cannot fork the monotonic anchor at one generation", async () => {
+  const f = await fixture();
+  try {
+    const [first, competing] = await Promise.all([
+      sealNextManifest(payload(1, "first-writer"), f.trustDir),
+      sealNextManifest(payload(1, "competing-writer"), f.trustDir)
+    ]);
+    const results = await Promise.allSettled([
+      verifyAndAdvanceAnchor(first, f.trustDir),
+      verifyAndAdvanceAnchor(competing, f.trustDir)
+    ]);
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    const rejected = results.find(result => result.status === "rejected");
+    assert.match(String(rejected?.status === "rejected" ? rejected.reason : ""), /manifest_same_generation_fork_detected/);
+    const persisted = JSON.parse(await readFile(path.join(f.trustDir, "monotonic-state.json"), "utf8"));
+    assert.equal(persisted.generation, 1);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("archive-local integrity data cannot replace the independent trust directory", async () => {
   const f = await fixture();
   try {
