@@ -1665,3 +1665,49 @@ test('AT-158: isolation expiry is idempotent across repeated lookups and store r
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-159: same-actor security-event burst preserves every incident and matching audit', async () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-159-burst-actor';
+    const total = 24;
+    const input = (index: number) => ({
+      category: 'api_enumeration' as const,
+      severity: 'warning' as const,
+      actor_id: actorKey,
+      actor_email: 'at-159@example.invalid',
+      source_ip: '192.0.2.159',
+      endpoint: `/api/at-159-probe/${index}`,
+      details: `Synthetic burst event ${index}`,
+      action_taken: 'rate_limited_429' as const,
+      trackAnomaly: true,
+    });
+
+    const outcomes = await Promise.all(
+      Array.from({ length: total }, (_, index) => Promise.resolve().then(() => f.store.recordSecurityIncident(input(index))))
+    );
+    assert.equal(outcomes.length, total);
+    assert.equal(outcomes.every((outcome) => outcome.persistenceFailed !== true), true);
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      security_incidents: Array<{ id: string; endpoint: string }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      actor_isolations: Record<string, { active: boolean; strike_count: number }>;
+    };
+    const incidentIds = new Set(diskState.security_incidents.map((item) => item.id));
+    const burstIncidents = diskState.security_incidents.filter((item) => item.endpoint.startsWith('/api/at-159-probe/'));
+    const burstAudits = diskState.audit_logs.filter(
+      (item) => item.event_type === 'SEC_API_ENUMERATION' && item.resource_id !== null && incidentIds.has(item.resource_id)
+    ).filter((item) => {
+      const incident = burstIncidents.find((candidate) => candidate.id === item.resource_id);
+      return Boolean(incident);
+    });
+
+    assert.equal(burstIncidents.length, total, 'every successful burst event must survive the durable commit sequence');
+    assert.equal(burstAudits.length, total, 'every burst incident must have exactly one corresponding durable audit');
+    assert.equal(new Set(burstAudits.map((item) => item.resource_id)).size, total, 'audits must map one-to-one to incidents');
+    assert.equal(diskState.actor_isolations[actorKey]?.active, true, 'threshold isolation must remain committed for the shared actor');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
