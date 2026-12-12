@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import test from 'node:test';
+import { createReadStream } from 'node:fs';
+import { open as openFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 /**
  * Test-only database-authority model.
@@ -828,4 +832,208 @@ test('DA-021: concurrent appends serialize without losing tombstones or corrupti
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+type IdentityManifest = { version: 1; bytes: number; records: number; digest: string };
+
+/**
+ * Isolated test-only append-only tombstone journal. Lookup and integrity
+ * verification stream the file; memory is bounded by one record and stream
+ * buffers. The deliberately simple O(N) lookup is a correctness baseline.
+ */
+class SyntheticFileIdentityJournal {
+  private readonly manifestPath: string;
+  private readonly maxRecordBytes = 16_384;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(private readonly journalPath: string) {
+    this.manifestPath = `${journalPath}.manifest.json`;
+  }
+
+  private async scan(): Promise<{ bytes: number; records: number; digest: string }> {
+    const hash = createHash('sha256');
+    let bytes = 0;
+    let records = 0;
+    let pending = Buffer.alloc(0);
+    for await (const chunk of createReadStream(this.journalPath)) {
+      const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += part.length;
+      hash.update(part);
+      pending = Buffer.concat([pending, part]);
+      let newline = pending.indexOf(10);
+      while (newline >= 0) {
+        const line = pending.subarray(0, newline);
+        if (!line.length || line.length > this.maxRecordBytes) throw new Error('INVALID_IDENTITY_RECORD');
+        JSON.parse(line.toString('utf8'));
+        records += 1;
+        pending = pending.subarray(newline + 1);
+        newline = pending.indexOf(10);
+      }
+      if (pending.length > this.maxRecordBytes) throw new Error('IDENTITY_RECORD_TOO_LARGE');
+    }
+    if (pending.length) throw new Error('INCOMPLETE_IDENTITY_JOURNAL_TAIL');
+    return { bytes, records, digest: hash.digest('hex') };
+  }
+
+  private async verify(): Promise<void> {
+    const manifest = JSON.parse(await readFile(this.manifestPath, 'utf8')) as IdentityManifest;
+    if (manifest.version !== 1 || !Number.isSafeInteger(manifest.bytes) ||
+        !Number.isSafeInteger(manifest.records) || !/^[a-f0-9]{64}$/.test(manifest.digest)) {
+      throw new Error('INVALID_IDENTITY_MANIFEST');
+    }
+    const actual = await this.scan();
+    if (actual.bytes !== manifest.bytes || actual.records !== manifest.records || actual.digest !== manifest.digest) {
+      throw new Error('IDENTITY_MANIFEST_MISMATCH');
+    }
+  }
+
+  async initialize(): Promise<void> {
+    await writeFile(this.journalPath, '', { flag: 'wx' });
+    const state = await this.scan();
+    await writeFile(this.manifestPath, JSON.stringify({ version: 1, ...state }), { flag: 'wx' });
+  }
+
+  private async find(transactionId: string): Promise<DurableTombstone | null> {
+    await this.verify();
+    let found: DurableTombstone | null = null;
+    let pending = Buffer.alloc(0);
+    for await (const chunk of createReadStream(this.journalPath)) {
+      pending = Buffer.concat([pending, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+      let newline = pending.indexOf(10);
+      while (newline >= 0) {
+        const item = JSON.parse(pending.subarray(0, newline).toString('utf8')) as DurableTombstone;
+        pending = pending.subarray(newline + 1);
+        if (item.transaction_id === transactionId) {
+          if (found && (found.actor_id !== item.actor_id || found.fingerprint !== item.fingerprint)) {
+            throw new Error('DUPLICATE_IDENTITY_CONFLICT');
+          }
+          found = item;
+        }
+        newline = pending.indexOf(10);
+      }
+    }
+    if (pending.length) throw new Error('INCOMPLETE_IDENTITY_JOURNAL_TAIL');
+    return found;
+  }
+
+  async resolve(request: CommitRequest): Promise<RetryResolution> {
+    try {
+      const found = await this.find(request.transaction_id);
+      if (!found) return 'new';
+      if (found.actor_id !== request.actor_id || found.fingerprint !== fingerprint(request)) return 'conflict';
+      return 'already_committed_receipt_expired';
+    } catch {
+      return 'indeterminate';
+    }
+  }
+
+  async append(item: DurableTombstone): Promise<void> {
+    const operation = this.queue.then(() => this.appendOne(item));
+    this.queue = operation.then(() => undefined, () => undefined);
+    await operation;
+  }
+
+  private async appendOne(item: DurableTombstone): Promise<void> {
+    if (!item.transaction_id.trim() || !item.actor_id.trim() ||
+        !/^[a-f0-9]{64}$/.test(item.fingerprint) ||
+        !Number.isSafeInteger(item.committed_sequence) || item.committed_sequence < 1) {
+      throw new Error('INVALID_IDENTITY_TOMBSTONE');
+    }
+    const prior = await this.find(item.transaction_id);
+    if (prior) {
+      if (prior.actor_id !== item.actor_id || prior.fingerprint !== item.fingerprint) {
+        throw new Error('TRANSACTION_ID_CONFLICT');
+      }
+      return;
+    }
+    const handle = await openFile(this.journalPath, 'a');
+    try {
+      await handle.writeFile(JSON.stringify(item) + '\\n', 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    const state = await this.scan();
+    const temporary = `${this.manifestPath}.tmp`;
+    const manifest = await openFile(temporary, 'w');
+    try {
+      await manifest.writeFile(JSON.stringify({ version: 1, ...state }));
+      await manifest.sync();
+    } finally {
+      await manifest.close();
+    }
+    await rename(temporary, this.manifestPath);
+    try {
+      const directory = await openFile(path.dirname(this.manifestPath), 'r');
+      try { await directory.sync(); } finally { await directory.close(); }
+    } catch { /* Directory fsync is not supported on every platform. */ }
+  }
+}
+
+test('DA-018: file-backed identity tombstones survive restart and stream exact lookups', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 're-identity-index-'));
+  const file = path.join(dir, 'identities.jsonl');
+  try {
+    const journal = new SyntheticFileIdentityJournal(file);
+    await journal.initialize();
+    const requests = Array.from({ length: 128 }, (_, i) => requestFor(`disk-id-${i}`, i + 1));
+    for (let i = 0; i < requests.length; i++) {
+      const request = requests[i];
+      await journal.append({ transaction_id: request.transaction_id, actor_id: request.actor_id,
+        fingerprint: fingerprint(request), committed_sequence: i + 1 });
+    }
+    const restarted = new SyntheticFileIdentityJournal(file);
+    assert.equal(await restarted.resolve(requests[0]), 'already_committed_receipt_expired');
+    assert.equal(await restarted.resolve(requests[127]), 'already_committed_receipt_expired');
+    assert.equal(await restarted.resolve(requestFor('disk-id-0', 999)), 'conflict');
+    assert.equal(await restarted.resolve(requestFor('never-seen-on-disk')), 'new');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('DA-019: identical appends are idempotent and conflicting ID reuse is rejected', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 're-identity-duplicate-'));
+  const file = path.join(dir, 'identities.jsonl');
+  try {
+    const journal = new SyntheticFileIdentityJournal(file);
+    await journal.initialize();
+    const request = requestFor('disk-duplicate');
+    const item = { transaction_id: request.transaction_id, actor_id: request.actor_id,
+      fingerprint: fingerprint(request), committed_sequence: 1 };
+    await journal.append(item);
+    await journal.append(item);
+    await assert.rejects(journal.append({ ...item, fingerprint: fingerprint(requestFor('disk-duplicate', 88)) }),
+      /TRANSACTION_ID_CONFLICT/);
+    assert.equal(await journal.resolve(request), 'already_committed_receipt_expired');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('DA-020: torn tails and manifest mismatch fail closed as indeterminate', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 're-identity-corrupt-'));
+  const file = path.join(dir, 'identities.jsonl');
+  try {
+    const journal = new SyntheticFileIdentityJournal(file);
+    await journal.initialize();
+    const request = requestFor('disk-torn');
+    await writeFile(file, JSON.stringify({ transaction_id: request.transaction_id }).slice(0, 24));
+    assert.equal(await journal.resolve(request), 'indeterminate');
+    await writeFile(file, '');
+    await rm(`${file}.manifest.json`, { force: true });
+    assert.equal(await journal.resolve(request), 'indeterminate');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('DA-021: concurrent appends through one journal instance retain every identity', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 're-identity-race-'));
+  const file = path.join(dir, 'identities.jsonl');
+  try {
+    const journal = new SyntheticFileIdentityJournal(file);
+    await journal.initialize();
+    const requests = Array.from({ length: 24 }, (_, i) => requestFor(`disk-race-${i}`, i + 1));
+    await Promise.all(requests.map((request, i) => journal.append({
+      transaction_id: request.transaction_id, actor_id: request.actor_id,
+      fingerprint: fingerprint(request), committed_sequence: i + 1,
+    })));
+    const restarted = new SyntheticFileIdentityJournal(file);
+    for (const request of requests) assert.equal(await restarted.resolve(request), 'already_committed_receipt_expired');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
