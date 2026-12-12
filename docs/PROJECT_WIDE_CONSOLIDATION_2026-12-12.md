@@ -367,3 +367,21 @@ The inspected `createBackupBundle` serializes the full state and compresses it i
 - This ledger ratio is a count of accepted historical records, not an overall Recursive Earth development-completion percentage.
 - A Google sign-in handoff card has been initiated for the Owner to connect Google in the browser. It is not yet saved/connected. Once the user completes and saves the sign-in, inspect the referenced AI Studio app through that browser session. This does not itself verify the API key, model availability, quota, or deployed integration.
 - No Google credentials or secrets were requested or stored in source control.
+
+## 17. Supabase JWT integration reconciliation — 12 December 2026, 16:14 WAT
+
+Independent review of PR #158 found its direct Supabase JWT fallback still used email-based local account selection (`getUserByEmail`) and a hash of the complete access token as the revocation key. This differs from the reviewed PR #118 design and leaves two important gaps: canonical identity binding and stable revocation across access-token refreshes.
+
+- Stacked Draft PR #193 ports the PR #118 design onto PR #158's current integration head: verified `getUser` + `getClaims`, matching `sub`/non-empty `session_id`, a stable hash of Auth UUID + session ID, canonical internal identity resolution through `resolve_recursive_earth_sync_identity`, and local user lookup by internal ID in both API auth and Owner archive paths.
+- PR #193 head: `ab94d4730a1d32e1b4d3cc8fdf70d3a37a3b231c`; Actions run #1504 is queued at this checkpoint. No CI pass is claimed yet.
+- The live Supabase project does not currently expose the required identity resolver RPC. PR #193 therefore fails closed for direct Supabase JWT authentication until a separate least-privilege migration and real database integration test are reviewed and Owner-approved. No migration is included or applied.
+- The primary React AuthGate currently uses local `/api/auth/login`; this finding applies to direct Supabase JWT clients and the Owner project-archive fallback.
+- PR #192's exact-head run #1502 (`48995724544`) passed all four application test/typecheck/build jobs for the directory-fsync classification fix. PR #192 remains Draft/unmerged.
+
+### Current branch-verification status
+- PR #178 head `bad3d35cbe6a716a82a2cf91515eb25af0b5f470`: runs #1493 (`48995809248`) and #1503 (`48995809249`) passed. A subsequent documentation-only commit may still require a new exact-head run.
+- PR #191 head `1ac6b137eb17d3fcd167cab2f0a9b949f8510db2`: exact-head CI passed, including compilation/execution of the new fault-injection probe and ASan/UBSan.
+- PR #192 head `c6d83f68fe758a4eb8eb876046b614643d3eb5f9`: exact-head CI passed.
+- PR #193: queued; pending.
+
+All four remain Draft/open/unmerged. CI evidence is branch evidence only; no production integration, deployment, database mutation, or protected-data change is implied.
