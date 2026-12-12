@@ -9,8 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static napi_ref dir_constructor;
-static napi_ref file_constructor;
+typedef struct { napi_ref dir_constructor; napi_ref file_constructor; } addon_state;
 
 static const char *errno_name(int e) {
   switch (e) {
@@ -47,7 +46,9 @@ static int get_string(napi_env env, napi_value value, char **out) {
 
 static napi_value wrap_dir(napi_env env, re_dir *dir) {
   napi_value ctor, external, instance;
-  if (napi_get_reference_value(env, dir_constructor, &ctor) != napi_ok ||
+  addon_state *state = NULL;
+  if (napi_get_instance_data(env, (void **)&state) != napi_ok || !state ||
+      napi_get_reference_value(env, state->dir_constructor, &ctor) != napi_ok ||
       napi_create_external(env, dir, NULL, NULL, &external) != napi_ok ||
       napi_new_instance(env, ctor, 1, &external, &instance) != napi_ok) {
     re_dir_close(dir); re_dir_destroy(dir);
@@ -59,7 +60,9 @@ static napi_value wrap_dir(napi_env env, re_dir *dir) {
 
 static napi_value wrap_file(napi_env env, re_file *file) {
   napi_value ctor, external, instance;
-  if (napi_get_reference_value(env, file_constructor, &ctor) != napi_ok ||
+  addon_state *state = NULL;
+  if (napi_get_instance_data(env, (void **)&state) != napi_ok || !state ||
+      napi_get_reference_value(env, state->file_constructor, &ctor) != napi_ok ||
       napi_create_external(env, file, NULL, NULL, &external) != napi_ok ||
       napi_new_instance(env, ctor, 1, &external, &instance) != napi_ok) {
     re_file_close(file); re_file_destroy(file);
@@ -244,7 +247,18 @@ static napi_value file_close(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static void finalize_addon_state(napi_env env, void *data, void *hint) {
+  (void)hint;
+  addon_state *state = data;
+  if (!state) return;
+  if (state->dir_constructor) napi_delete_reference(env, state->dir_constructor);
+  if (state->file_constructor) napi_delete_reference(env, state->file_constructor);
+  free(state);
+}
+
 static napi_value init(napi_env env, napi_value exports) {
+  addon_state *state = calloc(1, sizeof(*state));
+  if (!state) { napi_throw_error(env, "ENOMEM", "Unable to allocate addon state."); return NULL; }
   napi_property_descriptor dir_methods[] = {
     {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
     {"mkdir", 0, dir_mkdir, 0, 0, 0, napi_default, 0},
@@ -264,11 +278,17 @@ static napi_value init(napi_env env, napi_value exports) {
   napi_value dir_ctor_value, file_ctor_value;
   if (napi_define_class(env, "NativeDirectoryCapability", NAPI_AUTO_LENGTH, dir_ctor, NULL,
                         sizeof(dir_methods)/sizeof(dir_methods[0]), dir_methods, &dir_ctor_value) != napi_ok ||
-      napi_create_reference(env, dir_ctor_value, 1, &dir_constructor) != napi_ok ||
+      napi_create_reference(env, dir_ctor_value, 1, &state->dir_constructor) != napi_ok ||
       napi_define_class(env, "NativeFileCapability", NAPI_AUTO_LENGTH, file_ctor, NULL,
                         sizeof(file_methods)/sizeof(file_methods[0]), file_methods, &file_ctor_value) != napi_ok ||
-      napi_create_reference(env, file_ctor_value, 1, &file_constructor) != napi_ok) {
+      napi_create_reference(env, file_ctor_value, 1, &state->file_constructor) != napi_ok) {
+    finalize_addon_state(env, state, NULL);
     napi_throw_error(env, "NATIVE_INIT_FAILED", "Unable to initialize native capability classes.");
+    return NULL;
+  }
+  if (napi_set_instance_data(env, state, finalize_addon_state, NULL) != napi_ok) {
+    finalize_addon_state(env, state, NULL);
+    napi_throw_error(env, "NATIVE_INIT_FAILED", "Unable to register per-environment addon state.");
     return NULL;
   }
   napi_property_descriptor functions[] = {
