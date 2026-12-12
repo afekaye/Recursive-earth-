@@ -150,8 +150,11 @@ int main(void) {
   ok(quarantine_got == sizeof(quarantine_bytes) - 1 && memcmp(quarantine_read, quarantine_bytes, quarantine_got) == 0, "cross-directory rename retained original bytes");
   rc_is(re_file_close(quarantine_moved), 0, "close moved quarantine object");
   rc_is(re_file_destroy(quarantine_moved), 0, "destroy moved quarantine object handle");
+  rc_is(re_dir_unlink(quarantine, "quarantine-fault.tmp"), 0, "remove moved quarantine object");
+  rc_is(re_dir_sync(quarantine), 0, "sync emptied quarantine directory");
   rc_is(re_dir_close(quarantine), 0, "close quarantine capability");
   rc_is(re_dir_destroy(quarantine), 0, "destroy quarantine capability");
+  rc_is(re_dir_rmdir(dir, "quarantine"), 0, "remove empty quarantine directory");
   rc_is(re_dir_mkdir(dir, "sub", 0700), 0, "create child for capability-wrap failure tests");
   arm(MKDIRAT, ENOSPC, 0);
   rc_is(re_dir_mkdir(dir, "mkdir-full", 0700), ENOSPC, "propagate mkdirat ENOSPC");
