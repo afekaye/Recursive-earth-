@@ -41,7 +41,7 @@ async function* readRun(root, name) {
   } finally { await closeQuietly(file); }
 }
 
-async function createRun(root, rows) {
+async function createRun(root, rows, fault) {
   rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
   const name = 'verify-run-' + randomUUID() + '.tmp';
   let file;
@@ -49,8 +49,11 @@ async function createRun(root, rows) {
     file = await root.createExclusiveAsync(name);
     const encoded = Buffer.from(rows.map(pair => JSON.stringify(pair)).join('\n') + '\n');
     await writeAll(file, encoded);
+    await fault?.('after_sort_run_write');
     await file.syncAsync();
+    await fault?.('after_sort_run_sync');
     await file.closeAsync(); file = undefined;
+    await fault?.('after_sort_run_close');
     return name;
   } catch (error) {
     await closeQuietly(file);
@@ -59,7 +62,7 @@ async function createRun(root, rows) {
   }
 }
 
-async function mergeRuns(root, leftName, rightName) {
+async function mergeRuns(root, leftName, rightName, fault) {
   const outputName = 'verify-run-' + randomUUID() + '.tmp';
   let output, leftIterator, rightIterator;
   try {
@@ -71,6 +74,7 @@ async function mergeRuns(root, leftName, rightName) {
     const flush = async () => {
       if (!batch.length) return;
       await writeAll(output, Buffer.from(batch.join('')));
+      await fault?.('after_sort_merge_write');
       batch = []; batchBytes = 0;
     };
     while (!left.done || !right.done) {
@@ -85,7 +89,9 @@ async function mergeRuns(root, leftName, rightName) {
     }
     await flush();
     await output.syncAsync();
+    await fault?.('after_sort_merge_sync');
     await output.closeAsync(); output = undefined;
+    await fault?.('after_sort_merge_close');
     return outputName;
   } catch (error) {
     await closeQuietly(output);
@@ -97,7 +103,7 @@ async function mergeRuns(root, leftName, rightName) {
   }
 }
 
-async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
+async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fault) {
   const workspaceName = '.verify-work-' + randomUUID();
   let workspace;
   let workspaceCreated = false;
@@ -107,6 +113,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
     await root.mkdirAsync(workspaceName, 0o700);
     workspaceCreated = true;
     workspace = await root.openChildAsync(workspaceName);
+    await fault?.('after_sort_workspace_open');
     let rows = [], bytes = 0;
     const levels = [];
     async function addRun(initialName) {
@@ -116,7 +123,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
       while (levels[level]) {
         const left = levels[level];
         levels[level] = undefined;
-        const merged = await mergeRuns(workspace, left, name);
+        const merged = await mergeRuns(workspace, left, name, fault);
         ownedRuns.add(merged);
         await workspace.unlinkAsync(left); ownedRuns.delete(left);
         await workspace.unlinkAsync(name); ownedRuns.delete(name);
@@ -129,7 +136,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
       const pair = [receipt.txId, identityOf(receipt)];
       const size = Buffer.byteLength(JSON.stringify(pair)) + 1;
       if (rows.length && (rows.length >= RUN_RECORD_LIMIT || bytes + size > RUN_BYTE_LIMIT)) {
-        await addRun(await createRun(workspace, rows)); rows = []; bytes = 0;
+        await addRun(await createRun(workspace, rows, fault)); rows = []; bytes = 0;
       }
       rows.push(pair); bytes += size;
     }
@@ -140,7 +147,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
     for (const name of levels) {
       if (!name) continue;
       if (!finalName) { finalName = name; continue; }
-      const merged = await mergeRuns(workspace, finalName, name);
+      const merged = await mergeRuns(workspace, finalName, name, fault);
       ownedRuns.add(merged);
       await workspace.unlinkAsync(finalName); ownedRuns.delete(finalName);
       await workspace.unlinkAsync(name); ownedRuns.delete(name);
@@ -162,6 +169,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
   } finally {
     let cleanupError;
     if (workspace) {
+      try { await fault?.('before_sort_workspace_cleanup'); } catch (error) { cleanupError ||= error; }
       for (const name of ownedRuns) {
         try { await workspace.unlinkAsync(name); }
         catch (error) { cleanupError ||= error; }
