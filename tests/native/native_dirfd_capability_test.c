@@ -2,6 +2,7 @@
 #include "native_dirfd_capability.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,6 +116,32 @@ int main(void) {
   int link_rc = re_dir_open_read(dir, "link", &file);
   if (link_rc != ELOOP && link_rc != EXDEV) fail("symlink leaf must be rejected", link_rc ? link_rc : EIO);
 
+  /* Demonstrate the exact limit of basename unlink: after a name is inspected,
+     another same-UID actor can replace it and unlink(name) removes the replacement. */
+  char identity_path[300], identity_saved[300];
+  snprintf(identity_path, sizeof(identity_path), "%s/cleanup-race.tmp", archive);
+  snprintf(identity_saved, sizeof(identity_saved), "%s/cleanup-race-original.saved", archive);
+  check(re_dir_create_exclusive(dir, "cleanup-race.tmp", 0600, &file), "create cleanup identity original");
+  check(re_file_close(file), "close cleanup identity original");
+  check(re_file_destroy(file), "destroy cleanup identity original");
+  struct stat original_identity, saved_identity;
+  if (stat(identity_path, &original_identity) != 0) fail("stat cleanup identity original", errno);
+  if (rename(identity_path, identity_saved) != 0) fail("move inspected cleanup object", errno);
+  int replacement_fd = open(identity_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (replacement_fd < 0) fail("create substituted cleanup object", errno);
+  const char substitute[] = "not-the-inspected-inode";
+  if (write(replacement_fd, substitute, sizeof(substitute) - 1) != (ssize_t)(sizeof(substitute) - 1)) fail("write substituted cleanup object", errno ? errno : EIO);
+  if (close(replacement_fd) != 0) fail("close substituted cleanup object", errno);
+  check(re_dir_unlink(dir, "cleanup-race.tmp"), "basename unlink removes current name occupant");
+  if (stat(identity_saved, &saved_identity) != 0 ||
+      saved_identity.st_dev != original_identity.st_dev || saved_identity.st_ino != original_identity.st_ino) {
+    fail("name substitution must not alter the previously inspected inode", EIO);
+  }
+  errno = 0;
+  if (lstat(identity_path, &saved_identity) == 0 || errno != ENOENT) {
+    fail("basename unlink removed the replacement at the name, proving it is not identity-bound", EIO);
+  }
+
   if (rename(archive, displaced) || symlink(attacker, archive)) { perror("substitute parent"); return 1; }
   check(re_dir_create_exclusive(dir, "after-substitution.tmp", 0600, &file), "create via pinned directory after pathname substitution");
   check(re_file_close(file), "close after-substitution file");
@@ -168,9 +195,10 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/link", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/published.dat", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/after-substitution.tmp", displaced); unlink(cleanup);
+  snprintf(cleanup, sizeof(cleanup), "%s/cleanup-race-original.saved", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
   unlink(archive); /* remove the attacker-controlled symlink at the original pathname */
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
-  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
+  printf("PASS: trusted component walk, descriptor-relative create/read/publish, no-replace and replace, symlink and parent-path substitution, demonstrated basename-unlink identity limitation, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
   return 0;
 }
