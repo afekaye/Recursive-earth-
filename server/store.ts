@@ -6506,7 +6506,7 @@ export class RecursiveEarthStore {
     checkpoint?: EcosystemCheckpoint;
     conflict_report?: CheckpointConflictReport;
     displaced_archive?: DisplacedCheckpointArchiveMeta;
-    status_code?: 400 | 403 | 404 | 409;
+    status_code?: 400 | 403 | 404 | 409 | 503;
     error?: string;
     persistenceFailed?: boolean;
   } {
