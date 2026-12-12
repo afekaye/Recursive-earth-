@@ -408,3 +408,26 @@ The corrected PR #193 head `b640b50aa1d1fc3c5d81d7b13bd33e42b0495ce8` passed exa
 The preceding run #1504 failure remains recorded as a real failed attempt caused by the stale legacy test import; it is not counted as a pass. The corrected head now uses the stable Auth UUID + verified `session_id` key in both implementation and regression tests.
 
 PR #193 remains Draft/open/unmerged. The live canonical identity resolver RPC remains absent; this branch deliberately fails closed for direct Supabase JWT auth until that separate server-only migration and integration test is approved. No SQL or live Supabase change was made.
+
+## 20. Correction: identify the actual Agent 2 Netlify run — 12 December 2026, 16:18 WAT
+
+A fresh listing of all Netlify Agent Runner sessions revealed that Section 11 misidentified the interrupted run as Agent 2. Corrected source-of-truth mapping:
+
+### Actual Agent 2 read-only run
+- Run ID: `6b1beb1f536523411dab4267`
+- Title: **Inspect Netlify project for GitHub link and configuration details**
+- Created: 11 December 2026, 12:22 UTC
+- State: **done**, mode `ask`, no code/config/environment/database/deployment changes.
+- Result: `recursive-earth-app` is an **unconfigured shell**, not the established Recursive Earth application. No GitHub repository is linked; no Git provider/App installation/deploy key; no production branch, build command or publish directory; no `netlify.toml`; no deploy history or published deploy; no site-level or team-level environment variables. The Agent 2 run also reported that none of the other Netlify projects on the account is linked to `afekaye/Recursive-earth-`.
+- Independent recheck: project site-level environment-variable list is empty; team-level environment-variable list is empty; deployment listing has no deploy records. Project is on the Free team plan.
+
+### Separate interrupted run (not Agent 2)
+- Run ID: `6b1a9495588302a8665fa22a`
+- Title: **Implement durable autonomous completion agent for Recursive Earth app**
+- State: **interrupted**, `credit_reserve`; this is a separate development-agent attempt, not the Agent 2 read-only inspection.
+- Keep its interruption as a separate credit-blocked item. Do not attribute its failure to Agent 2.
+
+This section corrects the run attribution in Section 11. It does not change the finding that the Netlify project is not configured or deployed. No repository linking, build-setting change, environment-variable write, deployment, or billing action was performed.
+
+### Netlify integration decision still open
+To make the existing shell serve the established application, a future Owner-approved configuration would need to link the existing GitHub repository and explicitly set the production branch, build command and publish directory, then add only verified required secrets. The likely source values are `main`, `bun run build`, and `dist`, but these are proposals, not settings already applied. No deploy should occur until a separate release check confirms durable runtime persistence, environment secrets, health checks and rollback.
