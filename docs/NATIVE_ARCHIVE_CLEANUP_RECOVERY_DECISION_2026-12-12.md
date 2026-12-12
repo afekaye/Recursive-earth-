@@ -91,3 +91,12 @@ The native workflow runs this qualification on ubuntu-latest with temporary dist
 - If exclusive UID ownership cannot be enforced in the actual deployment environment, retain the current non-destructive inventory policy. Do not fall back to same-UID mode-0700 workspaces or basename checks.
 
 This is a test-only qualification of the proposed OS boundary. Until the service architecture and its deployment controls are implemented and independently reviewed, general archive-root garbage collection remains blocked.
+
+
+## Archive-service process design and quarantine restart tests
+
+The separate service architecture is specified in `docs/NATIVE_ARCHIVE_SERVICE_PROCESS_DESIGN_2026-12-12.md`. The intended service uses a systemd-managed `DynamicUser`, private `StateDirectory` and `RuntimeDirectory`, no capabilities or network access, no plugin/script loading, and a bounded Unix-domain archive protocol. It validates peer credentials and accepts archive-domain operations only; generic path-based filesystem operations are excluded. The design explicitly notes that socket ACLs cannot distinguish untrusted code running inside the same application process/UID. Such plugins must be isolated into separate sandboxed processes and cannot run inside the archive service.
+
+The native test capability now includes `re_dir_publish_between`, an atomic cross-directory `renameat2(RENAME_NOREPLACE)` operation that requires both pinned directories to be private to the effective UID. The service-UID fixture now covers two process-restart scenarios: after a process exits immediately after moving a candidate into a private quarantine directory and syncing both directories, a fresh process restores it when the destination is absent; when a replacement appears at the destination before restart recovery, restoration returns `EEXIST` and byte-level checks verify that both the replacement and quarantined original remain untouched. The syscall fault harness injects a cross-directory rename `EIO`, then verifies the source remains and a subsequent successful move preserves its bytes.
+
+These are process-termination and descriptor-operation tests, not a running systemd service, durable journal implementation, or power-loss test. The service manager, IPC protocol, append-only recovery journal, journal replay, service readiness gating, and deployment process/cgroup inspection remain unimplemented. General cleanup remains blocked; no archive-root orphan deletion is enabled.
