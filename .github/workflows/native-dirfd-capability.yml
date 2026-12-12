@@ -27,7 +27,7 @@ jobs:
       - name: Exercise deterministic syscall faults
         run: /tmp/native_dirfd_fault_test
       - name: Compile Node-API addon with warnings as errors
-        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+        run: cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
       - name: Compile native Unix acceptor Node-API binding
         run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
       - name: Qualify native Unix acceptor and peer credential capture
