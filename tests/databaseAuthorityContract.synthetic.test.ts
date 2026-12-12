@@ -138,7 +138,7 @@ class SyntheticDatabaseAuthority {
       const candidate = clone(this.state);
       const sequence = candidate.sequence + 1;
       const mutation = clone(request.mutation);
-      if (options.failAt === 'business') throw new Error('INJECTED_BUSINESS_STAGE_FAILURE');
+      if (options.failAt === 'business') throw new Error('INJECTED_BUSINESS_FAILURE');
       candidate.business.push(mutation);
 
       const receipt: Receipt = {
@@ -149,7 +149,7 @@ class SyntheticDatabaseAuthority {
         sequence,
         result: clone(mutation),
       };
-      if (options.failAt === 'receipt') throw new Error('INJECTED_RECEIPT_STAGE_FAILURE');
+      if (options.failAt === 'receipt') throw new Error('INJECTED_RECEIPT_FAILURE');
       candidate.receipts.push(receipt);
 
       const audit: AuditRecord = {
@@ -158,7 +158,7 @@ class SyntheticDatabaseAuthority {
         event: 'BUSINESS_TRANSACTION_COMMITTED',
         sequence,
       };
-      if (options.failAt === 'audit') throw new Error('INJECTED_AUDIT_STAGE_FAILURE');
+      if (options.failAt === 'audit') throw new Error('INJECTED_AUDIT_FAILURE');
       candidate.audit.push(audit);
       candidate.sequence = sequence;
 
