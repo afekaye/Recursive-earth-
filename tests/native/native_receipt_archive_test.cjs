@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -105,17 +106,27 @@ async function main() {
     await heldWrite;
     await queuedRead;
 
-    // A crash-left reader lease is never guessed stale or automatically reclaimed.
-    const readersDir = await archive.root.openChildAsync('.receipt-readers');
-    await readersDir.mkdirAsync('reader-crash-left');
-    await readersDir.syncAsync();
-    await readersDir.closeAsync();
+    // Abrupt process exit leaves a real reader lease behind; writers retain it and fail closed.
+    const childScript = [
+      "const native = require(process.env.NATIVE_DIRFD_ADDON);",
+      "const { withNativeReadLease } = require(" + JSON.stringify(require.resolve("../helpers/nativeReceiptArchive.cjs")) + ");",
+      "(async () => { const root = await native.openTrustedAsync(process.argv[1]);",
+      "await withNativeReadLease(root, async () => { process.stdout.write('reader-lease-active\\n'); process.exit(0); });",
+      "})().catch(error => { console.error(error); process.exit(1); });"
+    ].join("\\n");
+    const child = spawnSync(process.execPath, ['-e', childScript, rootPath], {
+      encoding: 'utf8', env: { ...process.env, NATIVE_DIRFD_ADDON: addonPath }
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.match(child.stdout, /reader-lease-active/);
+    const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
+    const crashedLeases = await cleanupReaders.listAsync();
+    assert.equal(crashedLeases.length, 1, 'process exit preserves its reader lease');
     await assert.rejects(
       () => withNativeWriterLock(archive.root, async () => {}, { timeoutMs: 35, pollMs: 5 }),
       /reader_lease_timeout_fail_closed/
     );
-    const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
-    await cleanupReaders.rmdirAsync('reader-crash-left');
+    await cleanupReaders.rmdirAsync(crashedLeases[0]);
     await cleanupReaders.syncAsync();
     await cleanupReaders.closeAsync();
 
