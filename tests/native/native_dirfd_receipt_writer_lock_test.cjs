@@ -59,26 +59,33 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `;
 
-function runChild(id) {
+function runChild(id, events) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['-e', childSource, addonPath, root, id], {
       stdio: ['ignore', 'pipe', 'inherit']
     });
     let output = '';
+    let pending = '';
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => { output += chunk; });
+    child.stdout.on('data', chunk => {
+      output += chunk;
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) if (line) events.push(line);
+    });
     child.on('error', reject);
     child.on('close', code => {
+      if (pending) events.push(pending);
       if (code !== 0) reject(new Error('writer child ' + id + ' exited ' + code + ': ' + output));
-      else resolve(output.trim().split('\n').filter(Boolean));
+      else resolve();
     });
   });
 }
-
 (async () => {
   try {
-    const outputs = await Promise.all([runChild('A'), runChild('B')]);
-    const events = outputs.flat();
+    const events = [];
+    await Promise.all([runChild('A', events), runChild('B', events)]);
     let active = 0;
     let maximumActive = 0;
     for (const event of events) {
