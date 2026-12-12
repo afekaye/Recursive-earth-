@@ -46,7 +46,7 @@ type DuplicateEntry = { txId: string; identity: string };
 const DUPLICATE_ENTRY_KEYS = ["txId", "identity"];
 const compareDuplicateEntries = (a: DuplicateEntry, b: DuplicateEntry) => {
   const idOrder = Buffer.compare(Buffer.from(a.txId, "utf8"), Buffer.from(b.txId, "utf8"));
-  return idOrder || a.identity.localeCompare(b.identity);
+  return idOrder || (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0);
 };
 const RECEIPT_KEYS = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
 const hasExactKeys = (value: unknown, expected: readonly string[]): value is Record<string, unknown> => {
@@ -510,12 +510,16 @@ class SyntheticReceiptArchive {
     };
     const mergeAndPromote = async (files: string[], level: number) => {
       if (level >= MAX_DUPLICATE_RUN_LEVELS) throw new ArchiveIntegrityError("duplicate_run_level_limit");
-      const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
-      scratch.add(output);
-      await this.mergeDuplicateRuns(files, output);
-      await removeRuns(files);
+      let promoted = files[0];
+      if (files.length > 1) {
+        const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+        scratch.add(output);
+        await this.mergeDuplicateRuns(files, output);
+        await removeRuns(files);
+        promoted = output;
+      }
       const bucket = levels[level] ?? (levels[level] = []);
-      bucket.push(output);
+      bucket.push(promoted);
       updatePathPeak();
       if (bucket.length >= this.duplicateMergeFanIn) {
         const batch = bucket.splice(0, this.duplicateMergeFanIn);
