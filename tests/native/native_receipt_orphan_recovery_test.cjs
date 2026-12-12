@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
 
 async function main() {
@@ -56,10 +57,17 @@ async function main() {
     const racedCandidate = 'segment-raced-replacement.ndjson';
     fs.writeFileSync(path.join(rootPath, racedCandidate), 'original candidate');
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify(manifest)), false);
+    // Abruptly terminate a separate process after staging-file sync but before publish.
+    const crashStageName = '.stage-crash-before-publish.tmp';
+    const crashed = spawnSync(process.execPath, [__filename, '--crash-stage-child', rootPath, crashStageName], {
+      env: process.env, encoding: 'utf8', timeout: 10000
+    });
+    assert.equal(crashed.status, 73, crashed.stderr || 'staging child should exit at the simulated crash point');
+    files.push(crashStageName);
     const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
     assert.equal(report.referencedCount, 1);
-    assert.equal(report.unreferencedCount, 7);
+    assert.equal(report.unreferencedCount, 8);
     assert.equal(report.destructiveActionsTaken, false);
     assert.equal(report.artifacts.find(item => item.name === files[0]).status, 'manifest-referenced');
     for (const name of files.slice(1, 7)) {
@@ -124,4 +132,20 @@ async function main() {
     fs.rmSync(rootPath, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (process.argv[2] === '--crash-stage-child') {
+  (async () => {
+    const native = require(process.env.NATIVE_DIRFD_ADDON);
+    const directory = await native.openTrustedAsync(process.argv[3]);
+    const file = await directory.createExclusiveAsync(process.argv[4]);
+    const bytes = Buffer.from('durable but unpublished staging payload\\n');
+    const written = await file.writeAsync(bytes);
+    assert.equal(written, bytes.length);
+    await file.syncAsync();
+    await file.closeAsync();
+    await directory.syncAsync();
+    // Exit without publishing or cleaning the stage file.
+    process.exit(73);
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+} else {
+  main().catch(error => { console.error(error); process.exitCode = 1; });
+}
