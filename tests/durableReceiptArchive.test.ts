@@ -2343,3 +2343,78 @@ test("BACKUP-PIN-INTEGRATION-01: archive export and restore use independently pi
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("BACKUP-PIN-INTEGRATION-02: pinned export and restore recover after segment-publication interruption", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-faults-"));
+  const sourceDir = path.join(root, "source");
+  const backupDir = path.join(root, "backup");
+  const targetDir = path.join(root, "target");
+  await Promise.all([mkdir(sourceDir), mkdir(backupDir), mkdir(targetDir)]);
+  const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+  await writeFile(path.join(sourceDir, "manifest.json"), empty);
+  await writeFile(path.join(targetDir, "manifest.json"), empty);
+  const sourcePin = await openTrustedDirectoryChain(sourceDir);
+  const backupPin = await openTrustedDirectoryChain(backupDir);
+  const targetPin = await openTrustedDirectoryChain(targetDir);
+  let failExport = true;
+  let failRestore = true;
+  const source = new SyntheticReceiptArchive(sourcePin.path, {
+    maxSegmentRecords: 2,
+    fault: point => {
+      if (failExport && point === "afterBackupSegmentRename") {
+        failExport = false;
+        throw new Error("pinned_export_segment_publication_interrupted");
+      }
+    }
+  });
+  const target = new SyntheticReceiptArchive(targetPin.path, {
+    fault: point => {
+      if (failRestore && point === "afterRestoreSegmentRename") {
+        failRestore = false;
+        throw new Error("pinned_restore_segment_publication_interrupted");
+      }
+    }
+  });
+  try {
+    for (let i = 0; i < 5; i++) await source.append(makeReceipt("backup-pin-fault-" + i));
+    await source.compact();
+
+    await assert.rejects(
+      source.exportBackup(backupPin.path),
+      /pinned_export_segment_publication_interrupted/
+    );
+    await assert.rejects(access(path.join(backupDir, "manifest.json")), { code: "ENOENT" });
+
+    // Retry uses a new backup generation ID; the interrupted export's orphan
+    // segment remains unreferenced and cannot become authoritative by itself.
+    await source.exportBackup(backupPin.path);
+    const backupManifest = await new SyntheticReceiptArchive(backupPin.path).verify();
+    assert.ok(backupManifest.segments.length > 0);
+
+    await assert.rejects(
+      target.restoreBackup(backupPin.path),
+      /pinned_restore_segment_publication_interrupted/
+    );
+    const stillUnpublished = JSON.parse(await readFile(path.join(targetDir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(stillUnpublished.generation, 0);
+    assert.equal(stillUnpublished.segments.length, 0);
+
+    const recoveredTarget = new SyntheticReceiptArchive(targetPin.path);
+    await recoveredTarget.restoreBackup(backupPin.path);
+    const restored = await recoveredTarget.verify();
+    assert.equal(restored.generation, backupManifest.generation);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await recoveredTarget.lookup("backup-pin-fault-" + i), makeReceipt("backup-pin-fault-" + i));
+    }
+  } finally {
+    await sourcePin.close();
+    await backupPin.close();
+    await targetPin.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
