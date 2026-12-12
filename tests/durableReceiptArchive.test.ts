@@ -406,7 +406,7 @@ test("RAR-16: duplicate IDs with conflicting identities in separate committed se
     const original = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
     const bad = makeReceipt("duplicate-1", { fingerprint: "other" });
     const bytes = Buffer.from(JSON.stringify([bad]));
-    const file = "injected-duplicate.json";
+    const file = "segment-00000002-injected-duplicate.json";
     await writeFile(path.join(f.dir, file), bytes);
     original.generation++;
     original.segments.push({ file, sha256: digest(bytes) });
