@@ -44,8 +44,8 @@ async function main() {
     const verified = await archive.verify();
     assert.equal(verified.generation, refs.length);
     assert.equal(verified.segments.length, refs.length);
-    const leftovers = (await archive.root.listAsync()).filter(name => name.startsWith('verify-run-'));
-    assert.deepEqual(leftovers, [], 'external-sort run files are removed after successful verification');
+    const leftovers = (await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-'));
+    assert.deepEqual(leftovers, [], 'private external-sort workspace is removed after successful verification');
     const duplicateA = {
       txId: 'cross-run-duplicate', actorId: 'owner-1', fingerprint: 'same-fingerprint',
       endpoint: '/api/offline/sync', method: 'POST', baseRevision: 7,
@@ -70,8 +70,8 @@ async function main() {
       version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
     })), false);
     await assert.rejects(() => archive.verify(), /duplicate_id/);
-    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('verify-run-')), [],
-      'duplicate rejection removes its own completed sort runs');
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+      'duplicate rejection removes its private sort workspace');
 
     const conflict = { ...duplicateA, actorId: 'different-owner' };
     const conflictRefs = [
@@ -83,7 +83,7 @@ async function main() {
     })), false);
     await assert.rejects(() => archive.verify(), /duplicate_id_identity_conflict/);
     assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('verify-run-')), [],
-      'identity-conflict rejection removes its own completed sort runs');
+      'identity-conflict rejection removes its private sort workspace');
 
     process.stdout.write('PASS: descriptor-backed external sort verifies 250001 unique receipts above the former in-memory ceiling\n');
   } finally {
