@@ -70,9 +70,10 @@ async function main() {
     assert.equal((await restored.verify()).segments.length, 4);
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
 
+    let failManifestSyncOnce = true;
     faultArchive = await NativeReceiptArchive.open(native, faultPath, { fault(point) {
-      if (point === 'after_manifest_publish_before_directory_sync' && this.failOnce !== false) {
-        this.failOnce = false;
+      if (point === 'after_manifest_publish_before_directory_sync' && failManifestSyncOnce) {
+        failManifestSyncOnce = false;
         throw new Error('injected_directory_sync_failure');
       }
     } });
