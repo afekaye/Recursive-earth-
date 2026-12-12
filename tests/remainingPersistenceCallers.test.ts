@@ -1346,3 +1346,94 @@ test('AT-153: Owner passkey removal exposes persistenceFailed and retains metada
   }
 });
 
+test('AT-154: failed Owner claim commit restores credentials and reports persistence failure', () => {
+  const f = fixture();
+  const previousSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+  const previousPasscode = process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+  try {
+    delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = 'at-154-test-claim-secret-at-least-32';
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        owner_claimed: boolean;
+        users: Array<{ id: string; password_hash: string; updated_at: string }>;
+        audit_logs: Array<{ event_type: string }>;
+      };
+    };
+    const beforeOwner = structuredClone(internals.state.users.find((user) => user.id === owner.id)!);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    assert.equal(internals.state.owner_claimed, false);
+
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.claimOwnerPassword(owner.email, 'AT-154-safe-test-password', 'at-154-test-claim-secret-at-least-32')
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal(internals.state.owner_claimed, false, 'failed claim must not mark Owner authority as claimed');
+    assert.deepEqual(
+      internals.state.users.find((user) => user.id === owner.id),
+      beforeOwner,
+      'failed claim must restore the original password hash and updated timestamp'
+    );
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'OWNER_AUTHORITY_CLAIMED'),
+      false,
+      'uncommitted Owner-claim audit must not survive rollback'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'last-good state must remain byte-for-byte unchanged');
+  } finally {
+    if (previousSecret === undefined) delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    else process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = previousSecret;
+    if (previousPasscode === undefined) delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    else process.env.RECURSIVE_EARTH_OWNER_PASSCODE = previousPasscode;
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-155: Owner claim aborts before credential mutation when mandatory pre-operation backup fails', () => {
+  const f = fixture();
+  const previousSecret = process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+  const previousPasscode = process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+  try {
+    delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = 'at-155-test-claim-secret-at-least-32';
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        owner_claimed: boolean;
+        users: Array<{ id: string; password_hash: string; updated_at: string }>;
+      };
+      createPreOperationBackup: (...args: unknown[]) => null;
+    };
+    const beforeOwner = structuredClone(internals.state.users.find((user) => user.id === owner.id)!);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    internals.createPreOperationBackup = () => null;
+
+    const out = f.store.claimOwnerPassword(owner.email, 'AT-155-safe-test-password', 'at-155-test-claim-secret-at-least-32');
+
+    assert.equal(out.ok, false);
+    assert.equal(out.persistenceFailed, undefined, 'backup refusal is distinct from a failed state commit');
+    assert.equal(internals.state.owner_claimed, false);
+    assert.deepEqual(internals.state.users.find((user) => user.id === owner.id), beforeOwner);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'backup failure must leave primary bytes unchanged');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'backup failure must leave last-good bytes unchanged');
+  } finally {
+    if (previousSecret === undefined) delete process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET;
+    else process.env.RECURSIVE_EARTH_OWNER_CLAIM_SECRET = previousSecret;
+    if (previousPasscode === undefined) delete process.env.RECURSIVE_EARTH_OWNER_PASSCODE;
+    else process.env.RECURSIVE_EARTH_OWNER_PASSCODE = previousPasscode;
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
