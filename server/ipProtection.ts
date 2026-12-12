@@ -450,6 +450,23 @@ export class SecurityAnomalyMonitor {
   private suspiciousHits = new Map<string, number[]>();
   private apiRouteHits = new Map<string, number[]>();
 
+  /**
+   * Capture only one actor's sliding-window history so a failed durable
+   * security transaction can restore the monitor without disturbing other actors.
+   */
+  public snapshotSuspiciousProbeHistory(actorKey: string): number[] | null {
+    const hits = this.suspiciousHits.get(actorKey);
+    return hits ? [...hits] : null;
+  }
+
+  public restoreSuspiciousProbeHistory(actorKey: string, snapshot: number[] | null): void {
+    if (snapshot === null) {
+      this.suspiciousHits.delete(actorKey);
+      return;
+    }
+    this.suspiciousHits.set(actorKey, [...snapshot]);
+  }
+
   public recordSuspiciousProbe(actorKey: string, thresholdPerMin: number): AnomalyTrackerResult {
     const now = Date.now();
     const recent = (this.suspiciousHits.get(actorKey) || []).filter((ts) => now - ts < 60_000);
