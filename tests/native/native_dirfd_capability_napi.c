@@ -263,7 +263,7 @@ static napi_value file_close(napi_env env, napi_callback_info info) {
 }
 
 
-typedef enum { ASYNC_WRITE, ASYNC_READ, ASYNC_FILE_SYNC, ASYNC_DIR_SYNC } async_kind;
+typedef enum { ASYNC_WRITE, ASYNC_READ, ASYNC_FILE_SYNC, ASYNC_DIR_SYNC, ASYNC_FILE_CLOSE, ASYNC_DIR_CLOSE, ASYNC_DIR_OPEN_CHILD, ASYNC_DIR_MKDIR, ASYNC_DIR_CREATE, ASYNC_DIR_OPEN_READ, ASYNC_DIR_PUBLISH, ASYNC_DIR_UNLINK, ASYNC_DIR_LIST, ASYNC_OPEN_TRUSTED } async_kind;
 typedef struct {
   async_kind kind;
   re_file *file;
@@ -271,6 +271,14 @@ typedef struct {
   unsigned char *buffer;
   size_t length;
   size_t transferred;
+  char *name1;
+  char *name2;
+  mode_t mode;
+  int flag;
+  char **names;
+  size_t name_count;
+  re_dir *new_dir;
+  re_file *new_file;
   int rc;
   napi_ref owner_ref;
   napi_async_work work;
@@ -293,6 +301,36 @@ static void async_execute(napi_env env, void *data) {
     case ASYNC_DIR_SYNC:
       r->rc = re_dir_sync(r->dir);
       break;
+    case ASYNC_FILE_CLOSE:
+      r->rc = re_file_close(r->file);
+      break;
+    case ASYNC_DIR_CLOSE:
+      r->rc = re_dir_close(r->dir);
+      break;
+    case ASYNC_DIR_OPEN_CHILD:
+      r->rc = re_dir_open_child(r->dir, r->name1, &r->new_dir);
+      break;
+    case ASYNC_DIR_MKDIR:
+      r->rc = re_dir_mkdir(r->dir, r->name1, r->mode);
+      break;
+    case ASYNC_DIR_CREATE:
+      r->rc = re_dir_create_exclusive(r->dir, r->name1, r->mode, &r->new_file);
+      break;
+    case ASYNC_DIR_OPEN_READ:
+      r->rc = re_dir_open_read(r->dir, r->name1, &r->new_file);
+      break;
+    case ASYNC_DIR_PUBLISH:
+      r->rc = re_dir_publish(r->dir, r->name1, r->name2, r->flag);
+      break;
+    case ASYNC_DIR_UNLINK:
+      r->rc = re_dir_unlink(r->dir, r->name1);
+      break;
+    case ASYNC_DIR_LIST:
+      r->rc = re_dir_list(r->dir, &r->names, &r->name_count);
+      break;
+    case ASYNC_OPEN_TRUSTED:
+      r->rc = re_dir_open_trusted(r->name1, &r->new_dir);
+      break;
   }
 }
 
@@ -314,32 +352,63 @@ static void async_complete(napi_env env, napi_status status, void *data) {
       napi_create_double(env, (double)r->transferred, &result);
     } else if (r->kind == ASYNC_READ) {
       napi_create_buffer_copy(env, r->transferred, r->buffer, NULL, &result);
+    } else if (r->kind == ASYNC_DIR_OPEN_CHILD || r->kind == ASYNC_OPEN_TRUSTED) {
+      result = wrap_dir(env, r->new_dir);
+      r->new_dir = NULL;
+      if (!result) {
+        napi_value exception;
+        if (napi_get_and_clear_last_exception(env, &exception) == napi_ok)
+          napi_reject_deferred(env, r->deferred, exception);
+      } else napi_resolve_deferred(env, r->deferred, result);
+      goto async_cleanup;
+    } else if (r->kind == ASYNC_DIR_CREATE || r->kind == ASYNC_DIR_OPEN_READ) {
+      result = wrap_file(env, r->new_file);
+      r->new_file = NULL;
+      if (!result) {
+        napi_value exception;
+        if (napi_get_and_clear_last_exception(env, &exception) == napi_ok)
+          napi_reject_deferred(env, r->deferred, exception);
+      } else napi_resolve_deferred(env, r->deferred, result);
+      goto async_cleanup;
+    } else if (r->kind == ASYNC_DIR_LIST) {
+      napi_create_array_with_length(env, r->name_count, &result);
+      for (size_t i = 0; i < r->name_count; ++i) {
+        napi_value item;
+        napi_create_string_utf8(env, r->names[i], NAPI_AUTO_LENGTH, &item);
+        napi_set_element(env, result, (uint32_t)i, item);
+      }
+      napi_resolve_deferred(env, r->deferred, result);
+      goto async_cleanup;
     } else {
       napi_get_undefined(env, &result);
     }
     napi_resolve_deferred(env, r->deferred, result);
   }
+async_cleanup:
+  if (r->new_dir) { (void)re_dir_close(r->new_dir); (void)re_dir_destroy(r->new_dir); }
+  if (r->new_file) { (void)re_file_close(r->new_file); (void)re_file_destroy(r->new_file); }
+  if (r->names) re_dir_list_free(r->names, r->name_count);
   if (r->owner_ref) napi_delete_reference(env, r->owner_ref);
   if (r->work) napi_delete_async_work(env, r->work);
-  free(r->buffer);
+  free(r->buffer); free(r->name1); free(r->name2);
   free(r);
 }
 
 static napi_value queue_async(napi_env env, napi_value self, async_request *r, const char *label) {
   napi_value promise, resource;
   if (napi_create_promise(env, &r->deferred, &promise) != napi_ok ||
-      napi_create_reference(env, self, 1, &r->owner_ref) != napi_ok ||
+      (self && napi_create_reference(env, self, 1, &r->owner_ref) != napi_ok) ||
       napi_create_string_utf8(env, label, NAPI_AUTO_LENGTH, &resource) != napi_ok ||
       napi_create_async_work(env, NULL, resource, async_execute, async_complete, r, &r->work) != napi_ok) {
     if (r->owner_ref) napi_delete_reference(env, r->owner_ref);
-    free(r->buffer); free(r);
+    free(r->buffer); free(r->name1); free(r->name2); free(r);
     napi_throw_error(env, "NATIVE_ASYNC_SETUP_FAILED", "Unable to create asynchronous native work.");
     return NULL;
   }
   if (napi_queue_async_work(env, r->work) != napi_ok) {
     napi_delete_reference(env, r->owner_ref);
     napi_delete_async_work(env, r->work);
-    free(r->buffer); free(r);
+    free(r->buffer); free(r->name1); free(r->name2); free(r);
     napi_throw_error(env, "NATIVE_ASYNC_QUEUE_FAILED", "Unable to queue asynchronous native work.");
     return NULL;
   }
@@ -402,6 +471,91 @@ static napi_value dir_sync_async(napi_env env, napi_callback_info info) {
   return queue_async(env, self, r, "native directory sync");
 }
 
+
+static int async_copy_name(napi_env env, napi_value value, char **out) {
+  return get_string(env, value, out);
+}
+static napi_value dir_open_child_async(napi_env env, napi_callback_info info) {
+  size_t argc=1; napi_value argv[1], self; napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir *dir=NULL; napi_unwrap(env,self,(void **)&dir);
+  if(!dir||argc!=1){napi_throw_type_error(env,"ERR_ARGUMENTS","openChildAsync requires a child name.");return NULL;}
+  async_request *r=calloc(1,sizeof(*r)); if(!r)return throw_errno(env,ENOMEM,"openChildAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1); if(rc){free(r);return throw_errno(env,rc,"openChildAsync");}
+  r->kind=ASYNC_DIR_OPEN_CHILD;r->dir=dir;return queue_async(env,self,r,"native directory open child");
+}
+static napi_value dir_mkdir_async(napi_env env, napi_callback_info info) {
+  size_t argc=2; napi_value argv[2],self; napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir *dir=NULL;napi_unwrap(env,self,(void **)&dir);
+  if(!dir||argc<1){napi_throw_type_error(env,"ERR_ARGUMENTS","mkdirAsync requires a child name.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"mkdirAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(rc){free(r);return throw_errno(env,rc,"mkdirAsync");}
+  uint32_t mode=0700;if(argc>1&&napi_get_value_uint32(env,argv[1],&mode)!=napi_ok){free(r->name1);free(r);napi_throw_type_error(env,"ERR_ARGUMENTS","Invalid mkdir mode.");return NULL;}
+  r->kind=ASYNC_DIR_MKDIR;r->dir=dir;r->mode=(mode_t)mode;return queue_async(env,self,r,"native directory mkdir");
+}
+static napi_value dir_create_async(napi_env env, napi_callback_info info) {
+  size_t argc=2;napi_value argv[2],self;napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir||argc<1){napi_throw_type_error(env,"ERR_ARGUMENTS","createExclusiveAsync requires a child name.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"createExclusiveAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(rc){free(r);return throw_errno(env,rc,"createExclusiveAsync");}
+  uint32_t mode=0600;if(argc>1&&napi_get_value_uint32(env,argv[1],&mode)!=napi_ok){free(r->name1);free(r);napi_throw_type_error(env,"ERR_ARGUMENTS","Invalid create mode.");return NULL;}
+  r->kind=ASYNC_DIR_CREATE;r->dir=dir;r->mode=(mode_t)mode;return queue_async(env,self,r,"native directory create");
+}
+static napi_value dir_open_read_async(napi_env env, napi_callback_info info) {
+  size_t argc=1;napi_value argv[1],self;napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir||argc!=1){napi_throw_type_error(env,"ERR_ARGUMENTS","openReadAsync requires a child name.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"openReadAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(rc){free(r);return throw_errno(env,rc,"openReadAsync");}
+  r->kind=ASYNC_DIR_OPEN_READ;r->dir=dir;return queue_async(env,self,r,"native directory open read");
+}
+static napi_value dir_publish_async(napi_env env, napi_callback_info info) {
+  size_t argc=3;napi_value argv[3],self;napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir||argc<2){napi_throw_type_error(env,"ERR_ARGUMENTS","publishAsync requires staged and target names.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"publishAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(!rc)rc=async_copy_name(env,argv[1],&r->name2);
+  if(rc){free(r->name1);free(r->name2);free(r);return throw_errno(env,rc,"publishAsync");}
+  bool no_replace=false;if(argc>2&&napi_get_value_bool(env,argv[2],&no_replace)!=napi_ok){free(r->name1);free(r->name2);free(r);napi_throw_type_error(env,"ERR_ARGUMENTS","Invalid publish no-replace flag.");return NULL;}
+  r->kind=ASYNC_DIR_PUBLISH;r->dir=dir;r->flag=no_replace?1:0;return queue_async(env,self,r,"native directory publish");
+}
+static napi_value dir_unlink_async(napi_env env, napi_callback_info info) {
+  size_t argc=1;napi_value argv[1],self;napi_get_cb_info(env,info,&argc,argv,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir||argc!=1){napi_throw_type_error(env,"ERR_ARGUMENTS","unlinkAsync requires a child name.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"unlinkAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(rc){free(r);return throw_errno(env,rc,"unlinkAsync");}
+  r->kind=ASYNC_DIR_UNLINK;r->dir=dir;return queue_async(env,self,r,"native directory unlink");
+}
+static napi_value dir_list_async(napi_env env, napi_callback_info info) {
+  napi_value self;napi_get_cb_info(env,info,NULL,NULL,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir){napi_throw_type_error(env,"ERR_NATIVE_HANDLE","Invalid directory capability.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"listAsync");
+  r->kind=ASYNC_DIR_LIST;r->dir=dir;return queue_async(env,self,r,"native directory list");
+}
+static napi_value file_close_async(napi_env env, napi_callback_info info) {
+  napi_value self;napi_get_cb_info(env,info,NULL,NULL,&self,NULL);
+  re_file*file=NULL;napi_unwrap(env,self,(void**)&file);
+  if(!file){napi_throw_type_error(env,"ERR_NATIVE_HANDLE","Invalid file capability.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"closeAsync");
+  r->kind=ASYNC_FILE_CLOSE;r->file=file;return queue_async(env,self,r,"native file close");
+}
+static napi_value dir_close_async(napi_env env, napi_callback_info info) {
+  napi_value self;napi_get_cb_info(env,info,NULL,NULL,&self,NULL);
+  re_dir*dir=NULL;napi_unwrap(env,self,(void**)&dir);
+  if(!dir){napi_throw_type_error(env,"ERR_NATIVE_HANDLE","Invalid directory capability.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"closeAsync");
+  r->kind=ASYNC_DIR_CLOSE;r->dir=dir;return queue_async(env,self,r,"native directory close");
+}
+static napi_value open_trusted_async(napi_env env, napi_callback_info info) {
+  size_t argc=1;napi_value argv[1];napi_get_cb_info(env,info,&argc,argv,NULL,NULL);
+  if(argc!=1){napi_throw_type_error(env,"ERR_ARGUMENTS","openTrustedAsync requires one absolute path.");return NULL;}
+  async_request*r=calloc(1,sizeof(*r));if(!r)return throw_errno(env,ENOMEM,"openTrustedAsync");
+  int rc=async_copy_name(env,argv[0],&r->name1);if(rc){free(r);return throw_errno(env,rc,"openTrustedAsync");}
+  r->kind=ASYNC_OPEN_TRUSTED;return queue_async(env,NULL,r,"native open trusted directory");
+}
+
 static void finalize_addon_state(napi_env env, void *data, void *hint) {
   (void)hint;
   addon_state *state = data;
@@ -416,15 +570,23 @@ static napi_value init(napi_env env, napi_value exports) {
   if (!state) { napi_throw_error(env, "ENOMEM", "Unable to allocate addon state."); return NULL; }
   napi_property_descriptor dir_methods[] = {
     {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
+    {"openChildAsync", 0, dir_open_child_async, 0, 0, 0, napi_default, 0},
     {"mkdir", 0, dir_mkdir, 0, 0, 0, napi_default, 0},
+    {"mkdirAsync", 0, dir_mkdir_async, 0, 0, 0, napi_default, 0},
     {"createExclusive", 0, dir_create_exclusive, 0, 0, 0, napi_default, 0},
+    {"createExclusiveAsync", 0, dir_create_async, 0, 0, 0, napi_default, 0},
     {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
+    {"openReadAsync", 0, dir_open_read_async, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
+    {"publishAsync", 0, dir_publish_async, 0, 0, 0, napi_default, 0},
     {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
+    {"unlinkAsync", 0, dir_unlink_async, 0, 0, 0, napi_default, 0},
     {"list", 0, dir_list, 0, 0, 0, napi_default, 0},
+    {"listAsync", 0, dir_list_async, 0, 0, 0, napi_default, 0},
     {"sync", 0, dir_sync, 0, 0, 0, napi_default, 0},
     {"syncAsync", 0, dir_sync_async, 0, 0, 0, napi_default, 0},
-    {"close", 0, dir_close, 0, 0, 0, napi_default, 0}
+    {"close", 0, dir_close, 0, 0, 0, napi_default, 0},
+    {"closeAsync", 0, dir_close_async, 0, 0, 0, napi_default, 0}
   };
   napi_property_descriptor file_methods[] = {
     {"write", 0, file_write, 0, 0, 0, napi_default, 0},
@@ -433,7 +595,8 @@ static napi_value init(napi_env env, napi_value exports) {
     {"readAsync", 0, file_read_async, 0, 0, 0, napi_default, 0},
     {"sync", 0, file_sync, 0, 0, 0, napi_default, 0},
     {"syncAsync", 0, file_sync_async, 0, 0, 0, napi_default, 0},
-    {"close", 0, file_close, 0, 0, 0, napi_default, 0}
+    {"close", 0, file_close, 0, 0, 0, napi_default, 0},
+    {"closeAsync", 0, file_close_async, 0, 0, 0, napi_default, 0}
   };
   napi_value dir_ctor_value, file_ctor_value;
   if (napi_define_class(env, "NativeDirectoryCapability", NAPI_AUTO_LENGTH, dir_ctor, NULL,
@@ -452,7 +615,8 @@ static napi_value init(napi_env env, napi_value exports) {
     return NULL;
   }
   napi_property_descriptor functions[] = {
-    {"openTrusted", 0, open_trusted, 0, 0, 0, napi_default, 0}
+    {"openTrusted", 0, open_trusted, 0, 0, 0, napi_default, 0},
+    {"openTrustedAsync", 0, open_trusted_async, 0, 0, 0, napi_default, 0}
   };
   napi_define_properties(env, exports, sizeof(functions)/sizeof(functions[0]), functions);
   return exports;
