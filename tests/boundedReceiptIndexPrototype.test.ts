@@ -446,6 +446,18 @@ class BoundedReceiptIndex {
         if (receipt.txId === txId) { this.metrics.lastLookupIndexReads = indexReads; return receipt; }
       }
       this.metrics.lastLookupIndexReads = indexReads;
+      // The index is a derived accelerator, not the authority. A miss must
+      // not become a false negative if an entry's hash bytes were corrupted
+      // and binary search skipped its slot. Fall back to a bounded journal
+      // scan; positive lookups retain logarithmic index access.
+      for await (const item of this.readLinesBounded(this.journalPath())) {
+        if (!item.line.length) throw new Error("journal_empty_record");
+        let parsed: unknown;
+        try { parsed = JSON.parse(item.line.toString("utf8")); }
+        catch { throw new Error("journal_invalid_json"); }
+        if (!validReceipt(parsed)) throw new Error("journal_invalid_receipt");
+        if (parsed.txId === txId) return parsed;
+      }
       return undefined;
     } finally {
       await journal.close();
@@ -730,6 +742,22 @@ test("BRI-20: tampered ID bytes are rejected by index decoding", async () => {
     bytes[HEADER_BYTES + 34] = bytes[HEADER_BYTES + 34] ^ 1;
     await writeFile(p, bytes);
     await assert.rejects(f.index.lookup("tamper-id"), /index_id_hash_mismatch|index_id_encoding_invalid/);
+  } finally { await f.close(); }
+});
+
+test("BRI-24: a corrupted index hash cannot hide a journal-authoritative receipt", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("hash-tamper-fallback", 24);
+    await f.index.append(receipt);
+    await f.index.compact();
+    const p = path.join(f.dir, "receipt-index.bin");
+    const bytes = await readFile(p);
+    // Corrupt the first hash byte so lower-bound search skips the entry.
+    bytes[HEADER_BYTES] = bytes[HEADER_BYTES] ^ 0x80;
+    await writeFile(p, bytes);
+    const restarted = new BoundedReceiptIndex(f.dir);
+    assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
   } finally { await f.close(); }
 });
 
