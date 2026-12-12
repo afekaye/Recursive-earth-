@@ -6,6 +6,7 @@ const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
 const MAX_RECORD_BYTES = 64 * 1024;
 const { verifyUniqueTransactionIds } = require('./nativeReceiptExternalSort.cjs');
+const { inspectOrphanArtifacts } = require('./nativeReceiptOrphanRecovery.cjs');
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
 const RECEIPT_KEYS = ['txId', 'actorId', 'fingerprint', 'endpoint', 'method', 'baseRevision', 'committedAt', 'outcome'];
 
@@ -408,6 +409,17 @@ class NativeReceiptArchive {
       // Old segments are intentionally retained. A separate reconciliation pass must prove
       // they are unreferenced before descriptor-relative unlink is allowed.
       return next;
+    });
+  }
+  async inspectOrphans() {
+    return withNativeWriterLock(this.root, async () => {
+      const manifest = await this.verify();
+      const report = await inspectOrphanArtifacts(this.root, manifest);
+      const confirmed = await this.loadManifest();
+      if (JSON.stringify(confirmed) !== JSON.stringify(manifest)) {
+        throw new Error('orphan_inventory_manifest_changed');
+      }
+      return report;
     });
   }
   async close() { await this.root.closeAsync(); }
