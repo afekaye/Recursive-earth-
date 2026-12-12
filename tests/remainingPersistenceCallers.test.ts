@@ -1755,18 +1755,45 @@ test('AT-161: checkpoint restore commit failure is explicitly classified as pers
       };
     };
     const beforeDescendants = structuredClone(internals.state.descendants);
-    const beforePrimary = fs.readFileSync(f.dataFile);
-    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    let beforePrimary = Buffer.alloc(0);
+    let beforeLastGood = Buffer.alloc(0);
+    const originalRename = fs.renameSync;
+    let commitFailureArmed = false;
+    let injected = false;
+    const storeInternals = f.store as unknown as {
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    const originalCreateBackup = storeInternals.createPreOperationBackup.bind(f.store);
+    storeInternals.createPreOperationBackup = (...args: unknown[]) => {
+      const backup = originalCreateBackup(...args);
+      assert.ok(backup, 'mandatory pre-operation backup must succeed before injecting the restore commit failure');
+      beforePrimary = fs.readFileSync(f.dataFile);
+      beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+      commitFailureArmed = true;
+      return backup;
+    };
+    let attempt: ReturnType<typeof f.store.restoreEcosystemCheckpoint>;
+    try {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+        if (commitFailureArmed && !injected && String(newPath) === f.dataFile) {
+          injected = true;
+          const error = new Error('Injected checkpoint restore state commit failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalRename(oldPath, newPath);
+      }) as typeof fs.renameSync;
+      attempt = f.store.restoreEcosystemCheckpoint(created.checkpoint!.id, owner);
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    }
 
-    const attempt = withPrimaryRenameFailure(
-      f.dataFile,
-      () => f.store.restoreEcosystemCheckpoint(created.checkpoint!.id, owner)
-    );
-
-    assert.equal(attempt.injected, true, 'restore must reach the injected primary-state commit failure');
-    assert.equal(attempt.result.ok, false);
-    assert.equal(attempt.result.status_code, 503, 'durable commit failure must not be reported as a business conflict');
-    assert.equal(attempt.result.persistenceFailed, true, 'restore outcome must explicitly identify failed persistence');
+    assert.equal(injected, true, 'restore must reach the injected primary-state commit failure');
+    assert.ok(beforePrimary.length > 0, 'post-backup primary baseline must be captured');
+    assert.ok(beforeLastGood.length > 0, 'post-backup last-good baseline must be captured');
+    assert.equal(attempt!.ok, false);
+    assert.equal(attempt!.status_code, 503, 'durable commit failure must not be reported as a business conflict');
+    assert.equal(attempt!.persistenceFailed, true, 'restore outcome must explicitly identify failed persistence');
     assert.deepEqual(internals.state.descendants, beforeDescendants, 'failed restore must roll back descendant state');
     assert.equal(
       internals.state.audit_logs.some(
