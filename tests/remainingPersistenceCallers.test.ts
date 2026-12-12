@@ -565,6 +565,19 @@ test('AT-126: external-sharing permission denial remains fail-closed when its au
 });
 
 
+test('AT-160: session revocation exposes durable write failure separately from invalid session state', () => {
+  const f = fixture();
+  try {
+    const sid = 'at-160-session-revocation';
+    const attempt = withPrimaryRenameFailure(f.dataFile, () => f.store.revokeSessionWithOutcome(sid));
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.deepEqual(attempt.result, { ok: false, persistenceFailed: true });
+    assert.equal(f.store.isSessionRevoked(sid), false, 'failed durable revocation must leave session active');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('AT-127: failed session revocation preserves active session state and recovery files', () => {
   const f = fixture();
   try {
