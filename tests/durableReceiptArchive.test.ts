@@ -489,7 +489,7 @@ class SyntheticReceiptArchive {
       this.duplicateStats.mergePasses++;
     } finally {
       await output.close();
-      await Promise.all(iterators.map(iterator => iterator.return?.()));
+      await Promise.all(iterators.map(iterator => iterator.return?.(undefined)));
     }
   }
 
