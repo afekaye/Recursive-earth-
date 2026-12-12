@@ -140,7 +140,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fau
       }
       rows.push(pair); bytes += size;
     }
-    if (rows.length) await addRun(await createRun(workspace, rows));
+    if (rows.length) await addRun(await createRun(workspace, rows, fault));
 
     // Binary-level merging bounds in-memory run metadata to O(log(number of runs)).
     let finalName;
