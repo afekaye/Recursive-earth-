@@ -127,7 +127,9 @@ test('AT-24E: archive path replacement after descriptor open cannot change the v
 
 test('AT-24F: archive descriptor close failure prevents returning restored state', () => {
   const fixture = isolatedBackupState();
+  const originalOpen = fs.openSync;
   const originalClose = fs.closeSync;
+  let archiveFd: number | null = null;
   let injected = false;
   try {
     const manifest = createBackupBundle({
@@ -137,11 +139,17 @@ test('AT-24F: archive descriptor close failure prevents returning restored state
       backupDir: fixture.backupDir,
       reason: 'descriptor close failure',
     });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((filePath: fs.PathLike, ...args: unknown[]) => {
+      const fd = (originalOpen as (...inner: unknown[]) => number)(filePath, ...args);
+      if (String(filePath) === archivePath) archiveFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
     (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = ((fd: number) => {
-      if (!injected) {
+      if (archiveFd !== null && fd === archiveFd && !injected) {
         injected = true;
         originalClose(fd);
-        const error = new Error('Injected descriptor close failure') as NodeJS.ErrnoException;
+        const error = new Error('Injected pinned archive descriptor close failure') as NodeJS.ErrnoException;
         error.code = 'EIO';
         throw error;
       }
@@ -156,6 +164,7 @@ test('AT-24F: archive descriptor close failure prevents returning restored state
     assert.equal(injected, true);
     assert.equal(loaded, null, 'close failure must fail closed even after successful verification');
   } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
