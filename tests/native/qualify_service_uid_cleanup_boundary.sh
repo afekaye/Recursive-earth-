@@ -38,11 +38,11 @@ cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread \
   "$repo_root/tests/native/native_dirfd_service_uid_boundary_test.c" \
   -o "$helper"
 
+printf '%s' "outside-sentinel-must-remain" > "$test_root/sentinel"
+sudo chmod 0644 "$test_root/sentinel"
 sudo chown root:root "$test_root"
 sudo chmod 0755 "$test_root"
 sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
-printf '%s' "outside-sentinel-must-remain" > "$test_root/sentinel"
-sudo chmod 0644 "$test_root/sentinel"
 
 sudo -u "$service_user" -- "$helper" "$archive_dir" seed
 
