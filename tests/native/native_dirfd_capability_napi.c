@@ -1,0 +1,280 @@
+#define _GNU_SOURCE
+#include <node_api.h>
+#include "native_dirfd_capability.h"
+
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static napi_ref dir_constructor;
+static napi_ref file_constructor;
+
+static const char *errno_name(int e) {
+  switch (e) {
+    case EACCES: return "EACCES"; case EBADF: return "EBADF";
+    case EEXIST: return "EEXIST"; case EINVAL: return "EINVAL";
+    case EIO: return "EIO"; case ELOOP: return "ELOOP";
+    case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
+    case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR";
+    case ENOTSUP: return "ENOTSUP"; case EPERM: return "EPERM";
+    case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY";
+    default: return "NATIVE_FS_ERROR";
+  }
+}
+
+static napi_value throw_errno(napi_env env, int e, const char *operation) {
+  char message[256];
+  snprintf(message, sizeof(message), "%s: %s", operation, strerror(e));
+  napi_throw_error(env, errno_name(e), message);
+  return NULL;
+}
+
+static int get_string(napi_env env, napi_value value, char **out) {
+  size_t length = 0;
+  napi_status status = napi_get_value_string_utf8(env, value, NULL, 0, &length);
+  if (status != napi_ok || length > 4096) return EINVAL;
+  char *buffer = malloc(length + 1);
+  if (!buffer) return ENOMEM;
+  size_t copied = 0;
+  status = napi_get_value_string_utf8(env, value, buffer, length + 1, &copied);
+  if (status != napi_ok || copied != length) { free(buffer); return EINVAL; }
+  *out = buffer;
+  return 0;
+}
+
+static napi_value wrap_dir(napi_env env, re_dir *dir) {
+  napi_value ctor, external, instance;
+  if (napi_get_reference_value(env, dir_constructor, &ctor) != napi_ok ||
+      napi_create_external(env, dir, NULL, NULL, &external) != napi_ok ||
+      napi_new_instance(env, ctor, 1, &external, &instance) != napi_ok) {
+    re_dir_close(dir); re_dir_destroy(dir);
+    napi_throw_error(env, "NATIVE_WRAP_FAILED", "Unable to wrap native directory capability.");
+    return NULL;
+  }
+  return instance;
+}
+
+static napi_value wrap_file(napi_env env, re_file *file) {
+  napi_value ctor, external, instance;
+  if (napi_get_reference_value(env, file_constructor, &ctor) != napi_ok ||
+      napi_create_external(env, file, NULL, NULL, &external) != napi_ok ||
+      napi_new_instance(env, ctor, 1, &external, &instance) != napi_ok) {
+    re_file_close(file); re_file_destroy(file);
+    napi_throw_error(env, "NATIVE_WRAP_FAILED", "Unable to wrap native file capability.");
+    return NULL;
+  }
+  return instance;
+}
+
+static void finalize_dir(napi_env env, void *data, void *hint) {
+  (void)env; (void)hint;
+  re_dir *dir = data;
+  if (dir) { (void)re_dir_close(dir); (void)re_dir_destroy(dir); }
+}
+static void finalize_file(napi_env env, void *data, void *hint) {
+  (void)env; (void)hint;
+  re_file *file = data;
+  if (file) { (void)re_file_close(file); (void)re_file_destroy(file); }
+}
+
+static napi_value dir_ctor(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL;
+  if (argc != 1 || napi_get_value_external(env, argv[0], (void **)&dir) != napi_ok || !dir) {
+    napi_throw_type_error(env, "ERR_INVALID_NATIVE_HANDLE", "Native directory handles are created by openTrusted/openChild only.");
+    return NULL;
+  }
+  if (napi_wrap(env, self, dir, finalize_dir, NULL, NULL) != napi_ok) {
+    napi_throw_error(env, "NATIVE_WRAP_FAILED", "Unable to attach native directory capability.");
+    return NULL;
+  }
+  return self;
+}
+
+static napi_value file_ctor(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_file *file = NULL;
+  if (argc != 1 || napi_get_value_external(env, argv[0], (void **)&file) != napi_ok || !file) {
+    napi_throw_type_error(env, "ERR_INVALID_NATIVE_HANDLE", "Native file handles are created by directory methods only.");
+    return NULL;
+  }
+  if (napi_wrap(env, self, file, finalize_file, NULL, NULL) != napi_ok) {
+    napi_throw_error(env, "NATIVE_WRAP_FAILED", "Unable to attach native file capability.");
+    return NULL;
+  }
+  return self;
+}
+
+static napi_value open_trusted(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1]; napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc != 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openTrusted requires one absolute path."); return NULL; }
+  char *path = NULL; int rc = get_string(env, argv[0], &path);
+  if (rc) return throw_errno(env, rc, "openTrusted");
+  re_dir *dir = NULL; rc = re_dir_open_trusted(path, &dir); free(path);
+  return rc ? throw_errno(env, rc, "openTrusted") : wrap_dir(env, dir);
+}
+
+static napi_value dir_open_child(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *parent = NULL; napi_unwrap(env, self, (void **)&parent);
+  if (!parent || argc != 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openChild requires a child name."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "openChild");
+  re_dir *child = NULL; rc = re_dir_open_child(parent, name, &child); free(name);
+  return rc ? throw_errno(env, rc, "openChild") : wrap_dir(env, child);
+}
+
+static napi_value dir_mkdir(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc < 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "mkdir requires a child name."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "mkdir");
+  uint32_t mode = 0700; if (argc > 1) napi_get_value_uint32(env, argv[1], &mode);
+  rc = re_dir_mkdir(dir, name, (mode_t)mode); free(name);
+  if (rc) return throw_errno(env, rc, "mkdir");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_create_exclusive(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc < 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "createExclusive requires a child name."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "createExclusive");
+  uint32_t mode = 0600; if (argc > 1) napi_get_value_uint32(env, argv[1], &mode);
+  re_file *file = NULL; rc = re_dir_create_exclusive(dir, name, (mode_t)mode, &file); free(name);
+  return rc ? throw_errno(env, rc, "createExclusive") : wrap_file(env, file);
+}
+
+static napi_value dir_open_read(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openRead requires a child name."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "openRead");
+  re_file *file = NULL; rc = re_dir_open_read(dir, name, &file); free(name);
+  return rc ? throw_errno(env, rc, "openRead") : wrap_file(env, file);
+}
+
+static napi_value dir_publish(napi_env env, napi_callback_info info) {
+  size_t argc = 3; napi_value argv[3], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc < 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "publish requires staged and target names."); return NULL; }
+  char *staged = NULL, *target = NULL; int rc = get_string(env, argv[0], &staged);
+  if (!rc) rc = get_string(env, argv[1], &target);
+  bool no_replace = false; if (argc > 2) napi_get_value_bool(env, argv[2], &no_replace);
+  if (!rc) rc = re_dir_publish(dir, staged, target, no_replace ? 1 : 0);
+  free(staged); free(target);
+  if (rc) return throw_errno(env, rc, "publish");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_unlink(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "unlink requires a child name."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (!rc) rc = re_dir_unlink(dir, name);
+  free(name);
+  if (rc) return throw_errno(env, rc, "unlink");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_sync(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_sync(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory sync");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_close(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_close(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory close");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value file_write(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  bool is_buffer = false; if (argc == 1) napi_is_buffer(env, argv[0], &is_buffer);
+  if (!file || argc != 1 || !is_buffer) { napi_throw_type_error(env, "ERR_ARGUMENTS", "write requires a Buffer."); return NULL; }
+  void *data = NULL; size_t length = 0; napi_get_buffer_info(env, argv[0], &data, &length);
+  size_t written = 0; int rc = re_file_write(file, data, length, &written);
+  if (rc) return throw_errno(env, rc, "file write");
+  napi_value result; napi_create_double(env, (double)written, &result); return result;
+}
+
+static napi_value file_read(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  uint32_t capacity = 0;
+  if (!file || argc != 1 || napi_get_value_uint32(env, argv[0], &capacity) != napi_ok || capacity > 16 * 1024 * 1024) {
+    napi_throw_range_error(env, "ERR_READ_LIMIT", "read requires a maximum between 0 and 16 MiB.");
+    return NULL;
+  }
+  void *buffer = malloc(capacity ? capacity : 1);
+  if (!buffer) return throw_errno(env, ENOMEM, "file read");
+  size_t count = 0; int rc = re_file_read(file, buffer, capacity, &count);
+  if (rc) { free(buffer); return throw_errno(env, rc, "file read"); }
+  napi_value result; napi_create_buffer_copy(env, count, buffer, NULL, &result); free(buffer); return result;
+}
+
+static napi_value file_sync(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  int rc = file ? re_file_sync(file) : EINVAL;
+  if (rc) return throw_errno(env, rc, "file sync");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value file_close(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  int rc = file ? re_file_close(file) : EINVAL;
+  if (rc) return throw_errno(env, rc, "file close");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value init(napi_env env, napi_value exports) {
+  napi_property_descriptor dir_methods[] = {
+    {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
+    {"mkdir", 0, dir_mkdir, 0, 0, 0, napi_default, 0},
+    {"createExclusive", 0, dir_create_exclusive, 0, 0, 0, napi_default, 0},
+    {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
+    {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
+    {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
+    {"sync", 0, dir_sync, 0, 0, 0, napi_default, 0},
+    {"close", 0, dir_close, 0, 0, 0, napi_default, 0}
+  };
+  napi_property_descriptor file_methods[] = {
+    {"write", 0, file_write, 0, 0, 0, napi_default, 0},
+    {"read", 0, file_read, 0, 0, 0, napi_default, 0},
+    {"sync", 0, file_sync, 0, 0, 0, napi_default, 0},
+    {"close", 0, file_close, 0, 0, 0, napi_default, 0}
+  };
+  napi_value dir_ctor_value, file_ctor_value;
+  if (napi_define_class(env, "NativeDirectoryCapability", NAPI_AUTO_LENGTH, dir_ctor, NULL,
+                        sizeof(dir_methods)/sizeof(dir_methods[0]), dir_methods, &dir_ctor_value) != napi_ok ||
+      napi_create_reference(env, dir_ctor_value, 1, &dir_constructor) != napi_ok ||
+      napi_define_class(env, "NativeFileCapability", NAPI_AUTO_LENGTH, file_ctor, NULL,
+                        sizeof(file_methods)/sizeof(file_methods[0]), file_methods, &file_ctor_value) != napi_ok ||
+      napi_create_reference(env, file_ctor_value, 1, &file_constructor) != napi_ok) {
+    napi_throw_error(env, "NATIVE_INIT_FAILED", "Unable to initialize native capability classes.");
+    return NULL;
+  }
+  napi_property_descriptor functions[] = {
+    {"openTrusted", 0, open_trusted, 0, 0, 0, napi_default, 0}
+  };
+  napi_define_properties(env, exports, sizeof(functions)/sizeof(functions[0]), functions);
+  return exports;
+}
+
+NAPI_MODULE(NODE_GYP_MODULE_NAME, init)
