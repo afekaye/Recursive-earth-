@@ -25,7 +25,7 @@ type SegmentRef = { file: string; sha256: string };
 type Manifest =
   | { version: 2; generation: number; segments: SegmentRef[] }
   | { version: 3; generation: number; segments: SegmentRef[]; baseSegmentCount: number };
-type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite" | "afterDuplicateRunFlush" | "beforeDuplicateMergeFlush" | "afterDuplicateMergeFlush";
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite" | "afterDuplicateRunFlush" | "beforeDuplicateMergeFlush" | "afterDuplicateMergeFlush" | "beforeBackupSegmentRename" | "afterBackupSegmentRename" | "beforeBackupSegmentsDirectorySync" | "afterBackupSegmentsDirectorySync" | "beforeBackupManifestRename" | "afterBackupManifestRename" | "beforeBackupManifestDirectorySync" | "afterBackupManifestDirectorySync";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; maxDuplicateRunBytes?: number; duplicateMergeFanIn?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -694,15 +694,62 @@ class SyntheticReceiptArchive {
   async exportBackup(destination: string): Promise<void> {
     const manifest = await this.verify();
     await mkdir(destination, { recursive: true });
-    for (const ref of manifest.segments) {
-      await this.copySegment(path.join(this.dir, ref.file), path.join(destination, ref.file), ref.sha256);
+    const destinationManifest = path.join(destination, "manifest.json");
+    try {
+      await lstat(destinationManifest);
+      throw new ArchiveIntegrityError("backup_destination_already_published");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    const manifestBytes = Buffer.from(JSON.stringify(manifest));
-    const temp = path.join(destination, `.manifest-${randomUUID()}.tmp`);
-    await this.writeAndFlush(temp, manifestBytes, "manifest");
-    await rename(temp, path.join(destination, "manifest.json"));
-    const handle = await open(destination, "r");
-    try { await handle.sync(); } finally { await handle.close(); }
+
+    const backupId = randomUUID();
+    const backupSegments: SegmentRef[] = [];
+    for (let i = 0; i < manifest.segments.length; i++) {
+      const ref = manifest.segments[i];
+      const file = `backup-${backupId}-${String(i).padStart(8, "0")}.ndjson`;
+      const temp = path.join(destination, `.backup-${backupId}-${String(i).padStart(8, "0")}.tmp`);
+      try {
+        await this.copySegment(path.join(this.dir, ref.file), temp, ref.sha256);
+        this.options.fault?.("beforeBackupSegmentRename");
+        await rename(temp, path.join(destination, file));
+        this.options.fault?.("afterBackupSegmentRename");
+        backupSegments.push({ file, sha256: ref.sha256 });
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    }
+
+    const directory = await open(destination, "r");
+    try {
+      this.options.fault?.("beforeBackupSegmentsDirectorySync");
+      await directory.sync();
+      this.options.fault?.("afterBackupSegmentsDirectorySync");
+    } finally { await directory.close(); }
+
+    const backupManifest: Manifest = manifest.version === 3
+      ? { ...manifest, segments: backupSegments }
+      : { ...manifest, segments: backupSegments };
+    const manifestBytes = Buffer.from(JSON.stringify(backupManifest));
+    if (manifestBytes.length > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
+    const tempManifest = path.join(destination, `.manifest-${backupId}.tmp`);
+    await this.writeAndFlush(tempManifest, manifestBytes, "manifest");
+    try {
+      this.options.fault?.("beforeBackupManifestRename");
+      await rename(tempManifest, destinationManifest);
+      this.options.fault?.("afterBackupManifestRename");
+      const manifestDirectory = await open(destination, "r");
+      try {
+        this.options.fault?.("beforeBackupManifestDirectorySync");
+        await manifestDirectory.sync();
+        this.options.fault?.("afterBackupManifestDirectorySync");
+      } finally { await manifestDirectory.close(); }
+      const reread = await readFile(destinationManifest);
+      if (!reread.equals(manifestBytes)) throw new ArchiveIntegrityError("backup_manifest_readback_mismatch");
+    } catch (error) {
+      await rm(tempManifest, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   async restoreBackup(source: string): Promise<void> {
