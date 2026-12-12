@@ -164,6 +164,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           fault: capabilityFault,
         });
       });
+      resources.capabilityLedger = await readCapabilityLedger(resources.capabilityJournal);
       safeResponse(socket, {
         ok: true,
         id: requestId,
