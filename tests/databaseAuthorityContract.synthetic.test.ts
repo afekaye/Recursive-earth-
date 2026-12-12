@@ -588,6 +588,14 @@ class SyntheticDurableIdempotencyLedger {
     // Tombstones intentionally remain in the authoritative uniqueness index.
   }
 
+  restoreTombstoneForTest(tombstone: DurableTombstone): void {
+    const prior = this.tombstones.get(tombstone.transaction_id);
+    if (prior && (prior.actor_id !== tombstone.actor_id || prior.fingerprint !== tombstone.fingerprint)) {
+      throw new Error('TRANSACTION_ID_CONFLICT');
+    }
+    this.tombstones.set(tombstone.transaction_id, clone(tombstone));
+  }
+
   snapshotTombstones(): DurableTombstone[] {
     return clone([...this.tombstones.values()]);
   }
