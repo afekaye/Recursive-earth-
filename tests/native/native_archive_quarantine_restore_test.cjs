@@ -96,13 +96,16 @@ async function hostileReplacementTest() {
       replaced=true;
       await x.quarantine.unlinkAsync('segment-restore-fixture');
       await writeFile(x.quarantine,'segment-restore-fixture',Buffer.from('hostile-replacement'));
-    }}),/post_move_identity_mismatch/);
+    }}),/ESTALE|Stale file handle/);
     assert.equal(replaced,true);
-    assert.deepEqual(await readFile(x.archive,'segment-restore-fixture.ndjson'),Buffer.from('hostile-replacement'));
+    // The native identity check rejects the replacement before renameat2:
+    // the hostile object stays in quarantine and is never installed at source.
+    assert.deepEqual(await readFile(x.quarantine,'segment-restore-fixture'),Buffer.from('hostile-replacement'));
+    assert.equal((await x.archive.listAsync()).includes('segment-restore-fixture.ndjson'),false);
     const state=await replay(x);
     assert.equal(state.status,'restore_identity_mismatch');
     assert.equal(state.cleanupEnabled,false);
-    assert.deepEqual(await readFile(x.archive,'segment-restore-fixture.ndjson'),Buffer.from('hostile-replacement'));
+    assert.deepEqual(await readFile(x.quarantine,'segment-restore-fixture'),Buffer.from('hostile-replacement'));
   } finally {await closeLayout(x);fs.rmSync(rootPath,{recursive:true,force:true});}
 }
 async function quarantineReplacementTest() {
