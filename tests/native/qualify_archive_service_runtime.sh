@@ -41,7 +41,7 @@ if [[ "$(id -u)" == "0" ]] || ! sudo -n true 2>/dev/null; then
   echo "Run as an unprivileged CI user with passwordless sudo." >&2
   exit 2
 fi
-[[ -f /tmp/native_dirfd_capability.node && -f /tmp/native_archive_peercred.node ]] || {
+[[ -f /tmp/native_dirfd_capability.node && -f /tmp/native_archive_acceptor.node ]] || {
   echo "Native archive and peer credential addons must be compiled first." >&2; exit 2;
 }
 
@@ -49,6 +49,7 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service_user"
 service_created=1
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$client_user"
 client_created=1
+sudo usermod -a -G "$client_user" "$service_user"
 service_uid="$(id -u "$service_user")"
 client_uid="$(id -u "$client_user")"
 client_gid="$(id -g "$client_user")"
