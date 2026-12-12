@@ -6,6 +6,7 @@ export interface PinnedDirectory {
   createExclusive(name: string, mode?: number): Promise<FileHandle>;
   mkdir(name: string, mode?: number): Promise<void>;
   renameReplace(fromName: string, toName: string): Promise<void>;
+  publishNoReplace(stagedName: string, destinationName: string): Promise<void>;
   unlink(name: string): Promise<void>;
   list(): Promise<string[]>;
   sync(): Promise<void>;
