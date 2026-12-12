@@ -157,8 +157,12 @@ int main(void) {
   rc_is(re_file_write(file, payload, 1, &written), 0, "surface zero-progress write");
   ok(written == 0, "zero progress is observable");
 
+  arm(FSYNC, EINTR, 0);
+  rc_is(re_file_sync(file), 0, "retry interrupted file fsync");
   arm(FSYNC, EIO, 0);
-  rc_is(re_file_sync(file), EIO, "file fsync EIO");
+  rc_is(re_file_sync(file), EIO, "propagate file fsync EIO");
+  arm(FSYNC, ENOSPC, 0);
+  rc_is(re_file_sync(file), ENOSPC, "propagate file fsync ENOSPC");
   rc_is(re_file_sync(file), 0, "file fsync recovers after one-shot fault");
   rc_is(re_file_close(file), 0, "close payload");
   rc_is(re_file_destroy(file), 0, "destroy payload capability");
@@ -222,6 +226,10 @@ int main(void) {
   ok(stat(staged, &st) == 0, "failed rename preserves staged source");
   errno = 0; ok(stat(target, &st) != 0 && errno == ENOENT, "failed rename leaves target absent");
 
+  arm(FSYNC, EINTR, 0);
+  rc_is(re_dir_sync(dir), 0, "retry interrupted directory fsync");
+  arm(FSYNC, EIO, 0);
+  rc_is(re_dir_sync(dir), EIO, "propagate directory fsync EIO");
   arm(FSYNC, ENOSPC, 0);
   rc_is(re_dir_sync(dir), ENOSPC, "directory fsync ENOSPC");
   rc_is(re_dir_sync(dir), 0, "directory fsync recovers after one-shot fault");
