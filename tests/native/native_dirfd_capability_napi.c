@@ -215,6 +215,14 @@ static napi_value dir_rmdir(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_assert_private(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory service-private validation");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 static napi_value dir_sync(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -592,6 +600,7 @@ static napi_value init(napi_env env, napi_value exports) {
   addon_state *state = calloc(1, sizeof(*state));
   if (!state) { napi_throw_error(env, "ENOMEM", "Unable to allocate addon state."); return NULL; }
   napi_property_descriptor dir_methods[] = {
+    {"assertPrivate", 0, dir_assert_private, 0, 0, 0, napi_default, 0},
     {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
     {"openChildAsync", 0, dir_open_child_async, 0, 0, 0, napi_default, 0},
     {"mkdir", 0, dir_mkdir, 0, 0, 0, napi_default, 0},
