@@ -149,6 +149,7 @@ wait "$service_pid"
 crash_status=$?
 set -e
 service_pid=""
+sudo rm -f -- "$socket_path" # disposable socket left by the intentionally crashed test service
 if [[ "$crash_status" -ne 86 ]]; then
   echo "FAIL: injected post-fsync capability crash exited with $crash_status, expected 86." >&2
   cat "$service_log" >&2
