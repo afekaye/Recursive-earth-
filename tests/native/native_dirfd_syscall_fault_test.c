@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 /* Test-only linker shim. Faults are selected by operation and call index. */
-enum fault_kind { NONE, WRITE, FSYNC, RENAME, CLOSE };
+enum fault_kind { NONE, WRITE, READ, FSYNC, RENAME, CLOSE, OPENAT2, UNLINKAT, READDIR, REALLOC, STRDUP, CLOSEDIR };
 static enum fault_kind kind;
 static int fault_errno;
 static unsigned after_calls;
@@ -34,6 +34,11 @@ static void rc_is(int actual, int expected, const char *message) {
   if (actual != expected) { fprintf(stderr, "FAIL: %s expected=%d actual=%d\n", message, expected, actual); exit(1); }
 }
 
+ssize_t __real_read(int, void *, size_t);
+ssize_t __wrap_read(int fd, void *buf, size_t n) {
+  if (inject(READ)) return -1;
+  return __real_read(fd, buf, n);
+}
 ssize_t __real_write(int, const void *, size_t);
 ssize_t __wrap_write(int fd, const void *buf, size_t n) {
   if (inject(WRITE)) return -1;
@@ -41,6 +46,16 @@ ssize_t __wrap_write(int fd, const void *buf, size_t n) {
   if (short_limit > 0 && n > (size_t)short_limit) n = (size_t)short_limit;
   return __real_write(fd, buf, n);
 }
+void *__real_realloc(void *, size_t);
+void *__wrap_realloc(void *p, size_t n) { if (inject(REALLOC)) { errno = fault_errno; return NULL; } return __real_realloc(p, n); }
+char *__real_strdup(const char *);
+char *__wrap_strdup(const char *s) { if (inject(STRDUP)) { errno = fault_errno; return NULL; } return __real_strdup(s); }
+struct dirent *__real_readdir(DIR *);
+struct dirent *__wrap_readdir(DIR *d) { if (inject(READDIR)) return NULL; return __real_readdir(d); }
+int __real_closedir(DIR *);
+int __wrap_closedir(DIR *d) { if (kind == CLOSEDIR && after_calls == 0) { kind = NONE; int rc = __real_closedir(d); if (rc) return rc; errno = fault_errno; return -1; } if (kind == CLOSEDIR && after_calls) --after_calls; return __real_closedir(d); }
+int __real_unlinkat(int, const char *, int);
+int __wrap_unlinkat(int fd, const char *name, int flags) { if (inject(UNLINKAT)) return -1; return __real_unlinkat(fd, name, flags); }
 int __real_fsync(int);
 int __wrap_fsync(int fd) { if (inject(FSYNC)) return -1; return __real_fsync(fd); }
 int __real_close(int);
@@ -65,6 +80,7 @@ long __wrap_syscall(long number, ...) {
     return __real_syscall(number, oldfd, oldname, newfd, newname, flags);
   }
   if (number == SYS_openat2) {
+    if (inject(OPENAT2)) { va_end(ap); return -1; }
     int fd = va_arg(ap, int); const char *name = va_arg(ap, const char *);
     const struct open_how *how = va_arg(ap, const struct open_how *);
     size_t size = va_arg(ap, size_t); va_end(ap);
@@ -98,6 +114,7 @@ int main(void) {
   short_limit = 0;
 
   size_t written = 77;
+  arm(READ, EINTR, 0); /* read retry is tested against the opened file below */
   arm(WRITE, EINTR, 0);
   rc_is(re_file_write(file, payload, 1, &written), 0, "retry EINTR");
   ok(written == 1, "EINTR retry completed one byte");
@@ -115,6 +132,44 @@ int main(void) {
   rc_is(re_file_sync(file), 0, "file fsync recovers after one-shot fault");
   rc_is(re_file_close(file), 0, "close payload");
   rc_is(re_file_destroy(file), 0, "destroy payload capability");
+
+  /* Read failures, EINTR retry, and fail-closed unsupported openat2. */
+  rc_is(re_dir_open_read(dir, "payload.tmp", &file), 0, "open payload for read tests");
+  unsigned char readbuf[8]; size_t got = 0;
+  arm(READ, EINTR, 0);
+  rc_is(re_file_read(file, readbuf, sizeof(readbuf), &got), 0, "retry interrupted read");
+  arm(READ, EIO, 0);
+  rc_is(re_file_read(file, readbuf, sizeof(readbuf), &got), EIO, "propagate read EIO");
+  rc_is(re_file_close(file), 0, "close read capability");
+  rc_is(re_file_destroy(file), 0, "destroy read capability");
+  arm(OPENAT2, EPERM, 0);
+  file = NULL;
+  rc_is(re_dir_open_read(dir, "payload.tmp", &file), ENOTSUP, "unsupported/blocked openat2 fails closed");
+  ok(file == NULL, "failed openat2 does not return a capability");
+
+  rc_is(re_dir_create_exclusive(dir, "unlink.tmp", 0600, &file), 0, "create unlink target");
+  rc_is(re_file_close(file), 0, "close unlink target");
+  rc_is(re_file_destroy(file), 0, "destroy unlink target");
+  arm(UNLINKAT, EIO, 0);
+  rc_is(re_dir_unlink(dir, "unlink.tmp"), EIO, "propagate unlinkat EIO");
+  char unlink_path[512]; snprintf(unlink_path, sizeof(unlink_path), "%s/unlink.tmp", root);
+  ok(stat(unlink_path, &st) == 0, "failed unlink preserves entry");
+  rc_is(re_dir_unlink(dir, "unlink.tmp"), 0, "unlink succeeds after one-shot fault");
+
+  /* Enumeration failures must not publish partial arrays or leak the scan fd. */
+  arm(READDIR, EIO, 0);
+  char **listed = (char **)1; size_t listed_count = 99;
+  rc_is(re_dir_list(dir, &listed, &listed_count), EIO, "propagate readdir EIO");
+  ok(listed == NULL && listed_count == 0, "failed enumeration publishes no partial result");
+  arm(REALLOC, ENOMEM, 0);
+  rc_is(re_dir_list(dir, &listed, &listed_count), ENOMEM, "propagate enumeration realloc ENOMEM");
+  ok(listed == NULL && listed_count == 0, "allocation failure publishes no partial result");
+  arm(STRDUP, ENOMEM, 0);
+  rc_is(re_dir_list(dir, &listed, &listed_count), ENOMEM, "propagate enumeration strdup ENOMEM");
+  ok(listed == NULL && listed_count == 0, "strdup failure publishes no partial result");
+  arm(CLOSEDIR, EIO, 0);
+  rc_is(re_dir_list(dir, &listed, &listed_count), EIO, "propagate closedir error");
+  ok(listed == NULL && listed_count == 0, "closedir failure publishes no partial result");
 
   rc_is(re_dir_create_exclusive(dir, "rename.tmp", 0600, &file), 0, "create rename source");
   rc_is(re_file_close(file), 0, "close rename source");
@@ -142,8 +197,8 @@ int main(void) {
   rc_is(re_dir_close(dir), 0, "close directory");
   rc_is(re_dir_destroy(dir), 0, "destroy directory");
   char payload_path[512]; snprintf(payload_path, sizeof(payload_path), "%s/payload.tmp", root);
-  unlink(payload_path); unlink(staged); unlink(ambiguous);
+  unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(unlink_path);
   ok(rmdir(root) == 0, "remove test root");
-  puts("PASS: write EINTR/EIO/ENOSPC, short-write loop, zero-progress guard, file/directory fsync faults, pre-publication rename failure, ambiguous close and no unsafe repeated close");
+  puts("PASS: read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, blocked openat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, rename failure, ambiguous close");
   return 0;
 }
