@@ -154,13 +154,15 @@ async function hashNamedFile(root, name) {
     return hash.digest('hex');
   } finally { await closeQuietly(file); }
 }
-async function copyVerifiedSegment(sourceRoot, destinationRoot, ref, targetName) {
-  const source = await sourceRoot.openReadAsync(ref.file);
+async function copyVerifiedSegment(sourceRoot, destinationRoot, ref, targetName, fault, kind) {
+  let source, target;
   const stagedName = '.stage-' + randomUUID() + '.tmp';
-  let target;
   const hash = createHash('sha256');
   let total = 0;
+  let published = false;
   try {
+    source = await sourceRoot.openReadAsync(ref.file);
+    await fault?.('after_' + kind + '_source_open');
     target = await destinationRoot.createExclusiveAsync(stagedName);
     while (true) {
       const chunk = await source.readAsync(64 * 1024);
@@ -169,15 +171,22 @@ async function copyVerifiedSegment(sourceRoot, destinationRoot, ref, targetName)
       if (total > MAX_SEGMENT_BYTES) throw new Error('segment_size_exceeded');
       hash.update(chunk);
       await writeAll(target, chunk);
+      await fault?.('after_' + kind + '_write');
     }
     if (hash.digest('hex') !== ref.sha256) throw new Error('backup_segment_digest_mismatch');
     await target.syncAsync();
+    await fault?.('after_' + kind + '_file_sync');
     await target.closeAsync(); target = undefined;
+    await fault?.('after_' + kind + '_close');
+    await fault?.('before_' + kind + '_publish');
     await destinationRoot.publishAsync(stagedName, targetName, true);
+    published = true;
+    await fault?.('after_' + kind + '_publish_before_directory_sync');
     await destinationRoot.syncAsync();
+    await fault?.('after_' + kind + '_directory_sync');
   } catch (error) {
     await closeQuietly(target);
-    try { await destinationRoot.unlinkAsync(stagedName); } catch {}
+    if (!published) { try { await destinationRoot.unlinkAsync(stagedName); } catch {} }
     throw error;
   } finally { await closeQuietly(source); }
 }
