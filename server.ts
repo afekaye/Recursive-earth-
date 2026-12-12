@@ -1427,7 +1427,10 @@ async function startServer() {
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
-    res.json(out);
+    // HTTP 409 is reserved for batches where at least one otherwise-authorized
+    // mutation could not be durably committed. The structured body preserves
+    // per-item acknowledgements so the client can clear committed items only.
+    res.status(out.persistence_failed ? 409 : 200).json(out);
   });
 
   // ---------------------------------------------------------------------------
