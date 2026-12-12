@@ -70,7 +70,7 @@ async function main() {
       assert.equal(first.state.status, 'empty');
       assert.equal(first.readOnly, false);
       assert.equal(first.state.cleanupEnabled, false);
-      assert.equal((await snapshot(first.archive.root)).rootNames.length, baseline.rootNames.length);
+      const firstSnapshot = await snapshot(first.archive.root);\n      assert.deepEqual(firstSnapshot.rootNames, baseline.rootNames, 'bootstrap changed archive root entries: baseline=' + JSON.stringify(baseline.rootNames) + ' observed=' + JSON.stringify(firstSnapshot.rootNames));
     } finally { await close(first); }
 
     // A second read-only bootstrap must return the same state and preserve the
