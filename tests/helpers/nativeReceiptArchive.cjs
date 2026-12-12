@@ -307,19 +307,21 @@ class NativeReceiptArchive {
         const tempName = '.stage-' + randomUUID() + '.tmp';
         const output = await this.root.createExclusiveAsync(tempName);
         const hash = createHash('sha256');
+        let published = false;
         try {
           for (const record of records) {
             hash.update(record);
             await writeAll(output, record);
           }
           await output.syncAsync();
+          await output.closeAsync();
+          await this.root.publishAsync(tempName, fileName, true);
+          published = true;
         } catch (error) {
           await closeQuietly(output);
-          try { await this.root.unlinkAsync(tempName); } catch {}
+          if (!published) { try { await this.root.unlinkAsync(tempName); } catch {} }
           throw error;
         }
-        await output.closeAsync();
-        await this.root.publishAsync(tempName, fileName, true);
         stagedRefs.push({ file: fileName, sha256: hash.digest('hex') });
         records = []; bytes = 0;
       };
