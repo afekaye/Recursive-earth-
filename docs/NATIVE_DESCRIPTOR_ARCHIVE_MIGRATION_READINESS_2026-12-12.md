@@ -130,3 +130,11 @@ Exact PR head `2818968c0c428bbba394cf49347f912b6dab99ac` passed both required wo
 The native workflow compiled and passed the dedicated service/application-plugin UID qualification, private cross-directory no-replace quarantine move, process-exit/restart restoration when the destination is absent, restoration collision (`EEXIST`) preserving both objects, cross-directory rename EIO injection and retry, external-sort, orphan inventory, native/legacy facade and sanitizer steps. The full verification workflow passed all four jobs including build, server/test typecheck, canonical typecheck and persistence/authorization tests.
 
 Qualification limits remain: this is a Linux test fixture, not a systemd `DynamicUser` service or deployment inspection; the restart test uses separate helper processes, not an installed service; no append-only recovery journal or journal replay has been implemented; process termination is not power-loss simulation. General archive-root cleanup remains disabled and existing orphan candidates remain retained.
+
+## Enforced service-private root and scoped staging cleanup
+
+The Node-API capability now exposes assertPrivate, backed by fstat on the pinned directory descriptor. NativeReceiptArchive.open requires the root to be a directory owned by the effective UID with no group/other permission bits (mode 0700); missing validation support or a non-private root fails closed. This establishes the service-UID boundary for the native test adapter and its CI qualification.
+
+NativeReceiptArchive.cleanupStagingOrphans revalidates the private root, acquires the native writer lock, verifies the manifest, selects only strict .stage-UUID.tmp names, opens each candidate through the pinned capability as a regular file, unlinks it, and syncs the directory. The cleanup test proves lock contention fails closed and that directory and symlink candidates are retained.
+
+This cleanup is deliberately narrow. It does not remove active .verify-work directories or unreferenced segment, backup, or compaction artifacts. Those require separate reader/writer fencing and recovery protocols. The service-private boundary excludes different UIDs; it does not protect against malicious code running as the service UID. Process-exit recovery tests do not establish power-loss durability.
