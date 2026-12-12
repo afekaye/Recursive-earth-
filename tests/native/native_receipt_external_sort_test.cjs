@@ -82,8 +82,23 @@ async function main() {
       version: 3, generation: refs.length + 2, segments: conflictRefs, baseSegmentCount: 0
     })), false);
     await assert.rejects(() => archive.verify(), /duplicate_id_identity_conflict/);
-    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('verify-run-')), [],
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
       'identity-conflict rejection removes its private sort workspace');
+
+    // A malformed segment interrupts verification after workspace creation.
+    const malformedBytes = Buffer.from('{"txId":');
+    const malformedName = 'malformed-recovery.ndjson';
+    const malformedFile = await archive.root.createExclusiveAsync(malformedName);
+    await malformedFile.writeAsync(malformedBytes);
+    await malformedFile.syncAsync();
+    await malformedFile.closeAsync();
+    const malformedRef = { file: malformedName, sha256: createHash('sha256').update(malformedBytes).digest('hex') };
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
+      version: 3, generation: refs.length + 3, segments: [malformedRef], baseSegmentCount: 0
+    })), false);
+    await assert.rejects(() => archive.verify(), /segment_invalid_json/);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+      'interrupted verification removes its private workspace');
 
     process.stdout.write('PASS: descriptor-backed external sort verifies 250001 unique receipts above the former in-memory ceiling\n');
   } finally {
