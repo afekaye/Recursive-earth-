@@ -28,7 +28,7 @@ try {
   assert.equal(read.read(128).toString(), 'native descriptor capability');
   read.close();
 
-  assert.throws(() => dir.openChild('../attacker'), { code: 'EINVAL' });
+  assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);\n  assert.throws(() => dir.openChild('../attacker'), { code: 'EINVAL' });
   fs.symlinkSync('/etc/passwd', path.join(archive, 'link'));
   assert.throws(() => dir.openRead('link'), error => ['ELOOP', 'EXDEV'].includes(error.code));
 
@@ -46,4 +46,4 @@ try {
   if (dir) { try { dir.close(); } catch {} }
   fs.rmSync(root, { recursive: true, force: true });
 }
-process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed\\n');
+process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed\n');
