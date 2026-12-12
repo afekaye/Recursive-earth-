@@ -187,12 +187,21 @@ int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode) {
   if (mkdirat(fd, name, mode & 0700) != 0) rc = errno;
   else {
     int child = openat2_call(fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (child < 0) rc = errno;
-    else {
+    if (child < 0) {
+      int primary_error = errno;
+      /* Roll back the directory created by this call if post-create validation fails. */
+      if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+      else rc = primary_error;
+    } else {
       struct stat st;
       if (fstat(child, &st) != 0) rc = errno;
       else if (!S_ISDIR(st.st_mode)) rc = ENOTDIR;
       close(child);
+      if (rc) {
+        int primary_error = rc;
+        if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+        else rc = primary_error;
+      }
     }
   }
   dir_release(parent);
