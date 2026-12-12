@@ -211,7 +211,7 @@ export class IsolatedReceiptJournal {
         previous_hash: head.head_hash,
       };
       const record: JournalRecord = { ...unsigned, record_hash: hashRecord(unsigned) };
-      const line = Buffer.from(`${JSON.stringify(record)}\\n`, 'utf8');
+      const line = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
       const existed = fs.existsSync(this.filePath);
       const fd = fs.openSync(this.filePath, 'a', 0o600);
