@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
-import { openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
+import { isPinnedDirectoryCapability, openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
 /**
  * Isolated filesystem protocol model. Deliberately not imported by production.
@@ -701,6 +701,20 @@ class SyntheticReceiptArchive {
       }
       return "committed";
     }));
+  }
+
+  async exportBackupPinned(destination: { path: string }): Promise<void> {
+    if (!isPinnedDirectoryCapability(destination)) {
+      throw new ArchiveIntegrityError("backup_destination_capability_required");
+    }
+    return this.exportBackup(destination.path);
+  }
+
+  async restoreBackupPinned(source: { path: string }): Promise<void> {
+    if (!isPinnedDirectoryCapability(source)) {
+      throw new ArchiveIntegrityError("backup_source_capability_required");
+    }
+    return this.restoreBackup(source.path);
   }
 
   async exportBackup(destination: string): Promise<void> {
@@ -2269,6 +2283,193 @@ test("ARCHIVE-PINNED-01: append, lookup, compaction, backup and restore remain a
   } finally {
     await sourcePinned.close();
     await targetPinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("BACKUP-PIN-INTEGRATION-01: archive export and restore use independently pinned backup destination and source", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-integration-"));
+  const trustedParent = path.join(root, "trusted-parent");
+  const displacedParent = path.join(root, "trusted-parent-displaced");
+  const attackerParent = path.join(root, "attacker-parent");
+  const sourceDir = path.join(trustedParent, "archive-source");
+  const backupDir = path.join(trustedParent, "backup-destination");
+  const targetDir = path.join(trustedParent, "restore-target");
+  const attackerSource = path.join(attackerParent, "archive-source");
+  const attackerBackup = path.join(attackerParent, "backup-destination");
+  const attackerTarget = path.join(attackerParent, "restore-target");
+  await Promise.all([
+    mkdir(sourceDir, { recursive: true }),
+    mkdir(backupDir, { recursive: true }),
+    mkdir(targetDir, { recursive: true }),
+    mkdir(attackerSource, { recursive: true }),
+    mkdir(attackerBackup, { recursive: true }),
+    mkdir(attackerTarget, { recursive: true })
+  ]);
+  const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+  for (const dir of [sourceDir, targetDir, attackerSource, attackerBackup, attackerTarget]) {
+    await writeFile(path.join(dir, "manifest.json"), empty);
+  }
+  await writeFile(path.join(attackerBackup, "sentinel.txt"), "attacker-backup-preserved");
+  await writeFile(path.join(attackerTarget, "sentinel.txt"), "attacker-target-preserved");
+
+  const sourcePin = await openTrustedDirectoryChain(sourceDir);
+  const backupPin = await openTrustedDirectoryChain(backupDir);
+  const targetPin = await openTrustedDirectoryChain(targetDir);
+  const source = new SyntheticReceiptArchive(sourcePin.path, { maxSegmentRecords: 2 });
+  const target = new SyntheticReceiptArchive(targetPin.path, { maxSegmentRecords: 2 });
+  try {
+    await rename(trustedParent, displacedParent);
+    await symlink(attackerParent, trustedParent, "dir");
+
+    for (let i = 0; i < 5; i++) await source.append(makeReceipt("backup-pin-integration-" + i));
+    await source.compact();
+    const original = await source.verify();
+
+    // Export receives the separately pinned destination capability path.
+    await source.exportBackupPinned(backupPin);
+    const exported = await new SyntheticReceiptArchive(backupPin.path).verify();
+    assert.equal(exported.generation, original.generation);
+    assert.equal(exported.segments.length, original.segments.length);
+
+    // Restore receives the separately pinned backup-source capability path.
+    await target.restoreBackupPinned(backupPin);
+    const restored = await target.verify();
+    assert.equal(restored.generation, original.generation);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await target.lookup("backup-pin-integration-" + i), makeReceipt("backup-pin-integration-" + i));
+    }
+
+    assert.equal(await readFile(path.join(attackerBackup, "sentinel.txt"), "utf8"), "attacker-backup-preserved");
+    assert.equal(await readFile(path.join(attackerTarget, "sentinel.txt"), "utf8"), "attacker-target-preserved");
+    assert.equal(JSON.parse(await readFile(path.join(attackerBackup, "manifest.json"), "utf8")).generation, 0);
+    assert.equal(JSON.parse(await readFile(path.join(attackerTarget, "manifest.json"), "utf8")).generation, 0);
+    assert.ok(JSON.parse(await readFile(path.join(displacedParent, "backup-destination", "manifest.json"), "utf8")).generation > 0);
+    assert.ok(JSON.parse(await readFile(path.join(displacedParent, "restore-target", "manifest.json"), "utf8")).generation > 0);
+  } finally {
+    await sourcePin.close();
+    await backupPin.close();
+    await targetPin.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("BACKUP-PIN-INTEGRATION-02: pinned export and restore recover after segment-publication interruption", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-faults-"));
+  const sourceDir = path.join(root, "source");
+  const backupDir = path.join(root, "backup");
+  const targetDir = path.join(root, "target");
+  await Promise.all([mkdir(sourceDir), mkdir(backupDir), mkdir(targetDir)]);
+  const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+  await writeFile(path.join(sourceDir, "manifest.json"), empty);
+  await writeFile(path.join(targetDir, "manifest.json"), empty);
+  const sourcePin = await openTrustedDirectoryChain(sourceDir);
+  const backupPin = await openTrustedDirectoryChain(backupDir);
+  const targetPin = await openTrustedDirectoryChain(targetDir);
+  let failExport = true;
+  let failRestore = true;
+  const source = new SyntheticReceiptArchive(sourcePin.path, {
+    maxSegmentRecords: 2,
+    fault: point => {
+      if (failExport && point === "afterBackupSegmentRename") {
+        failExport = false;
+        throw new Error("pinned_export_segment_publication_interrupted");
+      }
+    }
+  });
+  const target = new SyntheticReceiptArchive(targetPin.path, {
+    fault: point => {
+      if (failRestore && point === "afterRestoreSegmentRename") {
+        failRestore = false;
+        throw new Error("pinned_restore_segment_publication_interrupted");
+      }
+    }
+  });
+  try {
+    for (let i = 0; i < 5; i++) await source.append(makeReceipt("backup-pin-fault-" + i));
+    await source.compact();
+
+    await assert.rejects(
+      source.exportBackup(backupPin.path),
+      /pinned_export_segment_publication_interrupted/
+    );
+    await assert.rejects(access(path.join(backupDir, "manifest.json")), { code: "ENOENT" });
+
+    // Retry uses a new backup generation ID; the interrupted export's orphan
+    // segment remains unreferenced and cannot become authoritative by itself.
+    await source.exportBackup(backupPin.path);
+    const backupManifest = await new SyntheticReceiptArchive(backupPin.path).verify();
+    assert.ok(backupManifest.segments.length > 0);
+
+    await assert.rejects(
+      target.restoreBackup(backupPin.path),
+      /pinned_restore_segment_publication_interrupted/
+    );
+    const stillUnpublished = JSON.parse(await readFile(path.join(targetDir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(stillUnpublished.generation, 0);
+    assert.equal(stillUnpublished.segments.length, 0);
+
+    const recoveredTarget = new SyntheticReceiptArchive(targetPin.path);
+    await recoveredTarget.restoreBackupPinned(backupPin);
+    const restored = await recoveredTarget.verify();
+    assert.equal(restored.generation, backupManifest.generation);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await recoveredTarget.lookup("backup-pin-fault-" + i), makeReceipt("backup-pin-fault-" + i));
+    }
+  } finally {
+    await sourcePin.close();
+    await backupPin.close();
+    await targetPin.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("BACKUP-PIN-API-01: pinned backup APIs reject path strings, forged objects and closed capabilities", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-api-"));
+  const pin = await openTrustedDirectoryChain(root);
+  const archive = new SyntheticReceiptArchive(root);
+  try {
+    await assert.rejects(
+      archive.exportBackupPinned(root),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned(root),
+      /backup_source_capability_required/
+    );
+    await assert.rejects(
+      archive.exportBackupPinned({ path: root }),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned({ path: root }),
+      /backup_source_capability_required/
+    );
+    await pin.close();
+    await assert.rejects(
+      archive.exportBackupPinned(pin),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned(pin),
+      /backup_source_capability_required/
+    );
+  } finally {
+    await pin.close();
     await rm(root, { recursive: true, force: true });
   }
 });
