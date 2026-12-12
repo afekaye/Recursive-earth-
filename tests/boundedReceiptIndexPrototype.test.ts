@@ -363,7 +363,7 @@ test("BRI-01: many historical receipts remain exactly searchable after bounded e
     }
     assert.equal(await restarted.lookup("not-present"), undefined);
     const stats = f.index.stats();
-    assert.ok(stats.lastLookupIndexReads <= 12, "lookup must use logarithmic index reads, not scan the archive");
+    assert.ok(restarted.stats().lastLookupIndexReads <= 12, "lookup must use logarithmic index reads, not scan the archive");
     assert.ok(stats.maxBufferedRecords <= 17);
     assert.ok(stats.maxOpenRunReaders <= 3);
     assert.ok(stats.maxReadChunkBytes <= 257);
