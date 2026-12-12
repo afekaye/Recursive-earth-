@@ -12,7 +12,7 @@ archive_dir="$test_root/archive"
 runtime_dir="$test_root/runtime"
 socket_path="$runtime_dir/archive.sock"
 service_uid=""
-service_log="$test_root/service.log"
+service_log="$(mktemp /tmp/re-archive-service-log-XXXXXX)"
 
 cleanup() {
   local pid
@@ -21,6 +21,7 @@ cleanup() {
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
   if [[ "$client_created" == "1" ]]; then sudo userdel "$client_user" >/dev/null 2>&1 || true; fi
   sudo rm -rf -- "$test_root"
+  rm -f -- "$service_log"
 }
 trap cleanup EXIT
 
