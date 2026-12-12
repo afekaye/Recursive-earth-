@@ -1,3 +1,4 @@
+import { ApiError, apiRequest } from '../src/lib/api';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -180,4 +181,36 @@ test('offline acknowledgement status-update failure never reports the batch as c
   assert.deepEqual(outcome.completedIds, ['applied']);
   assert.deepEqual(outcome.remainingIds, ['retry']);
   assert.equal(durable.get('retry')?.status, undefined);
+});
+
+
+test('apiRequest preserves structured HTTP 409 payloads for per-item reconciliation recovery', async () => {
+  const originalFetch = globalThis.fetch;
+  const responseBody = {
+    results: [
+      { id: 'committed', transaction_id: 'tx-committed', status: 'applied', message: 'Committed', current_revision: 4 },
+      { id: 'failed', transaction_id: 'tx-failed', status: 'error', message: 'Disk write failed', current_revision: 4, persistence_failed: true },
+    ],
+    current_revision: 4,
+    persistence_failed: true,
+    audit_warning: 'Reconciliation summary audit was not persisted.',
+  };
+  globalThis.fetch = (async () => new Response(JSON.stringify(responseBody), {
+    status: 409,
+    headers: { 'Content-Type': 'application/json' },
+  })) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      apiRequest('/api/sync/reconcile', { method: 'POST', body: { mutations: [] } }),
+      (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.status, 409);
+        assert.deepEqual(error.data, responseBody);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
