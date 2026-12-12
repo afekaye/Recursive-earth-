@@ -107,21 +107,33 @@ async function main() {
     assert.equal((await restored.verify()).segments.length, 4);
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
 
-    let failManifestSyncOnce = true;
-    faultArchive = await NativeReceiptArchive.open(native, faultPath, { fault(point) {
-      if (point === 'after_manifest_publish_before_directory_sync' && failManifestSyncOnce) {
-        failManifestSyncOnce = false;
-        throw new Error('injected_directory_sync_failure');
-      }
-    } });
+    faultArchive = await NativeReceiptArchive.open(native, faultPath);
     await publishBytes(faultArchive.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
-    const uncertain = { ...receipt, txId: 'native-uncertain', baseRevision: 11, outcome: 'revision-12' };
-    await assert.rejects(() => faultArchive.append(uncertain), /injected_directory_sync_failure/);
-    // The rename may have published the authoritative manifest before sync failed.
-    // Retrying must reconcile by reading the manifest, not publish a duplicate receipt.
-    assert.equal(await faultArchive.append(uncertain), 'replayed');
-    assert.equal((await faultArchive.verify()).generation, 1);
-    assert.ok(!(await faultArchive.root.listAsync()).includes('.receipt-writer.lock'));
+    const archiveFaultPoints = [
+      'after_segment_write', 'after_segment_file_sync', 'after_segment_close',
+      'before_segment_publish', 'after_segment_publish_before_directory_sync', 'after_segment_directory_sync',
+      'after_manifest_write', 'after_manifest_file_sync', 'after_manifest_close', 'before_manifest_publish',
+      'after_manifest_publish_before_directory_sync', 'after_manifest_directory_sync'
+    ];
+    let expectedGeneration = 0;
+    for (let i = 0; i < archiveFaultPoints.length; i++) {
+      const point = archiveFaultPoints[i];
+      let failOnce = true;
+      faultArchive.fault = observed => {
+        if (observed === point && failOnce) { failOnce = false; throw new Error('injected_' + point); }
+      };
+      const candidate = { ...receipt, txId: 'native-fault-' + i, baseRevision: 20 + i, outcome: 'fault-revision-' + i };
+      await assert.rejects(() => faultArchive.append(candidate), new RegExp('injected_' + point));
+      const afterFailure = await faultArchive.verify();
+      const publishedManifest = point.startsWith('after_manifest_publish_') || point === 'after_manifest_directory_sync';
+      assert.equal(afterFailure.generation, expectedGeneration + (publishedManifest ? 1 : 0), point + ' manifest authority');
+      const retryResult = await faultArchive.append(candidate);
+      assert.equal(retryResult, publishedManifest ? 'replayed' : 'committed', point + ' retry reconciliation');
+      expectedGeneration++;
+      assert.equal((await faultArchive.verify()).generation, expectedGeneration, point + ' final generation');
+      assert.ok(!(await faultArchive.root.listAsync()).includes('.receipt-writer.lock'), point + ' releases writer lock');
+    }
+    faultArchive.fault = undefined;
 
     const compacted = await archive.compact();
     assert.equal(compacted.generation, 5);
