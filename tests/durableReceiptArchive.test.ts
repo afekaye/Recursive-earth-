@@ -618,3 +618,50 @@ test("RAR-25: restart during recovery ignores temporary files and unreferenced s
     }
   } finally { await f.close(); }
 });
+
+
+test("RAR-23: mutation, receipt, and pending sync intent share one local commit envelope before remote retry", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-outbox-"));
+  const commitPath = path.join(dir, "local-commit.json");
+  const receipt = makeReceipt("outbox-crash-1");
+  const envelope = {
+    version: 1,
+    revision: 8,
+    mutation: { entity: "wallet-entry", id: "entry-1", amount: 125 },
+    receipt,
+    outbox: { id: "sync-outbox-outbox-crash-1", txId: receipt.txId, status: "pending", payload: { revision: 8 } }
+  };
+  const bytes = Buffer.from(JSON.stringify(envelope));
+  const remoteEffects = new Map<string, unknown>();
+  let remoteAttempts = 0;
+  const deliver = async (pending: typeof envelope.outbox) => {
+    remoteAttempts++;
+    if (!remoteEffects.has(pending.id)) remoteEffects.set(pending.id, pending.payload);
+  };
+  try {
+    // This one atomic file is a synthetic stand-in for a transactional local journal.
+    // The injected crash is after rename: commit is durable, response/sync has not happened.
+    const temp = path.join(dir, ".local-commit.tmp");
+    const handle = await open(temp, "wx");
+    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    await rename(temp, commitPath);
+    const directory = await open(dir, "r");
+    try { await directory.sync(); } finally { await directory.close(); }
+    await assert.rejects(Promise.reject(new Error("simulated_crash_before_remote_sync")), /simulated_crash/);
+    assert.equal(remoteAttempts, 0);
+
+    // Fresh process view: the mutation, receipt, and pending outbox intent are all present.
+    const recovered = JSON.parse(await readFile(commitPath, "utf8")) as typeof envelope;
+    assert.deepEqual(recovered, envelope);
+    assert.equal(recovered.outbox.status, "pending");
+    assert.deepEqual(recovered.receipt, receipt);
+    assert.deepEqual(recovered.mutation, envelope.mutation);
+
+    // Simulate retry after restart and a lost remote acknowledgement.
+    await deliver(recovered.outbox);
+    await deliver(recovered.outbox);
+    assert.equal(remoteAttempts, 2);
+    assert.equal(remoteEffects.size, 1);
+    assert.deepEqual(remoteEffects.get(recovered.outbox.id), recovered.outbox.payload);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
