@@ -216,7 +216,12 @@ async function runCollisionAndTamperChecks() {
     const altered = Buffer.from(JSON.stringify(alteredRecord) + '\n');
     await layout.journal.unlinkAsync('qj-000000000001.rec');
     const replacement = await layout.journal.createExclusiveAsync('qj-000000000001.rec', 0o600);
-    await replacement.writeAsync(altered);
+    let alteredOffset = 0;
+    while (alteredOffset < altered.length) {
+      const count = await replacement.writeAsync(altered.subarray(alteredOffset));
+      if (!count) throw new Error('tamper_fixture_write_no_progress');
+      alteredOffset += count;
+    }
     await replacement.syncAsync();
     await replacement.closeAsync();
     await layout.journal.syncAsync();
