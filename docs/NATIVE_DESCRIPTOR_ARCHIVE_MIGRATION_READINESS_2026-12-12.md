@@ -1,0 +1,75 @@
+# Native descriptor archive migration readiness — 2026-12-12
+
+## Status
+
+Architecture and test-plan checkpoint only. The native descriptor adapter is still isolated under PR #197/#199. No production archive callers are migrated by this document.
+
+## Current synthetic archive boundary
+
+The archive protocol is modeled in `tests/durableReceiptArchive.test.ts`, not imported by production code. The current capability-named backup entry points are not descriptor-backed end to end:
+
+- `exportBackupPinned(destination)` checks capability identity, then calls `exportBackup(destination.path)`.
+- `restoreBackupPinned(source)` checks capability identity, then calls `restoreBackup(source.path)`.
+- `append`, `verify`, `lookup`, `compact`, `exportBackup`, and `restoreBackup` still compose path-based `open`, `rename`, `rm`, `readdir`, `lstat`, and `path.join` operations.
+
+Therefore the pinned wrappers do not yet close the parent-directory substitution race for the archive protocol.
+
+## Native descriptor API available in the isolated branch
+
+The Linux C capability core now provides trusted-root traversal, child-directory open, mkdir, regular-file open/create, bounded read/write calls, file sync, atomic rename publication, unlink, directory removal, enumeration, directory sync, and explicit close/destroy lifecycle.
+
+The Node-API layer now exposes asynchronous operations for:
+- trusted-root open and child-directory open;
+- mkdir, exclusive file create, regular-file open;
+- file read/write/sync/close;
+- publish, unlink, rmdir, list, directory sync/close.
+
+Async requests retain a strong reference to their owning JS capability wrapper until completion. Worker tests cover successful asynchronous operations; queued-work cancellation and environment teardown under load remain an additional acceptance gate.
+
+The adapter is Linux-only at present. It requires `openat2` and `renameat2`, maps blocked/unsupported primitives to fail-closed errors, and intentionally has no pathname fallback.
+
+## Operation-by-operation migration contract
+
+| Archive operation | Required descriptor sequence | Acceptance evidence still required |
+|---|---|---|
+| Open archive root | `openTrustedAsync` once; retain opaque capability | Ancestor substitution, symlink, ownership/mode and unsupported-syscall tests |
+| Read manifest | `openReadAsync` → repeated `readAsync` → `closeAsync`; parse only bytes from that handle | EIO/ENOSPC, short reads, close failure, bounded manifest size |
+| Read/verify segments | Open each basename relative to pinned root; stream to EOF while hashing; close | Digest mismatch, truncation, replacement races, allocation failure |
+| Append segment | `createExclusiveAsync` temp → write-all loop over `writeAsync` → `syncAsync` → `closeAsync` → `publishAsync` → parent `syncAsync` | Every interruption boundary, zero progress, ambiguous publication and directory-fsync failure |
+| Publish manifest | Same staged-file sequence; manifest publication last | Lost acknowledgement after rename; reread/reconcile via the same pinned capability |
+| Backup export | Independently pin source and destination roots; stream verified source segments to exclusive destination temps; hash, sync, close, no-replace publish, sync destination; publish manifest last | Source generation consistency, destination collision, partial copy, post-rename ambiguity and cleanup |
+| Backup restore | Independently pin source and target; verify source manifest and segments through source capability; copy into target temps; sync/close/publish/sync segments; publish target manifest last | Retry after every interruption, stale generation, collision, missing-manifest recovery and digest reconciliation |
+| Compaction | Read committed segments through one pinned root; stream into exclusive compact temps; sync/close/publish outputs; sync directory; publish manifest; sync again | Partial output cleanup, second-segment failure, manifest publication ambiguity, concurrent writers |
+| Delete/cleanup | Verify authoritative manifest first; unlink only unreferenced regular files; rmdir only known empty staging/lock directories; sync parent | ENOENT/EIO/ENOSPC, non-empty directory, symlink, concurrent mutation and retry behavior |
+| Writer fence | `mkdirAsync` lock directory relative to pinned root; write/sync owner token inside; release only after ownership verification via `rmdirAsync` | Cross-process serialization, stale/abandoned lock policy, token mismatch and crash recovery |
+| Reconciliation | Enumerate through `listAsync`; reopen candidate names through the same capability; verify identity/digest/manifest authority | Ambiguous rename/fsync/close outcomes must never be reported as committed without verified authoritative state |
+
+## Important semantic constraints
+
+1. A short native write is not a complete write. Archive writers must loop on the returned byte count and fail on zero progress.
+2. A successful rename followed by failed directory sync is an uncertain durability outcome. Do not blindly republish or delete; reconcile by reading the authoritative manifest and referenced files through the pinned capability.
+3. Backup source and destination must be separately pinned. A source capability does not authorize destination paths, and vice versa.
+4. Manifest publication is the commit point for segment sets. Orphan segments are not authoritative and may be reclaimed only after verifying they are not referenced by the current manifest.
+5. Enumeration is not a snapshot transaction. Writer serialization and post-enumeration identity/digest checks are still required.
+6. `mkdir` can create a directory before a later validation/open step reports an error. Callers must reconcile the directory's existence and owner state rather than assume an error means no side effect.
+7. The current API exposes basename-only operations. No caller may concatenate a capability's display path and pass it to filesystem APIs as a substitute for descriptor-relative operations.
+8. `rmdir` is non-recursive and must fail on non-empty directories. Cleanup must enumerate and validate contents before removal.
+
+## Gates before archive migration
+
+- [x] Deterministic syscall fault suite for read/write/fsync/rename/unlink/enumeration and partial capability initialization.
+- [x] Concurrent enumeration/mutation stress and close-vs-active-operation lifecycle test.
+- [x] Async Node binding for all archive-facing file and directory operations.
+- [x] Node Worker success lifecycle tests.
+- [ ] Worker termination while native async work is queued/running; verify environment teardown and no leaked descriptors.
+- [ ] Cross-process lock and archive-writer schedule tests against the native adapter, not only the existing path-based prototype.
+- [ ] Explicit mkdir-after-side-effect failure reconciliation.
+- [ ] Full end-to-end synthetic archive tests using only native capabilities; no `.path` delegation or path-based filesystem operation inside archive methods.
+- [ ] Fault injection at every manifest/segment/backup/restore/compaction/cleanup durability boundary.
+- [ ] Independent review of recovery rules and ambiguous commit outcomes.
+
+Only after these gates pass should a separate draft change migrate the synthetic archive model. Production integration remains a later, separately reviewed decision.
+
+## Safety boundary
+
+No production store, backup manager, Supabase/SQL/Auth, canonical roots, historical backups, or `re_descendants` changes. No merge or deployment.
