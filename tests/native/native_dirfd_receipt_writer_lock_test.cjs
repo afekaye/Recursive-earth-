@@ -1,0 +1,103 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const addonPath = process.env.NATIVE_DIRFD_ADDON;
+if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-writer-lock-'));
+
+const childSource = String.raw\`
+const { randomUUID } = require('node:crypto');
+const native = require(process.argv[1]);
+const root = process.argv[2];
+const id = process.argv[3];
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+(async () => {
+  const archive = await native.openTrustedAsync(root);
+  const lockName = '.receipt-writer.lock';
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try { await archive.mkdirAsync(lockName); break; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) throw new Error('native_writer_lock_timeout');
+      await pause(5);
+    }
+  }
+
+  const lock = await archive.openChildAsync(lockName);
+  const token = randomUUID();
+  const owner = await lock.createExclusiveAsync('owner.json');
+  await owner.writeAsync(Buffer.from(JSON.stringify({ token, pid: process.pid, id })));
+  await owner.syncAsync();
+  await owner.closeAsync();
+  await lock.syncAsync();
+  await archive.syncAsync();
+
+  process.stdout.write('start:' + id + '\\n');
+  await pause(120);
+
+  const ownerRead = await lock.openReadAsync('owner.json');
+  const ownerBytes = await ownerRead.readAsync(1024);
+  await ownerRead.closeAsync();
+  const current = JSON.parse(ownerBytes.toString('utf8'));
+  if (current.token !== token || current.pid !== process.pid || current.id !== id) {
+    throw new Error('native_writer_lock_ownership_changed');
+  }
+
+  await lock.unlinkAsync('owner.json');
+  await lock.syncAsync();
+  await lock.closeAsync();
+  await archive.rmdirAsync(lockName);
+  await archive.syncAsync();
+  await archive.closeAsync();
+  process.stdout.write('end:' + id + '\\n');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+\`;
+
+function runChild(id) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', childSource, addonPath, root, id], {
+      stdio: ['ignore', 'pipe', 'inherit']
+    });
+    let output = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code !== 0) reject(new Error('writer child ' + id + ' exited ' + code + ': ' + output));
+      else resolve(output.trim().split('\\n').filter(Boolean));
+    });
+  });
+}
+
+(async () => {
+  try {
+    const outputs = await Promise.all([runChild('A'), runChild('B')]);
+    const events = outputs.flat();
+    let active = 0;
+    let maximumActive = 0;
+    for (const event of events) {
+      if (event.startsWith('start:')) {
+        active++;
+        maximumActive = Math.max(maximumActive, active);
+        assert.equal(active, 1, 'native writer lock allowed overlapping processes');
+      } else if (event.startsWith('end:')) {
+        active--;
+        assert.equal(active, 0, 'writer lock release had no matching active owner');
+      } else {
+        assert.fail('unexpected child event: ' + event);
+      }
+    }
+    assert.equal(events.length, 4);
+    assert.equal(maximumActive, 1);
+    assert.equal(active, 0);
+    process.stdout.write('PASS: native descriptor writer lock serialized two independent OS processes; token ownership verified and lock directory removed\\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
