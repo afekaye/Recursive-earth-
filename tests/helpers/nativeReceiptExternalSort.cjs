@@ -42,9 +42,9 @@ async function* readRun(root, name) {
   } finally { await closeQuietly(file); }
 }
 
-async function createRun(root, rows, fault) {
+async function createRun(root, rows, nameFactoryOverride = nameFactory, fault) {
   rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
-  const name = nameFactory();
+  const name = nameFactoryOverride();
   let file, created = false;
   try {
     file = await root.createExclusiveAsync(name);
@@ -64,8 +64,8 @@ async function createRun(root, rows, fault) {
   }
 }
 
-async function mergeRuns(root, leftName, rightName, fault) {
-  const outputName = nameFactory();
+async function mergeRuns(root, leftName, rightName, nameFactoryOverride = nameFactory, fault) {
+  const outputName = nameFactoryOverride();
   let output, leftIterator, rightIterator, created = false;
   try {
     output = await root.createExclusiveAsync(outputName);
@@ -126,7 +126,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fau
       while (levels[level]) {
         const left = levels[level];
         levels[level] = undefined;
-        const merged = await mergeRuns(workspace, left, name, fault);
+        const merged = await mergeRuns(workspace, left, name, nameFactory, fault);
         ownedRuns.add(merged);
         await workspace.unlinkAsync(left); ownedRuns.delete(left);
         await workspace.unlinkAsync(name); ownedRuns.delete(name);
@@ -139,7 +139,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fau
       const pair = [receipt.txId, identityOf(receipt)];
       const size = Buffer.byteLength(JSON.stringify(pair)) + 1;
       if (rows.length && (rows.length >= RUN_RECORD_LIMIT || bytes + size > RUN_BYTE_LIMIT)) {
-        await addRun(await createRun(workspace, rows, fault)); rows = []; bytes = 0;
+        await addRun(await createRun(workspace, rows, nameFactory, fault)); rows = []; bytes = 0;
       }
       rows.push(pair); bytes += size;
     }
@@ -150,7 +150,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fau
     for (const name of levels) {
       if (!name) continue;
       if (!finalName) { finalName = name; continue; }
-      const merged = await mergeRuns(workspace, finalName, name, fault);
+      const merged = await mergeRuns(workspace, finalName, name, nameFactory, fault);
       ownedRuns.add(merged);
       await workspace.unlinkAsync(finalName); ownedRuns.delete(finalName);
       await workspace.unlinkAsync(name); ownedRuns.delete(name);
