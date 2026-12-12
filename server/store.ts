@@ -4850,10 +4850,13 @@ export class RecursiveEarthStore {
     mergedCounts: Record<string, number>;
     rejectedRemoteCounts?: Record<string, number>;
     conflictsDetected?: number;
+    syncResults: { attempted: number; succeeded: number; skippedOrFailed: number };
   }> {
     const status = await probeSupabaseStatus();
-    if (!status.connected || !status.tablesReady) {
-      return { status, mergedCounts: {} };
+    if (!status.connected || !status.tablesReady || !status.cloudSyncEnabled) {
+      // Schema readiness is not permission to synchronize. Keep local state untouched
+      // until the independent cloud-sync rollout gate is explicitly enabled.
+      return { status, mergedCounts: {}, syncResults: { attempted: 0, succeeded: 0, skippedOrFailed: 0 } };
     }
 
     // 1. Pull remote existing records safely without allowing stale remote snapshots to clobber newer local history
@@ -4904,33 +4907,42 @@ export class RecursiveEarthStore {
       this.persistToDisk();
     }
 
-    // 2. Non-destructively ensure local records not yet in Supabase exist remotely (ignoreDuplicates = true)
+    // 2. Non-destructively ensure local records not yet in Supabase exist remotely.
+    // Every adapter result is counted; false includes intentional fail-closed skips
+    // (notably profile writes without a verified Auth-to-canonical-identity mapping).
+    const syncResults = { attempted: 0, succeeded: 0, skippedOrFailed: 0 };
+    const recordSyncResult = (ok: boolean) => {
+      syncResults.attempted++;
+      if (ok) syncResults.succeeded++;
+      else syncResults.skippedOrFailed++;
+    };
+
     for (const u of this.state.users) {
-      await syncProfileToSupabase(this.sanitizeUser(u), true);
+      recordSyncResult(await syncProfileToSupabase(this.sanitizeUser(u), true));
     }
-    await syncPoliciesToSupabase(this.state.policies, true);
+    recordSyncResult(await syncPoliciesToSupabase(this.state.policies, true));
     for (const s of this.state.sectors) {
-      await syncSectorToSupabase(s, true);
+      recordSyncResult(await syncSectorToSupabase(s, true));
     }
     for (const d of this.state.descendants) {
-      await syncDescendantToSupabase(d, true);
+      recordSyncResult(await syncDescendantToSupabase(d, true));
     }
     for (const r of this.state.reverse_engineering_cases) {
-      await syncReCaseToSupabase(r, true);
+      recordSyncResult(await syncReCaseToSupabase(r, true));
     }
     for (const q of this.state.quantum_experiments) {
-      await syncQuantumExperimentToSupabase(q, true);
+      recordSyncResult(await syncQuantumExperimentToSupabase(q, true));
     }
     const ownerId = this.getOwnerId();
     for (const a of this.state.afekaye_sessions) {
-      await syncAfekayeSessionToSupabase(a, ownerId, true);
+      recordSyncResult(await syncAfekayeSessionToSupabase(a, ownerId, true));
     }
     for (const l of this.state.audit_logs.slice(0, 50)) {
-      await syncAuditLogToSupabase(l);
+      recordSyncResult(await syncAuditLogToSupabase(l));
     }
 
     const updatedStatus = await probeSupabaseStatus();
-    return { status: updatedStatus, mergedCounts, rejectedRemoteCounts, conflictsDetected };
+    return { status: updatedStatus, mergedCounts, rejectedRemoteCounts, conflictsDetected, syncResults };
   }
 
   // ---------------------------------------------------------------------------
