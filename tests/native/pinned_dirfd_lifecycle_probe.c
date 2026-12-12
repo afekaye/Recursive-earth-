@@ -85,6 +85,7 @@ static int run_once(const char *path, unsigned iteration) {
   memset(&cap, 0, sizeof(cap));
   cap.fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (cap.fd < 0) return 1;
+  int stale_fd = cap.fd;
   if (pthread_mutex_init(&cap.mu, NULL) || pthread_cond_init(&cap.cv, NULL)) {
     close(cap.fd);
     return 1;
@@ -115,6 +116,23 @@ static int run_once(const char *path, unsigned iteration) {
              cap.close_done && cap.fd == -1 && cap.active == 0;
   pthread_cond_destroy(&cap.cv);
   pthread_mutex_destroy(&cap.mu);
+  if (pass) {
+    char marker[512];
+    int n = snprintf(marker, sizeof(marker), "%s/reuse-marker-%u", path, iteration);
+    if (n < 0 || (size_t)n >= sizeof(marker)) return 1;
+    int replacement_fd = open(marker, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    if (replacement_fd < 0) return 1;
+    struct stat replacement_stat;
+    int reused = replacement_fd == stale_fd &&
+                 fstat(stale_fd, &replacement_stat) == 0 &&
+                 S_ISREG(replacement_stat.st_mode);
+    int cleanup_ok = close(replacement_fd) == 0 && unlink(marker) == 0;
+    if (!reused || !cleanup_ok) {
+      fprintf(stderr, "FAIL: descriptor reuse iteration %u (stale=%d replacement=%d reused=%d cleanup=%d)\\n",
+              iteration, stale_fd, replacement_fd, reused, cleanup_ok);
+      return 1;
+    }
+  }
   if (!pass) {
     fprintf(stderr, "FAIL: lifecycle iteration %u (early=%d reject=%d op=%d close=%d active=%u)\n",
             iteration, closed_early, rejected_new_work, cap.operation_ok,
@@ -140,6 +158,6 @@ int main(void) {
     perror("rmdir");
     return 1;
   }
-  puts("PASS: 500 deterministic close-vs-in-flight-operation cycles; close waits, new work is rejected, active operation retains valid descriptor");
+  puts("PASS: 500 deterministic close-vs-in-flight-operation cycles plus immediate descriptor-number reuse checks; stale raw fd integers can name a different file, while the closed capability rejects new work");
   return 0;
 }
