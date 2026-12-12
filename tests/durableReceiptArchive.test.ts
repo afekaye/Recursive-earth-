@@ -28,6 +28,7 @@ type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (poi
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
+const MAX_SEGMENTS_BEFORE_COMPACTION = 8;
 const identity = (r: Receipt) => digest(JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
 ]));
@@ -92,17 +93,18 @@ class SyntheticReceiptArchive {
         yield row;
       }
     } catch (error) {
-      lines.close();
-      input.destroy();
       if (error instanceof ArchiveIntegrityError) throw error;
       throw new ArchiveIntegrityError("segment_unreadable");
+    } finally {
+      lines.close();
+      input.destroy();
     }
     if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
   }
 
-  private async findEarlier(txId: string, priorRefs: SegmentRef[], currentRef: SegmentRef, beforeIndex: number): Promise<Receipt | undefined> {
-    for (const ref of priorRefs) {
-      for await (const row of this.iterateSegment(ref)) {
+  private async findEarlier(txId: string, refs: SegmentRef[], priorCount: number, currentRef: SegmentRef, beforeIndex: number): Promise<Receipt | undefined> {
+    for (let refIndex = 0; refIndex < priorCount; refIndex++) {
+      for await (const row of this.iterateSegment(refs[refIndex])) {
         if (row.txId === txId) return row;
       }
     }
@@ -146,7 +148,7 @@ class SyntheticReceiptArchive {
       if (!ref.file || path.basename(ref.file) !== ref.file) throw new ArchiveIntegrityError("invalid_segment_path");
       let rowIndex = 0;
       for await (const row of this.iterateSegment(ref)) {
-        const prior = await this.findEarlier(row.txId, manifest.segments.slice(0, segmentIndex), ref, rowIndex);
+        const prior = await this.findEarlier(row.txId, manifest.segments, segmentIndex, ref, rowIndex);
         if (prior) {
           if (identity(prior) !== identity(row)) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
           throw new ArchiveIntegrityError("duplicate_id");
@@ -221,6 +223,7 @@ class SyntheticReceiptArchive {
       };
       await this.publishManifest(next);
       this.cachePut(receipt);
+      if (next.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) await this.compactUnlocked();
       return "committed";
     });
   }
@@ -279,45 +282,48 @@ class SyntheticReceiptArchive {
   }
 
   async compact(): Promise<void> {
-    await this.serial(async () => {
-      const manifest = await this.verify();
-      const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
-      const temp = path.join(this.dir, `.${file}.tmp`);
-      const output = await open(temp, "wx");
-      const hash = createHash("sha256");
-      let firstRecord = true;
-      try {
-        for (const ref of manifest.segments) {
-          for await (const row of this.iterateSegment(ref)) {
-            const bytes = Buffer.from(JSON.stringify(row) + "\n");
-            if (firstRecord && this.options.fault) {
-              this.options.fault("diskFullDuringSegmentWrite");
-              await output.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
-              this.options.fault("afterSegmentPartialWrite");
-              await output.truncate(0);
-              firstRecord = false;
-            }
-            await output.write(bytes);
-            hash.update(bytes);
+    await this.serial(() => this.compactUnlocked());
+  }
+
+  private async compactUnlocked(): Promise<void> {
+    const manifest = await this.verify();
+    const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
+    const temp = path.join(this.dir, `.${file}.tmp`);
+    const output = await open(temp, "wx");
+    const hash = createHash("sha256");
+    let firstRecord = true;
+    try {
+      for (const ref of manifest.segments) {
+        for await (const row of this.iterateSegment(ref)) {
+          const bytes = Buffer.from(JSON.stringify(row) + "\n");
+          if (firstRecord && this.options.fault) {
+            this.options.fault("diskFullDuringSegmentWrite");
+            await output.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+            this.options.fault("afterSegmentPartialWrite");
+            await output.truncate(0);
+            firstRecord = false;
           }
+          await output.write(bytes);
+          hash.update(bytes);
         }
-        this.options.fault?.("beforeSegmentFlush");
-        await output.sync();
-      } finally { await output.close(); }
-      const segmentDigest = hash.digest("hex");
-      this.options.fault?.("beforeSegmentRename");
-      await rename(temp, path.join(this.dir, file));
-      this.options.fault?.("afterSegmentRename");
-      this.options.fault?.("beforeSegmentDirectorySync");
-      await this.syncDirectory();
-      this.options.fault?.("afterSegmentDirectorySync");
-      await this.publishManifest({
-        version: 2,
-        generation: manifest.generation + 1,
-        segments: manifest.segments.length ? [{ file, sha256: segmentDigest }] : []
-      });
-      // Old files intentionally retained: garbage collection is a separate safe phase.
+      }
+      this.options.fault?.("beforeSegmentFlush");
+      await output.sync();
+    } finally { await output.close(); }
+    const segmentDigest = hash.digest("hex");
+    this.options.fault?.("beforeSegmentRename");
+    await rename(temp, path.join(this.dir, file));
+    this.options.fault?.("afterSegmentRename");
+    this.options.fault?.("beforeSegmentDirectorySync");
+    await this.syncDirectory();
+    this.options.fault?.("afterSegmentDirectorySync");
+    await this.publishManifest({
+      version: 2,
+      generation: manifest.generation + 1,
+      segments: manifest.segments.length ? [{ file, sha256: segmentDigest }] : []
     });
+    // Old files intentionally retained: garbage collection is a separate safe phase.
+
   }
 
   private async writeAndFlush(file: string, bytes: Buffer, kind: "segment" | "manifest") {
@@ -790,4 +796,21 @@ test("restore interruption before manifest rename leaves imported segments uncom
   } finally {
     await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
   }
+});
+
+
+test("streaming compaction bounds manifest segments and preserves exact historical lookup beyond cache capacity", async () => {
+  const f = await fixture({ cacheEntries: 3, cacheBytes: 4096 });
+  try {
+    const receipts = Array.from({ length: 25 }, (_, index) => makeReceipt(`stream-history-${index}`));
+    for (const receipt of receipts) await f.archive.append(receipt);
+    const manifest = await f.archive.verify();
+    assert.ok(manifest.segments.length < MAX_SEGMENTS_BEFORE_COMPACTION);
+    assert.ok(f.archive.cacheStats().entries <= 3);
+    assert.ok(f.archive.cacheStats().bytes <= 4096);
+    const restarted = new SyntheticReceiptArchive(f.dir, { cacheEntries: 3, cacheBytes: 4096 });
+    for (const receipt of receipts) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+    const compacted = await restarted.verify();
+    assert.ok(compacted.segments.length < MAX_SEGMENTS_BEFORE_COMPACTION);
+  } finally { await f.close(); }
 });
