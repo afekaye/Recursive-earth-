@@ -15,6 +15,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <time.h>
+#ifdef RE_DIRFD_DIAGNOSTICS
+#include <stdio.h>
+#endif
 
 #ifndef SYS_openat2
 #error "Linux openat2 is required; no pathname fallback is permitted"
@@ -51,6 +54,9 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
   };
   int fd = (int)syscall(SYS_openat2, dirfd, name, &how, sizeof(how));
   if (fd < 0 && (errno == ENOSYS || errno == EPERM || errno == EINVAL)) {
+#ifdef RE_DIRFD_DIAGNOSTICS
+    fprintf(stderr, "re_openat2_unsupported: component=%s raw_errno=%d flags=0x%x resolve=0x%llx\n", name, errno, flags, (unsigned long long)how.resolve);
+#endif
     errno = ENOTSUP;
   }
   return fd;

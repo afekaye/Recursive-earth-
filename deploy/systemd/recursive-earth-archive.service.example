@@ -1,0 +1,39 @@
+# EXAMPLE ONLY — install only in a disposable VM after review.
+# The matching .socket unit owns the filesystem socket and access mode.
+[Unit]
+Description=Recursive Earth isolated archive broker (experimental)
+Requires=recursive-earth-archive.socket
+After=local-fs.target recursive-earth-archive.socket
+RequiresMountsFor=/var/lib/recursive-earth-archive
+
+[Service]
+Type=notify
+NotifyAccess=all
+DynamicUser=yes
+StateDirectory=recursive-earth-archive
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service openat2 renameat2
+SystemCallErrorNumber=EPERM
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TasksMax=16
+LimitNOFILE=128
+KillMode=control-group
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=30s
+ReadWritePaths=/var/lib/recursive-earth-archive
+Environment=NODE_OPTIONS=--jitless
+Environment=RE_ARCHIVE_ROOT=/var/lib/recursive-earth-archive
+Environment=RE_ARCHIVE_DIRFD_ADDON=/usr/lib/recursive-earth/native_dirfd_capability.node
+Environment=RE_ARCHIVE_ACCEPTOR_ADDON=/usr/lib/recursive-earth/native_archive_acceptor.node
+EnvironmentFile=/etc/recursive-earth/archive-service.env
+ExecStart=/usr/bin/node /usr/lib/recursive-earth/archive-service.cjs
+
+[Install]
+WantedBy=multi-user.target

@@ -27,13 +27,24 @@ jobs:
       - name: Exercise deterministic syscall faults
         run: /tmp/native_dirfd_fault_test
       - name: Compile Node-API addon with warnings as errors
-        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
-      - name: Compile Linux SO_PEERCRED Node-API binding
-        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_peercred -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node tests/native/native_archive_peercred_napi.c -o /tmp/native_archive_peercred.node
-      - name: Qualify kernel-authenticated Unix socket peer credentials
-        env:
-          NATIVE_ARCHIVE_PEERCRED_ADDON: /tmp/native_archive_peercred.node
-        run: node tests/native/native_archive_peercred_test.cjs
+        run: cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+      - name: Compile native Unix acceptor Node-API binding
+        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
+      - name: Qualify native Unix acceptor and peer credential capture
+        run: node tests/native/native_archive_acceptor_test.cjs
+      - name: Qualify isolated archive service identity, IPC and restart
+        run: bash tests/native/qualify_archive_service_runtime.sh
+      - name: Qualify archive broker under a real systemd manager
+        run: |
+          set +e
+          bash tests/native/qualify_archive_service_systemd.sh
+          status=$?
+          set -e
+          if [ "$status" -eq 77 ]; then
+            echo "::warning::No live systemd PID 1 on this runner; dedicated systemd qualification job is responsible for this gate."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
       - name: Exercise Node-API capability surface
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
@@ -85,3 +96,42 @@ jobs:
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
       - name: Exercise lifecycle harness under sanitizers
         run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/native_dirfd_capability_test_sanitized
+
+  systemd-isolation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build disposable systemd qualification image
+        run: docker build -f tests/native/systemd-qualification.Dockerfile -t recursive-earth-systemd-qualification .
+      - name: Start a real systemd manager in an isolated qualification container
+        run: |
+          docker run --detach --privileged --name re-systemd-qualification --cgroupns=private \
+            --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
+            --mount type=bind,src="$GITHUB_WORKSPACE",dst=/workspace,readonly \
+            --workdir /workspace recursive-earth-systemd-qualification
+      - name: Wait for systemd PID 1
+        run: |
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec re-systemd-qualification systemctl is-system-running 2>/dev/null || true)"
+            if [ "$state" = running ] || [ "$state" = degraded ]; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker exec re-systemd-qualification ps -p 1 -o pid,comm,args || true
+            docker logs re-systemd-qualification
+            exit 1
+          fi
+      - name: Compile native addons inside the systemd environment
+        run: |
+          docker exec re-systemd-qualification bash -lc '
+            cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+            cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node /workspace/tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
+            chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node
+          '
+      - name: Qualify DynamicUser, systemd socket activation, peer credentials and restart
+        run: |
+          docker exec re-systemd-qualification sudo -u ci -- bash -lc 'cd /workspace && bash tests/native/qualify_archive_service_systemd.sh'
+      - name: Remove disposable systemd qualification container
+        if: always()
+        run: docker rm --force re-systemd-qualification || true
