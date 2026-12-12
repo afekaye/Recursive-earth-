@@ -12,7 +12,7 @@ function request(raw) {
     socket.once('error', reject);
     socket.once('connect', () => socket.end(raw + '\n'));
     socket.once('end', () => {
-      try { resolve(JSON.parse(data)); } catch (error) { reject(error); }
+      try { resolve(JSON.parse(data)); } catch { reject(new Error('invalid broker response: ' + JSON.stringify(data))); }
     });
   });
 }
