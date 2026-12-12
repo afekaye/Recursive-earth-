@@ -16,6 +16,7 @@ state_dir="/var/lib/$state_name"
 unit_dir="/run/systemd/system"
 service_file="$unit_dir/$service_unit"
 socket_file="$unit_dir/$socket_unit"
+probe_dir=""
 created_group=0
 created_client=0
 created_other=0
@@ -25,6 +26,7 @@ cleanup() {
   sudo rm -f "$socket_file" "$service_file"
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir"
+  if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
   if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
   if [[ "$created_group" == 1 ]]; then sudo groupdel "$group" >/dev/null 2>&1 || true; fi
@@ -52,6 +54,21 @@ fi
 for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
   [[ -f "$f" ]] || { echo "Missing compiled native addon: $f" >&2; exit 2; }
 done
+
+# First prove that this kernel/container can execute openat2 without a unit
+# syscall filter. The same native operation is then probed inside the unit.
+probe_dir="$(mktemp -d /tmp/re-openat2-probe.XXXXXX)"
+NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node -e '
+  const addon = require(process.env.NATIVE_DIRFD_ADDON);
+  addon.openTrustedAsync(process.argv[1]).then(async directory => {
+    await directory.closeAsync();
+    process.stdout.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=PASS\\n");
+  }).catch(error => {
+    process.stderr.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=FAIL " +
+      String(error.code || "") + " " + String(error.message || error) + "\\n");
+    process.exitCode = 1;
+  });
+' "$probe_dir"
 
 sudo groupadd --system "$group"; created_group=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$client"; created_client=1
@@ -104,6 +121,7 @@ Environment=RE_ARCHIVE_ACCEPTOR_ADDON=$install_dir/native/native_archive_accepto
 Environment=RE_ARCHIVE_ALLOWED_UID=$client_uid
 Environment=RE_ARCHIVE_ALLOWED_GID=$client_gid
 Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
+ExecStartPre=/usr/bin/node -e 'const a=require(process.env.NATIVE_DIRFD_ADDON); a.openTrustedAsync(process.argv[1]).then(async d=>{await d.closeAsync(); console.log("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS")}).catch(e=>{console.error("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=FAIL",e.code||"",e.message||e);process.exit(1)})' /var/lib/$state_name
 ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
 ExecStart=/usr/bin/node $install_dir/helpers/nativeArchiveService.cjs
 UNIT
