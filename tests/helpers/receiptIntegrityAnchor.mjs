@@ -52,6 +52,10 @@ function safeEqualHex(a, b) {
   return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 }
 
+async function flushDirectory(dir) {
+  await flushDirectory(dir);
+}
+
 async function persistAnchor(dir, state) {
   const target = anchorPath(dir);
   const temp = path.join(dir, `.monotonic-state.${randomUUID()}.tmp`);
@@ -98,6 +102,7 @@ export async function initializeExternalAnchor(trustDir, key, genesisDigest) {
     await handle.writeFile(canonical({ generation: 0, manifestDigest: genesisDigest }));
     await handle.sync();
   } finally { await handle.close(); }
+  await flushDirectory(trustDir);
   return { generation: 0, manifestDigest: genesisDigest };
 }
 
