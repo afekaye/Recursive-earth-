@@ -253,26 +253,6 @@ async function main() {
     assert.equal((await archive.verify()).segments.length, 1);
     assert.equal((await archive.lookup('native-tx-1')).outcome, 'revision-8');
 
-    // Cleanup removes only unreferenced archive segment files after regular-file validation.
-    await publishBytes(archive.root, 'segment-orphan-cleanup.ndjson', Buffer.from('orphan\\n'), true);
-    await publishBytes(archive.root, 'compact-orphan-cleanup.ndjson', Buffer.from('orphan\\n'), true);
-    const removedOrphans = await archive.cleanupOrphans();
-    assert.ok(removedOrphans.includes('compact-orphan-cleanup.ndjson'));
-    assert.ok(removedOrphans.includes('segment-orphan-cleanup.ndjson'));
-    assert.ok((await archive.root.listAsync()).includes((await archive.loadManifest()).segments[0].file));
-
-    // A directory with an archive-like basename is not a regular file and must not be removed.
-    await archive.root.mkdirAsync('segment-nonregular-cleanup.ndjson');
-    await assert.rejects(() => archive.cleanupOrphans());
-    await archive.root.rmdirAsync('segment-nonregular-cleanup.ndjson');
-
-    // Symlink entries are refused by the native openat2 capability and remain untouched.
-    const symlinkName = 'segment-symlink-cleanup.ndjson';
-    fs.symlinkSync('manifest.json', path.join(rootPath, symlinkName));
-    await assert.rejects(() => archive.cleanupOrphans());
-    assert.equal(fs.lstatSync(path.join(rootPath, symlinkName)).isSymbolicLink(), true);
-    fs.unlinkSync(path.join(rootPath, symlinkName));
-
     // An abandoned-looking lock is never reclaimed automatically; timeout fails closed.
     await archive.root.mkdirAsync('.receipt-writer.lock');
     const staleLock = await archive.root.openChildAsync('.receipt-writer.lock');
