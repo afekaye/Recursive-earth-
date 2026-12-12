@@ -103,17 +103,28 @@ async function main() {
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
       version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
     })), false);
-    let injectedSortFailure = false;
-    archive.fault = async point => {
-      if (!injectedSortFailure && point === 'after_sort_run_write') {
-        injectedSortFailure = true;
-        throw new Error('injected_sort_failure');
-      }
-    };
-    await assert.rejects(() => archive.verify(), /injected_sort_failure/);
-    assert.equal(injectedSortFailure, true);
-    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
-      'sort write failure closes and removes the private workspace');
+    const sortFaultPoints = [
+      'after_sort_workspace_open',
+      'after_sort_run_write',
+      'after_sort_run_sync',
+      'after_sort_run_close',
+      'after_sort_merge_write',
+      'after_sort_merge_sync',
+      'after_sort_merge_close'
+    ];
+    for (const pointName of sortFaultPoints) {
+      let injected = false;
+      archive.fault = async point => {
+        if (!injected && point === pointName) {
+          injected = true;
+          throw new Error('injected_' + pointName);
+        }
+      };
+      await assert.rejects(() => archive.verify(), new RegExp('injected_' + pointName));
+      assert.equal(injected, true, pointName + ' hook must be reached');
+      assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+        pointName + ' failure closes and removes the private workspace');
+    }
     archive.fault = undefined;
 
     await assert.rejects(() => archive.verify(), /duplicate_id/);
