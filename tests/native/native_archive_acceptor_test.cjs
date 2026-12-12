@@ -16,6 +16,7 @@ async function main() {
     assert.equal((fs.statSync(socketPath).mode & 0o777), 0o600);
     assert.equal(fs.statSync(socketPath).gid, process.getgid());
     assert.throws(() => acceptor.adoptListener(-1));
+    listener = acceptor.adoptListener(listener); // exercise the same validation used for systemd FD 3
     const timeout = await acceptor.acceptOnce(listener, 25);
     assert.equal(timeout, undefined, 'accept timeout should resolve without a connection');
 
