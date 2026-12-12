@@ -2,6 +2,7 @@
 #include "native_dirfd_capability.h"
 
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <linux/fs.h>
@@ -365,3 +366,52 @@ int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier) {
   return rc;
 }
 #endif
+
+int re_dir_list(re_dir *dir, char ***names, size_t *count) {
+  if (!names || !count) return EINVAL;
+  *names = NULL;
+  *count = 0;
+  int dirfd, rc = dir_acquire(dir, &dirfd);
+  if (rc) return rc;
+  int scanfd = openat2_call(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (scanfd < 0) { rc = errno; dir_release(dir); return rc; }
+  DIR *stream = fdopendir(scanfd);
+  if (!stream) { rc = errno; close(scanfd); dir_release(dir); return rc; }
+
+  char **items = NULL;
+  size_t used = 0, capacity = 0;
+  errno = 0;
+  struct dirent *entry;
+  while ((entry = readdir(stream)) != NULL) {
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+    if (!valid_name(entry->d_name)) { rc = EINVAL; break; }
+    if (used == capacity) {
+      size_t next_capacity = capacity ? capacity * 2 : 8;
+      char **next = realloc(items, next_capacity * sizeof(*items));
+      if (!next) { rc = ENOMEM; break; }
+      items = next;
+      capacity = next_capacity;
+    }
+    items[used] = strdup(entry->d_name);
+    if (!items[used]) { rc = ENOMEM; break; }
+    used++;
+    errno = 0;
+  }
+  if (!rc && errno) rc = errno;
+  if (closedir(stream) != 0 && !rc) rc = errno;
+  dir_release(dir);
+  if (rc) {
+    for (size_t i = 0; i < used; ++i) free(items[i]);
+    free(items);
+    return rc;
+  }
+  *names = items;
+  *count = used;
+  return 0;
+}
+
+void re_dir_list_free(char **names, size_t count) {
+  if (!names) return;
+  for (size_t i = 0; i < count; ++i) free(names[i]);
+  free(names);
+}
