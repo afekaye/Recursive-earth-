@@ -54,7 +54,7 @@ const decodeEntry = (raw: Buffer): Omit<Entry, "txId"> => ({
   receiptDigest: raw.subarray(44, 76)
 });
 const compareEntries = (a: Entry, b: Entry) =>
-  Buffer.compare(a.hash, b.hash) || a.txId.localeCompare(b.txId);
+  Buffer.compare(a.hash, b.hash) || (a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0);
 const validReceipt = (value: unknown): value is Receipt => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const r = value as Record<string, unknown>;
@@ -247,6 +247,7 @@ class BoundedReceiptIndex {
         const current = await Promise.all(readers.map((h, i) => this.readEntry(h, positions[i])));
         const journal = await open(this.journalPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
         let previous: Receipt | undefined;
+        let previousHash: Buffer | undefined;
         try {
           while (true) {
             let selected = -1;
@@ -257,8 +258,12 @@ class BoundedReceiptIndex {
             if (selected < 0) break;
             const decoded = decodeEntry(current[selected]!);
             const receipt = await this.readReceiptAt(journal, decoded);
-            if (previous?.txId === receipt.txId) throw new Error("duplicate_receipt_id");
+            if (previousHash?.equals(decoded.hash)) {
+              if (previous?.txId === receipt.txId) throw new Error("duplicate_receipt_id");
+              throw new Error("receipt_id_hash_collision");
+            }
             previous = receipt;
+            previousHash = Buffer.from(decoded.hash);
             await index.write(current[selected]!, 0, ENTRY_BYTES, outPosition);
             outPosition += ENTRY_BYTES;
             positions[selected]++;
@@ -412,5 +417,35 @@ test("BRI-06: an injected post-publication interruption still leaves a complete 
     await assert.rejects(f.index.compact(), /response_lost_after_publish/);
     const restarted = new BoundedReceiptIndex(f.dir);
     assert.equal((await restarted.lookup("published"))?.txId, "published");
+  } finally { await f.close(); }
+});
+
+test("BRI-07: lookup rejects a journal receipt whose bytes changed after index publication", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("tamper-detected", 5);
+    await f.index.append(receipt);
+    await f.index.compact();
+    const journal = path.join(f.dir, "receipts.jsonl");
+    const original = await (await open(journal, "r")).readFile("utf8");
+    const altered = original.replace("fingerprint-5", "fingerprint-X");
+    assert.notEqual(altered, original);
+    const handle = await open(journal, "w");
+    try { await handle.writeFile(altered); await handle.sync(); } finally { await handle.close(); }
+    await assert.rejects(f.index.lookup(receipt.txId), /journal_receipt_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("BRI-08: interrupted external-run creation never publishes a partial index", async () => {
+  const f = await fixture({ chunkRecords: 2, fault: point => { if (point === "afterRunFlush") throw new Error("run_flush_interrupted"); } });
+  try {
+    await f.index.append(makeReceipt("run-1", 1));
+    await f.index.append(makeReceipt("run-2", 2));
+    await f.index.append(makeReceipt("run-3", 3));
+    await assert.rejects(f.index.compact(), /run_flush_interrupted/);
+    await assert.rejects(f.index.lookup("run-1"));
+    const recovered = new BoundedReceiptIndex(f.dir, { chunkRecords: 2 });
+    await recovered.compact();
+    assert.equal((await recovered.lookup("run-3"))?.txId, "run-3");
   } finally { await f.close(); }
 });
