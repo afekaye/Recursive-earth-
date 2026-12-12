@@ -29,7 +29,16 @@ cleanup() {
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
   if [[ "$created_group" == 1 ]]; then sudo groupdel "$group" >/dev/null 2>&1 || true; fi
 }
-trap cleanup EXIT
+on_exit() {
+  local status=$?
+  if [[ "$status" != 0 ]]; then
+    sudo systemctl status "$service_unit" "$socket_unit" --no-pager >&2 || true
+    sudo journalctl -u "$service_unit" -u "$socket_unit" --no-pager -n 120 >&2 || true
+  fi
+  cleanup
+  exit "$status"
+}
+trap on_exit EXIT
 
 if [[ "$(id -u)" == 0 ]] || ! sudo -n true 2>/dev/null; then
   echo "Run as an unprivileged CI user with passwordless sudo." >&2
