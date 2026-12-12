@@ -54,7 +54,7 @@ async function main() {
     const duplicateB = { ...duplicateA, outcome: 'revision-9' };
     const duplicateRefs = [];
     for (const [index, receipt] of [duplicateA, duplicateB].entries()) {
-      const bytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+      const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
       const file = 'duplicate-' + index + '.ndjson';
       await publishBytes(archive.root, file, bytes, true);
       duplicateRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
@@ -69,7 +69,7 @@ async function main() {
     const conflict = { ...duplicateA, actorId: 'different-owner' };
     const conflictRefs = [];
     for (const [index, receipt] of [duplicateA, conflict].entries()) {
-      const bytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+      const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
       const file = 'conflict-' + index + '.ndjson';
       await publishBytes(archive.root, file, bytes, true);
       conflictRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
