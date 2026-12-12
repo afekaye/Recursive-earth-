@@ -1,17 +1,17 @@
-# EXAMPLE ONLY — do not install or enable before packaging and host qualification.
+# EXAMPLE ONLY — install only in a disposable VM after review.
+# The matching .socket unit owns the filesystem socket and access mode.
 [Unit]
 Description=Recursive Earth isolated archive broker (experimental)
-After=local-fs.target
+Requires=recursive-earth-archive.socket
+After=local-fs.target recursive-earth-archive.socket
 RequiresMountsFor=/var/lib/recursive-earth-archive
 
 [Service]
 Type=notify
-NotifyAccess=all
+NotifyAccess=main
 DynamicUser=yes
 StateDirectory=recursive-earth-archive
 StateDirectoryMode=0700
-RuntimeDirectory=recursive-earth-archive
-RuntimeDirectoryMode=0711
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -37,12 +37,12 @@ KillMode=control-group
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=30s
-ReadWritePaths=/var/lib/recursive-earth-archive /run/recursive-earth-archive
+ReadWritePaths=/var/lib/recursive-earth-archive
 Environment=RE_ARCHIVE_ROOT=/var/lib/recursive-earth-archive
-Environment=RE_ARCHIVE_SOCKET=/run/recursive-earth-archive/archive.sock
 Environment=RE_ARCHIVE_DIRFD_ADDON=/usr/lib/recursive-earth/native_dirfd_capability.node
-Environment=RE_ARCHIVE_PEERCRED_ADDON=/usr/lib/recursive-earth/native_archive_peercred.node
-EnvironmentFile=/etc/recursive-earth/archive-service.env
+Environment=RE_ARCHIVE_ACCEPTOR_ADDON=/usr/lib/recursive-earth/native_archive_acceptor.node
+Environment=RE_ARCHIVE_ALLOWED_UID=REPLACE_WITH_DEDICATED_CLIENT_UID
+Environment=RE_ARCHIVE_ALLOWED_GID=REPLACE_WITH_DEDICATED_CLIENT_GID
 ExecStart=/usr/bin/node /usr/lib/recursive-earth/archive-service.cjs
 
 [Install]
