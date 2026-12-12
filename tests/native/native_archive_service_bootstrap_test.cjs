@@ -42,12 +42,12 @@ async function close(resources) {
   }
 }
 async function main() {
+  if (process.argv[2] === '--crash-child') {
+    await crashAfterRename(process.argv[3]);
+    return;
+  }
   const fixture = await createFixture();
   try {
-    if (process.argv[2] === '--crash-child') {
-      await crashAfterRename(process.argv[3]);
-      return;
-    }
     const child = spawnSync(process.execPath, [__filename, '--crash-child', fixture.rootPath], {
       env: process.env, encoding: 'utf8', timeout: 10000
     });
