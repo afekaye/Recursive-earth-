@@ -362,3 +362,133 @@ test('DA-005: offline pending or client-forged receipts never display as complet
   assert.equal(visibleTransactionStatus(pending, db.snapshot()), 'completed');
   assert.equal(visibleTransactionStatus({ ...pending, actor_id: 'actor-B' }, db.snapshot()), 'conflict_review');
 });
+
+
+test('DA-006: checkpoint metadata cannot claim a different sequence from its snapshot', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('checkpoint-sequence-1'));
+  const checkpoint = db.authoritativeCheckpoint();
+  const inconsistent = { ...checkpoint, sequence: checkpoint.sequence + 1 };
+  assert.throws(
+    () => rebuildLocalArchive(inconsistent, []),
+    /checkpoint sequence must match snapshot/,
+  );
+});
+
+test('DA-007: missing, duplicated, reordered, or tampered audit events stop archive reconstruction', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('chain-1'));
+  const checkpoint = db.authoritativeCheckpoint();
+  await db.commit(requestFor('chain-2'));
+  await db.commit(requestFor('chain-3'));
+  const events = db.authoritativeEventsAfter(checkpoint.sequence);
+
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, [events[1]]),
+    /sequence must be contiguous/,
+    'missing event must not be silently skipped',
+  );
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, [events[0], events[0], events[1]]),
+    /sequence must be contiguous/,
+    'duplicate event must not be applied twice',
+  );
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, [...events].reverse()),
+    /sequence must be contiguous/,
+    'reordered events must not be accepted as a complete stream',
+  );
+
+  const tamperedChain = clone(events);
+  tamperedChain[1].previous_digest = GENESIS_DIGEST;
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, tamperedChain),
+    /audit chain must be continuous/,
+    'a broken previous-event link must fail closed',
+  );
+
+  const tamperedReceipt = clone(events);
+  tamperedReceipt[0].receipt.actor_id = 'actor-forged';
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, tamperedReceipt),
+    /receipt actor must match event/,
+  );
+  const tamperedAudit = clone(events);
+  tamperedAudit[0].audit.sequence = 999;
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, tamperedAudit),
+    /audit sequence must match event/,
+  );
+});
+
+test('DA-008: checkpoints taken around concurrent commits are consistent recovery boundaries', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('concurrent-checkpoint-seed'));
+
+  const checkpointBefore = db.authoritativeCheckpoint();
+  const submissions = Array.from({ length: 24 }, (_, index) =>
+    db.commit(requestFor(`checkpoint-race-${index}`, index + 1)),
+  );
+  const checkpointDuring = db.authoritativeCheckpoint();
+  await Promise.all(submissions);
+  const checkpointAfter = db.authoritativeCheckpoint();
+
+  assert.equal(checkpointBefore.sequence, 1);
+  assert.equal(checkpointDuring.sequence, 1, 'synchronous checkpoint capture is a single consistent snapshot');
+  assert.equal(checkpointAfter.sequence, 25);
+
+  const fromBefore = rebuildLocalArchive(checkpointBefore, db.authoritativeEventsAfter(checkpointBefore.sequence));
+  const fromDuring = rebuildLocalArchive(checkpointDuring, db.authoritativeEventsAfter(checkpointDuring.sequence));
+  const fromAfter = rebuildLocalArchive(checkpointAfter, db.authoritativeEventsAfter(checkpointAfter.sequence));
+  assert.deepEqual(fromBefore, db.snapshot());
+  assert.deepEqual(fromDuring, db.snapshot());
+  assert.deepEqual(fromAfter, db.snapshot());
+});
+
+test('DA-009: interrupted archive reconstruction preserves the last known-good local archive', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('archive-seed'));
+  const checkpoint = db.authoritativeCheckpoint();
+  await db.commit(requestFor('archive-next-1'));
+  await db.commit(requestFor('archive-next-2'));
+  const currentLocalArchive: AuthorityState = {
+    sequence: 77,
+    business: [{ id: 'local-known-good', actor_id: 'local', amount: 1, description: 'preserve me' }],
+    receipts: [],
+    audit: [],
+  };
+  const incompleteEvents = db.authoritativeEventsAfter(checkpoint.sequence).slice(1);
+
+  const result = rebuildArchiveAtomically(currentLocalArchive, checkpoint, incompleteEvents);
+  assert.deepEqual(result, currentLocalArchive, 'failed rebuild must not publish a partial candidate');
+  assert.deepEqual(currentLocalArchive.business[0], {
+    id: 'local-known-good', actor_id: 'local', amount: 1, description: 'preserve me',
+  });
+});
+
+test('DA-010: checkpoint compaction retains historical receipt identity across simulated restart', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const historicalRequest = requestFor('historical-id-before-compaction', 11);
+  await db.commit(historicalRequest);
+  const checkpoint = db.authoritativeCheckpoint();
+  await db.commit(requestFor('after-compaction-1', 22));
+  await db.commit(requestFor('after-compaction-2', 33));
+
+  const tail = db.authoritativeEventsAfter(checkpoint.sequence);
+  const compacted = compactArchive(checkpoint, tail);
+
+  // Simulated process restart: discard the in-memory local archive and rebuild
+  // solely from the compacted authoritative checkpoint and its retained tail.
+  const restartedArchive = rebuildLocalArchive(compacted.checkpoint, compacted.retainedEvents);
+  assert.deepEqual(restartedArchive, db.snapshot());
+  assert.ok(
+    restartedArchive.receipts.some((receipt) => receipt.transaction_id === historicalRequest.transaction_id),
+    'compaction must retain historical transaction identity in the checkpoint receipt index',
+  );
+  assert.equal(
+    restartedArchive.receipts.filter((receipt) => receipt.transaction_id === historicalRequest.transaction_id).length,
+    1,
+    'historical transaction ID must not be duplicated after restart',
+  );
+  assert.equal(compacted.retainedEvents.length, 2);
+});
