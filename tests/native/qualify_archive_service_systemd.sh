@@ -3,6 +3,8 @@ set -euo pipefail
 
 suffix="$$"
 group="rearchipc$suffix"
+service_group="rearchsvc$suffix"
+service_user="rearchsvc$suffix"
 client="rearchclient$suffix"
 other="rearchother$suffix"
 unit="recursive-earth-archive-test-$suffix"
@@ -18,6 +20,8 @@ service_file="$unit_dir/$service_unit"
 socket_file="$unit_dir/$socket_unit"
 probe_dir=""
 created_group=0
+created_service_group=0
+created_service_user=0
 created_client=0
 created_other=0
 
@@ -29,6 +33,8 @@ cleanup() {
   if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
   if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
+  if [[ "$created_service_user" == 1 ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
+  if [[ "$created_service_group" == 1 ]]; then sudo groupdel "$service_group" >/dev/null 2>&1 || true; fi
   if [[ "$created_group" == 1 ]]; then sudo groupdel "$group" >/dev/null 2>&1 || true; fi
 }
 on_exit() {
@@ -56,10 +62,14 @@ for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
 done
 
 sudo groupadd --system "$group"; created_group=1
+sudo groupadd --system "$service_group"; created_service_group=1
+sudo useradd --system --no-create-home --gid "$service_group" --shell /usr/sbin/nologin "$service_user"; created_service_user=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$client"; created_client=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$other"; created_other=1
 client_uid="$(id -u "$client")"
 client_gid="$(getent group "$group" | cut -d: -f3)"
+service_uid_expected="$(id -u "$service_user")"
+service_gid_expected="$(getent group "$service_group" | cut -d: -f3)"
 
 sudo install -d -o root -g root -m 0755 "$install_dir" "$install_dir/helpers" "$install_dir/native"
 sudo install -m 0644 /tmp/native_dirfd_capability.node "$install_dir/native/"
@@ -97,7 +107,14 @@ After=local-fs.target $socket_unit
 [Service]
 Type=notify
 NotifyAccess=all
-DynamicUser=yes
+DynamicUser=no
+User=$service_user
+Group=$service_group
+# DynamicUser=yes implies RestrictSUIDSGID=yes on systemd. That filter
+# unconditionally returns ENOSYS for openat2 because seccomp cannot inspect
+# struct open_how. Use a dedicated static service UID instead; NoNewPrivileges
+# and an empty capability set remain enforced.
+RestrictSUIDSGID=no
 StateDirectory=$state_name
 StateDirectoryMode=0700
 UMask=0077
@@ -164,17 +181,21 @@ for _ in $(seq 1 100); do
   [[ "$active" == active ]] && break
   sleep 0.05
 done
-[[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == no ]]
+[[ "$(sudo systemctl show -p User --value "$service_unit")" == "$service_user" ]]
+[[ "$(sudo systemctl show -p Group --value "$service_unit")" == "$service_group" ]]
 service_pid="$(sudo systemctl show -p MainPID --value "$service_unit")"
 [[ "$service_pid" =~ ^[0-9]+$ && "$service_pid" -gt 1 ]]
 uid_fields="$(sudo awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_uid effective_uid saved_uid fs_uid <<<"$uid_fields"
 service_uid="$real_uid"
 [[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
+[[ "$service_uid" == "$service_uid_expected" ]]
 [[ "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
 gid_fields="$(sudo awk '/^Gid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_gid effective_gid saved_gid fs_gid <<<"$gid_fields"
 [[ "$real_gid" == "$effective_gid" && "$real_gid" == "$saved_gid" && "$real_gid" == "$fs_gid" ]]
+[[ "$real_gid" == "$service_gid_expected" ]]
 sudo -u "$client" -- test ! -r "$state_dir/manifest.json"
 cap_eff="$(sudo awk '/^CapEff:/ {print $2}' "/proc/$service_pid/status")"
 [[ "$cap_eff" == "0000000000000000" ]]
@@ -195,4 +216,4 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ "$active" == active ]]
-echo "PASS: real systemd DynamicUser, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
+echo "PASS: real systemd dedicated service UID, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
