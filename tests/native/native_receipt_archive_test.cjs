@@ -29,7 +29,9 @@ async function main() {
     assert.equal(verified.segments.length, 1);
     assert.equal(verified.baseSegmentCount, 0);
 
-    const changed = { ...receipt, outcome: 'different-outcome' };
+    // A changed outcome alone is an idempotent replay under the archive identity contract.
+    // Change a fingerprint field to exercise a true transaction-identity conflict.
+    const changed = { ...receipt, fingerprint: 'different-fingerprint' };
     await assert.rejects(() => archive.append(changed), /conflict_review/);
 
     const second = { ...receipt, txId: 'native-tx-2', baseRevision: 8, outcome: 'revision-9' };
