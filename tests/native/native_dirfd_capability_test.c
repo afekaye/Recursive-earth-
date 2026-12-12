@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct { re_dir *dir; unsigned successes; unsigned closed; } race_args;
+typedef struct { re_dir *dir; unsigned successes; unsigned closed; pthread_mutex_t mutex; pthread_cond_t changed; int started; } race_args;
 
 static void fail(const char *what, int code) {
   fprintf(stderr, "FAIL: %s: %s (%d)\n", what, strerror(code), code);
@@ -20,7 +20,7 @@ static void check(int code, const char *what) { if (code) fail(what, code); }
 
 static void *race_open_child(void *opaque) {
   race_args *args = opaque;
-  for (unsigned i = 0; i < 2000; ++i) {
+  for (;;) {
     re_dir *child = NULL;
     int rc = re_dir_open_child(args->dir, "sub", &child);
     if (rc == 0) {
@@ -81,7 +81,7 @@ int main(void) {
   check(re_file_destroy(file), "destroy after-substitution file capability");
   check(re_dir_sync(dir), "directory fsync");
 
-  race_args args = { .dir = dir, .successes = 0, .closed = 0 };
+  race_args args = { .dir = dir, .successes = 0, .closed = 0, .started = 0 };\n  if (pthread_mutex_init(&args.mutex, NULL) || pthread_cond_init(&args.changed, NULL)) fail("initialize race barrier", EIO);
   pthread_t worker;
   int thread_rc = pthread_create(&worker, NULL, race_open_child, &args);
   if (thread_rc) fail("start close-race worker", thread_rc);
@@ -100,7 +100,7 @@ int main(void) {
   snprintf(cleanup_path, sizeof(cleanup_path), "%s/published.dat", displaced); unlink(cleanup_path);
   snprintf(cleanup_path, sizeof(cleanup_path), "%s/after-substitution.tmp", displaced); unlink(cleanup_path);
   snprintf(cleanup_path, sizeof(cleanup_path), "%s/sub", displaced); rmdir(cleanup_path);
-  rmdir(displaced);
+  rmdir(displaced);\n  pthread_cond_destroy(&args.changed); pthread_mutex_destroy(&args.mutex);
   rmdir(attacker);
   rmdir(root);
   printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (%u completed opens)\n", args.successes);
