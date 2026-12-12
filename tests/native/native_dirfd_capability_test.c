@@ -13,8 +13,7 @@
 typedef struct { re_dir *dir; pthread_barrier_t *barrier; int result; } hold_args;
 
 static void fail(const char *what, int code) {
-  fprintf(stderr, "FAIL: %s: %s (%d)
-", what, strerror(code), code);
+  fprintf(stderr, "FAIL: %s: %s (%d)\n", what, strerror(code), code);
   exit(1);
 }
 static void check(int code, const char *what) { if (code) fail(what, code); }
