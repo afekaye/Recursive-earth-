@@ -46,6 +46,9 @@ int main(void) {
   re_dir *dir = NULL;
   check(re_dir_open_trusted(archive, &dir), "open trusted directory");
   check(re_dir_mkdir(dir, "sub", 0700), "mkdir child");
+  re_dir *invalid_child = NULL;
+  int traversal_rc = re_dir_open_child(dir, "../attacker", &invalid_child);
+  if (traversal_rc != EINVAL) fail("multi-component traversal name must be rejected", traversal_rc ? traversal_rc : EIO);
 
   re_file *file = NULL;
   check(re_dir_create_exclusive(dir, "stage.tmp", 0600, &file), "exclusive create");
@@ -59,7 +62,7 @@ int main(void) {
 
   check(re_dir_publish(dir, "stage.tmp", "published.dat", 1), "publish no replace");
   int exists_rc = re_dir_publish(dir, "published.dat", "published.dat", 1);
-  if (exists_rc != EEXIST) fail("no-replace must preserve existing destination", exists_rc ? exists_rc : EIO);
+  if (exists_rc != EEXIST) fail("no-replace must preserve existing destination", exists_rc ? exists_rc : EIO);\n  check(re_dir_create_exclusive(dir, "replacement.tmp", 0600, &file), "create replacement file");\n  const char replacement[] = "replacement"; size_t replacement_written = 0;\n  check(re_file_write(file, replacement, sizeof(replacement) - 1, &replacement_written), "write replacement");\n  if (replacement_written != sizeof(replacement) - 1) fail("short replacement write", EIO);\n  check(re_file_sync(file), "sync replacement"); check(re_file_close(file), "close replacement"); check(re_file_destroy(file), "destroy replacement");\n  check(re_dir_publish(dir, "replacement.tmp", "published.dat", 0), "atomic replace publication");
 
   check(re_dir_open_read(dir, "published.dat", &file), "open published file");
   char buffer[64] = {0};
