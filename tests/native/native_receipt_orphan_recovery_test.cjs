@@ -71,16 +71,21 @@ async function main() {
     assert.ok(!after.includes('.receipt-writer.lock'), 'inventory releases the native writer lock');
     // Inject failures at every read-only inventory boundary. Candidate artifacts
     // must remain untouched and the native writer lock must always be released.
-    const originalUnlink = archive.root.unlinkAsync.bind(archive.root);
-    const originalRmdir = archive.root.rmdirAsync.bind(archive.root);
-    archive.root.unlinkAsync = async name => {
-      if (files.includes(name)) throw new Error('candidate_unlink_forbidden');
-      return originalUnlink(name);
-    };
-    archive.root.rmdirAsync = async name => {
-      if (files.includes(name)) throw new Error('candidate_rmdir_forbidden');
-      return originalRmdir(name);
-    };
+    const nativeRoot = archive.root;
+    archive.root = new Proxy(nativeRoot, {
+      get(target, property) {
+        if (property === 'unlinkAsync') return async name => {
+          if (files.includes(name)) throw new Error('candidate_unlink_forbidden');
+          return target.unlinkAsync(name);
+        };
+        if (property === 'rmdirAsync') return async name => {
+          if (files.includes(name)) throw new Error('candidate_rmdir_forbidden');
+          return target.rmdirAsync(name);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+    });
     const faultPoints = [
       'before_orphan_inventory_verify',
       'after_orphan_inventory_verify',
@@ -112,8 +117,7 @@ async function main() {
     assert.equal(fs.readFileSync(path.join(rootPath, racedCandidate + '.saved'), 'utf8'), 'original candidate');
 
     archive.fault = undefined;
-    archive.root.unlinkAsync = originalUnlink;
-    archive.root.rmdirAsync = originalRmdir;
+    archive.root = nativeRoot;
     process.stdout.write('PASS: locked orphan inventory remains read-only under injected verify/list/recheck failures; all candidates retained and lock released\\n');
   } finally {
     if (archive) await archive.close();
