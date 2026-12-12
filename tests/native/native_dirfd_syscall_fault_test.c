@@ -129,6 +129,9 @@ int main(void) {
   rc_is(re_dir_mkdir(dir, "mkdir-full", 0700), ENOSPC, "propagate mkdirat ENOSPC");
   re_dir *mkdir_child = NULL;
   rc_is(re_dir_open_child(dir, "mkdir-full", &mkdir_child), ENOENT, "mkdirat ENOSPC creates no directory");
+  arm(MKDIRAT, EIO, 0);
+  rc_is(re_dir_mkdir(dir, "mkdir-io", 0700), EIO, "propagate mkdirat EIO");
+  rc_is(re_dir_open_child(dir, "mkdir-io", &mkdir_child), ENOENT, "mkdirat EIO creates no directory");
   arm(OPENAT2, EIO, 0);
   rc_is(re_dir_mkdir(dir, "mkdir-rollback", 0700), EIO, "propagate post-mkdir openat2 EIO");
   rc_is(re_dir_open_child(dir, "mkdir-rollback", &mkdir_child), ENOENT, "post-mkdir validation failure rolls back empty directory");
@@ -194,12 +197,25 @@ int main(void) {
   char unlink_path[512]; snprintf(unlink_path, sizeof(unlink_path), "%s/unlink.tmp", root);
   ok(stat(unlink_path, &st) == 0, "failed unlink preserves entry");
   rc_is(re_dir_unlink(dir, "unlink.tmp"), 0, "unlink succeeds after one-shot fault");
+  rc_is(re_dir_create_exclusive(dir, "unlink-full.tmp", 0600, &file), 0, "create ENOSPC unlink target");
+  rc_is(re_file_close(file), 0, "close ENOSPC unlink target");
+  rc_is(re_file_destroy(file), 0, "destroy ENOSPC unlink target");
+  arm(UNLINKAT, ENOSPC, 0);
+  rc_is(re_dir_unlink(dir, "unlink-full.tmp"), ENOSPC, "propagate unlinkat ENOSPC");
+  char unlink_full_path[512]; snprintf(unlink_full_path, sizeof(unlink_full_path), "%s/unlink-full.tmp", root);
+  ok(stat(unlink_full_path, &st) == 0, "ENOSPC unlink preserves entry");
+  rc_is(re_dir_unlink(dir, "unlink-full.tmp"), 0, "unlink succeeds after ENOSPC clears");
 
   /* Enumeration failures must not publish partial arrays or leak the scan fd. */
   arm(READDIR, EIO, 0);
   char **listed = (char **)1; size_t listed_count = 99;
   rc_is(re_dir_list(dir, &listed, &listed_count), EIO, "propagate readdir EIO");
   ok(listed == NULL && listed_count == 0, "failed enumeration publishes no partial result");
+  int list_fd_before = count_open_fds();
+  arm(READDIR, EIO, 3);
+  rc_is(re_dir_list(dir, &listed, &listed_count), EIO, "propagate readdir EIO after partial enumeration");
+  ok(listed == NULL && listed_count == 0, "mid-enumeration failure discards partial result");
+  ok(count_open_fds() == list_fd_before, "mid-enumeration failure closes scan descriptor");
   arm(REALLOC, ENOMEM, 0);
   rc_is(re_dir_list(dir, &listed, &listed_count), ENOMEM, "propagate enumeration realloc ENOMEM");
   ok(listed == NULL && listed_count == 0, "allocation failure publishes no partial result");
@@ -225,6 +241,19 @@ int main(void) {
   snprintf(ambiguous, sizeof(ambiguous), "%s/ambiguous-close.tmp", root);
   ok(stat(staged, &st) == 0, "failed rename preserves staged source");
   errno = 0; ok(stat(target, &st) != 0 && errno == ENOENT, "failed rename leaves target absent");
+  rc_is(re_dir_create_exclusive(dir, "rename-collision.src", 0600, &file), 0, "create no-replace source");
+  rc_is(re_file_close(file), 0, "close no-replace source");
+  rc_is(re_file_destroy(file), 0, "destroy no-replace source");
+  rc_is(re_dir_create_exclusive(dir, "rename-collision.dst", 0600, &file), 0, "create no-replace destination");
+  rc_is(re_file_close(file), 0, "close no-replace destination");
+  rc_is(re_file_destroy(file), 0, "destroy no-replace destination");
+  rc_is(re_dir_publish(dir, "rename-collision.src", "rename-collision.dst", 1), EEXIST, "no-replace publication preserves collision");
+  char collision_src[512], collision_dst[512];
+  snprintf(collision_src, sizeof(collision_src), "%s/rename-collision.src", root);
+  snprintf(collision_dst, sizeof(collision_dst), "%s/rename-collision.dst", root);
+  ok(stat(collision_src, &st) == 0 && stat(collision_dst, &st) == 0, "EEXIST preserves both source and destination");
+  rc_is(re_dir_unlink(dir, "rename-collision.src"), 0, "remove no-replace source");
+  rc_is(re_dir_unlink(dir, "rename-collision.dst"), 0, "remove no-replace destination");
 
   arm(FSYNC, EINTR, 0);
   rc_is(re_dir_sync(dir), 0, "retry interrupted directory fsync");
