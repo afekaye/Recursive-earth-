@@ -155,7 +155,7 @@ async function readCapabilityLedger(directory) {
     let parsed;
     try { parsed = JSON.parse(bytes.toString('utf8')); }
     catch { return { status: 'invalid_record_json', records }; }
-    if (bytes.toString('utf8') !== JSON.stringify(parsed) + '\\n') return { status: 'noncanonical_record', records };
+    if (bytes.toString('utf8') !== JSON.stringify(parsed) + '\n') return { status: 'noncanonical_record', records };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
         Object.keys(parsed).length !== RECORD_KEYS.length ||
         RECORD_KEYS.some(key => !Object.hasOwn(parsed, key)) ||
