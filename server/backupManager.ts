@@ -546,7 +546,13 @@ export function verifyBackupRestorability(
         errors.push(msg);
         checks.push({ name: 'archive_size_limit', passed: false, detail: msg });
       } else {
-        gzBuf = readBoundedRegularFile(archivePath, MAX_BACKUP_COMPRESSED_BYTES);
+        try {
+          gzBuf = readBoundedRegularFile(archivePath, MAX_BACKUP_COMPRESSED_BYTES);
+        } catch (err) {
+          const msg = 'Archive read failed: ' + (err instanceof Error ? err.message : 'unknown read error');
+          errors.push(msg);
+          checks.push({ name: 'archive_read', passed: false, detail: msg });
+        }
       }
       const actualArchiveSha = gzBuf ? sha256Hex(gzBuf) : '';
       if (gzBuf && actualArchiveSha === manifest.archive_sha256) {
