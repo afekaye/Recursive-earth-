@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -139,7 +141,9 @@ static void complete_accept(napi_env env, napi_status status, void *data) {
     napi_create_error(env, NULL, message, &exception);
     napi_reject_deferred(env, work->deferred, exception);
   } else if (work->timed_out) {
-    napi_resolve_deferred(env, work->deferred, work->env ? NULL : NULL);
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    napi_resolve_deferred(env, work->deferred, undefined);
   } else {
     napi_value result, value;
     napi_create_object(env, &result);
