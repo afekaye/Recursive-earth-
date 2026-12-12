@@ -30,6 +30,7 @@ export interface TrustedDirectoryChainOptions {
   }) => Promise<void> | void;
 }
 
+export function isPinnedDirectoryCapability(value: unknown): value is PinnedDirectory;
 export function openPinnedDirectory(directoryPath: string): Promise<PinnedDirectory>;
 export function openTrustedDirectoryChain(
   absolutePath: string,
