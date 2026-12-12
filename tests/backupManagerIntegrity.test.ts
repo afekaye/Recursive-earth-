@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   atomicWriteFile,
   createBackupBundle,
+  readVerifiedBackupState,
   MAX_BACKUP_PLAINTEXT_BYTES,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
@@ -42,6 +43,44 @@ function isolatedBackupState() {
   const backupDir = path.join(backupRoot, 'local');
   return { root, state, backupDir };
 }
+
+test('AT-24D: verified backup read rechecks archive bytes through one pinned descriptor', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'post-verification replacement guard',
+    });
+    const originalRead = fs.readFileSync;
+    let descriptorRead = false;
+    try {
+      (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = ((pathOrFd: number | fs.PathLike, ...args: unknown[]) => {
+        if (typeof pathOrFd === 'number') {
+          descriptorRead = true;
+          const error = new Error('Injected descriptor content replacement') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return (originalRead as (...inner: unknown[]) => Buffer | string)(pathOrFd, ...args);
+      }) as typeof fs.readFileSync;
+
+      const loaded = readVerifiedBackupState(
+        manifest.id,
+        fixture.backupDir,
+        (value): value is unknown => value !== null && typeof value === 'object'
+      );
+      assert.equal(descriptorRead, true, 'archive must be reopened through one pinned descriptor');
+      assert.equal(loaded, null, 'unreadable descriptor content must never be returned as restored state');
+    } finally {
+      (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = originalRead;
+    }
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
 
 test('AT-25: newly published backup is read back and independently verified before return', () => {
   const fixture = isolatedBackupState();
