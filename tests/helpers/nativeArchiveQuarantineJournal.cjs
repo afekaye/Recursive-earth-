@@ -46,7 +46,7 @@ function validateRecord(record, expectedSequence, previousHash) {
   if (!record || typeof record !== 'object' || Array.isArray(record) ||
       Object.keys(record).length !== RECORD_KEYS.length || RECORD_KEYS.some(key => !Object.hasOwn(record, key)) ||
       record.version !== 1 || record.sequence !== expectedSequence ||
-      !['INTENT', 'MOVED'].includes(record.type) ||
+      !['INTENT', 'MOVED', 'RESTORE_INTENT', 'RESTORED'].includes(record.type) ||
       typeof record.transactionId !== 'string' || !/^[a-f0-9-]{36}$/.test(record.transactionId) ||
       !Number.isSafeInteger(record.manifestGeneration) || record.manifestGeneration < 0 ||
       typeof record.sourceName !== 'string' || !SAFE_NAME.test(record.sourceName) ||
@@ -156,48 +156,97 @@ async function readJournal(journal) {
 async function replay({ archive, quarantine, journal }) {
   const read = await readJournal(journal);
   if (read.status !== 'clean') return { ...read, cleanupEnabled: false };
-  if (!read.records.length) return { status: 'empty', records: [], cleanupEnabled: false };
-  const intent = read.records[0];
-  if (intent.type !== 'INTENT' || read.records.some((r, i) =>
+  const records = read.records;
+  if (!records.length) return { status: 'empty', records, cleanupEnabled: false };
+  const intent = records[0];
+  if (intent.type !== 'INTENT' || records.some((r, i) =>
       r.transactionId !== intent.transactionId || r.manifestGeneration !== intent.manifestGeneration ||
       r.sourceName !== intent.sourceName || r.quarantineName !== intent.quarantineName ||
-      r.objectSha256 !== intent.objectSha256 || (i === 0 ? r.type !== 'INTENT' : (i !== 1 || r.type !== 'MOVED')))) {
-    return { status: 'invalid_state_transition', records: read.records, cleanupEnabled: false };
+      r.objectSha256 !== intent.objectSha256 ||
+      !(['INTENT','MOVED','RESTORE_INTENT','RESTORED'][i] === r.type))) {
+    return { status: 'invalid_state_transition', records, cleanupEnabled: false };
+  }
+  if (records.length > 4 || (records.length >= 2 && records[1].type !== 'MOVED') ||
+      (records.length >= 3 && records[2].type !== 'RESTORE_INTENT') ||
+      (records.length >= 4 && records[3].type !== 'RESTORED')) {
+    return { status: 'invalid_state_transition', records, cleanupEnabled: false };
   }
   const sourceHash = await digestNamed(archive, intent.sourceName);
   const quarantineHash = await digestNamed(quarantine, intent.quarantineName);
-  if (read.records.length === 2) {
-    if (sourceHash !== null && quarantineHash !== null) {
-      return { status: 'restore_or_source_collision', records: read.records, cleanupEnabled: false };
-    }
-    if (sourceHash === null && quarantineHash === intent.objectSha256) {
-      return { status: 'moved', records: read.records, cleanupEnabled: false };
-    }
-    return { status: 'moved_record_filesystem_mismatch', records: read.records, cleanupEnabled: false };
+  const collision = sourceHash !== null && quarantineHash !== null;
+  if (collision) return { status: 'restore_or_source_collision', records, cleanupEnabled: false };
+  if (records.length === 1) {
+    if (sourceHash === intent.objectSha256 && quarantineHash === null)
+      return { status: 'intent_source_present', records, cleanupEnabled: false };
+    if (sourceHash === null && quarantineHash === intent.objectSha256)
+      return { status: 'moved_uncommitted', records, cleanupEnabled: false };
+    return { status: 'missing_or_identity_mismatch', records, cleanupEnabled: false };
   }
-  if (sourceHash === intent.objectSha256 && quarantineHash === null) {
-    return { status: 'intent_source_present', records: read.records, cleanupEnabled: false };
+  if (records.length === 2) {
+    if (sourceHash === null && quarantineHash === intent.objectSha256)
+      return { status: 'moved', records, cleanupEnabled: false };
+    return { status: 'moved_record_filesystem_mismatch', records, cleanupEnabled: false };
   }
-  if (sourceHash === null && quarantineHash === intent.objectSha256) {
-    return { status: 'moved_uncommitted', records: read.records, cleanupEnabled: false };
+  if (records.length === 3) {
+    if (sourceHash === null && quarantineHash === intent.objectSha256)
+      return { status: 'restore_intent_quarantine_present', records, cleanupEnabled: false };
+    if (sourceHash === intent.objectSha256 && quarantineHash === null)
+      return { status: 'restore_move_uncommitted', records, cleanupEnabled: false };
+    return { status: 'restore_identity_mismatch', records, cleanupEnabled: false };
   }
-  if (sourceHash !== null && quarantineHash !== null) {
-    return { status: 'restore_or_source_collision', records: read.records, cleanupEnabled: false };
-  }
-  return { status: 'missing_or_identity_mismatch', records: read.records, cleanupEnabled: false };
+  if (sourceHash === intent.objectSha256 && quarantineHash === null)
+    return { status: 'restored', records, cleanupEnabled: false };
+  return { status: 'restored_record_filesystem_mismatch', records, cleanupEnabled: false };
 }
 async function recover({ archive, quarantine, journal, fault }) {
+  let state = await replay({ archive, quarantine, journal });
+  if (state.status === 'moved_uncommitted') {
+    await faultAt(fault, 'before_recovery_source_directory_sync');
+    await archive.syncAsync();
+    await faultAt(fault, 'recovery_source_directory_synced');
+    await faultAt(fault, 'before_recovery_quarantine_directory_sync');
+    await quarantine.syncAsync();
+    await faultAt(fault, 'recovery_quarantine_directory_synced');
+    const intent = state.records[0];
+    await appendRecord(journal, { ...intent, type: 'MOVED' }, state.records, fault);
+    return replay({ archive, quarantine, journal });
+  }
+  if (state.status === 'restore_intent_quarantine_present') {
+    await faultAt(fault, 'before_recovery_restore_quarantine_directory_sync');
+    await quarantine.syncAsync();
+    await faultAt(fault, 'recovery_restore_quarantine_directory_synced');
+    await faultAt(fault, 'before_recovery_restore_source_directory_sync');
+    await archive.syncAsync();
+    await faultAt(fault, 'recovery_restore_source_directory_synced');
+    const intent = state.records[0];
+    await appendRecord(journal, { ...intent, type: 'RESTORED' }, state.records, fault);
+    return replay({ archive, quarantine, journal });
+  }
+  return state;
+}
+async function restoreQuarantined({ archive, quarantine, journal, fault }) {
   const state = await replay({ archive, quarantine, journal });
-  if (state.status !== 'moved_uncommitted') return state;
-  /* A restart may safely finish durability barriers for the already-moved matching object. */
-  await faultAt(fault, 'before_recovery_source_directory_sync');
-  await archive.syncAsync();
-  await faultAt(fault, 'recovery_source_directory_synced');
-  await faultAt(fault, 'before_recovery_quarantine_directory_sync');
-  await quarantine.syncAsync();
-  await faultAt(fault, 'recovery_quarantine_directory_synced');
+  if (state.status !== 'moved') throw new Error('quarantine_restore_requires_verified_moved_state');
   const intent = state.records[0];
-  await appendRecord(journal, { ...intent, type: 'MOVED' }, state.records, fault);
+  const sourceHash = await digestNamed(archive, intent.sourceName);
+  const quarantineHash = await digestNamed(quarantine, intent.quarantineName);
+  if (sourceHash !== null) throw new Error('quarantine_restore_source_collision');
+  if (quarantineHash !== intent.objectSha256) throw new Error('quarantine_restore_identity_mismatch');
+  const afterIntent = await appendRecord(journal, { ...intent, type: 'RESTORE_INTENT' }, state.records, fault);
+  await faultAt(fault, 'before_restore_rename');
+  quarantine.publishBetween(intent.quarantineName, archive, intent.sourceName, true);
+  await faultAt(fault, 'restore_renamed');
+  const restoredHash = await digestNamed(archive, intent.sourceName);
+  const quarantineAfter = await digestNamed(quarantine, intent.quarantineName);
+  if (restoredHash !== intent.objectSha256 || quarantineAfter !== null)
+    throw new Error('quarantine_restore_post_move_identity_mismatch');
+  await faultAt(fault, 'before_restore_quarantine_directory_sync');
+  await quarantine.syncAsync();
+  await faultAt(fault, 'restore_quarantine_directory_synced');
+  await faultAt(fault, 'before_restore_source_directory_sync');
+  await archive.syncAsync();
+  await faultAt(fault, 'restore_source_directory_synced');
+  await appendRecord(journal, { ...intent, type: 'RESTORED' }, afterIntent, fault);
   return replay({ archive, quarantine, journal });
 }
 async function quarantineCandidate({ archive, quarantine, journal, sourceName, quarantineName, manifestGeneration, fault }) {
@@ -230,4 +279,4 @@ async function quarantineCandidate({ archive, quarantine, journal, sourceName, q
   return replay({ archive, quarantine, journal });
 }
 
-module.exports = { quarantineCandidate, replay, recover, readJournal, sha256 };
+module.exports = { quarantineCandidate, restoreQuarantined, replay, recover, readJournal, sha256 };
