@@ -458,3 +458,55 @@ To verify that the independent PR #192 and PR #193 fixes coexist, created Draft 
 - The preceding combined commit failed because the legacy hardening test update had not yet been copied; the corrected head above is the one that passed. Keep the failure in historical evidence.
 
 This is a combined integration candidate, not a production integration. The live `resolve_recursive_earth_sync_identity` RPC is still absent; direct Supabase JWT authentication remains fail-closed until its separate migration is approved and tested against the live project. No SQL/Supabase change, deployment, merge, or protected-data modification occurred.
+
+
+## 24. Cross-provider re-read: current GitHub baseline and AI Studio divergence — 13 December 2026
+
+### Canonical GitHub main — current source and CI
+
+- Current inspected main head: `a58535c85d0888ca79ce941eb4922bb3d4f6c868`.
+- Exact-head Actions runs `48782475636` and `48782475674` completed successfully. The checks include locked dependency installation, hardening regression tests, TypeScript validation, focused server/registry validation, server/test TypeScript, canonical application/server TypeScript, persistence/authorization tests, and the Vite production build.
+- The four desktop files historically listed as missing are present on current main:
+  - `src/components/desktop/DesktopEnvironment.tsx` — blob `f499883ee8755c40cd608a318b80f74680ae262a`, 74,836 bytes.
+  - `src/components/desktop/EcosystemHubApps.tsx` — blob `8f770e463974d95426ea43d146edb44494a996d0`, 43,328 bytes.
+  - `src/components/desktop/DualEcosystemApps.tsx` — blob `894c5b1ac1915dace9df6687f8a08a8b8c15e413`, 40,104 bytes.
+  - `src/components/desktop/SystemApps.tsx` — blob `e25337addfc722591ef784af9b945224162ca476`, 33,515 bytes.
+- The December 4 missing-desktop-source finding remains valid historical evidence but is obsolete as a current build blocker. The current main exact-head CI proves the desktop import/typecheck/build path is now passing.
+- Main package metadata still has boilerplate `name: react-example` and `version: 0.0.0`. This is a standardization candidate; do not change the lockfile/package identity without checking the Bun lock contract and release/version policy.
+
+### Google AI Studio — current workspace inspection
+
+- Existing app identity confirmed: `Recursive Earth`, app ID `1761c73c-83ae-4c41-a14a-bd651035ef07`; preview identifies the Sovereign Research Ecosystem and the workspace shows Gemini 4 Hydrogen.
+- No GitHub repository connection, import state, sync indicator, source commit, or explicit saved version was visible. The AI Studio app and GitHub main must therefore be treated as separate snapshots until a verified source comparison is completed.
+- The AI Studio activity panel reports a completed six-step task, 104/104 active tests passed, and live endpoints returned 200. Its final verification step also displays a quota-limits-exceeded error. No raw test logs, endpoint evidence, or exact source SHA was available. These are recorded as AI Studio-reported results, not independently verified CI.
+- AI Studio Code view lists files not present on GitHub main: `server/medicalDomain.ts` (~279 lines), `server/pharmaDomain.ts` (~308), `server/architectureDomain.ts` (~309), `server/progressRegister.ts` (~1,189), `docs/SUPABASE_MEDICAL_PHARMA_ARCHITECTURE.proposed.sql`, and test files including `tests/masterSectorsAndSafety.test.ts` and `tests/projectProgressAccess.test.ts`.
+- Direct GitHub main checks returned 404 for those AI Studio-only files; main `src/types/recursiveEarth.ts`, `server/store.ts`, `server.ts`, and `src/App.tsx` contain no corresponding medical/pharma/architecture/progress domain types or integration references. Main's sector catalogue currently classifies Medical, Healthcare, Hospital, Pharmaceutical, Organic Medicine, and related entries as `approved_planned`, not operational runtime sectors.
+- The visible AI Studio medical-domain excerpt contains a clinician expiry condition `if (!Number.isFinite(expMs) || expMs >= Date.now())` that returns an “expired” rejection. As written, the comparison appears inverted: it would reject a future expiry and allow a past expiry to pass that check. Treat this as a critical candidate defect requiring exact-source confirmation and a regression test before any port or clinical workflow use.
+- The visible medical boundary notice separates simulation/training from live patient care and requires verified clinician credentials, patient consent, and regulatory authorization. The pharma safety mandate requires evidence grading and prohibits presenting Grade D unverified remedies as proven treatments. Preserve these boundaries; no clinical deployment or prescribing authority is implied.
+- The AI Studio Monaco editor exposes only virtualized viewport text to browser automation. Only excerpts and type summaries were recoverable; full verbatim source for the medical/pharma modules and all imported types was not retrieved.
+- A private `Export → Download as .zip file` option exists and its download action was triggered. The browser run did not expose the resulting ZIP bytes or a path accessible to the GitHub/working environment. No app edit, share, remix, GitHub connection, publish, or deployment was performed.
+
+### Supabase — current read-only baseline
+
+- Project `nekhagvhliunivnqyeje` remains active/healthy.
+- The table inventory returned 84 tables across managed schemas; 40 public tables all have RLS enabled. The two `recursive_earth_private` RECOIN sync tables also have RLS enabled and no policies; their comments specify server-only restricted-RPC access. No public `re_*` tables were found.
+- Seven migrations are recorded, through `20261206131355_complete_child_creation_foreign_key_indexes`.
+- Current security warnings: leaked-password protection disabled; four authenticated-executable SECURITY DEFINER functions (`create_child_app`, `is_recursive_earth_owner`, `is_recursive_network_loan_owner`, `is_recursive_network_owner`). Two private RECOIN tables have informational RLS-without-policy findings. Current performance and health warning queries returned no warnings.
+- No live DDL, data, grants, RLS, Auth settings, secrets, or RECOIN state were changed. Cloud sync and the proposed additive medical/pharma DDL remain gated.
+
+### Netlify and provider substitution
+
+- The existing `recursive-earth-app` project remains an unconfigured shell: no GitHub repository link, deploy history, build settings, or site/team environment variables were established in the prior read-only Agent 2 inspection.
+- The separate Netlify Agent Runner development attempt `6b1a9495588302a8665fa22a` is recorded as interrupted with `credit_reserve`; it is not the completed read-only Agent 2 inspection. Per the Owner's provider-substitution instruction, continue safe development through GitHub and other available connectors rather than claiming Netlify execution.
+- No Netlify settings, secrets, billing, or deployments were changed.
+
+### Open-work inventory and progress semantics
+
+- The current GitHub open-PR search returned 100 records and all 100 were Draft. This is a lower bound from the connector's 100-result window, not a claim that the repository has exactly 100 open PRs. The PR graph contains many stacked dependency branches; do not bulk-merge, cherry-pick, or close them without dependency and evidence review.
+- The existing project-wide consolidation PR #178 remains open/draft/unmerged. The project-progress dashboard PR #127 also remains open/draft/unmerged and is a static evidence snapshot, not live polling.
+- Canonical 500-cycle acceptance remains **162/500 (32.4%)**, last accepted numbered cycle 219. This is a cycle-ledger ratio, not overall application completion. No cycle is added by this re-read.
+- The next integration gate is to obtain the complete AI Studio ZIP in an accessible workspace, verify its contents and provenance, compare it file-by-file with current main, then port only complete compatible modules into a dedicated GitHub feature branch with exact tests. Do not copy partial excerpts, replace current files wholesale, or apply the proposed Supabase SQL.
+- After source retrieval, resolve the medical credential-expiry defect first, add clinical/pharma/architecture/progress types and tests, then wire server store/routes and Owner-gated UI. Review the progress collector's filesystem, GitHub, Supabase, caching and authorization boundaries before enabling it.
+- Until the AI Studio source archive is accessible, continue the independent native archive/backup hardening and PR dependency review already in progress.
+
+**Disposition:** current GitHub main is buildable; AI Studio contains additional unintegrated domain work; Supabase remains read-only and gated; Netlify Agent Runner is credit-blocked; no provider is treated as a substitute source of truth for another. This addendum is an evidence update, not a merge, deployment, clinical release, or database migration.
