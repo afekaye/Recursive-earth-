@@ -8397,14 +8397,22 @@ export class RecursiveEarthStore {
             current_revision: serverRev,
             receipt,
           });
+        } else if (!receipt) {
+          results.push({
+            id: m.id,
+            transaction_id: txId,
+            status: 'conflict_review',
+            message: 'Transaction ID is marked as processed but its original receipt is unavailable; automatic replay acknowledgement is blocked pending Owner review.',
+            current_revision: serverRev,
+          });
         } else {
           results.push({
             id: m.id,
             transaction_id: txId,
             status: 'already_applied_idempotent',
-            message: receipt?.message || 'Mutation already applied previously (legacy idempotency marker; original receipt unavailable).',
-            current_revision: receipt?.current_revision ?? serverRev,
-            ...(receipt ? { receipt } : {}),
+            message: receipt.message,
+            current_revision: receipt.current_revision,
+            receipt,
           });
         }
         continue;
