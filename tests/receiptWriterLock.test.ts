@@ -21,7 +21,7 @@ test("filesystem writer fence serializes independent operating-system processes"
       await appendFile(process.argv[2], "child-end\n");
     });
   `;
-  const child = spawn("node", ["--input-type=module", "-e", script, dir, log], {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, log], {
     stdio: "ignore"
   });
   const childExit = new Promise<number | null>((resolve, reject) => {
