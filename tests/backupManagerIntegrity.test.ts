@@ -230,6 +230,16 @@ test('AT-24H: manifest and archive verification reject symlink leaf files on sup
     const manifestReport = verifyBackupRestorability(manifest.id, fixture.backupDir);
     assert.equal(manifestReport.valid_and_recoverable, false);
     assert.equal(manifestReport.manifest_ok, false);
+    fs.unlinkSync(manifestPath);
+    fs.renameSync(savedManifestPath, manifestPath);
+
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    const savedArchivePath = archivePath + '.saved';
+    fs.renameSync(archivePath, savedArchivePath);
+    fs.symlinkSync(savedArchivePath, archivePath);
+    const archiveReport = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(archiveReport.valid_and_recoverable, false);
+    assert.ok(archiveReport.errors.some(error => error.includes('Archive read failed')));
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
