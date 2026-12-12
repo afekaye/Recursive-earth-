@@ -21,21 +21,28 @@ function peerFd(socket) {
 
 async function prepareArchive({ native, rootPath }) {
   const archive = await NativeReceiptArchive.open(native, rootPath);
-  const quarantine = await archive.root.openChildAsync('quarantine');
-  const journal = await archive.root.openChildAsync('journal');
-  await archive.root.assertPrivate();
-  await quarantine.assertPrivate();
-  await journal.assertPrivate();
-  const layout = { archive: archive.root, quarantine, journal };
-
-  let state;
+  let quarantine, journal;
   try {
-    // No client socket exists until this sequence completes. The exclusive
-    // service process is the only writer during bootstrap.
-    state = await withNativeWriterLock(archive.root, async () => {
+    const rootNames = await archive.root.listAsync();
+    for (const name of ['quarantine', 'journal']) {
+      if (!rootNames.includes(name)) await archive.root.mkdirAsync(name, 0o700);
+    }
+    await archive.root.syncAsync();
+    quarantine = await archive.root.openChildAsync('quarantine');
+    journal = await archive.root.openChildAsync('journal');
+    await archive.root.assertPrivate();
+    await quarantine.assertPrivate();
+    await journal.assertPrivate();
+    const layout = { archive: archive.root, quarantine, journal };
+
+    // Validate the authoritative archive before taking the writer marker.
+    // verify() obtains a reader lease, so it must not run inside the writer
+    // critical section. No IPC listener exists yet and the service UID is
+    // the only untrusted-process-excluded archive principal.
+    const verified = await archive.verify();
+    const state = await withNativeWriterLock(archive.root, async () => {
       let observed = await replay(layout);
       if (observed.status === 'moved_uncommitted') {
-        const verified = await archive.verify();
         const expectedGeneration = observed.records[0].manifestGeneration;
         if (verified.generation !== expectedGeneration) {
           return { ...observed, status: 'manifest_generation_mismatch', cleanupEnabled: false };
@@ -43,7 +50,6 @@ async function prepareArchive({ native, rootPath }) {
         observed = await recover(layout);
       }
       if (observed.status === 'moved' || observed.status === 'empty') {
-        const verified = await archive.verify();
         if (observed.records?.length &&
             verified.generation !== observed.records[0].manifestGeneration) {
           return { ...observed, status: 'manifest_generation_mismatch', cleanupEnabled: false };
@@ -52,14 +58,14 @@ async function prepareArchive({ native, rootPath }) {
       }
       return { status: observed.status, cleanupEnabled: false };
     });
+    return { archive, quarantine, journal, state,
+      readOnly: state.status !== 'empty' && state.status !== 'moved' };
   } catch (error) {
-    try { await journal.closeAsync(); } catch {}
-    try { await quarantine.closeAsync(); } catch {}
+    try { await journal?.closeAsync(); } catch {}
+    try { await quarantine?.closeAsync(); } catch {}
     try { await archive.root.closeAsync(); } catch {}
     throw error;
   }
-
-  return { archive, quarantine, journal, state, readOnly: state.status !== 'empty' && state.status !== 'moved' };
 }
 
 function safeResponse(socket, response) {
