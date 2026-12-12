@@ -739,6 +739,8 @@ export function readVerifiedBackupState<T>(
 
   const archivePath = path.join(backupDir, manifest.archive_filename);
   let archiveFd: number | null = null;
+  let loaded: { state: T; report: BackupVerificationReport } | null = null;
+  let closeFailed = false;
   try {
     // Pin one opened archive object for the complete size/hash/decompress read.
     // O_NOFOLLOW is used where the host exposes it; descriptor-relative parent
@@ -768,10 +770,19 @@ export function readVerifiedBackupState<T>(
 
     const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
     if (!validateState(parsed)) return null;
-    return { state: parsed, report };
+    loaded = { state: parsed, report };
+  } catch {
+    loaded = null;
   } finally {
-    if (archiveFd !== null) fs.closeSync(archiveFd);
+    if (archiveFd !== null) {
+      try {
+        fs.closeSync(archiveFd);
+      } catch {
+        closeFailed = true;
+      }
+    }
   }
+  return closeFailed ? null : loaded;
 }
 
 export function recoverStateFromBackups<T>(params: {
