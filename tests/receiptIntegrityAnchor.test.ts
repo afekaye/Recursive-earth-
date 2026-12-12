@@ -52,6 +52,17 @@ test("manifest authentication is stable across object key ordering", async () =>
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("canonical hashing preserves own properties named __proto__", async () => {
+  const f = await fixture();
+  try {
+    const firstPayload = JSON.parse('{"generation":1,"__proto__":"first"}');
+    const secondPayload = JSON.parse('{"generation":1,"__proto__":"second"}');
+    const first = await sealNextManifest(firstPayload, f.trustDir);
+    const second = await sealNextManifest(secondPayload, f.trustDir);
+    assert.notEqual(first.integrity.manifestDigest, second.integrity.manifestDigest);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("non-JSON values cannot be sealed into an authenticated manifest", async () => {
   const f = await fixture();
   try {
