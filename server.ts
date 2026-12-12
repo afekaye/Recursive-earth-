@@ -478,7 +478,7 @@ async function startServer() {
         return;
       }
       if (result.persistenceFailed) {
-        res.status(409).json({
+        res.status(503).json({
           error: 'Owner claim credentials were not committed to durable storage.',
           owner_claim_persisted: false,
           security_incident_persisted: true,
