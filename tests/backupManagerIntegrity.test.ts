@@ -7,7 +7,9 @@ import test from 'node:test';
 import {
   atomicWriteFile,
   createBackupBundle,
+  readVerifiedBackupState,
   MAX_BACKUP_PLAINTEXT_BYTES,
+  MAX_BACKUP_MANIFEST_BYTES,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
@@ -42,6 +44,206 @@ function isolatedBackupState() {
   const backupDir = path.join(backupRoot, 'local');
   return { root, state, backupDir };
 }
+
+test('AT-24D: verified backup read rechecks archive bytes through one pinned descriptor', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'post-verification replacement guard',
+    });
+    const originalRead = fs.readFileSync;
+    let descriptorRead = false;
+    try {
+      (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = ((pathOrFd: number | fs.PathLike, ...args: unknown[]) => {
+        if (typeof pathOrFd === 'number') {
+          descriptorRead = true;
+          const error = new Error('Injected descriptor content replacement') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return (originalRead as (...inner: unknown[]) => Buffer | string)(pathOrFd, ...args);
+      }) as typeof fs.readFileSync;
+
+      const loaded = readVerifiedBackupState(
+        manifest.id,
+        fixture.backupDir,
+        (value): value is unknown => value !== null && typeof value === 'object'
+      );
+      assert.equal(descriptorRead, true, 'archive must be reopened through one pinned descriptor');
+      assert.equal(loaded, null, 'unreadable descriptor content must never be returned as restored state');
+    } finally {
+      (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = originalRead;
+    }
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24E: archive path replacement after descriptor open cannot change the verified bytes returned', () => {
+  const fixture = isolatedBackupState();
+  const originalRead = fs.readFileSync;
+  const originalOpen = fs.openSync;
+  const originalRename = fs.renameSync;
+  const originalWrite = fs.writeFileSync;
+  let archiveFd: number | null = null;
+  let archiveOpenCount = 0;
+  let replaced = false;
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'pinned descriptor replacement race',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((filePath: fs.PathLike, ...args: unknown[]) => {
+      const fd = (originalOpen as (...inner: unknown[]) => number)(filePath, ...args);
+      if (String(filePath) === archivePath) {
+        archiveOpenCount += 1;
+        // The verifier opens the archive first; pin the second open used by recovery.
+        if (archiveOpenCount === 2) archiveFd = fd;
+      }
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = ((pathOrFd: number | fs.PathLike, ...args: unknown[]) => {
+      if (typeof pathOrFd === 'number' && pathOrFd === archiveFd && !replaced) {
+        replaced = true;
+        const displacedPath = archivePath + '.displaced';
+        originalRename(archivePath, displacedPath);
+        originalWrite(archivePath, Buffer.from('attacker-controlled replacement'));
+      }
+      return (originalRead as (...inner: unknown[]) => Buffer | string)(pathOrFd, ...args);
+    }) as typeof fs.readFileSync;
+
+    const loaded = readVerifiedBackupState(
+      manifest.id,
+      fixture.backupDir,
+      (value): value is unknown => value !== null && typeof value === 'object'
+    );
+    assert.equal(replaced, true, 'the replacement must occur while reading the recovery descriptor');
+    assert.ok(loaded, 'the already-open descriptor must continue reading the verified original file');
+    assert.deepEqual(loaded.state, fixture.state);
+  } finally {
+    (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = originalRead;
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    (fs as unknown as { writeFileSync: typeof fs.writeFileSync }).writeFileSync = originalWrite;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24F: archive descriptor close failure prevents returning restored state', () => {
+  const fixture = isolatedBackupState();
+  const originalOpen = fs.openSync;
+  const originalClose = fs.closeSync;
+  let archiveFd: number | null = null;
+  let archiveOpenCount = 0;
+  let injected = false;
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'descriptor close failure',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((filePath: fs.PathLike, ...args: unknown[]) => {
+      const fd = (originalOpen as (...inner: unknown[]) => number)(filePath, ...args);
+      if (String(filePath) === archivePath) {
+        archiveOpenCount += 1;
+        // The verifier opens the archive internally first; capture only the
+        // second open, performed by readVerifiedBackupState itself.
+        if (archiveOpenCount === 2) archiveFd = fd;
+      }
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = ((fd: number) => {
+      if (archiveFd !== null && fd === archiveFd && !injected) {
+        injected = true;
+        originalClose(fd);
+        const error = new Error('Injected pinned archive descriptor close failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalClose(fd);
+    }) as typeof fs.closeSync;
+
+    const loaded = readVerifiedBackupState(
+      manifest.id,
+      fixture.backupDir,
+      (value): value is unknown => value !== null && typeof value === 'object'
+    );
+    assert.equal(injected, true);
+    assert.equal(loaded, null, 'close failure must fail closed even after successful verification');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24G: oversized backup manifest is rejected before unbounded read or parse', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'manifest byte bound',
+    });
+    const manifestPath = path.join(fixture.backupDir, manifest.id + '.manifest.json');
+    fs.writeFileSync(manifestPath, Buffer.alloc(MAX_BACKUP_MANIFEST_BYTES + 1, 0x20));
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.manifest_ok, false);
+    assert.ok(report.errors.some(error => error.includes('exceeds configured byte limit')));
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-24H: manifest and archive verification reject symlink leaf files on supported hosts', t => {
+  if (!(fs.constants.O_NOFOLLOW && process.platform !== 'win32')) {
+    t.skip('O_NOFOLLOW is not available on this host');
+    return;
+  }
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'symlink leaf rejection',
+    });
+    const manifestPath = path.join(fixture.backupDir, manifest.id + '.manifest.json');
+    const savedManifestPath = manifestPath + '.saved';
+    fs.renameSync(manifestPath, savedManifestPath);
+    fs.symlinkSync(savedManifestPath, manifestPath);
+    const manifestReport = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(manifestReport.valid_and_recoverable, false);
+    assert.equal(manifestReport.manifest_ok, false);
+    fs.unlinkSync(manifestPath);
+    fs.renameSync(savedManifestPath, manifestPath);
+
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    const savedArchivePath = archivePath + '.saved';
+    fs.renameSync(archivePath, savedArchivePath);
+    fs.symlinkSync(savedArchivePath, archivePath);
+    const archiveReport = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(archiveReport.valid_and_recoverable, false);
+    assert.ok(archiveReport.errors.some(error => error.includes('Archive read failed')));
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
 
 test('AT-25: newly published backup is read back and independently verified before return', () => {
   const fixture = isolatedBackupState();

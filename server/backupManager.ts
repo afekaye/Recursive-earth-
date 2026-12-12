@@ -27,9 +27,44 @@ const MAX_MANUAL_BACKUPS = 50;
 const MAX_PREOP_BACKUPS = 80;
 export const MAX_BACKUP_COMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
+export const MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+
+/**
+ * Read one bounded regular file through a single opened file descriptor.
+ * O_NOFOLLOW rejects a symlink leaf where supported. The descriptor pins the
+ * opened file object across the read; parent-directory substitution remains
+ * outside this helper's guarantee.
+ */
+export function readBoundedRegularFile(filePath: string, maxBytes: number): Buffer {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new Error('Invalid bounded-file byte limit.');
+  }
+  let fd: number | null = null;
+  try {
+    const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      throw new Error('Bounded file is not a regular file.');
+    }
+    if (before.size > maxBytes) {
+      throw new Error('Bounded file exceeds configured byte limit (' + before.size + ' > ' + maxBytes + ').');
+    }
+    const bytes = fs.readFileSync(fd);
+    const after = fs.fstatSync(fd);
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino ||
+        after.size !== before.size || bytes.length !== before.size || bytes.length > maxBytes) {
+      throw new Error('Bounded file changed during descriptor read.');
+    }
+    return bytes;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
 }
 
 export function hashFileSha256Sync(filePath: string): string {
@@ -401,7 +436,7 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
     if (!name.endsWith('.manifest.json')) continue;
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(path.join(backupDir, name), 'utf-8')
+        readBoundedRegularFile(path.join(backupDir, name), MAX_BACKUP_MANIFEST_BYTES).toString('utf-8')
       ) as BackupManifest;
       if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
         manifests.push(parsed);
@@ -460,7 +495,7 @@ export function verifyBackupRestorability(
     if (!fs.existsSync(manifestPath)) {
       throw new Error('Manifest sidecar file does not exist.');
     }
-    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    const parsedManifest = JSON.parse(readBoundedRegularFile(manifestPath, MAX_BACKUP_MANIFEST_BYTES).toString('utf-8')) as BackupManifest;
     if (
       !parsedManifest ||
       parsedManifest.id !== backupId ||
@@ -511,7 +546,13 @@ export function verifyBackupRestorability(
         errors.push(msg);
         checks.push({ name: 'archive_size_limit', passed: false, detail: msg });
       } else {
-        gzBuf = fs.readFileSync(archivePath);
+        try {
+          gzBuf = readBoundedRegularFile(archivePath, MAX_BACKUP_COMPRESSED_BYTES);
+        } catch (err) {
+          const msg = 'Archive read failed: ' + (err instanceof Error ? err.message : 'unknown read error');
+          errors.push(msg);
+          checks.push({ name: 'archive_read', passed: false, detail: msg });
+        }
       }
       const actualArchiveSha = gzBuf ? sha256Hex(gzBuf) : '';
       if (gzBuf && actualArchiveSha === manifest.archive_sha256) {
@@ -716,13 +757,73 @@ export function readVerifiedBackupState<T>(
   validateState: (obj: unknown) => obj is T
 ): { state: T; report: BackupVerificationReport } | null {
   const report = verifyBackupRestorability(backupId, backupDir);
-  if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  if (!report.valid_and_recoverable || !SAFE_BACKUP_ID_REGEX.test(backupId)) return null;
+
+  const manifestPath = path.join(backupDir, backupId + '.manifest.json');
+  const manifest = JSON.parse(readBoundedRegularFile(manifestPath, MAX_BACKUP_MANIFEST_BYTES).toString('utf-8')) as BackupManifest;
+  if (
+    !manifest ||
+    manifest.id !== backupId ||
+    typeof manifest.archive_filename !== 'string' ||
+    path.basename(manifest.archive_filename) !== manifest.archive_filename ||
+    !Number.isSafeInteger(manifest.raw_bytes) ||
+    manifest.raw_bytes < 0 ||
+    manifest.raw_bytes > MAX_BACKUP_PLAINTEXT_BYTES ||
+    !Number.isSafeInteger(manifest.compressed_bytes) ||
+    manifest.compressed_bytes < 0 ||
+    manifest.compressed_bytes > MAX_BACKUP_COMPRESSED_BYTES ||
+    typeof manifest.archive_sha256 !== 'string' ||
+    typeof manifest.state_sha256 !== 'string'
+  ) {
+    return null;
+  }
+
+  const archivePath = path.join(backupDir, manifest.archive_filename);
+  let archiveFd: number | null = null;
+  let loaded: { state: T; report: BackupVerificationReport } | null = null;
+  let closeFailed = false;
+  try {
+    // Pin one opened archive object for the complete size/hash/decompress read.
+    // O_NOFOLLOW is used where the host exposes it; descriptor-relative parent
+    // traversal remains a separate hardening requirement.
+    const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+    archiveFd = fs.openSync(archivePath, fs.constants.O_RDONLY | noFollow);
+    const before = fs.fstatSync(archiveFd);
+    if (!before.isFile() || before.size > MAX_BACKUP_COMPRESSED_BYTES ||
+        before.size !== manifest.compressed_bytes) {
+      return null;
+    }
+
+    const gzBuf = fs.readFileSync(archiveFd);
+    const after = fs.fstatSync(archiveFd);
+    if (!after.isFile() || after.size !== before.size || gzBuf.length !== before.size) {
+      return null;
+    }
+    if (sha256Hex(gzBuf) !== manifest.archive_sha256) return null;
+
+    const rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+    if (
+      rawBuf.length !== manifest.raw_bytes ||
+      sha256Hex(rawBuf) !== manifest.state_sha256
+    ) {
+      return null;
+    }
+
+    const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
+    if (!validateState(parsed)) return null;
+    loaded = { state: parsed, report };
+  } catch {
+    loaded = null;
+  } finally {
+    if (archiveFd !== null) {
+      try {
+        fs.closeSync(archiveFd);
+      } catch {
+        closeFailed = true;
+      }
+    }
+  }
+  return closeFailed ? null : loaded;
 }
 
 export function recoverStateFromBackups<T>(params: {
