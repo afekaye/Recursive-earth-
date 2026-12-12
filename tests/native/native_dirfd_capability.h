@@ -13,6 +13,8 @@ typedef struct re_file re_file;
 /* Returns 0 or an errno value. All descriptors remain private to this API. */
 int re_dir_open_trusted(const char *absolute_path, re_dir **out);
 int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
+/* Require a service-private directory owned by the effective UID with no group/other access. */
+int re_dir_assert_private(re_dir *dir);
 int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
 int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
 int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
