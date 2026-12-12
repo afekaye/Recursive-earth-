@@ -64,7 +64,7 @@ int main(void) {
   check(re_file_destroy(file), "destroy replacement");
   check(re_dir_publish(dir, "replacement.tmp", "published.dat", 0), "atomic replace publication");
 
-  check(re_dir_open_read(dir, "published.dat", &file), "open published file");
+  char **listed = NULL; size_t listed_count = 0;\n  check(re_dir_list(dir, &listed, &listed_count), "descriptor-backed directory listing");\n  int saw_published = 0, saw_sub = 0;\n  for (size_t i = 0; i < listed_count; ++i) { if (!strcmp(listed[i], "published.dat")) saw_published = 1; if (!strcmp(listed[i], "sub")) saw_sub = 1; }\n  re_dir_list_free(listed, listed_count);\n  if (!saw_published || !saw_sub) fail("directory listing omitted expected entries", EIO);\n\n  check(re_dir_open_read(dir, "published.dat", &file), "open published file");
   char buffer[64] = {0};
   size_t count = 0;
   check(re_file_read(file, buffer, sizeof(buffer), &count), "read published file");
