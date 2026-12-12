@@ -87,9 +87,6 @@ function verifyOwnerCapability(capability, publicKeyInput, expected, nowMs = Dat
       expiresAt <= issuedAt || expiresAt - issuedAt > 60_000) {
     fail('owner_capability_expired_or_invalid_time');
   }
-  for (const key of ['operation', 'storageDomain', 'archiveId', 'expectedGeneration', 'expectedManifestSha256']) {
-    if (payload[key] !== expected[key]) fail('owner_capability_scope_mismatch');
-  }
   if (typeof capability.signature !== 'string' ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(capability.signature)) {
     fail('owner_capability_invalid_signature');
@@ -101,6 +98,9 @@ function verifyOwnerCapability(capability, publicKeyInput, expected, nowMs = Dat
   if (signature.toString('base64') !== capability.signature ||
       !crypto.verify(null, Buffer.from(canonicalPayload(payload)), publicKey, signature)) {
     fail('owner_capability_invalid_signature');
+  }
+  for (const key of ['operation', 'storageDomain', 'archiveId', 'expectedGeneration', 'expectedManifestSha256']) {
+    if (payload[key] !== expected[key]) fail('owner_capability_scope_mismatch');
   }
   return payload;
 }
