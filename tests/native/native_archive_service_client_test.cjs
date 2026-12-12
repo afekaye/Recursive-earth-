@@ -35,10 +35,8 @@ async function main() {
     assert.equal(health.recovery, 'empty');
     assert.equal(health.cleanupEnabled, false);
 
-    const verified = await request(frame('20000000-0000-4000-8000-000000000002', 'verify'));
-    assert.equal(verified.ok, true);
-    assert.equal(verified.generation, 0);
-    assert.equal(verified.cleanupEnabled, false);
+    const verifyOperation = await request(frame('20000000-0000-4000-8000-000000000002', 'verify'));
+    assert.equal(verifyOperation.error, 'invalid_request_shape');
 
     const duplicateFields = await request('{"version":1,"version":1,"id":"20000000-0000-4000-8000-000000000003","op":"health"}');
     assert.equal(duplicateFields.error, 'invalid_request_shape');
