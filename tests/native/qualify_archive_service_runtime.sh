@@ -5,8 +5,10 @@ repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
 suffix="$$"
 service_user="rearcsvc${suffix}"
 client_user="rearccli$suffix"
+unauthorized_user="rearcunauth$suffix"
 service_created=0
 client_created=0
+unauthorized_created=0
 test_root="$(mktemp -d /tmp/re-archive-service-runtime-XXXXXX)"
 archive_dir="$test_root/archive"
 runtime_dir="$test_root/runtime"
@@ -26,6 +28,7 @@ cleanup() {
   if [[ -n "$pid" ]]; then sudo kill -TERM "$pid" >/dev/null 2>&1 || true; fi
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
   if [[ "$client_created" == "1" ]]; then sudo userdel "$client_user" >/dev/null 2>&1 || true; fi
+  if [[ "$unauthorized_created" == "1" ]]; then sudo userdel "$unauthorized_user" >/dev/null 2>&1 || true; fi
   sudo rm -rf -- "$test_root"
   rm -f -- "$service_log"
 }
@@ -50,6 +53,8 @@ service_created=1
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$client_user"
 client_created=1
 sudo usermod -a -G "$client_user" "$service_user"
+sudo useradd --system --no-create-home --groups "$client_user" --shell /usr/sbin/nologin "$unauthorized_user"
+unauthorized_created=1
 service_uid="$(id -u "$service_user")"
 client_uid="$(id -u "$client_user")"
 client_gid="$(id -g "$client_user")"
@@ -101,7 +106,7 @@ stop_service() {
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_client_test.cjs" authorized
-RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
+sudo -u "$unauthorized_user" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
 if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; then
   echo "FAIL: IPC client UID can read service-private archive state." >&2; exit 1
 fi
