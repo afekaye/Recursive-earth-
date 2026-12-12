@@ -396,3 +396,15 @@ The first exact-head CI run for PR #193 (`48996149845`, run #1504) failed. The f
 - Exact-head Actions for the corrected SHA have not yet been returned; do not claim the correction is verified until a fresh run passes.
 
 This is an example of why the integration lane checks the complete combined test suite rather than relying only on the newly added test file.
+
+## 19. PR #193 corrected-head verification — 12 December 2026, 16:16 WAT
+
+The corrected PR #193 head `b640b50aa1d1fc3c5d81d7b13bd33e42b0495ce8` passed exact-head Actions run #1506 (`48996311889`):
+- Persistence and authorization tests — passed.
+- Server/test TypeScript validation — passed.
+- Canonical application/server TypeScript validation — passed.
+- Production build — passed.
+
+The preceding run #1504 failure remains recorded as a real failed attempt caused by the stale legacy test import; it is not counted as a pass. The corrected head now uses the stable Auth UUID + verified `session_id` key in both implementation and regression tests.
+
+PR #193 remains Draft/open/unmerged. The live canonical identity resolver RPC remains absent; this branch deliberately fails closed for direct Supabase JWT auth until that separate server-only migration and integration test is approved. No SQL or live Supabase change was made.
