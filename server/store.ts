@@ -2668,7 +2668,9 @@ export class RecursiveEarthStore {
     if (!owner) {
       return { ok: false, error: 'Owner profile record not found.' };
     }
-    this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword');
+    if (!this.createPreOperationBackup('pre_owner_claim', owner.email, 'claimOwnerPassword')) {
+      return { ok: false, error: 'Owner claim aborted because the mandatory pre-operation safety backup could not be created. No credentials were changed.' };
+    }
     owner.password_hash = hashSecret(password);
     owner.updated_at = new Date().toISOString();
     this.state.owner_claimed = true;
@@ -2964,11 +2966,13 @@ export class RecursiveEarthStore {
       }
     }
 
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_user_governance',
       actor.email,
       `updateUserGovernance(${target.email})`
-    );
+    )) {
+      return { ok: false, error: 'User governance update aborted because the mandatory pre-operation safety backup could not be created. No user settings were changed.' };
+    }
     if (updates.role && target.role !== 'owner') {
       target.role = updates.role;
     }
