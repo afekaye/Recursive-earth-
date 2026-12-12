@@ -582,9 +582,17 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (!req.sessionId || !store.revokeSession(req.sessionId)) {
-      res.status(409).json({
-        error: 'Logout could not be committed to durable session-revocation storage. The session remains active; please retry.',
+    if (!req.sessionId) {
+      res.status(409).json({ error: 'Authenticated session identifier is unavailable.' });
+      return;
+    }
+    const revocation = store.revokeSessionWithOutcome(req.sessionId);
+    if (!revocation.ok) {
+      res.status(revocation.persistenceFailed ? 503 : 409).json({
+        error: revocation.persistenceFailed
+          ? 'Logout could not be committed to durable session-revocation storage. The session remains active; please retry.'
+          : 'Session revocation was not applied.',
+        session_revocation_persisted: false,
       });
       return;
     }
