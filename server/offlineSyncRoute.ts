@@ -1,4 +1,3 @@
-import type { Response } from 'express';
 import type { EcosystemUser, OfflineMutation } from '../src/types/recursiveEarth.ts';
 import type { RecursiveEarthStore } from './store.ts';
 
