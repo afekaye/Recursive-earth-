@@ -5,8 +5,30 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
+const { createRun, mergeRuns } = require('../helpers/nativeReceiptExternalSort.cjs');
 
 async function main() {
+  // An exclusive-create collision is an object owned by somebody else.
+  // Failure cleanup must never unlink that pre-existing name.
+  const attemptedDeletes = [];
+  const collisionRoot = {
+    async createExclusiveAsync(name) {
+      assert.equal(name, 'verify-run-collision.tmp');
+      const error = new Error('already exists');
+      error.code = 'EEXIST';
+      throw error;
+    },
+    async unlinkAsync(name) { attemptedDeletes.push(name); }
+  };
+  await assert.rejects(
+    () => createRun(collisionRoot, [['collision-id', 'identity']], () => 'verify-run-collision.tmp'),
+    error => error.code === 'EEXIST'
+  );
+  await assert.rejects(
+    () => mergeRuns(collisionRoot, 'left.tmp', 'right.tmp', () => 'verify-run-collision.tmp'),
+    error => error.code === 'EEXIST'
+  );
+  assert.deepEqual(attemptedDeletes, [], 'exclusive-create collision must never unlink a pre-existing object');
   const addonPath = process.env.NATIVE_DIRFD_ADDON;
   if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
   const native = require(addonPath);
