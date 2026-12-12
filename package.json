@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "tsx --test ws1_ws2_hardening.test.ts game-sector-authorization.test.ts tests/offlineSyncPersistence.test.ts tests/desktopWindowActions.test.ts tests/desktop-module-governance.test.ts tests/sectorCatalogue.test.ts tests/supabaseMigrationContract.test.ts tests/desktopRegistryAccess.test.ts tests/descendantAccessPolicy.test.ts tests/reverseEngineeringAccess.test.ts tests/dualEcosystemSnapshotAccess.test.ts tests/gameSectorAccess.test.ts tests/economyAndAtomicAccess.test.ts tests/roleCapabilityAccess.test.ts",
+    "test": "tsx --test ws1_ws2_hardening.test.ts game-sector-authorization.test.ts tests/offlineSyncServerContract.test.ts tests/offlineSyncPersistence.test.ts tests/desktopWindowActions.test.ts tests/desktop-module-governance.test.ts tests/sectorCatalogue.test.ts tests/supabaseMigrationContract.test.ts tests/desktopRegistryAccess.test.ts tests/descendantAccessPolicy.test.ts tests/reverseEngineeringAccess.test.ts tests/dualEcosystemSnapshotAccess.test.ts tests/gameSectorAccess.test.ts tests/economyAndAtomicAccess.test.ts tests/roleCapabilityAccess.test.ts",
     "lint": "tsc --noEmit -p tsconfig.project.json",
     "lint:server": "tsc --noEmit -p tsconfig.server.json",
     "typecheck:server": "tsc --noEmit -p tsconfig.server.json",

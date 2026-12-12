@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { sendOfflineSyncReconcileResponse } from './server/offlineSyncRoute.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -1426,8 +1427,7 @@ async function startServer() {
       return;
     }
 
-    const out = store.reconcileOfflineMutations(mutations, user);
-    res.json(out);
+    sendOfflineSyncReconcileResponse(store, mutations, user, res);
   });
 
   // ---------------------------------------------------------------------------
