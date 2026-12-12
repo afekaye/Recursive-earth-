@@ -1,6 +1,7 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { withReceiptWriterLock } from "./receiptWriterLock.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const canonical = value => JSON.stringify(value);
@@ -35,7 +36,7 @@ function safeEqualHex(a, b) {
 
 async function persistAnchor(dir, state) {
   const target = anchorPath(dir);
-  const temp = path.join(dir, `.monotonic-state.${process.pid}.${Date.now()}.tmp`);
+  const temp = path.join(dir, `.monotonic-state.${randomUUID()}.tmp`);
   const handle = await open(temp, "wx", 0o600);
   try {
     await handle.writeFile(canonical(state));
@@ -97,6 +98,7 @@ export async function sealNextManifest(payload, trustDir) {
 }
 
 export async function verifyAndAdvanceAnchor(envelope, trustDir) {
+  return withReceiptWriterLock(trustDir, async () => {
   const { key, state } = await readTrust(trustDir);
   const payload = envelope?.payload;
   const integrity = envelope?.integrity;
@@ -134,4 +136,5 @@ export async function verifyAndAdvanceAnchor(envelope, trustDir) {
     manifestDigest
   });
   return { status: "anchor_advanced", generation: payload.generation };
+  });
 }
