@@ -114,13 +114,13 @@ int main(void) {
 cleanup:
   if (filefd >= 0) close(filefd);
   if (dirfd >= 0) {
+    unlinkat(dirfd, "staged.tmp", 0);
     unlinkat(dirfd, "published.dat", 0);
     unlinkat(dirfd, "link-leaf", 0);
     unlinkat(dirfd, "after-substitution.dat", 0);
     close(dirfd);
   }
   if (rootfd >= 0) close(rootfd);
-  unlink(displaced[0] ? displaced : "/nonexistent");
   unlink(archive);
   rmdir(displaced);
   rmdir(archive);
