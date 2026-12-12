@@ -227,4 +227,23 @@ Qualification limits remain: this is a Linux/procfs-specific test helper, not a 
 
 - `PINNED-FS-04` exercises the actual test-only `openPinnedDirectory` adapter using a pre-existing symlink in an ancestor component. It confirms the adapter follows that ancestor while opening the final archive directory, then pins the resolved target. The final-component `O_NOFOLLOW` check therefore does not establish that the entire supplied path chain was trusted.
 - This is an expected limitation test, not a mitigation claim. A future portable implementation must establish the trusted root/ancestor chain from a trusted directory handle and traverse each component without following symlinks; otherwise the caller must supply a path whose ancestors are already trusted.
-- Added at commit `bf151e2de54cc8c1420c59006bd0230e781e44d6`. Exact-head CI is pending; do not count this case as verified until the run completes.
+- Added at commit `bf151e2de54cc8c1420c59006bd0230e781e44d6`. Exact-head verification for commit `4303872b9ab3db19f6c79d2cd979234dd387b40b`, Actions run [#48971888480](https://github.com/afekaye/Recursive-earth-/actions/runs/48971888480): 288 passed, 0 failed, 0 skipped; all four CI jobs passed.
+
+
+## 0E. Pinned archive filesystem lifecycle adapter — 2026-12-12
+
+A separate test-only adapter prototype now exercises the operations needed by the archive against a single pinned directory descriptor:
+
+- Open and identity-check the archive directory (lstat then open with O_DIRECTORY and O_NOFOLLOW, followed by fstat device/inode comparison).
+- Resolve each child as one validated basename only; reject traversal, separators, absolute paths, empty names, and dot components.
+- Open regular files with leaf O_NOFOLLOW and pre-open/post-open identity comparison.
+- Create files exclusively, create child directories, enumerate the pinned directory, rename between two children of that same pinned directory, unlink a single child, and sync the opened directory handle.
+- Fail closed off Linux or when /proc/self/fd is unavailable; operations after descriptor close fail closed.
+
+Deterministic tests replace the archive pathname with a symlink after the directory descriptor has been opened, then prove that reads, creates, atomic same-directory replacement, enumeration, unlink, and directory sync remain anchored to the original directory. A separate test proves traversal names and symlink leaves are rejected. The original outside sentinel remains unchanged.
+
+Exact-head verification for commit 4303872b9ab3db19f6c79d2cd979234dd387b40b, Actions run [#48971888480](https://github.com/afekaye/Recursive-earth-/actions/runs/48971888480):
+- **288 passed, 0 failed, 0 skipped**.
+- All four CI jobs passed: persistence/authorization tests, production build, server/test TypeScript validation, and canonical application/server TypeScript validation.
+
+This adapter is a qualification prototype only. It is not integrated into SyntheticReceiptArchive and is not imported by production. It pins only the directory object after opening it; the path's ancestor chain remains a trust assumption. PINNED-FS-04 explicitly demonstrates that an existing symlink in an ancestor component is followed before the final directory is pinned. It does not provide portable openat/directory-capability semantics, no-replace rename, cross-directory atomic rename, or a complete defense against hostile mutation of child entries. Same-directory rename uses the platform's ordinary rename semantics and may replace an existing destination. Directory sync() success on this CI filesystem is not proof of power-loss durability on all devices or filesystems. The archive's current operations have not yet been migrated to this adapter, so the archive as a whole remains unqualified against parent-directory substitution.
