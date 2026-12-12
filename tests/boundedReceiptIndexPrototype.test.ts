@@ -727,7 +727,7 @@ test("BRI-20: tampered ID bytes are rejected by index decoding", async () => {
     await f.index.compact();
     const p = path.join(f.dir, "receipt-index.bin");
     const bytes = await readFile(p);
-    bytes[34] = bytes[34] ^ 1;
+    bytes[HEADER_BYTES + 34] = bytes[HEADER_BYTES + 34] ^ 1;
     await writeFile(p, bytes);
     await assert.rejects(f.index.lookup("tamper-id"), /index_id_hash_mismatch|index_id_encoding_invalid/);
   } finally { await f.close(); }
@@ -741,7 +741,7 @@ test("BRI-21: invalid ID length and non-zero ID padding are rejected", async t =
       await f.index.compact();
       const p = path.join(f.dir, "receipt-index.bin");
       const bytes = await readFile(p);
-      bytes.writeUInt16BE(257, 32);
+      bytes.writeUInt16BE(257, HEADER_BYTES + 32);
       await writeFile(p, bytes);
       await assert.rejects(f.index.lookup("bad-length"), /index_id_length_invalid/);
     } finally { await f.close(); }
@@ -753,7 +753,7 @@ test("BRI-21: invalid ID length and non-zero ID padding are rejected", async t =
       await f.index.compact();
       const p = path.join(f.dir, "receipt-index.bin");
       const bytes = await readFile(p);
-      bytes[34 + Buffer.byteLength("pad")] = 1;
+      bytes[HEADER_BYTES + 34 + Buffer.byteLength("pad")] = 1;
       await writeFile(p, bytes);
       await assert.rejects(f.index.lookup("pad"), /index_id_padding_invalid/);
     } finally { await f.close(); }
