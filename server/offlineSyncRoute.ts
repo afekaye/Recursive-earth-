@@ -9,7 +9,7 @@ export function sendOfflineSyncReconcileResponse(
   store: Pick<RecursiveEarthStore, 'reconcileOfflineMutations'>,
   mutations: OfflineMutation[],
   actor: EcosystemUser,
-  response: Pick<Response, 'status' | 'json'>
+  response: { status(code: number): { json(body: unknown): unknown } }
 ): void {
   const result = store.reconcileOfflineMutations(mutations, actor);
   response.status(result.persistence_failed ? 409 : 200).json(result);
