@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { sendOfflineSyncReconcileResponse } from './server/offlineSyncRoute.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -1426,11 +1427,7 @@ async function startServer() {
       return;
     }
 
-    const out = store.reconcileOfflineMutations(mutations, user);
-    // HTTP 409 is reserved for batches where at least one otherwise-authorized
-    // mutation could not be durably committed. The structured body preserves
-    // per-item acknowledgements so the client can clear committed items only.
-    res.status(out.persistence_failed ? 409 : 200).json(out);
+    sendOfflineSyncReconcileResponse(store, mutations, user, res);
   });
 
   // ---------------------------------------------------------------------------
