@@ -21,7 +21,7 @@ type Receipt = {
 };
 type SegmentRef = { file: string; sha256: string };
 type Manifest = { version: 1; generation: number; segments: SegmentRef[] };
-type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename";
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "diskFullDuringSegmentWrite";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -152,6 +152,9 @@ class SyntheticReceiptArchive {
       this.options.fault?.("beforeSegmentRename");
       await rename(temp, finalPath);
       this.options.fault?.("afterSegmentRename");
+      this.options.fault?.("beforeSegmentDirectorySync");
+      await this.syncDirectory();
+      this.options.fault?.("afterSegmentDirectorySync");
       const next: Manifest = {
         version: 1,
         generation: manifest.generation + 1,
@@ -175,6 +178,9 @@ class SyntheticReceiptArchive {
       this.options.fault?.("beforeSegmentRename");
       await rename(temp, path.join(this.dir, file));
       this.options.fault?.("afterSegmentRename");
+      this.options.fault?.("beforeSegmentDirectorySync");
+      await this.syncDirectory();
+      this.options.fault?.("afterSegmentDirectorySync");
       await this.publishManifest({
         version: 1,
         generation: manifest.generation + 1,
@@ -188,6 +194,7 @@ class SyntheticReceiptArchive {
     const handle = await open(file, "wx");
     try {
       if (kind === "segment" && this.options.fault) {
+        this.options.fault("diskFullDuringSegmentWrite");
         await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
         this.options.fault("afterSegmentPartialWrite");
       } else if (kind === "manifest" && this.options.fault) {
@@ -201,13 +208,16 @@ class SyntheticReceiptArchive {
     } finally { await handle.close(); }
   }
 
-  private async publishManifest(manifest: Manifest) {
+  private async syncDirectory() {\n    const handle = await open(this.dir, "r");\n    try { await handle.sync(); } finally { await handle.close(); }\n  }\n\n  private async publishManifest(manifest: Manifest) {
     const bytes = Buffer.from(JSON.stringify(manifest));
     const temp = path.join(this.dir, `.manifest-${randomUUID()}.tmp`);
     await this.writeAndFlush(temp, bytes, "manifest");
     this.options.fault?.("beforeManifestRename");
     await rename(temp, this.manifestPath());
     this.options.fault?.("afterManifestRename");
+    this.options.fault?.("beforeManifestDirectorySync");
+    await this.syncDirectory();
+    this.options.fault?.("afterManifestDirectorySync");
     const reread = await readFile(this.manifestPath());
     if (!reread.equals(bytes)) throw new ArchiveIntegrityError("manifest_readback_mismatch");
     const parsed = JSON.parse(reread.toString("utf8")) as Manifest;
@@ -411,6 +421,47 @@ test("RAR-07: manifest rename failure preserves the previous generation", async 
     await assert.rejects(f.archive.append(makeReceipt("manifest-rename-1")), /manifest_rename_failed/);
     const restarted = new SyntheticReceiptArchive(f.dir);
     assert.equal(await restarted.lookup("manifest-rename-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-05: directory fsync failure after segment rename leaves an orphan", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentDirectorySync") throw new Error("segment_dir_fsync_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("segment-dir-sync-1")), /segment_dir_fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("segment-dir-sync-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-06: manifest directory fsync failure is not acknowledged and replay is safe", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeManifestDirectorySync") throw new Error("manifest_dir_fsync_failed"); } });
+  try {
+    const receipt = makeReceipt("manifest-dir-sync-1");
+    await assert.rejects(f.archive.append(receipt), /manifest_dir_fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    // The rename is visible in this process/filesystem, but durability is uncertain.
+    // Recovery must recognize either the committed record or a prior generation; it
+    // must never acknowledge a different transaction identity.
+    const found = await restarted.lookup(receipt.txId);
+    if (found) assert.deepEqual(found, receipt);
+    else assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-09: simulated ENOSPC during segment write leaves no committed receipt", async () => {
+  const f = await fixture({ fault: point => {
+    if (point === "diskFullDuringSegmentWrite") {
+      const error = new Error("ENOSPC: no space left on device");
+      Object.assign(error, { code: "ENOSPC" });
+      throw error;
+    }
+  } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("disk-full-1")), /ENOSPC/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("disk-full-1"), undefined);
     assert.equal((await restarted.verify()).generation, 0);
   } finally { await f.close(); }
 });
