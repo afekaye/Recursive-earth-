@@ -25,8 +25,8 @@ type SegmentRef = { file: string; sha256: string };
 type Manifest =
   | { version: 2; generation: number; segments: SegmentRef[] }
   | { version: 3; generation: number; segments: SegmentRef[]; baseSegmentCount: number };
-type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite";
-type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; fault?: (point: FaultPoint) => void };
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite" | "afterDuplicateRunFlush" | "beforeDuplicateMergeFlush" | "afterDuplicateMergeFlush";
+type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; maxDuplicateRunBytes?: number; duplicateMergeFanIn?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
@@ -36,9 +36,18 @@ const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
 const MAX_SEGMENT_RECORDS = 10_000;
 const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
+const MAX_DUPLICATE_RUN_RECORD_BYTES = MAX_RECEIPT_RECORD_BYTES + 256;
+const DEFAULT_DUPLICATE_RUN_BYTES = 1024 * 1024;
+const MAX_DUPLICATE_RUN_LEVELS = 32;
 const identity = (r: Receipt) => digest(JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
 ]));
+type DuplicateEntry = { txId: string; identity: string };
+const DUPLICATE_ENTRY_KEYS = ["txId", "identity"];
+const compareDuplicateEntries = (a: DuplicateEntry, b: DuplicateEntry) => {
+  const idOrder = Buffer.compare(Buffer.from(a.txId, "utf8"), Buffer.from(b.txId, "utf8"));
+  return idOrder || a.identity.localeCompare(b.identity);
+};
 const RECEIPT_KEYS = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
 const hasExactKeys = (value: unknown, expected: readonly string[]): value is Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -173,15 +182,24 @@ class SyntheticReceiptArchive {
   private readonly maxBytes: number;
   private readonly maxSegmentBytes: number;
   private readonly maxSegmentRecords: number;
+  private readonly maxDuplicateRunBytes: number;
+  private readonly duplicateMergeFanIn: number;
+  private duplicateStats = { maxBufferedBytes: 0, maxRetainedRunPaths: 0, maxMergeReaders: 0, runsCreated: 0, mergePasses: 0 };
 
   constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}) {
     this.maxEntries = options.cacheEntries ?? 64;
     this.maxBytes = options.cacheBytes ?? 64 * 1024;
     this.maxSegmentBytes = options.maxSegmentBytes ?? MAX_SEGMENT_BYTES;
     this.maxSegmentRecords = options.maxSegmentRecords ?? MAX_SEGMENT_RECORDS;
+    this.maxDuplicateRunBytes = options.maxDuplicateRunBytes ?? DEFAULT_DUPLICATE_RUN_BYTES;
+    this.duplicateMergeFanIn = options.duplicateMergeFanIn ?? 8;
     if (!Number.isSafeInteger(this.maxSegmentBytes) || this.maxSegmentBytes <= 0 ||
         !Number.isSafeInteger(this.maxSegmentRecords) || this.maxSegmentRecords <= 0) {
       throw new Error("archive_segment_limits_invalid");
+    }
+    if (!Number.isSafeInteger(this.maxDuplicateRunBytes) || this.maxDuplicateRunBytes < 256 ||
+        !Number.isSafeInteger(this.duplicateMergeFanIn) || this.duplicateMergeFanIn < 2 || this.duplicateMergeFanIn > 8) {
+      throw new Error("duplicate_validation_limits_invalid");
     }
   }
 
@@ -378,22 +396,194 @@ class SyntheticReceiptArchive {
     }
   }
 
-  // Exact duplicate detection deliberately rescans prior records: bounded memory, O(n²) worst-case CPU.
-  // Production should replace this scan with a qualified disk-backed exact index.
+  duplicateValidationStats() { return { ...this.duplicateStats }; }
+
+  private async *readDuplicateRun(file: string): AsyncGenerator<DuplicateEntry> {
+    const handle = await openRegularFileNoFollow(file);
+    let pending = Buffer.alloc(0);
+    let previous: DuplicateEntry | undefined;
+    const parse = (bytes: Buffer): DuplicateEntry => {
+      if (!bytes.length || bytes.length > MAX_DUPLICATE_RUN_RECORD_BYTES) {
+        throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+      }
+      let parsed: unknown;
+      try { parsed = parseJsonRejectingDuplicateKeys(bytes.toString("utf8")); }
+      catch { throw new ArchiveIntegrityError("duplicate_run_json_invalid"); }
+      if (!hasExactKeys(parsed, DUPLICATE_ENTRY_KEYS)) throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+      const entry = parsed as unknown as DuplicateEntry;
+      if (typeof entry.txId !== "string" || !entry.txId ||
+          typeof entry.identity !== "string" || !/^[a-f0-9]{64}$/.test(entry.identity)) {
+        throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+      }
+      if (previous && compareDuplicateEntries(previous, entry) > 0) {
+        throw new ArchiveIntegrityError("duplicate_run_order_invalid");
+      }
+      previous = entry;
+      return entry;
+    };
+    try {
+      for await (const chunk of readHandleChunks(handle)) {
+        const data = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+        let start = 0;
+        let newline = data.indexOf(0x0a, start);
+        while (newline !== -1) {
+          yield parse(data.subarray(start, newline));
+          start = newline + 1;
+          newline = data.indexOf(0x0a, start);
+        }
+        pending = Buffer.from(data.subarray(start));
+        if (pending.length > MAX_DUPLICATE_RUN_RECORD_BYTES) {
+          throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+        }
+      }
+      if (pending.length) throw new ArchiveIntegrityError("duplicate_run_trailing_record");
+    } finally { await handle.close(); }
+  }
+
+  private async writeDuplicateRun(file: string, entries: DuplicateEntry[]): Promise<void> {
+    entries.sort(compareDuplicateEntries);
+    const output = await open(file, "wx");
+    let position = 0;
+    try {
+      for (const entry of entries) {
+        const bytes = Buffer.from(JSON.stringify(entry) + "\n");
+        if (bytes.length > MAX_DUPLICATE_RUN_RECORD_BYTES) {
+          throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+        }
+        await writeAll(output, bytes, position);
+        position += bytes.length;
+      }
+      await output.sync();
+      this.options.fault?.("afterDuplicateRunFlush");
+    } finally { await output.close(); }
+  }
+
+  private async mergeDuplicateRuns(inputs: string[], outputFile: string): Promise<void> {
+    if (inputs.length < 2 || inputs.length > this.duplicateMergeFanIn) {
+      throw new ArchiveIntegrityError("duplicate_merge_fan_in_invalid");
+    }
+    const iterators = inputs.map(file => this.readDuplicateRun(file)[Symbol.asyncIterator]());
+    const current: Array<DuplicateEntry | undefined> = new Array(inputs.length);
+    const output = await open(outputFile, "wx");
+    let position = 0;
+    this.duplicateStats.maxMergeReaders = Math.max(this.duplicateStats.maxMergeReaders, inputs.length);
+    try {
+      for (let i = 0; i < iterators.length; i++) current[i] = (await iterators[i].next()).value;
+      while (true) {
+        let selected = -1;
+        for (let i = 0; i < current.length; i++) {
+          const candidate = current[i];
+          if (candidate && (selected < 0 || compareDuplicateEntries(candidate, current[selected]!) < 0)) {
+            selected = i;
+          }
+        }
+        if (selected < 0) break;
+        const bytes = Buffer.from(JSON.stringify(current[selected]!) + "\n");
+        await writeAll(output, bytes, position);
+        position += bytes.length;
+        current[selected] = (await iterators[selected].next()).value;
+      }
+      this.options.fault?.("beforeDuplicateMergeFlush");
+      await output.sync();
+      this.options.fault?.("afterDuplicateMergeFlush");
+      this.duplicateStats.mergePasses++;
+    } finally {
+      await output.close();
+      await Promise.all(iterators.map(iterator => iterator.return?.()));
+    }
+  }
+
+  private async validateUniqueTransactionIds(manifest: Manifest): Promise<void> {
+    const scratch = new Set<string>();
+    const levels: string[][] = [];
+    let chunk: DuplicateEntry[] = [];
+    let chunkBytes = 0;
+    const updatePathPeak = () => {
+      const retained = [...levels].reduce((sum, level) => sum + level.length, 0);
+      this.duplicateStats.maxRetainedRunPaths = Math.max(this.duplicateStats.maxRetainedRunPaths, retained);
+    };
+    const removeRuns = async (files: string[]) => {
+      for (const file of files) {
+        await rm(file, { force: true });
+        scratch.delete(file);
+      }
+    };
+    const mergeAndPromote = async (files: string[], level: number) => {
+      if (level >= MAX_DUPLICATE_RUN_LEVELS) throw new ArchiveIntegrityError("duplicate_run_level_limit");
+      const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+      scratch.add(output);
+      await this.mergeDuplicateRuns(files, output);
+      await removeRuns(files);
+      const bucket = levels[level] ?? (levels[level] = []);
+      bucket.push(output);
+      updatePathPeak();
+      if (bucket.length >= this.duplicateMergeFanIn) {
+        const batch = bucket.splice(0, this.duplicateMergeFanIn);
+        await mergeAndPromote(batch, level + 1);
+      }
+    };
+    const flushChunk = async () => {
+      if (!chunk.length) return;
+      const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+      scratch.add(output);
+      await this.writeDuplicateRun(output, chunk);
+      this.duplicateStats.runsCreated++;
+      await mergeAndPromote([output], 0);
+      chunk = [];
+      chunkBytes = 0;
+    };
+    try {
+      for (const ref of manifest.segments) {
+        for await (const row of this.iterateSegment(ref)) {
+          const entry = { txId: row.txId, identity: identity(row) };
+          const bytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
+          const accounted = bytes * 2 + 64;
+          if (chunk.length && chunkBytes + accounted > this.maxDuplicateRunBytes) {
+            await flushChunk();
+          }
+          chunk.push(entry);
+          chunkBytes += accounted;
+          this.duplicateStats.maxBufferedBytes = Math.max(this.duplicateStats.maxBufferedBytes, chunkBytes);
+          if (chunkBytes >= this.maxDuplicateRunBytes) await flushChunk();
+        }
+      }
+      await flushChunk();
+
+      let runs = levels.flat();
+      while (runs.length > 1) {
+        const next: string[] = [];
+        for (let i = 0; i < runs.length; i += this.duplicateMergeFanIn) {
+          const batch = runs.slice(i, i + this.duplicateMergeFanIn);
+          if (batch.length === 1) { next.push(batch[0]); continue; }
+          const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+          scratch.add(output);
+          await this.mergeDuplicateRuns(batch, output);
+          await removeRuns(batch);
+          next.push(output);
+        }
+        runs = next;
+        this.duplicateStats.maxRetainedRunPaths = Math.max(this.duplicateStats.maxRetainedRunPaths, runs.length);
+      }
+      if (runs.length) {
+        let prior: DuplicateEntry | undefined;
+        for await (const entry of this.readDuplicateRun(runs[0])) {
+          if (prior && prior.txId === entry.txId) {
+            if (prior.identity !== entry.identity) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
+            throw new ArchiveIntegrityError("duplicate_id");
+          }
+          prior = entry;
+        }
+      }
+    } finally {
+      await Promise.all([...scratch].map(file => rm(file, { force: true }).catch(() => undefined)));
+    }
+  }
+
+  // Exact duplicate validation uses bounded sorted runs and bounded fan-in merging.
+  // Scratch runs are disposable; the manifest and receipt segments remain authoritative.
   async verify(): Promise<Manifest> {
     const manifest = await this.loadManifest();
-    for (let segmentIndex = 0; segmentIndex < manifest.segments.length; segmentIndex++) {
-      const ref = manifest.segments[segmentIndex];
-      let rowIndex = 0;
-      for await (const row of this.iterateSegment(ref)) {
-        const prior = await this.findEarlier(row.txId, manifest.segments, segmentIndex, ref, rowIndex);
-        if (prior) {
-          if (identity(prior) !== identity(row)) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
-          throw new ArchiveIntegrityError("duplicate_id");
-        }
-        rowIndex++;
-      }
-    }
+    await this.validateUniqueTransactionIds(manifest);
     return manifest;
   }
 
