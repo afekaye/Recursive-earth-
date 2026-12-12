@@ -1,0 +1,48 @@
+# EXAMPLE ONLY — do not install or enable before packaging and host qualification.
+[Unit]
+Description=Recursive Earth isolated archive broker (experimental)
+After=local-fs.target
+RequiresMountsFor=/var/lib/recursive-earth-archive
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=recursive-earth-archive
+StateDirectoryMode=0700
+RuntimeDirectory=recursive-earth-archive
+RuntimeDirectoryMode=0711
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+TasksMax=16
+LimitNOFILE=128
+KillMode=control-group
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=30s
+ReadWritePaths=/var/lib/recursive-earth-archive /run/recursive-earth-archive
+Environment=RE_ARCHIVE_ROOT=/var/lib/recursive-earth-archive
+Environment=RE_ARCHIVE_SOCKET=/run/recursive-earth-archive/archive.sock
+Environment=RE_ARCHIVE_DIRFD_ADDON=/usr/lib/recursive-earth/native_dirfd_capability.node
+Environment=RE_ARCHIVE_PEERCRED_ADDON=/usr/lib/recursive-earth/native_archive_peercred.node
+EnvironmentFile=/etc/recursive-earth/archive-service.env
+ExecStart=/usr/bin/node /usr/lib/recursive-earth/archive-service.cjs
+
+[Install]
+WantedBy=multi-user.target
