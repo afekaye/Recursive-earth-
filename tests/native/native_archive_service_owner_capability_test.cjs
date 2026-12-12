@@ -28,7 +28,8 @@ function request(value) {
     socket.setEncoding('utf8');
     socket.on('data', chunk => { data += chunk; });
     socket.once('error', error => finish({ error: error.message }));
-    // Keep the client write half open until the asynchronous broker reply arrives.\n    socket.once('connect', () => socket.write(raw + '\n'));
+    // Keep the client write half open until the asynchronous broker reply arrives.
+    socket.once('connect', () => socket.write(raw + '\n'));
     socket.once('end', () => {
       try { finish({ response: JSON.parse(data) }); }
       catch { finish({ error: 'connection_closed_without_valid_response' }); }
