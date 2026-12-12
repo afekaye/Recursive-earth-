@@ -101,7 +101,6 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
 RestrictAddressFamilies=AF_UNIX
-SystemCallArchitectures=native
 TasksMax=16
 LimitNOFILE=128
 KillMode=control-group
