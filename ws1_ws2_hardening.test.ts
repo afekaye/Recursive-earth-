@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { getSupabaseSessionRevocationId } from './server/security.ts';
+import { createSupabaseSessionId } from './server/supabaseSync.ts';
 
 // Isolate module-level singleton store completely inside os.tmpdir() BEFORE importing store.ts
 const singletonSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-ws12-singleton-'));
@@ -970,14 +970,16 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
   }
 });
 
-test('WS-3: Supabase session revocation identifiers are stable, token-specific, and non-reversible', () => {
-  const firstToken = 'verified-supabase-access-token-A';
-  const sameToken = 'verified-supabase-access-token-A';
-  const nextToken = 'verified-supabase-access-token-B';
-  const firstId = getSupabaseSessionRevocationId(firstToken);
+test('WS-3: Supabase session revocation identifiers are stable across token refresh and scoped to one session', () => {
+  const authUserId = '11111111-1111-4111-8111-111111111111';
+  const firstId = createSupabaseSessionId(authUserId, 'verified-session-A');
+  const refreshedId = createSupabaseSessionId(authUserId, 'verified-session-A');
+  const nextSessionId = createSupabaseSessionId(authUserId, 'verified-session-B');
+  const otherUserId = createSupabaseSessionId('22222222-2222-4222-8222-222222222222', 'verified-session-A');
 
-  assert.equal(firstId, getSupabaseSessionRevocationId(sameToken));
-  assert.notEqual(firstId, getSupabaseSessionRevocationId(nextToken));
-  assert.match(firstId, /^sb_token_[a-f0-9]{64}$/);
-  assert.equal(firstId.includes(firstToken), false, 'revocation identifier must not expose bearer token material');
+  assert.equal(firstId, refreshedId, 'access-token refreshes within one Supabase session retain the revocation key');
+  assert.notEqual(firstId, nextSessionId, 'a different device session receives a separate revocation key');
+  assert.notEqual(firstId, otherUserId, 'revocation keys are bound to the verified Auth UUID');
+  assert.match(firstId, /^sb_[a-f0-9]{64}$/);
+  assert.equal(firstId.includes('verified-session-A'), false, 'revocation identifier must not expose session material');
 });
