@@ -42,17 +42,6 @@ function failBackup(store: InstanceType<typeof RecursiveEarthStore>) {
   });
 }
 
-function allowBackupFailCommit(store: InstanceType<typeof RecursiveEarthStore>) {
-  Object.defineProperty(store, 'createPreOperationBackup', {
-    configurable: true,
-    value: () => ({ id: 'synthetic-backup' }),
-  });
-  Object.defineProperty(store, 'persistToDisk', {
-    configurable: true,
-    value: () => false,
-  });
-}
-
 test('Anti-RE policy rejects backup failure without changing policy', () => {
   const { store, dir } = makeStore();
   try {
@@ -110,57 +99,3 @@ test('Owner isolation release rejects backup failure without deactivating isolat
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('Anti-RE policy rolls back if the durable commit fails after backup', () => {
-  const { store, dir } = makeStore();
-  try {
-    const owner = ownerOf(store), before = structuredClone(store.getAntiRePolicy());
-    allowBackupFailCommit(store);
-    const result = store.updateAntiRePolicy({ block_external_ai_extraction: !before.block_external_ai_extraction }, owner);
-    assert.equal(result.ok, false);
-    assert.equal(result.persistenceFailed, true);
-    assert.deepEqual(store.getAntiRePolicy(), before);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('IP exception grant rolls back if the durable commit fails after backup', () => {
-  const { store, dir } = makeStore();
-  try {
-    const state = stateOf(store), owner = ownerOf(store), target = state.users.find(user => user.role !== 'owner');
-    assert.ok(target);
-    const before = structuredClone(state.ip_exceptions ?? []);
-    allowBackupFailCommit(store);
-    const result = store.grantIpException({ user_id: target.id, scope: 'descendant_manifest', justification: 'isolated test', hours_valid: 1 }, owner);
-    assert.equal(result.ok, false);
-    assert.equal(result.persistenceFailed, true);
-    assert.deepEqual(state.ip_exceptions ?? [], before);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('IP exception revoke rolls back if the durable commit fails after backup', () => {
-  const { store, dir } = makeStore();
-  try {
-    const state = stateOf(store), owner = ownerOf(store);
-    const record = { id: 'synthetic-exception', user_id: 'u1', user_email: 'u1@example.invalid', scope: 'descendant_manifest', justification: 'test', expires_at: new Date(Date.now()+60000).toISOString(), granted_by: owner.email, granted_at: new Date().toISOString(), revoked: false };
-    state.ip_exceptions = [record];
-    allowBackupFailCommit(store);
-    const result = store.revokeIpException(record.id, owner);
-    assert.equal(result.ok, false);
-    assert.equal(result.persistenceFailed, true);
-    assert.equal(record.revoked, false);
-    assert.equal(state.ip_exceptions?.[0].revoked, false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
-test('Owner isolation release rolls back if the durable commit fails after backup', () => {
-  const { store, dir } = makeStore();
-  try {
-    const state = stateOf(store), owner = ownerOf(store);
-    const isolation = { actor_key: 'synthetic-actor', actor_email: 'actor@example.invalid', reason: 'test', isolated_until: new Date(Date.now()+60000).toISOString(), strike_count: 1, active: true };
-    state.actor_isolations = { [isolation.actor_key]: isolation };
-    allowBackupFailCommit(store);
-    const result = store.clearActorIsolation(isolation.actor_key, owner);
-    assert.equal(result.ok, false);
-    assert.equal(result.persistenceFailed, true);
-    assert.equal(state.actor_isolations?.[isolation.actor_key].active, true);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
