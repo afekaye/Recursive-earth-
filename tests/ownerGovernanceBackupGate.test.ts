@@ -27,7 +27,7 @@ function makeStore() {
 function internalState(store: InstanceType<typeof RecursiveEarthStore>) {
   return (store as unknown as {
     state: {
-      users: EcosystemUser[];
+      users: Array<EcosystemUser & { password_hash: string }>;
       owner_claimed: boolean;
       owner_email: string;
     };
