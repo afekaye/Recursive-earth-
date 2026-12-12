@@ -15,13 +15,15 @@ function isCandidate(name) {
   return CANDIDATE_PATTERNS.some(pattern => pattern.test(name));
 }
 
-async function inspectOrphanArtifacts(root, manifest) {
+async function inspectOrphanArtifacts(root, manifest, fault) {
   if (!root || typeof root.listAsync !== 'function') throw new Error('orphan_inventory_capability_required');
   if (!manifest || !Array.isArray(manifest.segments) || !Number.isSafeInteger(manifest.generation)) {
     throw new Error('orphan_inventory_verified_manifest_required');
   }
   const referenced = new Set(manifest.segments.map(ref => ref.file));
+  await fault?.('before_orphan_inventory_list');
   const names = await root.listAsync();
+  await fault?.('after_orphan_inventory_list');
   const artifacts = names.filter(isCandidate).sort().map(name => ({
     name,
     status: referenced.has(name) ? 'manifest-referenced' : 'unreferenced-candidate',
