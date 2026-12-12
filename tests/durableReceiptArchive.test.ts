@@ -1671,8 +1671,10 @@ test("restore interruption before manifest rename leaves imported segments uncom
     assert.deepEqual(await restarted.verify(), before);
     assert.deepEqual(await restarted.lookup("restore-publish-existing"), makeReceipt("restore-publish-existing"));
     assert.equal(await restarted.lookup("restore-publish-import-1"), undefined);
-    const segmentFiles = (await readdir(target.dir)).filter(name => name.startsWith("segment-"));
-    assert.ok(segmentFiles.length > before.segments.length);
+    const targetFiles = new Set(await readdir(target.dir));
+    const backupManifest = JSON.parse(await readFile(path.join(backup, "manifest.json"), "utf8")) as Manifest;
+    const importedFiles = backupManifest.segments.filter(ref => targetFiles.has(ref.file));
+    assert.ok(importedFiles.length > before.segments.length);
   } finally {
     await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
   }
