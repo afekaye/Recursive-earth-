@@ -10,80 +10,105 @@ static void die(const char *what, int error) {
   fprintf(stderr, "FAIL: %s: %s (%d)\n", what, strerror(error), error);
   exit(1);
 }
+static void require(int error, const char *what) { if (error) die(what, error); }
 
-static void require(int error, const char *what) {
-  if (error) die(what, error);
-}
-
-static int contains(char **names, size_t count, const char *wanted) {
-  for (size_t i = 0; i < count; ++i) if (strcmp(names[i], wanted) == 0) return 1;
-  return 0;
-}
-
-static void verify_candidate(re_dir *dir) {
+static void write_file(re_dir *dir, const char *name, const char *bytes) {
   re_file *file = NULL;
-  require(re_dir_open_read(dir, "candidate.dat", &file), "open original candidate after adversarial attempts");
-  char bytes[64] = {0};
-  size_t read_count = 0;
-  require(re_file_read(file, bytes, sizeof(bytes), &read_count), "read original candidate after adversarial attempts");
-  const char expected[] = "service-owned-original";
-  if (read_count != sizeof(expected) - 1 || memcmp(bytes, expected, read_count) != 0) die("candidate identity/content changed", EIO);
-  require(re_file_close(file), "close original candidate");
-  require(re_file_destroy(file), "destroy original candidate");
+  require(re_dir_create_exclusive(dir, name, 0600, &file), "create file");
+  size_t written = 0, length = strlen(bytes);
+  require(re_file_write(file, bytes, length, &written), "write file");
+  if (written != length) die("short write", EIO);
+  require(re_file_sync(file), "sync file");
+  require(re_file_close(file), "close file");
+  require(re_file_destroy(file), "destroy file handle");
+  require(re_dir_sync(dir), "sync file parent");
+}
+
+static void verify_file(re_dir *dir, const char *name, const char *expected) {
+  re_file *file = NULL;
+  require(re_dir_open_read(dir, name, &file), "open file for verification");
+  char bytes[256] = {0};
+  size_t count = 0, expected_length = strlen(expected);
+  require(re_file_read(file, bytes, sizeof(bytes), &count), "read file for verification");
+  if (count != expected_length || memcmp(bytes, expected, count) != 0) die("file content mismatch", EIO);
+  require(re_file_close(file), "close verified file");
+  require(re_file_destroy(file), "destroy verified file handle");
+}
+
+static re_dir *open_quarantine(re_dir *root) {
+  require(re_dir_mkdir(root, "quarantine", 0700), "create quarantine directory");
+  re_dir *quarantine = NULL;
+  require(re_dir_open_child(root, "quarantine", &quarantine), "open quarantine directory");
+  require(re_dir_assert_private(quarantine), "assert private quarantine directory");
+  return quarantine;
+}
+
+static re_dir *open_existing_quarantine(re_dir *root) {
+  re_dir *quarantine = NULL;
+  require(re_dir_open_child(root, "quarantine", &quarantine), "open existing quarantine directory");
+  require(re_dir_assert_private(quarantine), "assert private quarantine directory");
+  return quarantine;
+}
+
+static void close_dir(re_dir *dir) {
+  if (!dir) return;
+  require(re_dir_close(dir), "close directory capability");
+  require(re_dir_destroy(dir), "destroy directory capability");
 }
 
 int main(int argc, char **argv) {
   if (argc != 3) {
-    fprintf(stderr, "usage: %s TRUSTED_ARCHIVE_DIR seed|crash-stage|recover|cleanup\n", argv[0]);
+    fprintf(stderr, "usage: %s TRUSTED_ARCHIVE_DIR seed|crash-stage|recover|cleanup|quarantine-crash|restore-no-collision|restore-collision\n", argv[0]);
     return 2;
   }
-
   re_dir *dir = NULL;
   require(re_dir_open_trusted(argv[1], &dir), "open service-owned trusted archive");
+  require(re_dir_assert_private(dir), "assert private archive root");
   const char *mode = argv[2];
 
   if (strcmp(mode, "seed") == 0) {
-    re_file *file = NULL;
-    require(re_dir_create_exclusive(dir, "candidate.dat", 0600, &file), "create cleanup candidate");
-    const char bytes[] = "service-owned-original";
-    size_t written = 0;
-    require(re_file_write(file, bytes, sizeof(bytes) - 1, &written), "write cleanup candidate");
-    if (written != sizeof(bytes) - 1) die("short candidate write", EIO);
-    require(re_file_sync(file), "sync cleanup candidate");
-    require(re_file_close(file), "close cleanup candidate");
-    require(re_file_destroy(file), "destroy cleanup candidate");
-    require(re_dir_sync(dir), "sync candidate directory");
+    write_file(dir, "candidate.dat", "service-owned-original");
   } else if (strcmp(mode, "crash-stage") == 0) {
-    re_file *file = NULL;
-    require(re_dir_create_exclusive(dir, ".stage-crash-recovery.tmp", 0600, &file), "create crash-stage candidate");
-    const char bytes[] = "durable-stage-retained-after-process-crash";
-    size_t written = 0;
-    require(re_file_write(file, bytes, sizeof(bytes) - 1, &written), "write crash-stage candidate");
-    if (written != sizeof(bytes) - 1) die("short crash-stage write", EIO);
-    require(re_file_sync(file), "sync crash-stage candidate");
-    require(re_file_close(file), "close crash-stage candidate");
-    require(re_file_destroy(file), "destroy crash-stage candidate");
-    require(re_dir_sync(dir), "sync crash-stage directory");
-    /* Simulate abrupt process death after durable staging, before publication. */
+    write_file(dir, ".stage-crash-recovery.tmp", "durable-stage-retained-after-process-crash");
     _Exit(73);
   } else if (strcmp(mode, "recover") == 0) {
-    char **names = NULL;
-    size_t count = 0;
-    require(re_dir_list(dir, &names, &count), "inventory service-owned directory after restart");
-    int retained = contains(names, count, ".stage-crash-recovery.tmp");
-    re_dir_list_free(names, count);
-    if (!retained) die("crash-left stage must be retained for owner review", ENOENT);
+    re_file *file = NULL;
+    require(re_dir_open_read(dir, ".stage-crash-recovery.tmp", &file), "find crash-left stage after restart");
+    require(re_file_close(file), "close crash-left stage");
+    require(re_file_destroy(file), "destroy crash-left stage handle");
   } else if (strcmp(mode, "cleanup") == 0) {
-    verify_candidate(dir);
+    verify_file(dir, "candidate.dat", "service-owned-original");
     require(re_dir_unlink(dir, "candidate.dat"), "service-UID cleanup of candidate");
     require(re_dir_sync(dir), "sync cleanup directory");
+  } else if (strcmp(mode, "quarantine-crash") == 0) {
+    re_dir *quarantine = open_quarantine(dir);
+    write_file(dir, "candidate.dat", "quarantined-original");
+    require(re_dir_publish_between(dir, "candidate.dat", quarantine, "candidate.dat", 1), "move candidate into quarantine without replacement");
+    require(re_dir_sync(dir), "sync archive after quarantine move");
+    require(re_dir_sync(quarantine), "sync quarantine after move");
+    /* Abrupt process death after the durable move and before recovery bookkeeping. */
+    _Exit(74);
+  } else if (strcmp(mode, "restore-no-collision") == 0) {
+    re_dir *quarantine = open_existing_quarantine(dir);
+    require(re_dir_publish_between(quarantine, "candidate.dat", dir, "candidate.dat", 1), "restore quarantined candidate without replacement");
+    require(re_dir_sync(quarantine), "sync quarantine after restoration");
+    require(re_dir_sync(dir), "sync archive after restoration");
+    verify_file(dir, "candidate.dat", "quarantined-original");
+  } else if (strcmp(mode, "restore-collision") == 0) {
+    re_dir *quarantine = open_existing_quarantine(dir);
+    write_file(dir, "candidate.dat", "replacement-created-after-crash");
+    int rc = re_dir_publish_between(quarantine, "candidate.dat", dir, "candidate.dat", 1);
+    if (rc != EEXIST) die("restore collision must return EEXIST and preserve both names", rc ? rc : EIO);
+    verify_file(dir, "candidate.dat", "replacement-created-after-crash");
+    verify_file(quarantine, "candidate.dat", "quarantined-original");
+    require(re_dir_sync(dir), "sync archive after unresolved restore collision");
+    require(re_dir_sync(quarantine), "sync quarantine after unresolved restore collision");
   } else {
     fprintf(stderr, "unknown mode: %s\n", mode);
     return 2;
   }
 
-  require(re_dir_close(dir), "close service archive capability");
-  require(re_dir_destroy(dir), "destroy service archive capability");
+  close_dir(dir);
   puts("PASS: service-UID descriptor operation");
   return 0;
 }
