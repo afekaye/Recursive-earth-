@@ -41,8 +41,7 @@ ReadWritePaths=/var/lib/recursive-earth-archive
 Environment=RE_ARCHIVE_ROOT=/var/lib/recursive-earth-archive
 Environment=RE_ARCHIVE_DIRFD_ADDON=/usr/lib/recursive-earth/native_dirfd_capability.node
 Environment=RE_ARCHIVE_ACCEPTOR_ADDON=/usr/lib/recursive-earth/native_archive_acceptor.node
-Environment=RE_ARCHIVE_ALLOWED_UID=REPLACE_WITH_DEDICATED_CLIENT_UID
-Environment=RE_ARCHIVE_ALLOWED_GID=REPLACE_WITH_DEDICATED_CLIENT_GID
+EnvironmentFile=/etc/recursive-earth/archive-service.env
 ExecStart=/usr/bin/node /usr/lib/recursive-earth/archive-service.cjs
 
 [Install]
