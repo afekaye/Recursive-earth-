@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 /* Test-only linker shim. Faults are selected by operation and call index. */
-enum fault_kind { NONE, WRITE, READ, FSYNC, RENAME, CLOSE, OPENAT2, UNLINKAT, READDIR, REALLOC, STRDUP, CLOSEDIR };
+enum fault_kind { NONE, WRITE, READ, FSYNC, RENAME, CLOSE, OPENAT2, UNLINKAT, READDIR, REALLOC, STRDUP, CLOSEDIR, CALLOC, MUTEX_INIT, COND_INIT };
 static enum fault_kind kind;
 static int fault_errno;
 static unsigned after_calls;
@@ -24,6 +24,14 @@ static int inject(enum fault_kind requested) {
   if (kind != requested) return 0;
   if (after_calls) { --after_calls; return 0; }
   kind = NONE; errno = fault_errno; return 1;
+}
+static int count_open_fds(void) {
+  DIR *d = opendir("/proc/self/fd");
+  if (!d) return -1;
+  int count = 0;
+  while (readdir(d) != NULL) count++;
+  closedir(d);
+  return count - 2;
 }
 static void arm(enum fault_kind k, int e, unsigned call_index) {
   kind = k; fault_errno = e; after_calls = call_index;
@@ -47,6 +55,12 @@ ssize_t __wrap_write(int fd, const void *buf, size_t n) {
   if (short_limit > 0 && n > (size_t)short_limit) n = (size_t)short_limit;
   return __real_write(fd, buf, n);
 }
+void *__real_calloc(size_t, size_t);
+void *__wrap_calloc(size_t n, size_t size) { if (inject(CALLOC)) return NULL; return __real_calloc(n, size); }
+int __real_pthread_mutex_init(pthread_mutex_t *, const pthread_mutexattr_t *);
+int __wrap_pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a) { if (inject(MUTEX_INIT)) return fault_errno; return __real_pthread_mutex_init(m, a); }
+int __real_pthread_cond_init(pthread_cond_t *, const pthread_condattr_t *);
+int __wrap_pthread_cond_init(pthread_cond_t *c, const pthread_condattr_t *a) { if (inject(COND_INIT)) return fault_errno; return __real_pthread_cond_init(c, a); }
 void *__real_realloc(void *, size_t);
 void *__wrap_realloc(void *p, size_t n) { if (inject(REALLOC)) { errno = fault_errno; return NULL; } return __real_realloc(p, n); }
 char *__real_strdup(const char *);
@@ -144,6 +158,10 @@ int main(void) {
   rc_is(re_file_read(file, readbuf, sizeof(readbuf), &got), EIO, "propagate read EIO");
   rc_is(re_file_close(file), 0, "close read capability");
   rc_is(re_file_destroy(file), 0, "destroy read capability");
+  arm(OPENAT2, ENOSYS, 0);
+  file = NULL;
+  rc_is(re_dir_open_read(dir, "payload.tmp", &file), ENOTSUP, "unsupported openat2 ENOSYS fails closed");
+  ok(file == NULL, "ENOSYS openat2 returns no capability");
   arm(OPENAT2, EPERM, 0);
   file = NULL;
   rc_is(re_dir_open_read(dir, "payload.tmp", &file), ENOTSUP, "unsupported/blocked openat2 fails closed");
@@ -178,6 +196,10 @@ int main(void) {
   rc_is(re_file_destroy(file), 0, "destroy rename source");
   arm(RENAME, EIO, 0);
   rc_is(re_dir_publish(dir, "rename.tmp", "published.dat", 0), EIO, "rename fails before publication");
+  arm(RENAME, ENOSYS, 0);
+  rc_is(re_dir_publish(dir, "rename.tmp", "published.dat", 0), ENOTSUP, "unsupported renameat2 fails closed");
+  arm(RENAME, EINVAL, 0);
+  rc_is(re_dir_publish(dir, "rename.tmp", "published.dat", 1), ENOTSUP, "unsupported no-replace renameat2 fails closed");
   char staged[512], target[512], ambiguous[512];
   snprintf(staged, sizeof(staged), "%s/rename.tmp", root);
   snprintf(target, sizeof(target), "%s/published.dat", root);
@@ -190,16 +212,51 @@ int main(void) {
   rc_is(re_dir_sync(dir), 0, "directory fsync recovers after one-shot fault");
 
   rc_is(re_dir_create_exclusive(dir, "ambiguous-close.tmp", 0600, &file), 0, "create close-test file");
+  arm(CLOSE, EINTR, 0);
+  rc_is(re_file_close(file), EINTR, "ambiguous close EINTR is reported");
+  rc_is(re_file_close(file), EINTR, "repeated close EINTR returns recorded result without retry");
+  rc_is(re_file_destroy(file), 0, "destroy after ambiguous EINTR close");
+
+  /* Allocation and pthread initialization failures must close the just-opened fd. */
+  int fd_before = count_open_fds();
+  re_dir *child = NULL;
+  arm(CALLOC, ENOMEM, 0);
+  rc_is(re_dir_open_child(dir, "sub", &child), ENOMEM, "dir capability calloc failure");
+  ok(child == NULL && count_open_fds() == fd_before, "calloc failure closes child descriptor");
+  arm(MUTEX_INIT, ENOMEM, 0);
+  rc_is(re_dir_open_child(dir, "sub", &child), ENOMEM, "dir mutex initialization failure");
+  ok(child == NULL && count_open_fds() == fd_before, "mutex init failure closes child descriptor");
+  arm(COND_INIT, ENOMEM, 0);
+  rc_is(re_dir_open_child(dir, "sub", &child), ENOMEM, "dir condition initialization failure");
+  ok(child == NULL && count_open_fds() == fd_before, "condition init failure closes child descriptor");
+
+  arm(CALLOC, ENOMEM, 0);
+  file = NULL;
+  rc_is(re_dir_create_exclusive(dir, "calloc-file.tmp", 0600, &file), ENOMEM, "file capability calloc failure");
+  ok(file == NULL && count_open_fds() == fd_before, "file calloc failure closes descriptor");
+  arm(MUTEX_INIT, ENOMEM, 0);
+  rc_is(re_dir_create_exclusive(dir, "mutex-file.tmp", 0600, &file), ENOMEM, "file mutex initialization failure");
+  ok(file == NULL && count_open_fds() == fd_before, "file mutex init failure closes descriptor");
+  arm(COND_INIT, ENOMEM, 0);
+  rc_is(re_dir_create_exclusive(dir, "cond-file.tmp", 0600, &file), ENOMEM, "file condition initialization failure");
+  ok(file == NULL && count_open_fds() == fd_before, "file condition init failure closes descriptor");
+  rc_is(re_dir_unlink(dir, "calloc-file.tmp"), 0, "remove failed-wrap file");
+  rc_is(re_dir_unlink(dir, "mutex-file.tmp"), 0, "remove mutex-failed file");
+  rc_is(re_dir_unlink(dir, "cond-file.tmp"), 0, "remove cond-failed file");
+
+  /* Re-open one more file to verify the original ambiguous EIO close behavior. */
+  rc_is(re_dir_create_exclusive(dir, "ambiguous-close-eio.tmp", 0600, &file), 0, "create EIO close-test file");
   arm(CLOSE, EIO, 0);
-  rc_is(re_file_close(file), EIO, "ambiguous close reports error");
-  rc_is(re_file_close(file), EIO, "repeated close returns recorded result without retry");
-  rc_is(re_file_destroy(file), 0, "destroy after ambiguous close");
+  rc_is(re_file_close(file), EIO, "ambiguous close EIO is reported");
+  rc_is(re_file_close(file), EIO, "repeated close EIO returns recorded result without retry");
+  rc_is(re_file_destroy(file), 0, "destroy after ambiguous EIO close");
 
   rc_is(re_dir_close(dir), 0, "close directory");
   rc_is(re_dir_destroy(dir), 0, "destroy directory");
   char payload_path[512]; snprintf(payload_path, sizeof(payload_path), "%s/payload.tmp", root);
-  unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(unlink_path);
+  char ambiguous_eio[512]; snprintf(ambiguous_eio, sizeof(ambiguous_eio), "%s/ambiguous-close-eio.tmp", root);
+  unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(ambiguous_eio); unlink(unlink_path);
   ok(rmdir(root) == 0, "remove test root");
-  puts("PASS: read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, blocked openat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, rename failure, ambiguous close");
+  puts("PASS: read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, unsupported openat2/renameat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, allocation/pthread-init cleanup with fd accounting, rename failure, ambiguous close EINTR/EIO");
   return 0;
 }
