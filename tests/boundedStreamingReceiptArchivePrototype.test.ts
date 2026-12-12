@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
+import { constants } from "node:fs";
 import { mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import test from "node:test";
 
 /**
@@ -27,7 +26,6 @@ const valid = (v: unknown): v is Receipt => {
     Number.isFinite(Date.parse(r.committedAt as string));
 };
 const line = (r: Receipt) => Buffer.from(JSON.stringify(r) + "\n");
-const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 class BoundedStreamingArchive {
   private readonly chunk: number;
@@ -69,20 +67,15 @@ class BoundedStreamingArchive {
     } finally { await h.close(); }
   }
   private async *readRun(file: string): AsyncGenerator<Row> {
-    const stream = createReadStream(file, { highWaterMark: this.readBytes });
-    const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    try {
-      for await (const raw of rl) {
-        if (Buffer.byteLength(raw) > this.maxLine) throw new Error("archive_run_record_oversized");
-        const value = JSON.parse(raw) as Row;
-        if (!value || typeof value.txId !== "string" || !valid(value.receipt) || value.txId !== value.receipt.txId)
-          throw new Error("archive_run_invalid");
-        yield value;
-      }
-    } finally { rl.close(); stream.destroy(); }
+    for await (const bytes of this.readLines(file)) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("archive_run_invalid_json"); }
+      if (!valid(parsed)) throw new Error("archive_run_invalid");
+      yield { txId: parsed.txId, receipt: parsed };
+    }
   }
   private async writeRun(rows: Row[], file: string) {
-    rows.sort((a,b) => a.txId.localeCompare(b.txId));
+    rows.sort((a,b) => a.txId < b.txId ? -1 : a.txId > b.txId ? 1 : 0);
     const h = await open(file, "wx", 0o600);
     try {
       for (const row of rows) await h.write(line(row.receipt));
@@ -171,10 +164,6 @@ class BoundedStreamingArchive {
       const file = "archive-" + randomUUID() + ".jsonl";
       const tmp = path.join(this.dir, "." + file + ".tmp");
       const count = runs.length ? await this.reduceRuns(runs, tmp) : 0;
-      const bytes = await readFile(tmp).catch(error => {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT" && count === 0) return Buffer.alloc(0);
-        throw error;
-      });
       const handle = await open(tmp, "r");
       const hash = createHash("sha256");
       try {
