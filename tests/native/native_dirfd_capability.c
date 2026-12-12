@@ -1,0 +1,417 @@
+#define _GNU_SOURCE
+#include "native_dirfd_capability.h"
+
+#include <errno.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <linux/fs.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <time.h>
+
+#ifndef SYS_openat2
+#error "Linux openat2 is required; no pathname fallback is permitted"
+#endif
+#ifndef SYS_renameat2
+#error "Linux renameat2 is required; no pathname fallback is permitted"
+#endif
+
+enum cap_state { CAP_OPEN = 1, CAP_CLOSING = 2, CAP_CLOSED = 3 };
+
+struct re_dir {
+  pthread_mutex_t mutex;
+  pthread_cond_t changed;
+  enum cap_state state;
+  unsigned active;
+  int fd;
+  int close_error;
+};
+
+struct re_file {
+  pthread_mutex_t mutex;
+  pthread_cond_t changed;
+  enum cap_state state;
+  unsigned active;
+  int fd;
+  int close_error;
+};
+
+static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
+  struct open_how how = {
+    .flags = (uint64_t)flags,
+    .mode = (uint64_t)mode,
+    .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS
+  };
+  int fd = (int)syscall(SYS_openat2, dirfd, name, &how, sizeof(how));
+  if (fd < 0 && (errno == ENOSYS || errno == EPERM || errno == EINVAL)) {
+    errno = ENOTSUP;
+  }
+  return fd;
+}
+
+static int valid_name(const char *name) {
+  if (!name || !name[0] || strnlen(name, 181) > 180 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+  for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+    if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+           (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-' )) return 0;
+  }
+  return 1;
+}
+
+static int trusted_mode(const struct stat *st, uid_t euid) {
+  mode_t mode = st->st_mode & 07777;
+  if (!S_ISDIR(st->st_mode) || (st->st_uid != 0 && st->st_uid != euid)) return 0;
+  if ((mode & 0022) && !(st->st_uid == 0 && (mode & S_ISVTX))) return 0;
+  return 1;
+}
+
+static int dir_acquire(re_dir *dir, int *fd) {
+  if (!dir || !fd) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else { dir->active++; *fd = dir->fd; }
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+
+static void dir_release(re_dir *dir) {
+  pthread_mutex_lock(&dir->mutex);
+  if (dir->active) dir->active--;
+  if (!dir->active) pthread_cond_broadcast(&dir->changed);
+  pthread_mutex_unlock(&dir->mutex);
+}
+
+static int file_acquire(re_file *file, int *fd) {
+  if (!file || !fd) return EINVAL;
+  int rc = pthread_mutex_lock(&file->mutex);
+  if (rc) return rc;
+  if (file->state != CAP_OPEN || file->fd < 0) rc = EBADF;
+  else { file->active++; *fd = file->fd; }
+  pthread_mutex_unlock(&file->mutex);
+  return rc;
+}
+
+static void file_release(re_file *file) {
+  pthread_mutex_lock(&file->mutex);
+  if (file->active) file->active--;
+  if (!file->active) pthread_cond_broadcast(&file->changed);
+  pthread_mutex_unlock(&file->mutex);
+}
+
+static int dir_wrap(int fd, re_dir **out) {
+  re_dir *dir = calloc(1, sizeof(*dir));
+  if (!dir) { close(fd); return ENOMEM; }
+  int rc = pthread_mutex_init(&dir->mutex, NULL);
+  if (rc) { close(fd); free(dir); return rc; }
+  rc = pthread_cond_init(&dir->changed, NULL);
+  if (rc) { pthread_mutex_destroy(&dir->mutex); close(fd); free(dir); return rc; }
+  dir->state = CAP_OPEN;
+  dir->fd = fd;
+  *out = dir;
+  return 0;
+}
+
+static int file_wrap(int fd, re_file **out) {
+  re_file *file = calloc(1, sizeof(*file));
+  if (!file) { close(fd); return ENOMEM; }
+  int rc = pthread_mutex_init(&file->mutex, NULL);
+  if (rc) { close(fd); free(file); return rc; }
+  rc = pthread_cond_init(&file->changed, NULL);
+  if (rc) { pthread_mutex_destroy(&file->mutex); close(fd); free(file); return rc; }
+  file->state = CAP_OPEN;
+  file->fd = fd;
+  *out = file;
+  return 0;
+}
+
+int re_dir_open_trusted(const char *absolute_path, re_dir **out) {
+  if (!absolute_path || !out || absolute_path[0] != '/') return EINVAL;
+  *out = NULL;
+  size_t length = strlen(absolute_path);
+  if (length < 2 || absolute_path[length - 1] == '/') return EINVAL;
+  int current = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (current < 0) return errno;
+  const char *cursor = absolute_path + 1;
+  uid_t euid = geteuid();
+
+  while (*cursor) {
+    const char *slash = strchr(cursor, '/');
+    size_t component_length = slash ? (size_t)(slash - cursor) : strlen(cursor);
+    if (!component_length || component_length > 180) { close(current); return EINVAL; }
+    char component[181];
+    memcpy(component, cursor, component_length);
+    component[component_length] = '\0';
+    if (!valid_name(component)) { close(current); return EINVAL; }
+
+    struct stat parent_stat;
+    if (fstat(current, &parent_stat) != 0) { int e = errno; close(current); return e; }
+    if (!trusted_mode(&parent_stat, euid)) { close(current); return EPERM; }
+
+    int next = openat2_call(current, component, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (next < 0) { int e = errno; close(current); return e; }
+    struct stat child_stat;
+    if (fstat(next, &child_stat) != 0) { int e = errno; close(next); close(current); return e; }
+    if (!trusted_mode(&child_stat, euid)) { close(next); close(current); return EPERM; }
+    close(current);
+    current = next;
+    if (!slash) break;
+    cursor = slash + 1;
+    if (!*cursor) { close(current); return EINVAL; }
+  }
+  return dir_wrap(current, out);
+}
+
+int re_dir_open_child(re_dir *parent, const char *name, re_dir **out) {
+  if (!valid_name(name) || !out) return EINVAL;
+  *out = NULL;
+  int parent_fd, rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  int fd = openat2_call(parent_fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  rc = fd < 0 ? errno : dir_wrap(fd, out);
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode) {
+  if (!valid_name(name)) return EINVAL;
+  int fd, rc = dir_acquire(parent, &fd);
+  if (rc) return rc;
+  if (mkdirat(fd, name, mode & 0700) != 0) rc = errno;
+  else {
+    int child = openat2_call(fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (child < 0) rc = errno;
+    else {
+      struct stat st;
+      if (fstat(child, &st) != 0) rc = errno;
+      else if (!S_ISDIR(st.st_mode)) rc = ENOTDIR;
+      close(child);
+    }
+  }
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_open_read(re_dir *parent, const char *name, re_file **out) {
+  if (!valid_name(name) || !out) return EINVAL;
+  *out = NULL;
+  int dirfd, rc = dir_acquire(parent, &dirfd);
+  if (rc) return rc;
+  int fd = openat2_call(dirfd, name, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) rc = errno;
+  else {
+    struct stat st;
+    if (fstat(fd, &st) != 0) { rc = errno; close(fd); }
+    else if (!S_ISREG(st.st_mode)) { rc = EINVAL; close(fd); }
+    else rc = file_wrap(fd, out);
+  }
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out) {
+  if (!valid_name(name) || !out) return EINVAL;
+  *out = NULL;
+  int dirfd, rc = dir_acquire(parent, &dirfd);
+  if (rc) return rc;
+  int fd = openat2_call(dirfd, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode & 0600);
+  rc = fd < 0 ? errno : file_wrap(fd, out);
+  dir_release(parent);
+  return rc;
+}
+
+int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_read) {
+  if (!buffer || !bytes_read) return EINVAL;
+  *bytes_read = 0;
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  ssize_t n;
+  do { n = read(fd, buffer, capacity); } while (n < 0 && errno == EINTR);
+  if (n < 0) rc = errno; else *bytes_read = (size_t)n;
+  file_release(file);
+  return rc;
+}
+
+int re_file_write(re_file *file, const void *buffer, size_t length, size_t *bytes_written) {
+  if ((!buffer && length) || !bytes_written) return EINVAL;
+  *bytes_written = 0;
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  ssize_t n;
+  do { n = write(fd, buffer, length); } while (n < 0 && errno == EINTR);
+  if (n < 0) rc = errno; else *bytes_written = (size_t)n;
+  file_release(file);
+  return rc;
+}
+
+int re_file_sync(re_file *file) {
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  if (fsync(fd) != 0) rc = errno;
+  file_release(file);
+  return rc;
+}
+
+int re_file_close(re_file *file) {
+  if (!file) return EINVAL;
+  pthread_mutex_lock(&file->mutex);
+  if (file->state == CAP_CLOSED) { int e = file->close_error; pthread_mutex_unlock(&file->mutex); return e; }
+  if (file->state == CAP_CLOSING) {
+    while (file->state != CAP_CLOSED) pthread_cond_wait(&file->changed, &file->mutex);
+    int e = file->close_error; pthread_mutex_unlock(&file->mutex); return e;
+  }
+  file->state = CAP_CLOSING;
+  while (file->active) pthread_cond_wait(&file->changed, &file->mutex);
+  int fd = file->fd; file->fd = -1;
+  pthread_mutex_unlock(&file->mutex);
+  int close_rc = close(fd), close_error = close_rc == 0 ? 0 : errno;
+  pthread_mutex_lock(&file->mutex);
+  file->close_error = close_error; file->state = CAP_CLOSED;
+  pthread_cond_broadcast(&file->changed);
+  pthread_mutex_unlock(&file->mutex);
+  return close_error;
+}
+
+int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace) {
+  if (!valid_name(staged) || !valid_name(target)) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
+  if (syscall(SYS_renameat2, fd, staged, fd, target, flags) != 0) {
+    rc = errno;
+    if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+  }
+  dir_release(dir);
+  return rc;
+}
+
+int re_dir_unlink(re_dir *dir, const char *name) {
+  if (!valid_name(name)) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  if (unlinkat(fd, name, 0) != 0) rc = errno;
+  dir_release(dir);
+  return rc;
+}
+
+int re_dir_sync(re_dir *dir) {
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  if (fsync(fd) != 0) rc = errno;
+  dir_release(dir);
+  return rc;
+}
+
+int re_dir_close(re_dir *dir) {
+  if (!dir) return EINVAL;
+  pthread_mutex_lock(&dir->mutex);
+  if (dir->state == CAP_CLOSED) { int e = dir->close_error; pthread_mutex_unlock(&dir->mutex); return e; }
+  if (dir->state == CAP_CLOSING) {
+    while (dir->state != CAP_CLOSED) pthread_cond_wait(&dir->changed, &dir->mutex);
+    int e = dir->close_error; pthread_mutex_unlock(&dir->mutex); return e;
+  }
+  dir->state = CAP_CLOSING;
+  while (dir->active) pthread_cond_wait(&dir->changed, &dir->mutex);
+  int fd = dir->fd; dir->fd = -1;
+  pthread_mutex_unlock(&dir->mutex);
+  int close_rc = close(fd), close_error = close_rc == 0 ? 0 : errno;
+  pthread_mutex_lock(&dir->mutex);
+  dir->close_error = close_error; dir->state = CAP_CLOSED;
+  pthread_cond_broadcast(&dir->changed);
+  pthread_mutex_unlock(&dir->mutex);
+  return close_error;
+}
+
+int re_dir_destroy(re_dir *dir) {
+  if (!dir) return EINVAL;
+  pthread_mutex_lock(&dir->mutex);
+  int ready = dir->state == CAP_CLOSED && dir->active == 0;
+  pthread_mutex_unlock(&dir->mutex);
+  if (!ready) return EBUSY;
+  pthread_cond_destroy(&dir->changed);
+  pthread_mutex_destroy(&dir->mutex);
+  free(dir);
+  return 0;
+}
+
+int re_file_destroy(re_file *file) {
+  if (!file) return EINVAL;
+  pthread_mutex_lock(&file->mutex);
+  int ready = file->state == CAP_CLOSED && file->active == 0;
+  pthread_mutex_unlock(&file->mutex);
+  if (!ready) return EBUSY;
+  pthread_cond_destroy(&file->changed);
+  pthread_mutex_destroy(&file->mutex);
+  free(file);
+  return 0;
+}
+
+#ifdef RE_TESTING
+int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier) {
+  int fd, rc = dir_acquire(dir, &fd);
+  (void)fd;
+  if (rc) return rc;
+  int barrier_rc = pthread_barrier_wait(barrier);
+  if (barrier_rc != 0 && barrier_rc != PTHREAD_BARRIER_SERIAL_THREAD) rc = barrier_rc;
+  struct timespec pause = { .tv_sec = 0, .tv_nsec = 100000000L };
+  while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+  dir_release(dir);
+  return rc;
+}
+#endif
+
+int re_dir_list(re_dir *dir, char ***names, size_t *count) {
+  if (!names || !count) return EINVAL;
+  *names = NULL;
+  *count = 0;
+  int dirfd, rc = dir_acquire(dir, &dirfd);
+  if (rc) return rc;
+  int scanfd = openat2_call(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (scanfd < 0) { rc = errno; dir_release(dir); return rc; }
+  DIR *stream = fdopendir(scanfd);
+  if (!stream) { rc = errno; close(scanfd); dir_release(dir); return rc; }
+
+  char **items = NULL;
+  size_t used = 0, capacity = 0;
+  errno = 0;
+  struct dirent *entry;
+  while ((entry = readdir(stream)) != NULL) {
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+    if (!valid_name(entry->d_name)) { rc = EINVAL; break; }
+    if (used == capacity) {
+      size_t next_capacity = capacity ? capacity * 2 : 8;
+      char **next = realloc(items, next_capacity * sizeof(*items));
+      if (!next) { rc = ENOMEM; break; }
+      items = next;
+      capacity = next_capacity;
+    }
+    items[used] = strdup(entry->d_name);
+    if (!items[used]) { rc = ENOMEM; break; }
+    used++;
+    errno = 0;
+  }
+  if (!rc && errno) rc = errno;
+  if (closedir(stream) != 0 && !rc) rc = errno;
+  dir_release(dir);
+  if (rc) {
+    for (size_t i = 0; i < used; ++i) free(items[i]);
+    free(items);
+    return rc;
+  }
+  *names = items;
+  *count = used;
+  return 0;
+}
+
+void re_dir_list_free(char **names, size_t count) {
+  if (!names) return;
+  for (size_t i = 0; i < count; ++i) free(names[i]);
+  free(names);
+}

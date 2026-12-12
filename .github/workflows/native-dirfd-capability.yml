@@ -1,0 +1,32 @@
+name: Native Linux descriptor capability core
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  native-dirfd-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Node-API headers
+        run: sudo apt-get update && sudo apt-get install -y libnode-dev
+      - name: Compile native C lifecycle harness
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
+      - name: Exercise descriptor-relative lifecycle and failure boundaries
+        run: /tmp/native_dirfd_capability_test
+      - name: Compile Node-API addon with warnings as errors
+        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+      - name: Exercise Node-API capability surface
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_dirfd_capability_node_test.cjs
+      - name: Compile C lifecycle harness with sanitizers
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
+      - name: Exercise lifecycle harness under sanitizers
+        run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/native_dirfd_capability_test_sanitized
