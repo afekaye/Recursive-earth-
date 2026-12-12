@@ -1058,9 +1058,10 @@ async function pinnedFixture(options: ArchiveOptions = {}) {
 }
 
 
-if (process.env.NATIVE_DIRFD_ADDON) {
+const nativeAddonPath = process.env.NATIVE_DIRFD_ADDON;
+if (nativeAddonPath) {
   test("NATIVE-ARCHIVE-FACADE-01: SyntheticReceiptArchive delegates append, verify, backup, restore and compaction to opaque native capabilities", async () => {
-    const native = require(process.env.NATIVE_DIRFD_ADDON);
+    const native = require(nativeAddonPath);
     const NativeReceiptArchive = require("./helpers/nativeReceiptArchive.cjs").NativeReceiptArchive;
     const dir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-"));
     const backupDir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-backup-"));
