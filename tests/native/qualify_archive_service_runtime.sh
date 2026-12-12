@@ -17,7 +17,7 @@ service_uid=""
 service_log="$(mktemp /tmp/re-archive-service-log-XXXXXX)"
 owner_public_key_file="$test_root/owner-public.pem"
 owner_private_key_file="$test_root/owner-private.pem"
-owner_token_file="$test_root/owner-capability.json"
+owner_token_file="$test_root/client-state/owner-capability.json"
 owner_public_key_b64=""
 service_pid=""
 # The service UID cannot traverse the runner's private home directory. Stage
@@ -83,6 +83,7 @@ owner_public_key_b64="$(base64 -w0 "$owner_public_key_file")"
 
 sudo chown root:root "$test_root"
 sudo chmod 0755 "$test_root"
+sudo install -d -o "$client_user" -g "$client_user" -m 0700 "$test_root/client-state"
 sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
 sudo install -d -o "$service_user" -g "$service_user" -m 0711 "$runtime_dir"
 
