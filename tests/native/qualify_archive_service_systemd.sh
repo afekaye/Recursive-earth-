@@ -66,6 +66,8 @@ repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveService.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptArchive.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveQuarantineJournal.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptExternalSort.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptOrphanRecovery.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test.cjs" "$install_dir/native/"
 
