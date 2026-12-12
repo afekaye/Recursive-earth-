@@ -263,7 +263,9 @@ int re_file_write(re_file *file, const void *buffer, size_t length, size_t *byte
 int re_file_sync(re_file *file) {
   int fd, rc = file_acquire(file, &fd);
   if (rc) return rc;
-  if (fsync(fd) != 0) rc = errno;
+  int sync_rc;
+  do { sync_rc = fsync(fd); } while (sync_rc != 0 && errno == EINTR);
+  if (sync_rc != 0) rc = errno;
   file_release(file);
   return rc;
 }
@@ -322,7 +324,9 @@ int re_dir_rmdir(re_dir *dir, const char *name) {
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);
   if (rc) return rc;
-  if (fsync(fd) != 0) rc = errno;
+  int sync_rc;
+  do { sync_rc = fsync(fd); } while (sync_rc != 0 && errno == EINTR);
+  if (sync_rc != 0) rc = errno;
   dir_release(dir);
   return rc;
 }
