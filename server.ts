@@ -536,7 +536,7 @@ async function startServer() {
             details: `Authenticated via existing Supabase Auth (${profile.role}).`,
           });
           if (!loginAudit.persisted) {
-            res.status(409).json({
+            res.status(503).json({
               error: 'Authentication was blocked because its security audit could not be committed to durable storage.',
             });
             return;
@@ -649,7 +649,7 @@ async function startServer() {
       const updated = store.updateDesktopPreferences(user.id, req.body ?? {});
       res.json({ desktop_preferences: updated });
     } catch (err) {
-      res.status(409).json({
+      res.status(503).json({
         error: err instanceof Error ? err.message : 'Desktop preferences were not committed to durable storage.',
       });
     }
@@ -1121,7 +1121,7 @@ async function startServer() {
     };
 
     if (!store.addQuantumExperiment(record)) {
-      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      res.status(503).json({ error: 'Quantum experiment was not committed to durable local storage.' });
       return;
     }
     res.status(201).json({ experiment: record, gateway_evaluation: gwEval });
@@ -1466,7 +1466,7 @@ async function startServer() {
       };
 
       if (!store.addReverseEngineeringCase(reCase)) {
-        res.status(409).json({ error: 'Reverse-engineering case was not committed to durable local storage.' });
+        res.status(503).json({ error: 'Reverse-engineering case was not committed to durable local storage.' });
         return;
       }
       const audit = store.recordAuditDurably({
@@ -1605,7 +1605,7 @@ async function startServer() {
       const updated = store.updatePolicies(allowedPatch, actor);
       res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
     } catch (err) {
-      res.status(409).json({
+      res.status(503).json({
         error: err instanceof Error ? err.message : 'Global policy update was blocked.',
       });
     }
@@ -1633,7 +1633,7 @@ async function startServer() {
       );
       res.status(201).json({ sector });
     } catch (err) {
-      res.status(409).json({
+      res.status(503).json({
         error: err instanceof Error ? err.message : 'Sector creation was not committed to durable storage.',
       });
     }
@@ -1650,7 +1650,7 @@ async function startServer() {
       }
       res.json({ sector: updated });
     } catch (err) {
-      res.status(409).json({
+      res.status(503).json({
         error: err instanceof Error ? err.message : 'Sector update was blocked.',
       });
     }
@@ -1665,7 +1665,7 @@ async function startServer() {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
     if (out.backupFailed || out.persistenceFailed) {
-      res.status(409).json({
+      res.status(503).json({
         error: out.error || 'Supabase hydration was blocked by backup or local persistence verification.',
         backup_failed: out.backupFailed === true,
         persistence_failed: out.persistenceFailed === true,
@@ -2059,7 +2059,7 @@ async function startServer() {
         created_at: new Date().toISOString(),
       };
       if (!store.addAfekayeSession(session)) {
-        res.status(409).json({ error: 'AFEKAYE session was not committed to durable local storage.' });
+        res.status(503).json({ error: 'AFEKAYE session was not committed to durable local storage.' });
         return;
       }
       const audit = store.recordAuditDurably({
@@ -2099,7 +2099,7 @@ async function startServer() {
     const owner = req.authUser!;
     const key = Array.isArray(req.params.key) ? req.params.key[0] : req.params.key;
     const out = store.clearActorIsolation(decodeURIComponent(key), owner);
-    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
+    res.status(out.ok ? 200 : out.notFound ? 404 : out.persistenceFailed ? 503 : 403).json(out);
   });
 
   app.post('/api/owner/ip-protection/exceptions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2125,7 +2125,7 @@ async function startServer() {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.revokeIpException(id, owner);
-    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
+    res.status(out.ok ? 200 : out.notFound ? 404 : out.persistenceFailed ? 503 : 403).json(out);
   });
 
   app.post('/api/owner/ip-protection/run-tests', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2423,7 +2423,7 @@ async function startServer() {
       const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
       res.json({ policy, recoin_state: store.getRecoinState() });
     } catch (err) {
-      res.status(409).json({
+      res.status(503).json({
         error: err instanceof Error ? err.message : 'RECOIN policy update was blocked.',
       });
     }
@@ -2500,7 +2500,7 @@ async function startServer() {
         created_at: new Date().toISOString(),
       };
       if (!store.addWillSession(session)) {
-        res.status(409).json({ error: 'WILL session was not committed to durable local storage.' });
+        res.status(503).json({ error: 'WILL session was not committed to durable local storage.' });
         return;
       }
       const audit = store.recordAuditDurably({
