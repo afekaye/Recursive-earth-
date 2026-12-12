@@ -1238,7 +1238,11 @@ export type BackupTriggerKind =
   | 'pre_owner_claim'
   | 'pre_recoin_policy'
   | 'pre_startup_migration'
-  | 'pre_encrypted_import_restore';
+  | 'pre_encrypted_import_restore'
+  | 'pre_anti_re_policy'
+  | 'pre_actor_isolation_release'
+  | 'pre_ip_exception_grant'
+  | 'pre_ip_exception_revoke';
 
 export interface BackupRecordCounts {
   users: number;

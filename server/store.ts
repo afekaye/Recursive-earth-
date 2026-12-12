@@ -5597,7 +5597,14 @@ export class RecursiveEarthStore {
   public updateAntiRePolicy(
     patch: Partial<AntiReverseEngineeringPolicy>,
     actor: EcosystemUser
-  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string } {
+  ): { ok: boolean; policy?: AntiReverseEngineeringPolicy; error?: string; persistenceFailed?: boolean } {
+    if (!this.createPreOperationBackup('pre_anti_re_policy', actor.email, 'updateAntiRePolicy')) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Anti-RE policy update aborted because the mandatory pre-operation safety backup could not be created.',
+      };
+    }
     const previousState = structuredClone(this.state);
     const current = this.getAntiRePolicy();
     const next: AntiReverseEngineeringPolicy = {
@@ -5650,6 +5657,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Anti-RE policy update was not committed to durable storage.',
       };
     }
@@ -5821,6 +5829,13 @@ export class RecursiveEarthStore {
     }
     const map = this.state.actor_isolations || {};
     if (!map[actorKey]) return { ok: false, notFound: true, error: 'Actor isolation not found.' };
+    if (!this.createPreOperationBackup('pre_actor_isolation_release', owner.email, `clearActorIsolation(${actorKey})`)) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'Actor isolation release aborted because the mandatory pre-operation safety backup could not be created.',
+      };
+    }
 
     const previousState = structuredClone(this.state);
     map[actorKey].active = false;
@@ -5957,6 +5972,13 @@ export class RecursiveEarthStore {
     if (!targetUser) {
       return { ok: false, error: 'Target user not found.' };
     }
+    if (!this.createPreOperationBackup('pre_ip_exception_grant', owner.email, 'grantIpException')) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'IP exception grant aborted because the mandatory pre-operation safety backup could not be created.',
+      };
+    }
     const hours = Math.max(1, Math.min(168, Number(input.hours_valid) || 4));
     const now = new Date();
     const previousState = structuredClone(this.state);
@@ -6007,6 +6029,13 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') return { ok: false, error: 'Only the Verified Original Owner may revoke IP exceptions.' };
     const found = (this.state.ip_exceptions || []).find((e) => e.id === exceptionId);
     if (!found) return { ok: false, notFound: true, error: 'IP exception not found.' };
+    if (!this.createPreOperationBackup('pre_ip_exception_revoke', owner.email, `revokeIpException(${exceptionId})`)) {
+      return {
+        ok: false,
+        persistenceFailed: true,
+        error: 'IP exception revocation aborted because the mandatory pre-operation safety backup could not be created.',
+      };
+    }
     const previousState = structuredClone(this.state);
     found.revoked = true;
     const audit = this.pushAuditNoPersist(this.state, {
