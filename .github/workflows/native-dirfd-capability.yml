@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run -d --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock --mount type=bind,src=/sys/fs/cgroup,dst=/sys/fs/cgroup,rw --name re-systemd-qualification recursive-earth-systemd-qualification
-          mkdir -p /tmp/re-systemd-workspace/tests/native /tmp/re-systemd-workspace/tests/helpers
+          docker exec re-systemd-qualification mkdir -p /workspace/tests/native /workspace/tests/helpers
           for file in nativeArchiveService.cjs nativeReceiptArchive.cjs nativeArchiveQuarantineJournal.cjs; do
             docker cp "tests/helpers/$file" re-systemd-qualification:/workspace/tests/helpers/
           done
