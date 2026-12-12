@@ -9562,7 +9562,7 @@ export class RecursiveEarthStore {
   public removeOwnerPasskeyMeta(
     id: string,
     owner: EcosystemUser
-  ): { ok: boolean; error?: string; notFound?: boolean } {
+  ): { ok: boolean; error?: string; notFound?: boolean; persistenceFailed?: boolean } {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only the Verified Original Owner may remove Owner passkey metadata.' };
     }
@@ -9586,6 +9586,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Owner passkey metadata removal was not committed to durable storage.',
       };
     }
