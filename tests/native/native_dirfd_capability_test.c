@@ -13,7 +13,7 @@
 typedef struct { re_dir *dir; pthread_barrier_t *barrier; int result; } hold_args;
 
 static void fail(const char *what, int code) {
-  fprintf(stderr, "FAIL: %s: %s (%d)\\n", what, strerror(code), code);
+  fprintf(stderr, "FAIL: %s: %s (%d)\n", what, strerror(code), code);
   exit(1);
 }
 static void check(int code, const char *what) { if (code) fail(what, code); }
@@ -113,8 +113,6 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/after-substitution.tmp", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
-  pthread_cond_destroy(&args.changed);
-  pthread_mutex_destroy(&args.mutex);
-  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\\n", elapsed_ms);
+  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
   return 0;
 }
