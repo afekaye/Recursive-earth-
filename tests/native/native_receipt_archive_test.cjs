@@ -41,8 +41,9 @@ async function main() {
   const faultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-fault-'));
   const backupFaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-backup-fault-'));
   const restoreFaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-restore-fault-'));
-  for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath]) fs.chmodSync(dir, 0o700);
-  let archive, backup, restored, faultArchive, backupFault, restoreFault;
+  const collisionRestorePath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-restore-collision-'));
+  for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath, collisionRestorePath]) fs.chmodSync(dir, 0o700);
+  let archive, backup, restored, faultArchive, backupFault, restoreFault, collisionRestore;
   try {
     archive = await NativeReceiptArchive.open(native, rootPath);
     const initial = Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] }));
@@ -101,6 +102,7 @@ async function main() {
     const exported = await archive.exportBackup(backup.root);
     assert.equal(exported.generation, 4);
     assert.equal((await backup.verify()).segments.length, 4);
+    await assert.rejects(() => archive.exportBackup(backup.root), /backup_destination_already_published/);
 
     // Backup copy failures before manifest publication leave no authoritative backup.
     backupFault = await NativeReceiptArchive.open(native, backupFaultPath);
@@ -177,6 +179,20 @@ async function main() {
     assert.equal((await restoreFault.verify()).generation, 4);
     restoreFault.fault = undefined;
 
+    // A backup older than the target is rejected; equal-generation divergent manifests conflict.
+    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 5, segments: [], baseSegmentCount: 0 })), false);
+    await assert.rejects(() => restoreFault.restoreBackup(backup.root), /stale_backup_restore_rejected/);
+    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 4, segments: [], baseSegmentCount: 0 })), false);
+    await assert.rejects(() => restoreFault.restoreBackup(backup.root), /same_generation_backup_conflict/);
+
+    // A pre-existing segment basename with different bytes is never overwritten by restore.
+    collisionRestore = await NativeReceiptArchive.open(native, collisionRestorePath);
+    await publishBytes(collisionRestore.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
+    const backupFirstSegment = (await backup.verify()).segments[0];
+    await publishBytes(collisionRestore.root, backupFirstSegment.file, Buffer.from('collision'), true);
+    await assert.rejects(() => collisionRestore.restoreBackup(backup.root), /restore_segment_name_collision/);
+    assert.equal((await collisionRestore.verify()).generation, 0);
+
     faultArchive = await NativeReceiptArchive.open(native, faultPath);
     await publishBytes(faultArchive.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
     const archiveFaultPoints = [
@@ -249,11 +265,12 @@ async function main() {
   } finally {
     if (faultArchive) { try { await faultArchive.close(); } catch {} }
     if (restoreFault) { try { await restoreFault.close(); } catch {} }
+    if (collisionRestore) { try { await collisionRestore.close(); } catch {} }
     if (backupFault) { try { await backupFault.close(); } catch {} }
     if (restored) { try { await restored.close(); } catch {} }
     if (backup) { try { await backup.close(); } catch {} }
     if (archive) { try { await archive.close(); } catch {} }
-    for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath, collisionRestorePath]) fs.rmSync(dir, { recursive: true, force: true });
   }
   process.stdout.write('PASS: native descriptor archive append/verify/replay/conflict, cross-capability writer lock, backup/restore, compaction and digest rejection\n');
 }
