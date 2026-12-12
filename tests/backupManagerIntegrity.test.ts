@@ -105,7 +105,7 @@ test('AT-24C: backup preflight preserves JSON omission/null semantics and reject
   const fixture = isolatedBackupState();
   try {
     const manifest = createBackupBundle({
-      state: { omitted: undefined, array: [undefined, Number.NaN, Number.POSITIVE_INFINITY] },
+      state: { ...(fixture.state as Record<string, unknown>), omitted: undefined, jsonCompatibility: [undefined, Number.NaN, Number.POSITIVE_INFINITY] },
       trigger: 'manual_owner',
       actorEmail: 'owner@test.invalid',
       backupDir: path.join(fixture.root, 'json-semantics-backups'),
@@ -113,7 +113,8 @@ test('AT-24C: backup preflight preserves JSON omission/null semantics and reject
     });
     const archive = fs.readFileSync(path.join(fixture.root, 'json-semantics-backups', manifest.archive_filename));
     const restored = JSON.parse(zlib.gunzipSync(archive).toString('utf8'));
-    assert.deepEqual(restored, { array: [null, null, null] });
+    assert.equal(Object.prototype.hasOwnProperty.call(restored, 'omitted'), false);
+    assert.deepEqual(restored.jsonCompatibility, [null, null, null]);
 
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
