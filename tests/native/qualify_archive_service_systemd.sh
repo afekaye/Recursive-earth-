@@ -204,11 +204,16 @@ for capability_field in CapInh CapPrm CapEff CapBnd CapAmb; do
     echo "Unexpected $capability_field on archive service: $capability_value" >&2; exit 1;
   }
 done
-# The dedicated service account must have no supplementary groups.
+# The kernel may report the primary service GID in Groups after systemd's
+# credential setup. Permit that one expected GID, but reject every additional
+# group so the service receives no ambient group privileges.
 supplementary_groups="$(sudo awk '/^Groups:/ {$1=""; sub(/^ /,""); print}' "/proc/$service_pid/status")"
-[[ -z "$supplementary_groups" ]] || {
-  echo "Unexpected supplementary groups on archive service: $supplementary_groups" >&2; exit 1;
-}
+if [[ -n "$supplementary_groups" ]]; then
+  read -r -a observed_groups <<<"$supplementary_groups"
+  [[ "${#observed_groups[@]}" == 1 && "${observed_groups[0]}" == "$service_gid_expected" ]] || {
+    echo "Unexpected supplementary groups on archive service: $supplementary_groups (expected none or primary GID $service_gid_expected)" >&2; exit 1;
+  }
+fi
 no_new_privs="$(sudo awk '/^NoNewPrivs:/ {print $2}' "/proc/$service_pid/status")"
 [[ "$no_new_privs" == 1 ]]
 sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
