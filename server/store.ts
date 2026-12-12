@@ -7439,9 +7439,10 @@ export class RecursiveEarthStore {
           message:
             'Offline reconciliation halted: local persistence is blocked pending corruption recovery.',
           current_revision: serverRev,
+          persistence_failed: true,
         });
       }
-      return { results, current_revision: serverRev };
+      return { results, current_revision: serverRev, persistence_failed: true };
     }
 
     const processedSet = new Set(this.state.processed_tx_ids);
