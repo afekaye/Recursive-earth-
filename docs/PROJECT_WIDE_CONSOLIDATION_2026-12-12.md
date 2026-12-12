@@ -346,3 +346,24 @@ Latest document head `a35748228c0fc93e2df444397ecfffaa3f2cb5d5` is now verified:
 - Run #1491 (`48995283170`): typecheck-and-build job passed, including hardening regression tests, TypeScript validation, focused server/registry validation and production build.
 - Run #1500 (`48995283146`): persistence/authorization tests, canonical application/server TypeScript, server/test TypeScript and production build all passed.
 - PR #178 remains Draft/open/unmerged. These checks qualify the documentation/consolidation branch only; no merge, deploy or live platform mutation occurred.
+
+## 15. Backup directory-fsync classification review — 12 December 2026, 16:10 WAT
+
+Independent review of PR #158's backup/persistence diff found that both `server/backupManager.ts::atomicWriteFile` and the `server/store.ts` rollback helper treated `EBADF` and `EISDIR` as unsupported directory-fsync errors. These codes can signal descriptor misuse or unexpected filesystem conditions and should not silently bypass the durability check.
+
+- Stacked Draft PR #192: https://github.com/afekaye/Recursive-earth-/pull/192
+- Base: PR #158 head `20cfe775081f5cb80da7beb2705c0d6b03fc2d2e`.
+- Proposed fix: tolerate only `EINVAL`, `ENOTSUP`, and `EOPNOTSUPP`; propagate `EBADF`/`EISDIR` so the caller fails closed and attempts the existing exact-file rollback.
+- Added regression cases inject EBADF/EISDIR at the directory-fsync boundary and assert primary/last-good bytes and in-memory preference state remain unchanged; a separate EINVAL case records the explicit portability exception.
+- PR #192 head `c6d83f68fe758a4eb8eb876046b614643d3eb5f9`; exact-head CI has not yet been returned. Do not mark this fix verified until CI passes.
+
+### Adjacent backup-memory limitation
+The inspected `createBackupBundle` serializes the full state and compresses it in memory before checking the 128 MiB plaintext and 64 MiB compressed limits. The limits reject oversized artifacts after allocation; they do not bound peak serialization/compression memory. Keep this as a separate open finding requiring bounded streaming serialization/compression and failure-injection tests. It is not included in PR #192.
+
+## 16. Canonical progress ledger and Google sign-in handoff — 12 December 2026, 16:10 WAT
+
+- Re-read the durable 500-cycle ledger branch `docs/recursive-earth-500-cycle-ledger-2026-12-06`, blob `8d828ca0efa705434e76dbaeb6ff6cfc5d3621aa` (937,285 characters).
+- Canonical accepted count remains **162/500**; last accepted numbered cycle remains **219**. Later Cycles 220–295 are supplemental/prototype records pending sequential historical reconciliation and are not automatically accepted because a branch or CI run exists. Do not add or renumber cycles to inflate progress.
+- This ledger ratio is a count of accepted historical records, not an overall Recursive Earth development-completion percentage.
+- A Google sign-in handoff card has been initiated for the Owner to connect Google in the browser. It is not yet saved/connected. Once the user completes and saves the sign-in, inspect the referenced AI Studio app through that browser session. This does not itself verify the API key, model availability, quota, or deployed integration.
+- No Google credentials or secrets were requested or stored in source control.
