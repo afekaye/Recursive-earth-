@@ -7,6 +7,7 @@
  */
 const fs = require('node:fs');
 const net = require('node:net');
+const { spawnSync } = require('node:child_process');
 const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
 const { replay, recover } = require('./nativeArchiveQuarantineJournal.cjs');
 
@@ -181,9 +182,17 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
         });
       });
       fs.chmodSync(socketPath, 0o666);
+      if (process.env.NOTIFY_SOCKET) {
+        const notify = spawnSync('/usr/bin/systemd-notify', ['--ready', '--status=archive recovery: ' + resources.state.status], { encoding: 'utf8' });
+        if (notify.error || notify.status !== 0) throw new Error('systemd_readiness_notification_failed');
+      }
       return resources.state;
     },
     async stop() {
+      if (process.env.NOTIFY_SOCKET) {
+        const notify = spawnSync('/usr/bin/systemd-notify', ['--stopping'], { encoding: 'utf8' });
+        if (notify.error || notify.status !== 0) process.stderr.write('archive_service_stopping_notification_failed\\n');
+      }
       await new Promise(resolve => server.close(() => resolve()));
       for (const key of ['journal', 'quarantine']) {
         try { await resources?.[key].closeAsync(); } catch {}
