@@ -143,7 +143,11 @@ The streaming archive prototype adds bounded external duplicate validation and s
 4. Qualify cross-process locking with an OS-held descriptor lock or an explicitly limited adapter; do not automatically steal stale locks.
 5. Complete bounded-memory archive verification and streaming compaction, including checksum, staged segment, manifest publication, backup/restore, and recovery tests.
 6. Compare the synthetic database-authority contract with the actual local receipt, server reconciliation, Supabase RPC, and live schema contracts before any production integration.
-7. Keep offline uncommitted receipts visibly pending; only the authoritative database commit may establish a globally completed transaction if the separately approved database-authority model is adopted.
+7. Preserve the Owner-approved authority decision: Supabase/PostgreSQL is authoritative for receipts; the local append-only archive is a bounded derived replica/cache. Offline receipts remain visibly pending and must never be presented as globally committed until the authoritative database transaction is confirmed. This is an accepted architecture decision; production schema changes, sync activation, and deployment remain separately gated.
+
+### Accepted receipt-authority decision
+
+The Owner selected option 2 on 12 December 2026: Supabase/PostgreSQL is the authoritative receipt and transaction-commit authority; the local append-only archive is a bounded derived replica/cache. A local offline receipt is pending only and must not appear as globally completed. The synthetic database-authority contract tests are intended to qualify atomic receipt/audit/business-state commits, idempotent recovery after ambiguous acknowledgements, concurrent duplicate submissions, checkpoint rebuild, and offline pending fencing. The architecture choice is accepted; production integration is not yet implemented or approved for activation.
 
 ## 7. Netlify and Google AI Studio coordination
 
