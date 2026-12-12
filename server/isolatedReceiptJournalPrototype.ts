@@ -168,6 +168,18 @@ export class IsolatedReceiptJournal {
     state_commit_id?: string | null;
     committed_at?: string;
   }): Promise<JournalRecord> {
+    if (typeof input.transaction_id !== 'string' || !input.transaction_id.trim()) {
+      return Promise.reject(new TypeError('transaction_id is required'));
+    }
+    if (typeof input.actor_id !== 'string' || !input.actor_id.trim()) {
+      return Promise.reject(new TypeError('actor_id is required'));
+    }
+    if (typeof input.request_fingerprint !== 'string' || !FINGERPRINT_RE.test(input.request_fingerprint)) {
+      return Promise.reject(new TypeError('request_fingerprint must be a 64-character hexadecimal digest'));
+    }
+    if (input.committed_at !== undefined && !Number.isFinite(Date.parse(input.committed_at))) {
+      return Promise.reject(new TypeError('committed_at must be a valid timestamp'));
+    }
     const operation = this.writeTail.then(async () => {
       const head = await this.scan(input.transaction_id);
       const prior = head.latest;
@@ -204,6 +216,7 @@ export class IsolatedReceiptJournal {
       const existed = fs.existsSync(this.filePath);
       const fd = fs.openSync(this.filePath, 'a', 0o600);
       try {
+        fs.fchmodSync(fd, 0o600);
         let offset = 0;
         while (offset < line.length) {
           const written = fs.writeSync(fd, line, offset, line.length - offset);
