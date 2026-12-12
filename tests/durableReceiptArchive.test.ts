@@ -194,7 +194,8 @@ class SyntheticReceiptArchive {
         await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
         this.options.fault("afterManifestPartialWrite");
       }
-      await handle.writeFile(bytes);
+      await handle.truncate(0);
+      await handle.write(bytes, 0, bytes.length, 0);
       this.options.fault?.(kind === "segment" ? "beforeSegmentFlush" : "beforeManifestFlush");
       await handle.sync();
     } finally { await handle.close(); }
