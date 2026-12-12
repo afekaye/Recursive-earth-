@@ -6,12 +6,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { withReceiptWriterLock } from "./helpers/receiptWriterLock.js";
+import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
 
 test("filesystem writer fence serializes independent operating-system processes", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-lock-"));
   const log = path.join(dir, "order.log");
-  const helperUrl = pathToFileURL(path.resolve("tests/helpers/receiptWriterLock.ts")).href;
+  const helperUrl = pathToFileURL(path.resolve("tests/helpers/receiptWriterLock.mjs")).href;
   const script = `
     import { appendFile } from "node:fs/promises";
     import { withReceiptWriterLock } from ${JSON.stringify(helperUrl)};
@@ -21,7 +21,7 @@ test("filesystem writer fence serializes independent operating-system processes"
       await appendFile(process.argv[2], "child-end\n");
     });
   `;
-  const child = spawn("node", ["--import", "tsx", "--input-type=module", "-e", script, dir, log], {
+  const child = spawn("node", ["--input-type=module", "-e", script, dir, log], {
     stdio: "ignore"
   });
   const childExit = new Promise<number | null>((resolve, reject) => {
