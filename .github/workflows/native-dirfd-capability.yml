@@ -69,7 +69,7 @@ jobs:
           for file in nativeArchiveService.cjs nativeReceiptArchive.cjs nativeArchiveQuarantineJournal.cjs nativeReceiptExternalSort.cjs nativeReceiptOrphanRecovery.cjs; do
             docker cp "tests/helpers/$file" re-systemd-qualification:/workspace/tests/helpers/
           done
-          for file in native_archive_service_fixture.cjs native_archive_service_client_test.cjs qualify_archive_service_systemd.sh native_dirfd_capability.c native_dirfd_capability_napi.c native_archive_acceptor_napi.c; do
+          for file in native_archive_service_fixture.cjs native_archive_service_client_test.cjs qualify_archive_service_systemd.sh native_dirfd_capability.c native_dirfd_capability_napi.c native_dirfd_capability.h native_archive_acceptor_napi.c; do
             docker cp "tests/native/$file" re-systemd-qualification:/workspace/tests/native/
           done
           docker exec re-systemd-qualification cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
