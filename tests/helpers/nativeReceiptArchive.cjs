@@ -379,6 +379,16 @@ class NativeReceiptArchive {
         const names = await this.root.listAsync();
         for (const name of names) {
           if (name === '.receipt-writer.lock') continue;
+          if (name === '.receipt-readers') {
+            const readers = await this.root.openChildAsync(name);
+            let activeReaders;
+            try {
+              readers.assertPrivate();
+              activeReaders = await readers.listAsync();
+            } finally { await readers.closeAsync(); }
+            if (activeReaders.length !== 0) throw error;
+            continue;
+          }
           const expected = backupManifest.segments.find(ref => ref.file === name);
           if (!expected) throw error;
           if (await hashNamedFile(this.root, name) !== expected.sha256) throw new Error('restore_segment_name_collision');
