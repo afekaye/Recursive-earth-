@@ -9,6 +9,7 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
   updateOfflineMutation,
+  persistOfflineAcknowledgements,
   validateOfflineReconcileResults,
   isValidOfflineRevision,
 } from './lib/offlineSync';
@@ -459,33 +460,25 @@ export default function App() {
         if (!isValidOfflineRevision(res.current_revision)) {
           throw new Error('Offline reconciliation returned an invalid server revision. All unprocessed queued mutations were retained.');
         }
-        setSyncRevision(res.current_revision);
-        const byId = new Map(queued.map((m) => [m.id, m]));
-        for (const item of acknowledgement.results) {
-          const orig = byId.get(item.id);
-          if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
-            await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
-            hasConflict = true;
-            if (orig) {
-              await updateOfflineMutation({
-                ...orig,
-                status: 'conflict_review',
-                last_error: item.message,
-              });
-            }
-          } else {
-            hasRetry = true;
-            if (orig) {
-              await updateOfflineMutation({
-                ...orig,
-                retry_count: (orig.retry_count || 0) + 1,
-                status: 'retry_required',
-                last_error: item.message,
-              });
-            }
-          }
+        const persisted = await persistOfflineAcknowledgements(queued, acknowledgement.results, {
+          clear: clearOfflineMutation,
+          update: updateOfflineMutation,
+        });
+        if (!persisted.ok) {
+          await refreshOfflineQueue();
+          throw new Error(
+            `Offline acknowledgement cleanup stopped at "${persisted.failedId}". ` +
+            `Completed locally: ${persisted.completedIds.length}; retained for safe replay: ${persisted.remainingIds.join(', ') || 'none'}. ` +
+            `The server may already have applied retained items; retry uses idempotent transaction receipts. ${persisted.message}`
+          );
         }
+        setSyncRevision(res.current_revision);
+        hasConflict = acknowledgement.results.some((item) => item.status === 'conflict_review');
+        hasRetry = acknowledgement.results.some((item) =>
+          item.status !== 'applied' &&
+          item.status !== 'already_applied_idempotent' &&
+          item.status !== 'conflict_review'
+        );
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
         setSyncBanner(summary);
       }

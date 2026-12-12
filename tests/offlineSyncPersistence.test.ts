@@ -6,6 +6,7 @@ import {
   saveOfflineSnapshot,
   sortOfflineMutations,
   validateOfflineReconcileResults,
+  persistOfflineAcknowledgements,
 } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
@@ -121,4 +122,62 @@ test('offline acknowledgement rejects malformed revisions and whitespace identit
   assert.equal(validateOfflineReconcileResults([{ ...queued[0], id: ' local-id ' }], [
     { id: ' local-id ', transaction_id: ' local-id ', status: 'applied', message: 'bad id', current_revision: 1 },
   ]).ok, false);
+});
+
+test('offline acknowledgement cleanup failure preserves remaining entries for restart and idempotent replay', async () => {
+  const queued = [
+    { id: 'first', transaction_id: 'tx-first', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:00.000Z', label: 'first' },
+    { id: 'second', transaction_id: 'tx-second', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:01.000Z', label: 'second' },
+  ] as OfflineMutation[];
+  const durable = new Map(queued.map((item) => [item.id, item]));
+  const ack = [
+    { id: 'first', transaction_id: 'tx-first', status: 'applied', message: 'Applied', current_revision: 2 },
+    { id: 'second', transaction_id: 'tx-second', status: 'applied', message: 'Applied', current_revision: 3 },
+  ] as const;
+  const firstAttempt = await persistOfflineAcknowledgements(queued, [...ack], {
+    clear: async (id) => {
+      if (id === 'second') throw new Error('injected IndexedDB delete transaction abort');
+      durable.delete(id);
+    },
+    update: async (mutation) => { durable.set(mutation.id, mutation); },
+  });
+  assert.equal(firstAttempt.ok, false);
+  if (firstAttempt.ok) throw new Error('expected injected cleanup failure');
+  assert.deepEqual(firstAttempt.completedIds, ['first']);
+  assert.deepEqual(firstAttempt.remainingIds, ['second']);
+  assert.deepEqual([...durable.keys()], ['second']);
+
+  // Simulate a page reload: reconstruct the queue from durable storage and
+  // replay the retained item against the server's idempotent acknowledgement.
+  const afterRestart = [...durable.values()];
+  assert.deepEqual(afterRestart.map((item) => item.id), ['second']);
+  const replay = await persistOfflineAcknowledgements(afterRestart, [{
+    id: 'second', transaction_id: 'tx-second', status: 'already_applied_idempotent',
+    message: 'Already applied; duplicate prevented', current_revision: 3,
+  }], {
+    clear: async (id) => { durable.delete(id); },
+    update: async (mutation) => { durable.set(mutation.id, mutation); },
+  });
+  assert.equal(replay.ok, true);
+  assert.deepEqual([...durable.keys()], []);
+});
+
+test('offline acknowledgement status-update failure never reports the batch as complete', async () => {
+  const queued = [
+    { id: 'applied', transaction_id: 'tx-applied', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:00.000Z', label: 'applied' },
+    { id: 'retry', transaction_id: 'tx-retry', endpoint: '/api/descendants', method: 'POST', payload: {}, created_at: '2026-01-01T00:00:01.000Z', label: 'retry' },
+  ] as OfflineMutation[];
+  const durable = new Map(queued.map((item) => [item.id, item]));
+  const outcome = await persistOfflineAcknowledgements(queued, [
+    { id: 'applied', transaction_id: 'tx-applied', status: 'applied', message: 'Applied', current_revision: 2 },
+    { id: 'retry', transaction_id: 'tx-retry', status: 'error', message: 'Temporary failure', current_revision: 2 },
+  ], {
+    clear: async (id) => { durable.delete(id); },
+    update: async () => { throw new Error('injected IndexedDB update transaction abort'); },
+  });
+  assert.equal(outcome.ok, false);
+  if (outcome.ok) throw new Error('expected injected update failure');
+  assert.deepEqual(outcome.completedIds, ['applied']);
+  assert.deepEqual(outcome.remainingIds, ['retry']);
+  assert.equal(durable.get('retry')?.status, undefined);
 });
