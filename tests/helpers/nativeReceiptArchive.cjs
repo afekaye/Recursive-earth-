@@ -90,9 +90,12 @@ async function publishBytes(directory, targetName, bytes, noReplace, fault, kind
   try {
     file = await directory.createExclusiveAsync(stagedName);
     await writeAll(file, bytes);
+    await fault?.('after_' + kind + '_write');
     await file.syncAsync();
+    await fault?.('after_' + kind + '_file_sync');
     await file.closeAsync();
     file = undefined;
+    await fault?.('after_' + kind + '_close');
     await fault?.('before_' + kind + '_publish');
     await directory.publishAsync(stagedName, targetName, noReplace);
     await fault?.('after_' + kind + '_publish_before_directory_sync');
