@@ -122,6 +122,7 @@ int main(void) {
   ok(mkdtemp(root) != NULL, "make test root");
   re_dir *dir = NULL;
   rc_is(re_dir_open_trusted(root, &dir), 0, "open pinned test directory");
+  rc_is(re_dir_mkdir(dir, "sub", 0700), 0, "create child for capability-wrap failure tests");
   re_file *file = NULL;
   rc_is(re_dir_create_exclusive(dir, "payload.tmp", 0600, &file), 0, "create payload");
   const unsigned char payload[] = "partial-progress-must-be-looped";
@@ -255,8 +256,9 @@ int main(void) {
   rc_is(re_dir_close(dir), 0, "close directory");
   rc_is(re_dir_destroy(dir), 0, "destroy directory");
   char payload_path[512]; snprintf(payload_path, sizeof(payload_path), "%s/payload.tmp", root);
+  char sub_path[512]; snprintf(sub_path, sizeof(sub_path), "%s/sub", root);
   char ambiguous_eio[512]; snprintf(ambiguous_eio, sizeof(ambiguous_eio), "%s/ambiguous-close-eio.tmp", root);
-  unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(ambiguous_eio); unlink(unlink_path);
+  unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(ambiguous_eio); unlink(unlink_path); rmdir(sub_path);
   ok(rmdir(root) == 0, "remove test root");
   puts("PASS: read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, unsupported openat2/renameat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, allocation/pthread-init cleanup with fd accounting, rename failure, ambiguous close EINTR/EIO");
   return 0;
