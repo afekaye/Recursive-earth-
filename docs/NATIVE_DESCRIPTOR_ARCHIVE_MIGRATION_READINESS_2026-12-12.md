@@ -119,3 +119,14 @@ This proves only a Linux different-UID discretionary-access boundary in the CI f
 Design record: `docs/NATIVE_ARCHIVE_SERVICE_PROCESS_DESIGN_2026-12-12.md`. It specifies a systemd `DynamicUser` service, private state/runtime directories, separate application/plugin identities, bounded `SOCK_SEQPACKET` IPC with `SO_PEERCRED`, no arbitrary paths or generic filesystem methods, recovery-before-readiness, and an append-only journal state machine. It explicitly states that process/UID separation does not isolate malicious code loaded inside the same application process; untrusted plugins must run in separate sandboxed processes.
 
 Test-only native work adds cross-directory `RENAME_NOREPLACE` using pinned private directory capabilities, a rename-failure injection case, and service-UID process-restart fixtures. The fixtures cover a crash after quarantine move plus directory sync, successful restore when the original destination is absent, and a restore collision where `EEXIST` must leave both the replacement and quarantined original unchanged. These tests do not yet exercise a real systemd service or a durable recovery journal and do not simulate power loss. Production archive callers remain untouched; read-only orphan inventory and retention remain mandatory.
+
+
+## Exact-head verification — archive service design and quarantine recovery fixtures
+
+Exact PR head `2818968c0c428bbba394cf49347f912b6dab99ac` passed both required workflows:
+- Native Linux descriptor capability core [49011430971](https://github.com/afekaye/Recursive-earth-/actions/runs/49011430971) — success.
+- Full Recursive Earth verification [49011431061](https://github.com/afekaye/Recursive-earth-/actions/runs/49011431061) — success.
+
+The native workflow compiled and passed the dedicated service/application-plugin UID qualification, private cross-directory no-replace quarantine move, process-exit/restart restoration when the destination is absent, restoration collision (`EEXIST`) preserving both objects, cross-directory rename EIO injection and retry, external-sort, orphan inventory, native/legacy facade and sanitizer steps. The full verification workflow passed all four jobs including build, server/test typecheck, canonical typecheck and persistence/authorization tests.
+
+Qualification limits remain: this is a Linux test fixture, not a systemd `DynamicUser` service or deployment inspection; the restart test uses separate helper processes, not an installed service; no append-only recovery journal or journal replay has been implemented; process termination is not power-loss simulation. General archive-root cleanup remains disabled and existing orphan candidates remain retained.
