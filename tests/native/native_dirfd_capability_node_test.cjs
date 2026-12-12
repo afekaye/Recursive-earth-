@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+async function main() {
 
 const addonPath = process.env.NATIVE_DIRFD_ADDON;
 if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
@@ -41,6 +44,39 @@ try {
   dir.unlink('link');
   dir.unlink('state.dat');
   dir.sync();
+
+  const asyncFile = dir.createExclusive('async.dat');
+  const asyncPayload = Buffer.from('asynchronous descriptor operation');
+  assert.equal(await asyncFile.writeAsync(asyncPayload), asyncPayload.length);
+  await asyncFile.syncAsync();
+  await asyncFile.close();
+  const asyncRead = dir.openRead('async.dat');
+  assert.equal((await asyncRead.readAsync(128)).toString(), asyncPayload.toString());
+  await asyncRead.close();
+  await dir.syncAsync();
+
+  /* Exercise per-Worker addon state and asynchronous work completion. */
+  const workerSource = String.raw`const { parentPort, workerData } = require('node:worker_threads');
+    const native = require(workerData.addonPath);
+    (async () => {
+      const d = native.openTrusted(workerData.root);
+      const f = d.createExclusive(workerData.name);
+      const p = f.writeAsync(Buffer.alloc(workerData.size, 0x5a));
+      parentPort.postMessage('queued');
+      await p; await f.syncAsync(); await f.close(); await d.syncAsync(); await d.close();
+      parentPort.postMessage('done');
+    })().catch(e => { parentPort.postMessage({ error: e.message, code: e.code }); });`;
+  const addonResolved = require.resolve(addonPath);
+  const worker = new Worker(workerSource, { eval: true, workerData: { addonPath: addonResolved, root: archive, name: 'worker.dat', size: 2 * 1024 * 1024 } });
+  const messages = [];
+  await new Promise((resolve, reject) => {
+    worker.on('message', message => { messages.push(message); if (message === 'done') resolve(); else if (message && message.error) reject(new Error(message.error)); });
+    worker.on('error', reject);
+    worker.on('exit', code => { if (code !== 0 && !messages.includes('done')) reject(new Error('Worker exited ' + code)); });
+  });
+  assert.ok(messages.includes('queued') && messages.includes('done'));
+  await worker.terminate();
+
   dir.close();
   assert.throws(() => dir.openChild('nested'), { code: 'EBADF' });
 } finally {
