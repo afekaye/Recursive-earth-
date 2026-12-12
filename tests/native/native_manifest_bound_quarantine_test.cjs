@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { NativeReceiptArchive } = require('../helpers/nativeReceiptArchive.cjs');
+const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
 const { quarantineManifestUnreferenced } = require('../helpers/nativeManifestBoundQuarantine.cjs');
 
 const addonPath = process.env.NATIVE_DIRFD_ADDON;
@@ -58,6 +58,7 @@ async function fixture() {
     committedAt: new Date('2026-01-01T00:00:00.000Z').toISOString(),
     outcome: 'committed'
   };
+  await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
   await archive.append(receipt);
   return { rootPath, archive, quarantine, journal };
 }
