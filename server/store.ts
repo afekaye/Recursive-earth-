@@ -5657,6 +5657,7 @@ export class RecursiveEarthStore {
       this.restoreStateAfterFailedPersistence(previousState);
       return {
         ok: false,
+        persistenceFailed: true,
         error: this.lastPersistError || 'Anti-RE policy update was not committed to durable storage.',
       };
     }
