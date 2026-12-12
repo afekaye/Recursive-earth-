@@ -62,6 +62,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_archive_quarantine_journal_test.cjs
+      - name: Exercise archive-service bootstrap journal replay and repeated restart
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_archive_service_bootstrap_test.cjs
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile
