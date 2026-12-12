@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'status=$?; echo "SYSTEMD_QUALIFICATION_ASSERTION_FAILED line=$LINENO status=$status command=$BASH_COMMAND" >&2' ERR
 
 suffix="$$"
 group="rearchipc$suffix"
