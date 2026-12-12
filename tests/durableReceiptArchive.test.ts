@@ -644,16 +644,13 @@ test("RAR-23: mutation, receipt, and pending sync intent share one local commit 
     const temp = path.join(dir, ".local-commit.tmp");
     const handle = await open(temp, "wx");
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
-    await rename(temp, commitPath);
-    const directory = await open(dir, "r");
-    try { await directory.sync(); } finally { await directory.close(); }
-    let crashedBeforeRemoteSync = false;
-    try { throw new Error("simulated_crash_before_remote_sync"); }
-    catch (error) {
-      crashedBeforeRemoteSync = true;
-      assert.match((error as Error).message, /simulated_crash_before_remote_sync/);
-    }
-    assert.equal(crashedBeforeRemoteSync, true);
+    const commitThenCrash = async () => {
+      await rename(temp, commitPath);
+      const directory = await open(dir, "r");
+      try { await directory.sync(); } finally { await directory.close(); }
+      throw new Error("simulated_crash_before_remote_sync");
+    };
+    await assert.rejects(commitThenCrash(), /simulated_crash_before_remote_sync/);
     assert.equal(remoteAttempts, 0);
 
     // Fresh process view: the mutation, receipt, and pending outbox intent are all present.
