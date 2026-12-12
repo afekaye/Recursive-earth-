@@ -51,6 +51,10 @@ async function main() {
       segments: [{ file: files[0], sha256: require('node:crypto').createHash('sha256').update(committedBytes).digest('hex') }],
       baseSegmentCount: 0
     };
+    const sentinelPath = path.join(rootPath, 'outside-sentinel.txt');
+    fs.writeFileSync(sentinelPath, 'must-not-be-touched');
+    const racedCandidate = 'segment-raced-replacement.ndjson';
+    fs.writeFileSync(path.join(rootPath, racedCandidate), 'original candidate');
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify(manifest)), false);
     const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
@@ -92,6 +96,21 @@ async function main() {
       for (const name of files) assert.ok(retained.includes(name), point + ' must retain ' + name);
       assert.ok(!retained.includes('.receipt-writer.lock'), point + ' must release writer lock');
     }
+    // Replace a candidate name with a symlink after enumeration but before the
+    // inventory returns. The report is diagnostic only: no symlink target is followed
+    // and no name is unlinked based on the stale listing.
+    archive.fault = async point => {
+      if (point === 'after_orphan_inventory_list') {
+        fs.renameSync(path.join(rootPath, racedCandidate), path.join(rootPath, racedCandidate + '.saved'));
+        fs.symlinkSync(sentinelPath, path.join(rootPath, racedCandidate));
+      }
+    };
+    const racedReport = await archive.inspectOrphans();
+    assert.equal(racedReport.artifacts.find(item => item.name === racedCandidate).status, 'unreferenced-candidate');
+    assert.ok(fs.lstatSync(path.join(rootPath, racedCandidate)).isSymbolicLink());
+    assert.equal(fs.readFileSync(sentinelPath, 'utf8'), 'must-not-be-touched');
+    assert.equal(fs.readFileSync(path.join(rootPath, racedCandidate + '.saved'), 'utf8'), 'original candidate');
+
     archive.fault = undefined;
     archive.root.unlinkAsync = originalUnlink;
     archive.root.rmdirAsync = originalRmdir;
