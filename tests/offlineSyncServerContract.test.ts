@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sendOfflineSyncReconcileResponse } from '../server/offlineSyncRoute.ts';
-import type { RecursiveEarthStore } from '../server/store.ts';
+import type { RecursiveEarthStore as StoreType } from '../server/store.ts';
 import type { EcosystemUser, OfflineMutation } from '../src/types/recursiveEarth.ts';
 
 // Isolate the store module singleton before importing it in this test process.
@@ -38,7 +38,7 @@ test('offline reconciliation route adapter returns 409 with complete per-item ac
     persistence_failed: true,
     audit_warning: 'Audit summary warning',
   };
-  const store = { reconcileOfflineMutations: () => payload } as unknown as RecursiveEarthStore;
+  const store = { reconcileOfflineMutations: () => payload } as unknown as StoreType;
   const captured = capture(payload);
   sendOfflineSyncReconcileResponse(store, mutations, actor, captured.response);
   assert.equal(captured.status, 409);
@@ -80,7 +80,7 @@ test('store reports a mixed batch when one mutation cannot persist and a later m
       makeMutation('failed-first', 'Failed First'),
       makeMutation('committed-second', 'Committed Second'),
     ], owner);
-    assert.equal(result.persistence_failed, true);
+    assert.equal(result.persistence_failed, true, JSON.stringify(result));
     assert.equal(result.results[0].status, 'error');
     assert.equal(result.results[0].persistence_failed, true);
     assert.match(result.results[0].message, /injected disk-full failure/);
