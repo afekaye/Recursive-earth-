@@ -38,6 +38,7 @@ Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=30s
 ReadWritePaths=/var/lib/recursive-earth-archive
+Environment=NODE_OPTIONS=--jitless
 Environment=RE_ARCHIVE_ROOT=/var/lib/recursive-earth-archive
 Environment=RE_ARCHIVE_DIRFD_ADDON=/usr/lib/recursive-earth/native_dirfd_capability.node
 Environment=RE_ARCHIVE_ACCEPTOR_ADDON=/usr/lib/recursive-earth/native_archive_acceptor.node
