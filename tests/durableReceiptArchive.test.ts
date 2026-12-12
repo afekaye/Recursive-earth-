@@ -4,7 +4,9 @@ import { constants } from "node:fs";
 import { access, lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import test from "node:test";
+const require = createRequire(import.meta.url);
 import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
 import { isPinnedDirectoryCapability, openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
@@ -1053,6 +1055,47 @@ async function pinnedFixture(options: ArchiveOptions = {}) {
       await rm(dir, { recursive: true, force: true });
     }
   };
+}
+
+
+if (process.env.NATIVE_DIRFD_ADDON) {
+  test("NATIVE-ARCHIVE-FACADE-01: SyntheticReceiptArchive delegates append, verify, backup, restore and compaction to opaque native capabilities", async () => {
+    const native = require(process.env.NATIVE_DIRFD_ADDON);
+    const NativeReceiptArchive = require("./helpers/nativeReceiptArchive.cjs").NativeReceiptArchive;
+    const dir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-"));
+    const backupDir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-backup-"));
+    const restoreDir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-restore-"));
+    let backend: any, backup: any, restoreBackend: any;
+    try {
+      await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+      backend = await NativeReceiptArchive.open(native, dir);
+      const archive = new SyntheticReceiptArchive(dir, {}, backend as NativeArchiveBackend);
+      assert.equal(await archive.append(makeReceipt("facade-native-1")), "committed");
+      assert.equal((await archive.lookup("facade-native-1"))?.txId, "facade-native-1");
+      assert.equal((await archive.verify()).generation, 1);
+      await archive.compact();
+      assert.equal((await archive.verify()).segments.length, 1);
+
+      backup = await NativeReceiptArchive.open(native, backupDir);
+      await archive.exportBackupWithCapability(backup.root);
+      assert.equal((await backup.verify()).generation, 2);
+
+      await writeFile(path.join(restoreDir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+      restoreBackend = await NativeReceiptArchive.open(native, restoreDir);
+      const restoreFacade = new SyntheticReceiptArchive(restoreDir, {}, restoreBackend as NativeArchiveBackend);
+      await restoreFacade.restoreBackupWithCapability(backup.root);
+      assert.equal((await restoreFacade.verify()).generation, 2);
+      assert.equal((await restoreFacade.lookup("facade-native-1"))?.txId, "facade-native-1");
+      await restoreFacade.closeNativeArchive();
+    } finally {
+      if (restoreBackend) { try { await restoreBackend.close(); } catch {} }
+      if (backup) { try { await backup.close(); } catch {} }
+      if (backend) { try { await backend.close(); } catch {} }
+      await rm(dir, { recursive: true, force: true });
+      await rm(backupDir, { recursive: true, force: true });
+      await rm(restoreDir, { recursive: true, force: true });
+    }
+  });
 }
 
 
