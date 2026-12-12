@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
-const { inspectOrphanArtifacts } = require('../helpers/nativeReceiptOrphanRecovery.cjs');
 
 async function main() {
   const addonPath = process.env.NATIVE_DIRFD_ADDON;
@@ -24,7 +23,14 @@ async function main() {
       'verify-run-abandoned.tmp',
       'unrelated-notes.txt'
     ];
-    for (const name of files) {
+    const receipt = {
+      txId: 'orphan-inventory-committed', actorId: 'owner-1', fingerprint: 'fp-1',
+      endpoint: '/api/offline/sync', method: 'POST', baseRevision: 0,
+      committedAt: '2026-12-12T00:00:00.000Z', outcome: 'revision-1'
+    };
+    const committedBytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+    await publishBytes(archive.root, files[0], committedBytes, true);
+    for (const name of files.slice(1)) {
       if (name.startsWith('.stage-')) {
         const file = await archive.root.createExclusiveAsync(name);
         try {
@@ -40,10 +46,11 @@ async function main() {
     const manifest = {
       version: 3,
       generation: 1,
-      segments: [{ file: files[0], sha256: '0'.repeat(64) }],
+      segments: [{ file: files[0], sha256: require('node:crypto').createHash('sha256').update(committedBytes).digest('hex') }],
       baseSegmentCount: 0
     };
-    const report = await inspectOrphanArtifacts(archive.root, manifest);
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify(manifest)), false);
+    const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
     assert.equal(report.referencedCount, 1);
     assert.equal(report.unreferencedCount, 5);
@@ -55,7 +62,8 @@ async function main() {
     const after = await archive.root.listAsync();
     for (const name of files) assert.ok(after.includes(name), name + ' must be retained');
     assert.ok(!report.artifacts.some(item => item.name === files[6]), 'unrelated files are not archive candidates');
-    process.stdout.write('PASS: orphan inventory classifies manifest authority and retains every candidate without deletion\n');
+    assert.ok(!after.includes('.receipt-writer.lock'), 'inventory releases the native writer lock');
+    process.stdout.write('PASS: locked native orphan inventory verifies manifest authority and retains every candidate without deletion\\n');
   } finally {
     if (archive) await archive.close();
     fs.rmSync(rootPath, { recursive: true, force: true });
