@@ -1499,7 +1499,7 @@ test('AT-156: failed incident commit rolls back audit, automatic isolation, and 
       state: {
         security_incidents: Array<{ id: string; category: string }>;
         audit_logs: Array<{ event_type: string; resource_id: string | null }>;
-        actor_isolations: Record<string, { active: boolean }>;
+        actor_isolations: Record<string, { active: boolean; reason?: string }>;
       };
     };
     const beforeIncidentIds = internals.state.security_incidents.map((item) => item.id);
