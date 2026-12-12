@@ -7,4 +7,4 @@ RUN apt-get update \
  && printf 'ci ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/ci \
  && chmod 0440 /etc/sudoers.d/ci
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+CMD ["/lib/systemd/systemd"]
