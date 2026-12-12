@@ -131,3 +131,69 @@ test("PINNED-FS-04: opening through a pre-existing symlinked ancestor follows th
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("PINNED-FS-05: manifest-authoritative append and lookup stay on the pinned directory after ancestor substitution", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const { createHash } = await import("node:crypto");
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-receipt-archive-"));
+  const parent = path.join(root, "archive-parent");
+  const displaced = path.join(root, "archive-parent-displaced");
+  const attacker = path.join(root, "attacker-parent");
+  const archivePath = path.join(parent, "archive");
+  const attackerArchive = path.join(attacker, "archive");
+  await mkdir(archivePath, { recursive: true });
+  await mkdir(attackerArchive, { recursive: true });
+  const initialManifest = { version: 2, generation: 0, segments: [] };
+  await writeFile(path.join(archivePath, "manifest.json"), JSON.stringify(initialManifest));
+  await writeFile(path.join(attackerArchive, "manifest.json"), JSON.stringify(initialManifest));
+  const pinned = await openPinnedDirectory(archivePath);
+  const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+  const readText = async (name: string) => {
+    const handle = await pinned.openRead(name);
+    try { return await handle.readFile("utf8"); } finally { await handle.close(); }
+  };
+  const atomicWrite = async (name: string, bytes: string) => {
+    const temp = `.tmp-${name}-${process.pid}`;
+    const handle = await pinned.createExclusive(temp);
+    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    await pinned.renameReplace(temp, name);
+    await pinned.sync();
+  };
+  try {
+    // The descriptor is opened before the path's ancestor is replaced.
+    await rename(parent, displaced);
+    await symlink(attacker, parent, "dir");
+
+    const receipt = JSON.stringify({ txId: "pinned-commit-1", outcome: "committed" });
+    const segment = "segment-000001.ndjson";
+    await atomicWrite(segment, receipt + "\\n");
+    const current = JSON.parse(await readText("manifest.json")) as {
+      version: number; generation: number; segments: { file: string; sha256: string }[]
+    };
+    const next = {
+      ...current,
+      generation: current.generation + 1,
+      segments: [...current.segments, { file: segment, sha256: digest(receipt + "\\n") }]
+    };
+    await atomicWrite("manifest.json", JSON.stringify(next));
+
+    const committed = JSON.parse(await readText("manifest.json")) as typeof next;
+    assert.equal(committed.generation, 1);
+    const segmentText = await readText(committed.segments[0].file);
+    assert.equal(digest(segmentText), committed.segments[0].sha256);
+    assert.match(segmentText, /pinned-commit-1/);
+
+    const originalManifest = JSON.parse(await readFile(path.join(displaced, "archive", "manifest.json"), "utf8"));
+    const attackerManifest = JSON.parse(await readFile(path.join(attackerArchive, "manifest.json"), "utf8"));
+    assert.equal(originalManifest.generation, 1);
+    assert.equal(attackerManifest.generation, 0);
+    assert.equal(await readFile(path.join(displaced, "archive", segment), "utf8"), receipt + "\\n");
+    await assert.rejects(access(path.join(attackerArchive, segment)), { code: "ENOENT" });
+  } finally {
+    await pinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
