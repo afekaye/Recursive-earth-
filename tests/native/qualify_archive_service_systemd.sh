@@ -143,6 +143,14 @@ done
 [[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == yes ]]
 service_uid="$(sudo systemctl show -p User --value "$service_unit")"
 [[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
+service_pid="$(sudo systemctl show -p MainPID --value "$service_unit")"
+[[ "$service_pid" =~ ^[0-9]+$ && "$service_pid" -gt 1 ]]
+uid_fields="$(sudo awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
+read -r real_uid effective_uid saved_uid fs_uid <<<"$uid_fields"
+[[ "$real_uid" == "$service_uid" && "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
+cap_eff="$(sudo awk '/^CapEff:/ {print $2}' "/proc/$service_pid/status")"
+[[ "$cap_eff" == "0000000000000000" ]]
+sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
 [[ "$(sudo systemctl show -p NoNewPrivileges --value "$service_unit")" == yes ]]
 [[ "$(sudo systemctl show -p ProtectSystem --value "$service_unit")" == strict ]]
 [[ "$(sudo systemctl show -p PrivateTmp --value "$service_unit")" == yes ]]
