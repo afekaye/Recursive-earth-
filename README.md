@@ -21,12 +21,12 @@ The repository contains implemented features, partially completed workflows, iso
 
 ## Run locally
 
-**Prerequisites:** Node.js and npm.
+**Recommended prerequisites:** Bun (the repository includes `bun.lock`, and GitHub Actions uses Bun). A compatible Node.js runtime is also required for deployment targets that run the Express server.
 
-1. Install dependencies:
+1. Install dependencies from the committed lockfile:
 
    ```sh
-   npm install
+   bun install --frozen-lockfile
    ```
 
 2. Create a private local environment file from the template:
@@ -40,19 +40,19 @@ The repository contains implemented features, partially completed workflows, iso
 4. Start the existing Express/Vite application:
 
    ```sh
-   npm run dev
+   bun run dev
    ```
 
 Useful verification commands:
 
 ```sh
-npm run test
-npm run lint
-npm run typecheck:server
-npm run build
+bun run test
+bun run lint
+bun run typecheck:server
+bun run build
 ```
 
-CI currently uses Bun and a frozen lockfile. A local Node/npm run is useful, but the GitHub Actions result remains the authoritative evidence for the configured CI environment.
+CI uses Bun and the committed lockfile. The GitHub Actions result remains the authoritative evidence for the configured CI environment.
 
 ## Supabase synchronization boundary
 
