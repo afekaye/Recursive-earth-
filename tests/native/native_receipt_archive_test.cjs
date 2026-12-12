@@ -62,6 +62,64 @@ async function main() {
     assert.equal(verified.segments.length, 1);
     assert.equal(verified.baseSegmentCount, 0);
 
+    // A reader lease must drain before an append writer enters its critical section.
+    let readerEntered;
+    const readerReady = new Promise(resolve => { readerEntered = resolve; });
+    let releaseReader;
+    const readerGate = new Promise(resolve => { releaseReader = resolve; });
+    let blockFirstManifest = true;
+    archive.fault = async point => {
+      if (point === 'before_manifest_open' && blockFirstManifest) {
+        blockFirstManifest = false;
+        readerEntered();
+        await readerGate;
+      }
+    };
+    const heldRead = archive.verify();
+    await readerReady;
+    const secondReceipt = { ...receipt, txId: 'native-tx-reader-fence-2', baseRevision: 8, outcome: 'revision-9' };
+    let writerFinished = false;
+    const queuedWrite = archive.append(secondReceipt).then(value => { writerFinished = true; return value; });
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(writerFinished, false, 'writer waits while a reader lease is active');
+    releaseReader();
+    await heldRead;
+    assert.equal(await queuedWrite, 'committed');
+    archive.fault = undefined;
+
+    // A reader starting after a writer owns the marker must wait until it is released.
+    let writerEntered;
+    const writerReady = new Promise(resolve => { writerEntered = resolve; });
+    let releaseWriter;
+    const writerGate = new Promise(resolve => { releaseWriter = resolve; });
+    const heldWrite = withNativeWriterLock(archive.root, async () => {
+      writerEntered();
+      await writerGate;
+    });
+    await writerReady;
+    let readerFinished = false;
+    const queuedRead = archive.verify().then(value => { readerFinished = true; return value; });
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(readerFinished, false, 'reader waits while writer marker is active');
+    releaseWriter();
+    await heldWrite;
+    await queuedRead;
+
+    // A crash-left reader lease is never guessed stale or automatically reclaimed.
+    await archive.root.mkdirAsync('.receipt-readers');
+    const readersDir = await archive.root.openChildAsync('.receipt-readers');
+    await readersDir.mkdirAsync('reader-crash-left');
+    await readersDir.syncAsync();
+    await readersDir.closeAsync();
+    await assert.rejects(
+      () => withNativeWriterLock(archive.root, async () => {}, { timeoutMs: 35, pollMs: 5 }),
+      /reader_lease_timeout_fail_closed/
+    );
+    const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
+    await cleanupReaders.rmdirAsync('reader-crash-left');
+    await cleanupReaders.syncAsync();
+    await cleanupReaders.closeAsync();
+
     // A changed outcome alone is an idempotent replay under the archive identity contract.
     // Change a fingerprint field to exercise a true transaction-identity conflict.
     const changedOutcome = { ...receipt, outcome: 'replayed-outcome-is-not-identity' };
