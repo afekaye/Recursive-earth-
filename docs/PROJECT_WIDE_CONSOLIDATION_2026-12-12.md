@@ -27,6 +27,7 @@ The Original Owner retains final project authority. Delegated agents and connect
 | Domain | Current authoritative or working source | Verified state |
 |---|---|---|
 | Application source and review history | GitHub repository `afekaye/Recursive-earth-` | Public repository; `main` remains the canonical baseline. Numerous separate draft PRs exist. |
+| Historical origin repository | `afe1olad/Recursive-earth-ecosystem` | Existing public, non-fork repository confirmed present. Preserve as historical source/lineage; do not recreate, delete, replace, or treat it as a new target. |
 | Runtime architecture | React 19 + Vite 8 client; Express 4 + TypeScript server; Bun CI | Existing app, not a replacement project. |
 | AI model integration | `@google/genai`, `server/gemini.ts`, `GEMINI_API_KEY` | Code integration exists. Live AI Studio account/project sync has not yet been verified in this session. |
 | Database and app registry | Supabase project `nekhagvhliunivnqyeje` | Active/healthy PostgreSQL 17 project with 40 public tables and 2 private-schema tables. |
