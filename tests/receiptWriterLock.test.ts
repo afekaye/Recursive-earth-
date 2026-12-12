@@ -12,16 +12,15 @@ test("filesystem writer fence serializes independent operating-system processes"
   const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-lock-"));
   const log = path.join(dir, "order.log");
   const helperUrl = pathToFileURL(path.resolve("tests/helpers/receiptWriterLock.mjs")).href;
-  // String.raw preserves the escaped newlines for the child JavaScript source.
-  const script = String.raw\`
-    import { appendFile } from "node:fs/promises";
-    import { withReceiptWriterLock } from \${JSON.stringify(helperUrl)};
-    await withReceiptWriterLock(process.argv[1], async () => {
-      await appendFile(process.argv[2], "child-start\\n");
-      await new Promise(resolve => setTimeout(resolve, 180));
-      await appendFile(process.argv[2], "child-end\\n");
-    });
-  \`;
+  const script = [
+    'import { appendFile } from "node:fs/promises";',
+    'import { withReceiptWriterLock } from ' + JSON.stringify(helperUrl) + ';',
+    'await withReceiptWriterLock(process.argv[1], async () => {',
+    '  await appendFile(process.argv[2], "child-start\\n");',
+    '  await new Promise(resolve => setTimeout(resolve, 180));',
+    '  await appendFile(process.argv[2], "child-end\\n");',
+    '});'
+  ].join("\n");
   const child = spawn("node", ["--input-type=module", "-e", script, dir, log], {
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -39,7 +38,7 @@ test("filesystem writer fence serializes independent operating-system processes"
     while (!started && Date.now() < deadline && child.exitCode === null) {
       try {
         await access(log);
-        started = (await readFile(log, "utf8")).includes("child-start\n");
+        started = (await readFile(log, "utf8")).includes("child-start\\n");
       } catch {
         // The child has not entered its critical section yet.
       }
@@ -48,7 +47,8 @@ test("filesystem writer fence serializes independent operating-system processes"
     assert.equal(
       started,
       true,
-      \`child process should acquire the filesystem lock; exitCode=\${child.exitCode}; stderr=\${childStderr}\`
+      "child process should acquire the filesystem lock; exitCode=" +
+        child.exitCode + "; stderr=" + childStderr
     );
 
     await withReceiptWriterLock(dir, async () => {
