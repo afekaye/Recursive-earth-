@@ -9,7 +9,7 @@ const addonPath = process.env.NATIVE_DIRFD_ADDON;
 if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-writer-lock-'));
 
-const childSource = String.raw\`
+const childSource = String.raw`
 const { randomUUID } = require('node:crypto');
 const native = require(process.argv[1]);
 const root = process.argv[2];
@@ -38,7 +38,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   await lock.syncAsync();
   await archive.syncAsync();
 
-  process.stdout.write('start:' + id + '\\n');
+  process.stdout.write('start:' + id + '\n');
   await pause(120);
 
   const ownerRead = await lock.openReadAsync('owner.json');
@@ -55,9 +55,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   await archive.rmdirAsync(lockName);
   await archive.syncAsync();
   await archive.closeAsync();
-  process.stdout.write('end:' + id + '\\n');
+  process.stdout.write('end:' + id + '\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
-\`;
+`;
 
 function runChild(id) {
   return new Promise((resolve, reject) => {
@@ -70,7 +70,7 @@ function runChild(id) {
     child.on('error', reject);
     child.on('close', code => {
       if (code !== 0) reject(new Error('writer child ' + id + ' exited ' + code + ': ' + output));
-      else resolve(output.trim().split('\\n').filter(Boolean));
+      else resolve(output.trim().split('\n').filter(Boolean));
     });
   });
 }
@@ -96,7 +96,7 @@ function runChild(id) {
     assert.equal(events.length, 4);
     assert.equal(maximumActive, 1);
     assert.equal(active, 0);
-    process.stdout.write('PASS: native descriptor writer lock serialized two independent OS processes; token ownership verified and lock directory removed\\n');
+    process.stdout.write('PASS: native descriptor writer lock serialized two independent OS processes; token ownership verified and lock directory removed\n');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
