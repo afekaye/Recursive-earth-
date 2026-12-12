@@ -34,6 +34,10 @@ jobs:
         env:
           NATIVE_ARCHIVE_PEERCRED_ADDON: /tmp/native_archive_peercred.node
         run: node tests/native/native_archive_peercred_test.cjs
+      - name: Compile native Unix acceptor Node-API binding
+        run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
+      - name: Qualify native Unix acceptor and peer credential capture
+        run: node tests/native/native_archive_acceptor_test.cjs
       - name: Qualify isolated archive service identity, IPC and restart
         run: bash tests/native/qualify_archive_service_runtime.sh
       - name: Exercise Node-API capability surface
