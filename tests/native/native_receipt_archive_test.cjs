@@ -113,7 +113,7 @@ async function main() {
       "(async () => { const root = await native.openTrustedAsync(process.argv[1]);",
       "await withNativeReadLease(root, async () => { require('node:fs').writeSync(1, 'reader-lease-active\\n'); process.exit(0); });",
       "})().catch(error => { console.error(error); process.exit(1); });"
-    ].join("\\n");
+    ].join("\n");
     const child = spawnSync(process.execPath, ['-e', childScript, rootPath], {
       encoding: 'utf8', env: { ...process.env, NATIVE_DIRFD_ADDON: addonPath }
     });
