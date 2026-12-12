@@ -28,7 +28,6 @@ ProcSubset=pid
 RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictRealtime=yes
-RestrictAddressFamilies=AF_UNIX
 TasksMax=16
 LimitNOFILE=128
 KillMode=control-group
