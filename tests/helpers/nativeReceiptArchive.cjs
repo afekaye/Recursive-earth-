@@ -413,9 +413,13 @@ class NativeReceiptArchive {
   }
   async inspectOrphans() {
     return withNativeWriterLock(this.root, async () => {
+      await this.fault?.('before_orphan_inventory_verify');
       const manifest = await this.verify();
-      const report = await inspectOrphanArtifacts(this.root, manifest);
+      await this.fault?.('after_orphan_inventory_verify');
+      const report = await inspectOrphanArtifacts(this.root, manifest, this.fault);
+      await this.fault?.('before_orphan_inventory_manifest_recheck');
       const confirmed = await this.loadManifest();
+      await this.fault?.('after_orphan_inventory_manifest_recheck');
       if (JSON.stringify(confirmed) !== JSON.stringify(manifest)) {
         throw new Error('orphan_inventory_manifest_changed');
       }
