@@ -81,7 +81,7 @@ async function readBounded(file, limit, code) {
   return Buffer.concat(chunks, total);
 }
 async function closeQuietly(file) { if (file) { try { await file.closeAsync(); } catch {} } }
-async function publishBytes(directory, targetName, bytes, noReplace) {
+async function publishBytes(directory, targetName, bytes, noReplace, fault, kind = 'file') {
   assertName(targetName);
   const stagedName = '.stage-' + randomUUID() + '.tmp';
   let file;
@@ -91,8 +91,11 @@ async function publishBytes(directory, targetName, bytes, noReplace) {
     await file.syncAsync();
     await file.closeAsync();
     file = undefined;
+    await fault?.('before_' + kind + '_publish');
     await directory.publishAsync(stagedName, targetName, noReplace);
+    await fault?.('after_' + kind + '_publish_before_directory_sync');
     await directory.syncAsync();
+    await fault?.('after_' + kind + '_directory_sync');
   } catch (error) {
     await closeQuietly(file);
     // Never remove the final name after an ambiguous rename/fsync result.
@@ -217,14 +220,14 @@ async function withNativeWriterLock(root, work, options = {}) {
 }
 
 class NativeReceiptArchive {
-  constructor(root) {
+  constructor(root, options = {}) {
     if (!root || typeof root.openReadAsync !== 'function' || typeof root.createExclusiveAsync !== 'function' ||
         typeof root.publishAsync !== 'function') throw new Error('native_archive_capability_required');
-    this.root = root; this.tail = Promise.resolve();
+    this.root = root; this.tail = Promise.resolve(); this.fault = options.fault;
   }
-  static async open(nativeAddon, absoluteTrustedRoot) {
+  static async open(nativeAddon, absoluteTrustedRoot, options = {}) {
     if (!nativeAddon || typeof nativeAddon.openTrustedAsync !== 'function') throw new Error('native_archive_addon_required');
-    return new NativeReceiptArchive(await nativeAddon.openTrustedAsync(absoluteTrustedRoot));
+    return new NativeReceiptArchive(await nativeAddon.openTrustedAsync(absoluteTrustedRoot), options);
   }
   async exportBackup(destinationRoot) {
     if (!destinationRoot || typeof destinationRoot.openReadAsync !== 'function') throw new Error('backup_destination_capability_required');
@@ -249,7 +252,7 @@ class NativeReceiptArchive {
     const backupManifest = manifest.version === 3
       ? { ...manifest, segments: refs }
       : { ...manifest, segments: refs };
-    await publishBytes(destinationRoot, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), true);
+    await publishBytes(destinationRoot, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), true, this.fault, 'backup_manifest');
     const backup = new NativeReceiptArchive(destinationRoot);
     await backup.verify();
     return backupManifest;
@@ -287,7 +290,7 @@ class NativeReceiptArchive {
         await copyVerifiedSegment(sourceRoot, this.root, ref, ref.file);
       }
       // Manifest remains the final commit authority.
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false);
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false, this.fault, 'restore_manifest');
       await this.verify();
       return backupManifest;
     });
@@ -337,7 +340,7 @@ class NativeReceiptArchive {
       if (stagedRefs.length) await this.root.syncAsync();
       const next = { version: 3, generation: manifest.generation + 1,
         segments: stagedRefs, baseSegmentCount: stagedRefs.length };
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false);
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'manifest');
       await this.verify();
       // Old segments are intentionally retained. A separate reconciliation pass must prove
       // they are unreferenced before descriptor-relative unlink is allowed.
@@ -412,11 +415,11 @@ class NativeReceiptArchive {
       if (prior) { if (identity(prior) !== identity(receipt)) throw new Error('conflict_review'); return 'replayed'; }
       const manifest = await this.verify();
       const file = 'segment-' + String(manifest.generation + 1).padStart(8, '0') + '-' + randomUUID() + '.ndjson';
-      await publishBytes(this.root, file, record, true);
+      await publishBytes(this.root, file, record, true, this.fault, 'segment');
       const next = { version: 3, generation: manifest.generation + 1,
         segments: [...manifest.segments, { file, sha256: sha256(record) }],
         baseSegmentCount: manifest.version === 3 ? manifest.baseSegmentCount : 0 };
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false);
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'compact_manifest');
       return 'committed';
     }));
   }
