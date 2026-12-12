@@ -733,8 +733,8 @@ class SyntheticReceiptArchive {
     const manifestBytes = Buffer.from(JSON.stringify(backupManifest));
     if (manifestBytes.length > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
     const tempManifest = path.join(destination, `.manifest-${backupId}.tmp`);
-    await this.writeAndFlush(tempManifest, manifestBytes, "manifest");
     try {
+      await this.writeAndFlush(tempManifest, manifestBytes, "manifest");
       this.options.fault?.("beforeBackupManifestRename");
       await rename(tempManifest, destinationManifest);
       this.options.fault?.("afterBackupManifestRename");
