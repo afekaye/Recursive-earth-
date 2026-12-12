@@ -20,6 +20,18 @@ static int contains(char **names, size_t count, const char *wanted) {
   return 0;
 }
 
+static void verify_candidate(re_dir *dir) {
+  re_file *file = NULL;
+  require(re_dir_open_read(dir, "candidate.dat", &file), "open original candidate after adversarial attempts");
+  char bytes[64] = {0};
+  size_t read_count = 0;
+  require(re_file_read(file, bytes, sizeof(bytes), &read_count), "read original candidate after adversarial attempts");
+  const char expected[] = "service-owned-original";
+  if (read_count != sizeof(expected) - 1 || memcmp(bytes, expected, read_count) != 0) die("candidate identity/content changed", EIO);
+  require(re_file_close(file), "close original candidate");
+  require(re_file_destroy(file), "destroy original candidate");
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) {
     fprintf(stderr, "usage: %s TRUSTED_ARCHIVE_DIR seed|crash-stage|recover|cleanup\n", argv[0]);
@@ -55,6 +67,7 @@ int main(int argc, char **argv) {
     /* Simulate abrupt process death after durable staging, before publication. */
     _Exit(73);
   } else if (strcmp(mode, "recover") == 0) {
+    verify_candidate(dir);
     char **names = NULL;
     size_t count = 0;
     require(re_dir_list(dir, &names, &count), "inventory service-owned directory after restart");
@@ -62,6 +75,7 @@ int main(int argc, char **argv) {
     re_dir_list_free(names, count);
     if (!retained) die("crash-left stage must be retained for owner review", ENOENT);
   } else if (strcmp(mode, "cleanup") == 0) {
+    verify_candidate(dir);
     require(re_dir_unlink(dir, "candidate.dat"), "service-UID cleanup of candidate");
     require(re_dir_sync(dir), "sync cleanup directory");
   } else {
