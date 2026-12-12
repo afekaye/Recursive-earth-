@@ -109,7 +109,7 @@ class BoundedStreamingArchive {
       return count;
     } finally {
       await out?.close();
-      await Promise.all(iterators.map(i => i.return?.()));
+      await Promise.all(iterators.map(i => i.return?.(undefined as never)));
     }
   }
   private async buildRuns(source: string): Promise<string[]> {
