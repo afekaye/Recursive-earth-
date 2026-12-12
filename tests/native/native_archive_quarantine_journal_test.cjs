@@ -194,7 +194,6 @@ async function runCollisionAndTamperChecks() {
   const rootPath = await fixture();
   try {
     const layout = await openLayout(rootPath);
-    await writeFile(layout.archive, 'candidate.dat', ORIGINAL);
     await quarantineCandidate({ ...layout, sourceName: 'candidate.dat', quarantineName: 'candidate.dat', manifestGeneration: 41 });
     await writeFile(layout.archive, 'candidate.dat', Buffer.from('replacement-must-not-be-overwritten'));
     const collision = await replay(layout);
