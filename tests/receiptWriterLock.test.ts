@@ -39,7 +39,10 @@ test("filesystem writer fence serializes independent operating-system processes"
       catch { /* child has not entered its critical section yet */ }
       if (!started) await delay(10);
     }
-    if (!started) {\n      const exitCode = await childExit.catch(error => String(error));\n      assert.fail(`child process did not acquire the lock; exit=${exitCode}; output=${childOutput}`);\n    }
+    if (!started) {
+      const exitCode = await childExit.catch(error => String(error));
+      assert.fail(`child process did not acquire the lock; exit=${exitCode}; output=${childOutput}`);
+    }
     await withReceiptWriterLock(dir, async () => {
       await appendFile(log, "parent\n");
     }, { timeoutMs: 3_000, pollMs: 10 });
