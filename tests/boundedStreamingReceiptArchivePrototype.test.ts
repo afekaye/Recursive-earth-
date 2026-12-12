@@ -221,6 +221,7 @@ class BoundedStreamingArchive {
       await output.sync();
     } catch (error) {
       await output?.close().catch(() => undefined);
+      output = undefined;
       await rm(destination, { force: true });
       throw error;
     } finally {
