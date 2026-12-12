@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +29,8 @@ type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (poi
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
 const MAX_SEGMENTS_BEFORE_COMPACTION = 8;
+const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
 const identity = (r: Receipt) => digest(JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
 ]));
@@ -60,8 +62,14 @@ class SyntheticReceiptArchive {
 
   private async loadManifest(): Promise<Manifest> {
     let raw: string;
-    try { raw = await readFile(this.manifestPath(), "utf8"); }
-    catch (error) { throw new ArchiveIntegrityError("manifest_missing_or_unreadable"); }
+    try {
+      const metadata = await stat(this.manifestPath());
+      if (metadata.size > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
+      raw = await readFile(this.manifestPath(), "utf8");
+    } catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      throw new ArchiveIntegrityError("manifest_missing_or_unreadable");
+    }
     let manifest: Manifest;
     try { manifest = JSON.parse(raw) as Manifest; }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
@@ -75,24 +83,41 @@ class SyntheticReceiptArchive {
 
   private async *iterateSegment(ref: SegmentRef): AsyncGenerator<Receipt> {
     const input = createReadStream(path.join(this.dir, ref.file));
-    const lines = createInterface({ input, crlfDelay: Infinity });
     const hash = createHash("sha256");
-    try {
-      for await (const line of lines) {
-        const encoded = Buffer.from(line + "\n");
-        hash.update(encoded);
-        if (!line) throw new ArchiveIntegrityError("segment_invalid_record");
-        let row: Receipt;
-        try { row = JSON.parse(line) as Receipt; }
-        catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
-        if (!row || typeof row.txId !== "string" || !row.txId ||
-            typeof row.actorId !== "string" || typeof row.fingerprint !== "string" ||
-            typeof row.endpoint !== "string" || typeof row.method !== "string" ||
-            !Number.isSafeInteger(row.baseRevision)) {
-          throw new ArchiveIntegrityError("segment_invalid_record");
-        }
-        yield row;
+    let pending = Buffer.alloc(0);
+    const parseRecord = (bytes: Buffer): Receipt => {
+      if (bytes.length > MAX_RECEIPT_RECORD_BYTES) throw new ArchiveIntegrityError("segment_record_too_large");
+      if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
+      let row: Receipt;
+      try { row = JSON.parse(bytes.toString("utf8")) as Receipt; }
+      catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
+      if (!row || typeof row.txId !== "string" || !row.txId ||
+          typeof row.actorId !== "string" || typeof row.fingerprint !== "string" ||
+          typeof row.endpoint !== "string" || typeof row.method !== "string" ||
+          !Number.isSafeInteger(row.baseRevision)) {
+        throw new ArchiveIntegrityError("segment_invalid_record");
       }
+      return row;
+    };
+    try {
+      for await (const chunk of input) {
+        const bytes = chunk as Buffer;
+        hash.update(bytes);
+        const data = pending.length ? Buffer.concat([pending, bytes]) : bytes;
+        let start = 0;
+        let newline = data.indexOf(0x0a, start);
+        while (newline !== -1) {
+          const rowBytes = data.subarray(start, newline);
+          yield parseRecord(rowBytes);
+          start = newline + 1;
+          newline = data.indexOf(0x0a, start);
+        }
+        pending = Buffer.from(data.subarray(start));
+        if (pending.length > MAX_RECEIPT_RECORD_BYTES) {
+          throw new ArchiveIntegrityError("segment_record_too_large");
+        }
+      }
+      if (pending.length !== 0) throw new ArchiveIntegrityError("segment_incomplete_trailing_record");
     } catch (error) {
       if (error instanceof ArchiveIntegrityError) throw error;
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -100,7 +125,6 @@ class SyntheticReceiptArchive {
       }
       throw new ArchiveIntegrityError("segment_unreadable");
     } finally {
-      lines.close();
       input.destroy();
     }
     if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
@@ -837,5 +861,21 @@ test("streaming compaction bounds manifest segments and preserves exact historic
     for (const receipt of receipts) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
     const compacted = await restarted.verify();
     assert.ok(compacted.segments.length < MAX_SEGMENTS_BEFORE_COMPACTION);
+  } finally { await f.close(); }
+});
+
+
+test("stream reader rejects oversized receipt records and oversized manifests before materializing them", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("bounded-record-1"));
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    const oversized = Buffer.from(JSON.stringify(makeReceipt("bounded-record-1", { outcome: "x".repeat(MAX_RECEIPT_RECORD_BYTES) })) + "\n");
+    await writeFile(path.join(f.dir, manifest.segments[0].file), oversized);
+    manifest.segments[0].sha256 = digest(oversized);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify(manifest));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_record_too_large/);
+    await writeFile(path.join(f.dir, "manifest.json"), " ".repeat(MAX_MANIFEST_BYTES + 1));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_too_large/);
   } finally { await f.close(); }
 });
