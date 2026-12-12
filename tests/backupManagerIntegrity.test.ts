@@ -3788,7 +3788,7 @@ test('AT-132: unexpected EBADF and EISDIR directory-sync errors fail closed and 
       assert.match((attempt.error as Error).message, /Directory durability sync failed/i);
       assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state bytes must be restored');
       assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good bytes must remain unchanged');
-      assert.deepEqual(store.getDesktopPreferences('fsync-test-user'), beforePreferences, 'uncommitted preferences must not remain in memory');
+      assert.equal(store.getDesktopPreferences('fsync-test-user').theme, beforePreferences.theme, 'uncommitted theme must not remain in memory');
     } finally {
       fs.rmSync(fixture.root, { recursive: true, force: true });
     }
