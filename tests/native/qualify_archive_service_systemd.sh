@@ -35,7 +35,8 @@ if [[ "$(id -u)" == 0 ]] || ! sudo -n true 2>/dev/null; then
   echo "Run as an unprivileged CI user with passwordless sudo." >&2
   exit 2
 fi
-if [[ "$(ps -p 1 -o comm= | tr -d ' ')" != "systemd" ]] || ! sudo systemctl is-system-running >/dev/null 2>&1; then
+manager_state="$(sudo systemctl is-system-running 2>/dev/null || true)"
+if [[ "$(ps -p 1 -o comm= | tr -d ' ')" != "systemd" ]] || [[ "$manager_state" != "running" && "$manager_state" != "degraded" ]]; then
   echo "SKIP-NOT-QUALIFIED: this runner has no live systemd manager; no systemd qualification is claimed." >&2
   exit 77
 fi
