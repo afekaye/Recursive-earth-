@@ -36,12 +36,13 @@ const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
 const MAX_SEGMENT_RECORDS = 10_000;
 const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
-const MAX_DUPLICATE_RUN_RECORD_BYTES = MAX_RECEIPT_RECORD_BYTES + 256;
+const MAX_DUPLICATE_RUN_RECORD_BYTES = MAX_RECEIPT_RECORD_BYTES * 2 + 512;
 const DEFAULT_DUPLICATE_RUN_BYTES = 1024 * 1024;
 const MAX_DUPLICATE_RUN_LEVELS = 32;
-const identity = (r: Receipt) => digest(JSON.stringify([
+const identityCanonical = (r: Receipt) => JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
-]));
+]);
+const identity = (r: Receipt) => digest(identityCanonical(r));
 type DuplicateEntry = { txId: string; identity: string };
 const DUPLICATE_ENTRY_KEYS = ["txId", "identity"];
 const compareDuplicateEntries = (a: DuplicateEntry, b: DuplicateEntry) => {
@@ -411,9 +412,15 @@ class SyntheticReceiptArchive {
       catch { throw new ArchiveIntegrityError("duplicate_run_json_invalid"); }
       if (!hasExactKeys(parsed, DUPLICATE_ENTRY_KEYS)) throw new ArchiveIntegrityError("duplicate_run_record_invalid");
       const entry = parsed as unknown as DuplicateEntry;
-      if (typeof entry.txId !== "string" || !entry.txId ||
-          typeof entry.identity !== "string" || !/^[a-f0-9]{64}$/.test(entry.identity)) {
+      if (typeof entry.txId !== "string" || !entry.txId || typeof entry.identity !== "string") {
         throw new ArchiveIntegrityError("duplicate_run_record_invalid");
+      }
+      let identityTuple: unknown;
+      try { identityTuple = JSON.parse(entry.identity); }
+      catch { throw new ArchiveIntegrityError("duplicate_run_identity_invalid"); }
+      if (!Array.isArray(identityTuple) || identityTuple.length !== 5 ||
+          identityTuple.some((value, index) => index === 4 ? !Number.isSafeInteger(value) : typeof value !== "string")) {
+        throw new ArchiveIntegrityError("duplicate_run_identity_invalid");
       }
       if (previous && compareDuplicateEntries(previous, entry) > 0) {
         throw new ArchiveIntegrityError("duplicate_run_order_invalid");
@@ -540,7 +547,7 @@ class SyntheticReceiptArchive {
     try {
       for (const ref of manifest.segments) {
         for await (const row of this.iterateSegment(ref)) {
-          const entry = { txId: row.txId, identity: identity(row) };
+          const entry = { txId: row.txId, identity: identityCanonical(row) };
           const bytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
           const accounted = bytes * 2 + 64;
           if (chunk.length && chunkBytes + accounted > this.maxDuplicateRunBytes) {
