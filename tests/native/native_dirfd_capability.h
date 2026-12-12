@@ -3,6 +3,9 @@
 
 #include <stddef.h>
 #include <sys/types.h>
+#ifdef RE_TESTING
+#include <pthread.h>
+#endif
 
 typedef struct re_dir re_dir;
 typedef struct re_file re_file;
@@ -24,5 +27,8 @@ int re_dir_close(re_dir *dir);
 /* Destroy only after close and after all callers have stopped using the object. */
 int re_dir_destroy(re_dir *dir);
 int re_file_destroy(re_file *file);
+#ifdef RE_TESTING
+int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier);
+#endif
 
 #endif
