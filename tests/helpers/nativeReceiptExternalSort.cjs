@@ -47,7 +47,8 @@ async function createRun(root, rows) {
   let file;
   try {
     file = await root.createExclusiveAsync(name);
-    for (const pair of rows) await writeAll(file, Buffer.from(JSON.stringify(pair) + '\n'));
+    const encoded = Buffer.from(rows.map(pair => JSON.stringify(pair)).join('\n') + '\n');
+    await writeAll(file, encoded);
     await file.syncAsync();
     await file.closeAsync(); file = undefined;
     return name;
@@ -66,14 +67,23 @@ async function mergeRuns(root, leftName, rightName) {
     leftIterator = readRun(root, leftName)[Symbol.asyncIterator]();
     rightIterator = readRun(root, rightName)[Symbol.asyncIterator]();
     let left = await leftIterator.next(), right = await rightIterator.next();
+    let batch = [], batchBytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      await writeAll(output, Buffer.from(batch.join('')));
+      batch = []; batchBytes = 0;
+    };
     while (!left.done || !right.done) {
       let selected;
       if (right.done || (!left.done && (left.value[0] < right.value[0] ||
           (left.value[0] === right.value[0] && left.value[1] <= right.value[1])))) {
         selected = left.value; left = await leftIterator.next();
       } else { selected = right.value; right = await rightIterator.next(); }
-      await writeAll(output, Buffer.from(JSON.stringify(selected) + '\n'));
+      const line = JSON.stringify(selected) + '\n';
+      batch.push(line); batchBytes += Buffer.byteLength(line);
+      if (batchBytes >= 64 * 1024) await flush();
     }
+    await flush();
     await output.syncAsync();
     await output.closeAsync(); output = undefined;
     return outputName;
