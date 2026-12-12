@@ -21,7 +21,7 @@ type Receipt = {
 };
 type SegmentRef = { file: string; sha256: string };
 type Manifest = { version: 1; generation: number; segments: SegmentRef[] };
-type FaultPoint = "afterSegmentRename" | "afterManifestRename";
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -148,7 +148,8 @@ class SyntheticReceiptArchive {
       const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.json`;
       const temp = path.join(this.dir, `.${file}.tmp`);
       const finalPath = path.join(this.dir, file);
-      await this.writeAndFlush(temp, segmentBytes);
+      await this.writeAndFlush(temp, segmentBytes, "segment");
+      this.options.fault?.("beforeSegmentRename");
       await rename(temp, finalPath);
       this.options.fault?.("afterSegmentRename");
       const next: Manifest = {
@@ -170,7 +171,8 @@ class SyntheticReceiptArchive {
       const bytes = Buffer.from(JSON.stringify(all));
       const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.json`;
       const temp = path.join(this.dir, `.${file}.tmp`);
-      await this.writeAndFlush(temp, bytes);
+      await this.writeAndFlush(temp, bytes, "segment");
+      this.options.fault?.("beforeSegmentRename");
       await rename(temp, path.join(this.dir, file));
       this.options.fault?.("afterSegmentRename");
       await this.publishManifest({
@@ -182,16 +184,27 @@ class SyntheticReceiptArchive {
     });
   }
 
-  private async writeAndFlush(file: string, bytes: Buffer) {
+  private async writeAndFlush(file: string, bytes: Buffer, kind: "segment" | "manifest") {
     const handle = await open(file, "wx");
-    try { await handle.writeFile(bytes); await handle.sync(); }
-    finally { await handle.close(); }
+    try {
+      if (kind === "segment" && this.options.fault) {
+        await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+        this.options.fault("afterSegmentPartialWrite");
+      } else if (kind === "manifest" && this.options.fault) {
+        await handle.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+        this.options.fault("afterManifestPartialWrite");
+      }
+      await handle.writeFile(bytes);
+      this.options.fault?.(kind === "segment" ? "beforeSegmentFlush" : "beforeManifestFlush");
+      await handle.sync();
+    } finally { await handle.close(); }
   }
 
   private async publishManifest(manifest: Manifest) {
     const bytes = Buffer.from(JSON.stringify(manifest));
     const temp = path.join(this.dir, `.manifest-${randomUUID()}.tmp`);
-    await this.writeAndFlush(temp, bytes);
+    await this.writeAndFlush(temp, bytes, "manifest");
+    this.options.fault?.("beforeManifestRename");
     await rename(temp, this.manifestPath());
     this.options.fault?.("afterManifestRename");
     const reread = await readFile(this.manifestPath());
@@ -358,5 +371,45 @@ test("RAR-14: malformed manifest fails closed instead of degrading to an empty l
   try {
     await writeFile(path.join(f.dir, "manifest.json"), "{not-json");
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_invalid_json/);
+  } finally { await f.close(); }
+});
+
+test("RAR-01: interrupted partial segment write is never acknowledged", async () => {
+  const f = await fixture({ fault: point => { if (point === "afterSegmentPartialWrite") throw new Error("short_write"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("short-write-1")), /short_write/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("short-write-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-02: segment flush failure leaves the prior manifest authoritative", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentFlush") throw new Error("fsync_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("fsync-1")), /fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("fsync-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-03: segment rename failure leaves no committed receipt", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentRename") throw new Error("rename_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("rename-1")), /rename_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("rename-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-07: manifest rename failure preserves the previous generation", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeManifestRename") throw new Error("manifest_rename_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("manifest-rename-1")), /manifest_rename_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("manifest-rename-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
   } finally { await f.close(); }
 });
