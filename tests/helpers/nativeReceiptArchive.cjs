@@ -196,21 +196,13 @@ async function ensureReaderDirectory(root) {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   return root.openChildAsync('.receipt-readers');
 }
-async function releaseReaderLease(root, readers, leaseName) {
-  let primary;
-  try { await readers.closeAsync(); } catch (error) { primary ||= error; }
-  try { await root.rmdirAsync('.receipt-readers/' + leaseName); }
-  catch (error) { primary ||= error; }
-  try { await root.syncAsync(); } catch (error) { primary ||= error; }
-  if (primary) throw primary;
-}
 async function withNativeReadLease(root, work, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
   const deadline = Date.now() + timeoutMs;
   while (true) {
     const readers = await ensureReaderDirectory(root);
     const leaseName = 'reader-' + randomUUID();
-    let leaseCreated = false;
+    let leaseCreated = false, released = false;
     try {
       await readers.mkdirAsync(leaseName);
       leaseCreated = true;
@@ -220,7 +212,10 @@ async function withNativeReadLease(root, work, options = {}) {
       try {
         writer = await root.openChildAsync('.receipt-writer.lock');
         await writer.closeAsync();
-        await releaseReaderLease(root, readers, leaseName);
+        await readers.rmdirAsync(leaseName);
+        await readers.syncAsync();
+        await readers.closeAsync();
+        released = true;
         if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         continue;
@@ -228,25 +223,22 @@ async function withNativeReadLease(root, work, options = {}) {
         if (error.message === 'reader_lease_timeout_fail_closed') throw error;
         if (error.code !== 'ENOENT') throw error;
       }
-      // The lease is visible before checking the writer lock. A writer that
-      // already owns the lock must observe this lease or the reader observes
-      // its lock; a writer starting later must wait for this lease to drain.
-      await readers.closeAsync();
+      // The lease is durable/visible before checking the writer marker. A
+      // writer already in progress must observe this lease; a later writer
+      // must wait for it to drain.
       return await work();
-    } catch (error) {
-      if (leaseCreated) {
-        try { await readers.closeAsync(); } catch {}
-        try { await root.rmdirAsync('.receipt-readers/' + leaseName); await root.syncAsync(); } catch {}
-      } else {
-        try { await readers.closeAsync(); } catch {}
-      }
-      throw error;
     } finally {
-      // Successful work owns the lease until this finally; the explicit
-      // release below is guarded by the marker remaining present.
+      if (leaseCreated && !released) {
+        try { await readers.rmdirAsync(leaseName); await readers.syncAsync(); }
+        finally { await readers.closeAsync(); }
+        await root.syncAsync();
+      } else if (!released) {
+        await readers.closeAsync();
+      }
     }
   }
 }
+
 async function waitForReadersEmpty(root, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
   const deadline = Date.now() + timeoutMs;
