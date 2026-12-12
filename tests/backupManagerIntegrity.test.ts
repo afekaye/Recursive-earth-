@@ -1113,7 +1113,11 @@ test('AT-50: failed IP exception grant is rolled back and cannot report success'
     assert.match(result.error || '', /Injected IP exception grant failure/);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
+    const preservedBackupIds = new Set(before.audit_logs.filter((entry: { event_type: string }) => entry.event_type === 'BACKUP_PRE_OP_CREATED').map((entry: { id: string }) => entry.id));
+    after.audit_logs = after.audit_logs.filter((entry: { id: string; event_type: string }) =>
+      entry.event_type !== 'PERSISTENCE_WRITE_FAILED' &&
+      (entry.event_type !== 'BACKUP_PRE_OP_CREATED' || preservedBackupIds.has(entry.id))
+    );
     assert.deepEqual(after, before, 'exception grant and success audit must roll back together');
     assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
     assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
@@ -1174,7 +1178,11 @@ test('AT-51: failed IP exception revocation restores the prior access exception'
     assert.equal(internals.state.ip_exceptions.find((item) => item.id === exceptionId)?.revoked, false);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
+    const preservedBackupIds = new Set(before.audit_logs.filter((entry: { event_type: string }) => entry.event_type === 'BACKUP_PRE_OP_CREATED').map((entry: { id: string }) => entry.id));
+    after.audit_logs = after.audit_logs.filter((entry: { id: string; event_type: string }) =>
+      entry.event_type !== 'PERSISTENCE_WRITE_FAILED' &&
+      (entry.event_type !== 'BACKUP_PRE_OP_CREATED' || preservedBackupIds.has(entry.id))
+    );
     assert.deepEqual(after, before, 'failed revocation must preserve the active exception and omit success audit');
     assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
     assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
@@ -1226,7 +1234,11 @@ test('AT-52: failed Anti-RE policy update restores the prior security policy', (
     assert.match(result.error || '', /Injected Anti-RE policy commit failure/);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
+    const preservedBackupIds = new Set(before.audit_logs.filter((entry: { event_type: string }) => entry.event_type === 'BACKUP_PRE_OP_CREATED').map((entry: { id: string }) => entry.id));
+    after.audit_logs = after.audit_logs.filter((entry: { id: string; event_type: string }) =>
+      entry.event_type !== 'PERSISTENCE_WRITE_FAILED' &&
+      (entry.event_type !== 'BACKUP_PRE_OP_CREATED' || preservedBackupIds.has(entry.id))
+    );
     assert.deepEqual(after, before, 'security policy and success audit must roll back together');
     assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
     assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
@@ -1297,7 +1309,11 @@ test('AT-53: failed Owner isolation release preserves the active security restri
     assert.equal(internals.state.actor_isolations[actorKey].active, true);
     const after = JSON.parse(JSON.stringify(internals.state));
     const before = JSON.parse(beforeState);
-    after.audit_logs = after.audit_logs.filter((entry: { event_type: string }) => !['PERSISTENCE_WRITE_FAILED', 'BACKUP_PRE_OP_CREATED'].includes(entry.event_type));
+    const preservedBackupIds = new Set(before.audit_logs.filter((entry: { event_type: string }) => entry.event_type === 'BACKUP_PRE_OP_CREATED').map((entry: { id: string }) => entry.id));
+    after.audit_logs = after.audit_logs.filter((entry: { id: string; event_type: string }) =>
+      entry.event_type !== 'PERSISTENCE_WRITE_FAILED' &&
+      (entry.event_type !== 'BACKUP_PRE_OP_CREATED' || preservedBackupIds.has(entry.id))
+    );
     assert.deepEqual(after, before, 'failed release must preserve isolation and omit success audit');
     assert.ok(durableAfterBackup, 'pre-operation backup audit must commit before the injected mutation failure');
     assert.deepEqual(fs.readFileSync(dataFile), durableAfterBackup);
