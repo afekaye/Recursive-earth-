@@ -234,6 +234,13 @@ function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFuncti
       action_taken: 'blocked_403',
       trackAnomaly: true,
     });
+    if (outcome.persistenceFailed) {
+      res.status(503).json({
+        error: 'Security incident could not be committed to durable storage; the request remains denied.',
+        security_incident_persisted: false,
+      });
+      return;
+    }
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
@@ -3222,6 +3229,13 @@ async function startServer() {
       action_taken: 'rate_limited_429',
       trackAnomaly: true,
     });
+    if (outcome.persistenceFailed) {
+      res.status(503).json({
+        error: 'Security incident could not be committed to durable storage; the request remains denied.',
+        security_incident_persisted: false,
+      });
+      return;
+    }
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Suspicious API enumeration detected; proportionate temporary throttle applied.',
