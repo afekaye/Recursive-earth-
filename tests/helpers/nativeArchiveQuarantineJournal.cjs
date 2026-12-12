@@ -223,13 +223,24 @@ async function recover({ archive, quarantine, journal, fault }) {
     return replay({ archive, quarantine, journal });
   }
   if (state.status === 'restore_intent_quarantine_present') {
+    const intent = state.records[0];
+    if (await digestNamed(archive, intent.sourceName) !== null ||
+        await digestNamed(quarantine, intent.quarantineName) !== intent.objectSha256) {
+      return { status: 'restore_identity_mismatch', records: state.records, cleanupEnabled: false };
+    }
+    await faultAt(fault, 'before_recovery_restore_rename');
+    quarantine.publishBetween(intent.quarantineName, archive, intent.sourceName, true);
+    await faultAt(fault, 'recovery_restore_renamed');
+    if (await digestNamed(archive, intent.sourceName) !== intent.objectSha256 ||
+        await digestNamed(quarantine, intent.quarantineName) !== null) {
+      return { status: 'restore_identity_mismatch', records: state.records, cleanupEnabled: false };
+    }
     await faultAt(fault, 'before_recovery_restore_quarantine_directory_sync');
     await quarantine.syncAsync();
     await faultAt(fault, 'recovery_restore_quarantine_directory_synced');
     await faultAt(fault, 'before_recovery_restore_source_directory_sync');
     await archive.syncAsync();
     await faultAt(fault, 'recovery_restore_source_directory_synced');
-    const intent = state.records[0];
     await appendRecord(journal, { ...intent, type: 'RESTORED' }, state.records, fault);
     return replay({ archive, quarantine, journal });
   }
