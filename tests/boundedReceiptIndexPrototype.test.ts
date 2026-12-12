@@ -1,0 +1,413 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdtemp, open, readdir, rename, rm, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+/**
+ * Test-only external-memory receipt index prototype.
+ *
+ * The append-only JSONL journal is the source of truth. compact() scans it
+ * with a bounded byte reader, creates bounded sorted runs, then merges at a
+ * fixed fan-in into a fixed-width on-disk index. lookup() binary-searches
+ * that index and reads only the selected journal record. No production code
+ * imports this file.
+ */
+type Receipt = {
+  txId: string;
+  actorId: string;
+  fingerprint: string;
+  endpoint: string;
+  method: string;
+  baseRevision: number;
+  committedAt: string;
+  outcome: string;
+};
+type FaultPoint = "afterRunFlush" | "beforeIndexRename" | "afterIndexRename";
+type Options = {
+  chunkRecords?: number;
+  mergeFanIn?: number;
+  readChunkBytes?: number;
+  maxRecordBytes?: number;
+  fault?: (point: FaultPoint) => void;
+};
+type Entry = { hash: Buffer; offset: bigint; length: number; txId: string };
+
+const HEADER_BYTES = 24;
+const ENTRY_BYTES = 44; // SHA-256(txId) + uint64 offset + uint32 JSONL byte length
+const MAGIC = Buffer.from("REIDX001");
+const hashId = (txId: string) => createHash("sha256").update(txId, "utf8").digest();
+const encodeEntry = (entry: Entry) => {
+  const out = Buffer.alloc(ENTRY_BYTES);
+  entry.hash.copy(out, 0);
+  out.writeBigUInt64BE(entry.offset, 32);
+  out.writeUInt32BE(entry.length, 40);
+  return out;
+};
+const decodeEntry = (raw: Buffer): Omit<Entry, "txId"> => ({
+  hash: raw.subarray(0, 32),
+  offset: raw.readBigUInt64BE(32),
+  length: raw.readUInt32BE(40)
+});
+const compareEntries = (a: Entry, b: Entry) =>
+  Buffer.compare(a.hash, b.hash) || a.txId.localeCompare(b.txId);
+const validReceipt = (value: unknown): value is Receipt => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const keys = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
+  return Object.keys(r).length === keys.length && keys.every(k => Object.hasOwn(r, k)) &&
+    ["txId", "actorId", "fingerprint", "endpoint", "method", "committedAt", "outcome"]
+      .every(k => typeof r[k] === "string" && !!(r[k] as string).trim()) &&
+    Number.isSafeInteger(r.baseRevision) && (r.baseRevision as number) >= 0 &&
+    typeof r.committedAt === "string" && Number.isFinite(Date.parse(r.committedAt));
+};
+const receiptLine = (r: Receipt) => Buffer.from(JSON.stringify(r) + "\n");
+
+class BoundedReceiptIndex {
+  private readonly chunkRecords: number;
+  private readonly mergeFanIn: number;
+  private readonly readChunkBytes: number;
+  private readonly maxRecordBytes: number;
+  private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0 };
+
+  constructor(private readonly dir: string, private readonly options: Options = {}) {
+    this.chunkRecords = options.chunkRecords ?? 64;
+    this.mergeFanIn = options.mergeFanIn ?? 4;
+    this.readChunkBytes = options.readChunkBytes ?? 4096;
+    this.maxRecordBytes = options.maxRecordBytes ?? 64 * 1024;
+    if (!Number.isSafeInteger(this.chunkRecords) || this.chunkRecords < 1 ||
+        !Number.isSafeInteger(this.mergeFanIn) || this.mergeFanIn < 2 ||
+        !Number.isSafeInteger(this.readChunkBytes) || this.readChunkBytes < 1 ||
+        !Number.isSafeInteger(this.maxRecordBytes) || this.maxRecordBytes < 128) {
+      throw new Error("invalid_resource_bounds");
+    }
+  }
+
+  private journalPath() { return path.join(this.dir, "receipts.jsonl"); }
+  private indexPath() { return path.join(this.dir, "receipt-index.bin"); }
+  stats() { return { ...this.metrics, chunkRecords: this.chunkRecords, mergeFanIn: this.mergeFanIn, readChunkBytes: this.readChunkBytes }; }
+
+  async append(receipt: Receipt) {
+    if (!validReceipt(receipt)) throw new Error("invalid_receipt");
+    const bytes = receiptLine(receipt);
+    if (bytes.length > this.maxRecordBytes) throw new Error("receipt_oversized");
+    const handle = await open(this.journalPath(), constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY, 0o600);
+    try { await handle.write(bytes); await handle.sync(); } finally { await handle.close(); }
+    // A journal mutation invalidates the old index until the next successful compaction.
+    await rm(this.indexPath(), { force: true });
+  }
+
+  private async *readLinesBounded(file: string): AsyncGenerator<{ line: Buffer; offset: bigint }> {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let carry = Buffer.alloc(0);
+    let offset = 0n;
+    try {
+      const buffer = Buffer.alloc(this.readChunkBytes);
+      while (true) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) break;
+        this.metrics.maxReadChunkBytes = Math.max(this.metrics.maxReadChunkBytes, bytesRead);
+        const combined = carry.length ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : Buffer.from(buffer.subarray(0, bytesRead));
+        let start = 0;
+        for (let i = 0; i < combined.length; i++) {
+          if (combined[i] !== 10) continue;
+          const line = combined.subarray(start, i);
+          if (line.length > this.maxRecordBytes) throw new Error("journal_record_oversized");
+          yield { line: Buffer.from(line), offset };
+          offset += BigInt(line.length + 1);
+          start = i + 1;
+        }
+        carry = Buffer.from(combined.subarray(start));
+        if (carry.length > this.maxRecordBytes) throw new Error("journal_record_oversized");
+      }
+      if (carry.length) {
+        if (carry.length > this.maxRecordBytes) throw new Error("journal_record_oversized");
+        yield { line: carry, offset };
+      }
+    } finally { await handle.close(); }
+  }
+
+  private async writeRun(entries: Entry[], file: string) {
+    entries.sort(compareEntries);
+    const handle = await open(file, "wx", 0o600);
+    try {
+      for (const entry of entries) await handle.write(encodeEntry(entry));
+      await handle.sync();
+    } finally { await handle.close(); }
+    this.options.fault?.("afterRunFlush");
+  }
+
+  private async readEntry(handle: Awaited<ReturnType<typeof open>>, index: number): Promise<Buffer | undefined> {
+    const raw = Buffer.alloc(ENTRY_BYTES);
+    const { bytesRead } = await handle.read(raw, 0, ENTRY_BYTES, index * ENTRY_BYTES);
+    if (!bytesRead) return undefined;
+    if (bytesRead !== ENTRY_BYTES) throw new Error("truncated_index_run");
+    return raw;
+  }
+
+  private async mergeGroup(inputs: string[], output: string) {
+    const handles = await Promise.all(inputs.map(file => open(file, constants.O_RDONLY | constants.O_NOFOLLOW)));
+    this.metrics.maxOpenRunReaders = Math.max(this.metrics.maxOpenRunReaders, handles.length);
+    const positions = handles.map(() => 0);
+    const current = await Promise.all(handles.map((h, i) => this.readEntry(h, positions[i])));
+    const out = await open(output, "wx", 0o600);
+    try {
+      while (true) {
+        let selected = -1;
+        for (let i = 0; i < current.length; i++) {
+          if (!current[i]) continue;
+          if (selected < 0 || Buffer.compare(current[i]!, current[selected]!) < 0) selected = i;
+        }
+        if (selected < 0) break;
+        await out.write(current[selected]!);
+        positions[selected]++;
+        current[selected] = await this.readEntry(handles[selected], positions[selected]);
+      }
+      await out.sync();
+    } finally {
+      await out.close();
+      await Promise.all(handles.map(h => h.close()));
+    }
+  }
+
+  private async readReceiptAt(handle: Awaited<ReturnType<typeof open>>, entry: Omit<Entry, "txId">): Promise<Receipt> {
+    if (entry.length < 3 || entry.length > this.maxRecordBytes) throw new Error("index_record_length_invalid");
+    const bytes = Buffer.alloc(entry.length);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, Number(entry.offset));
+    if (bytesRead !== bytes.length) throw new Error("journal_record_truncated");
+    let parsed: unknown;
+    try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("journal_record_invalid_json"); }
+    if (!validReceipt(parsed) || !hashId(parsed.txId).equals(entry.hash)) throw new Error("index_journal_mismatch");
+    return parsed;
+  }
+
+  async compact() {
+    const journalStat = await stat(this.journalPath()).catch(() => undefined);
+    if (!journalStat?.isFile()) throw new Error("journal_missing");
+    const runs: string[] = [];
+    let chunk: Entry[] = [];
+    let count = 0;
+    try {
+      for await (const item of this.readLinesBounded(this.journalPath())) {
+        if (!item.line.length) throw new Error("journal_empty_record");
+        let parsed: unknown;
+        try { parsed = JSON.parse(item.line.toString("utf8")); } catch { throw new Error("journal_invalid_json"); }
+        if (!validReceipt(parsed)) throw new Error("journal_invalid_receipt");
+        const entry: Entry = { hash: hashId(parsed.txId), offset: item.offset, length: item.line.length, txId: parsed.txId };
+        chunk.push(entry);
+        count++;
+        this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, chunk.length);
+        if (chunk.length >= this.chunkRecords) {
+          const run = path.join(this.dir, ".receipt-run-" + randomUUID());
+          await this.writeRun(chunk, run);
+          runs.push(run);
+          chunk = [];
+        }
+      }
+      if (chunk.length) {
+        const run = path.join(this.dir, ".receipt-run-" + randomUUID());
+        await this.writeRun(chunk, run);
+        runs.push(run);
+      }
+
+      // Multi-pass merge: at most mergeFanIn run readers are open at once.
+      let currentRuns = runs.slice();
+      let pass = 0;
+      while (currentRuns.length > this.mergeFanIn) {
+        const next: string[] = [];
+        for (let i = 0; i < currentRuns.length; i += this.mergeFanIn) {
+          const group = currentRuns.slice(i, i + this.mergeFanIn);
+          const merged = path.join(this.dir, ".receipt-merge-" + pass + "-" + randomUUID());
+          await this.mergeGroup(group, merged);
+          next.push(merged);
+          await Promise.all(group.map(file => rm(file, { force: true })));
+        }
+        currentRuns = next;
+        pass++;
+      }
+
+      const indexTmp = path.join(this.dir, ".receipt-index-" + randomUUID() + ".tmp");
+      const index = await open(indexTmp, "wx", 0o600);
+      const header = Buffer.alloc(HEADER_BYTES);
+      MAGIC.copy(header, 0);
+      header.writeUInt32BE(1, 8);
+      header.writeUInt32BE(count, 12);
+      header.writeBigUInt64BE(BigInt(journalStat.size), 16);
+      try {
+        await index.write(header, 0, header.length, 0);
+        let outPosition = HEADER_BYTES;
+        const readers = await Promise.all(currentRuns.map(file => open(file, constants.O_RDONLY | constants.O_NOFOLLOW)));
+        this.metrics.maxOpenRunReaders = Math.max(this.metrics.maxOpenRunReaders, readers.length);
+        const positions = readers.map(() => 0);
+        const current = await Promise.all(readers.map((h, i) => this.readEntry(h, positions[i])));
+        const journal = await open(this.journalPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
+        let previous: Receipt | undefined;
+        try {
+          while (true) {
+            let selected = -1;
+            for (let i = 0; i < current.length; i++) {
+              if (!current[i]) continue;
+              if (selected < 0 || Buffer.compare(current[i]!, current[selected]!) < 0) selected = i;
+            }
+            if (selected < 0) break;
+            const decoded = decodeEntry(current[selected]!);
+            const receipt = await this.readReceiptAt(journal, decoded);
+            if (previous?.txId === receipt.txId) throw new Error("duplicate_receipt_id");
+            previous = receipt;
+            await index.write(current[selected]!, 0, ENTRY_BYTES, outPosition);
+            outPosition += ENTRY_BYTES;
+            positions[selected]++;
+            current[selected] = await this.readEntry(readers[selected], positions[selected]);
+          }
+        } finally {
+          await journal.close();
+          await Promise.all(readers.map(h => h.close()));
+        }
+        await index.sync();
+      } finally { await index.close(); }
+
+      this.options.fault?.("beforeIndexRename");
+      await rename(indexTmp, this.indexPath());
+      this.options.fault?.("afterIndexRename");
+      this.metrics.recordsIndexed = count;
+    } finally {
+      await Promise.all(runs.map(file => rm(file, { force: true })));
+      // Intermediate runs are also safe to remove: only the final index is authoritative.
+      for (const name of await readdir(this.dir)) {
+        if (name.startsWith(".receipt-merge-") || name.startsWith(".receipt-index-") && name.endsWith(".tmp") || name.startsWith(".receipt-run-")) {
+          await rm(path.join(this.dir, name), { force: true });
+        }
+      }
+    }
+  }
+
+  async lookup(txId: string): Promise<Receipt | undefined> {
+    if (!txId || txId.length > 256) throw new Error("invalid_lookup_id");
+    const index = await open(this.indexPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const journal = await open(this.journalPath(), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const header = Buffer.alloc(HEADER_BYTES);
+      const { bytesRead } = await index.read(header, 0, HEADER_BYTES, 0);
+      if (bytesRead !== HEADER_BYTES || !header.subarray(0, 8).equals(MAGIC) || header.readUInt32BE(8) !== 1) {
+        throw new Error("index_header_invalid");
+      }
+      const count = header.readUInt32BE(12);
+      const indexedJournalSize = header.readBigUInt64BE(16);
+      const journalStat = await journal.stat();
+      if (BigInt(journalStat.size) !== indexedJournalSize) throw new Error("index_stale");
+      const expectedIndexSize = HEADER_BYTES + count * ENTRY_BYTES;
+      if ((await index.stat()).size !== expectedIndexSize) throw new Error("index_size_invalid");
+      const target = hashId(txId);
+      let low = 0, high = count;
+      // Lower-bound binary search over fixed-width disk records.
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        const raw = Buffer.alloc(ENTRY_BYTES);
+        const read = await index.read(raw, 0, ENTRY_BYTES, HEADER_BYTES + mid * ENTRY_BYTES);
+        if (read.bytesRead !== ENTRY_BYTES) throw new Error("index_truncated");
+        if (Buffer.compare(raw.subarray(0, 32), target) < 0) low = mid + 1;
+        else high = mid;
+      }
+      // Scan the equal-hash run one record at a time and compare the full ID.
+      for (let i = low; i < count; i++) {
+        const raw = Buffer.alloc(ENTRY_BYTES);
+        const read = await index.read(raw, 0, ENTRY_BYTES, HEADER_BYTES + i * ENTRY_BYTES);
+        if (read.bytesRead !== ENTRY_BYTES) throw new Error("index_truncated");
+        if (!raw.subarray(0, 32).equals(target)) break;
+        const receipt = await this.readReceiptAt(journal, decodeEntry(raw));
+        if (receipt.txId === txId) return receipt;
+      }
+      return undefined;
+    } finally {
+      await journal.close();
+      await index.close();
+    }
+  }
+}
+
+const makeReceipt = (txId: string, n = 0): Receipt => ({
+  txId, actorId: "actor-" + (n % 7), fingerprint: "fingerprint-" + n,
+  endpoint: "/api/offline/sync", method: "POST", baseRevision: n,
+  committedAt: "2026-12-12T00:00:00.000Z", outcome: "committed-" + n
+});
+async function fixture(options: Options = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "re-bounded-index-"));
+  return { dir, index: new BoundedReceiptIndex(dir, options), close: () => rm(dir, { recursive: true, force: true }) };
+}
+
+test("BRI-01: many historical receipts remain exactly searchable after bounded external compaction and restart", async () => {
+  const f = await fixture({ chunkRecords: 17, mergeFanIn: 3, readChunkBytes: 257, maxRecordBytes: 4096 });
+  try {
+    const expected = new Map<string, Receipt>();
+    for (let i = 0; i < 1207; i++) {
+      const receipt = makeReceipt("historical-" + String(i).padStart(5, "0"), i);
+      expected.set(receipt.txId, receipt);
+      await f.index.append(receipt);
+    }
+    await f.index.compact();
+    const restarted = new BoundedReceiptIndex(f.dir, { chunkRecords: 17, mergeFanIn: 3, readChunkBytes: 257, maxRecordBytes: 4096 });
+    for (const [id, receipt] of expected) assert.deepEqual(await restarted.lookup(id), receipt, "exact receipt " + id);
+    assert.equal(await restarted.lookup("not-present"), undefined);
+    const stats = f.index.stats();
+    assert.ok(stats.maxBufferedRecords <= 17);
+    assert.ok(stats.maxOpenRunReaders <= 3);
+    assert.ok(stats.maxReadChunkBytes <= 257);
+    assert.equal(stats.recordsIndexed, 1207);
+  } finally { await f.close(); }
+});
+
+test("BRI-02: appending after compaction invalidates the old index instead of returning stale history", async () => {
+  const f = await fixture();
+  try {
+    await f.index.append(makeReceipt("before"));
+    await f.index.compact();
+    await f.index.append(makeReceipt("after"));
+    await assert.rejects(f.index.lookup("before"), /ENOENT/);
+    await f.index.compact();
+    assert.equal((await f.index.lookup("before"))?.txId, "before");
+    assert.equal((await f.index.lookup("after"))?.txId, "after");
+  } finally { await f.close(); }
+});
+
+test("BRI-03: compaction interruption before index publication leaves no falsely current index", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeIndexRename") throw new Error("injected_before_publish"); } });
+  try {
+    await f.index.append(makeReceipt("recover-me"));
+    await assert.rejects(f.index.compact(), /injected_before_publish/);
+    await assert.rejects(f.index.lookup("recover-me"));
+    const recovered = new BoundedReceiptIndex(f.dir);
+    await recovered.compact();
+    assert.equal((await recovered.lookup("recover-me"))?.txId, "recover-me");
+  } finally { await f.close(); }
+});
+
+test("BRI-04: duplicate transaction IDs are rejected during external merge", async () => {
+  const f = await fixture({ chunkRecords: 1, mergeFanIn: 2 });
+  try {
+    await f.index.append(makeReceipt("duplicate", 1));
+    await f.index.append(makeReceipt("duplicate", 2));
+    await assert.rejects(f.index.compact(), /duplicate_receipt_id/);
+  } finally { await f.close(); }
+});
+
+test("BRI-05: oversized journal records are rejected by the bounded reader", async () => {
+  const f = await fixture({ readChunkBytes: 64, maxRecordBytes: 128 });
+  try {
+    await f.index.append(makeReceipt("small"));
+    const handle = await open(f.index["journalPath"](), "a");
+    try { await handle.write(Buffer.alloc(512, 65)); await handle.write(Buffer.from("\n")); } finally { await handle.close(); }
+    await assert.rejects(f.index.compact(), /journal_record_oversized/);
+  } finally { await f.close(); }
+});
+
+test("BRI-06: an injected post-publication interruption still leaves a complete searchable index", async () => {
+  const f = await fixture({ fault: point => { if (point === "afterIndexRename") throw new Error("response_lost_after_publish"); } });
+  try {
+    await f.index.append(makeReceipt("published"));
+    await assert.rejects(f.index.compact(), /response_lost_after_publish/);
+    const restarted = new BoundedReceiptIndex(f.dir);
+    assert.equal((await restarted.lookup("published"))?.txId, "published");
+  } finally { await f.close(); }
+});
