@@ -276,6 +276,34 @@ async function main() {
     await archive.root.rmdirAsync('.receipt-writer.lock');
     await archive.root.syncAsync();
 
+    // Staging cleanup is limited to private-root regular files and serialized by the writer lock.
+    const abandonedStage = '.stage-00000000-0000-4000-8000-000000000001.tmp';
+    const stageHandle = await archive.root.createExclusiveAsync(abandonedStage);
+    await writeAll(stageHandle, Buffer.from('abandoned staging bytes\\n'));
+    await stageHandle.syncAsync();
+    await stageHandle.closeAsync();
+    await withNativeWriterLock(archive.root, async () => {
+      await assert.rejects(
+        () => archive.cleanupStagingOrphans({ timeoutMs: 25, pollMs: 5 }),
+        /writer_lock_timeout_fail_closed/
+      );
+    });
+    assert.ok((await archive.root.listAsync()).includes(abandonedStage), 'lock contention preserves staging candidate');
+    assert.deepEqual(await archive.cleanupStagingOrphans(), [abandonedStage]);
+    assert.ok(!(await archive.root.listAsync()).includes(abandonedStage), 'service-private cleanup removes abandoned regular stage');
+
+    const stageDirectory = '.stage-00000000-0000-4000-8000-000000000002.tmp';
+    await archive.root.mkdirAsync(stageDirectory, 0o700);
+    await assert.rejects(() => archive.cleanupStagingOrphans(), 'directory candidates are never unlinked');
+    assert.ok((await archive.root.listAsync()).includes(stageDirectory));
+    await archive.root.rmdirAsync(stageDirectory);
+
+    const stageSymlink = '.stage-00000000-0000-4000-8000-000000000003.tmp';
+    fs.symlinkSync('manifest.json', path.join(rootPath, stageSymlink));
+    await assert.rejects(() => archive.cleanupStagingOrphans(), 'symlink candidates are never unlinked');
+    assert.equal(fs.lstatSync(path.join(rootPath, stageSymlink)).isSymbolicLink(), true);
+    fs.unlinkSync(path.join(rootPath, stageSymlink));
+
     // Digest verification must reject a modified referenced segment.
     const manifest = await archive.loadManifest();
     const segment = manifest.segments[0].file;
