@@ -108,6 +108,8 @@ static napi_value adopt_listener(napi_env env, napi_callback_info info) {
   }
   int flags = fcntl(fd, F_GETFD);
   if (flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0) return throw_errno(env, errno, "listener_cloexec");
+  int status_flags = fcntl(fd, F_GETFL);
+  if (status_flags < 0 || fcntl(fd, F_SETFL, status_flags | O_NONBLOCK) != 0) return throw_errno(env, errno, "listener_nonblock");
   napi_create_int32(env, fd, &result);
   return result;
 }
@@ -121,7 +123,7 @@ static void execute_accept(napi_env env, void *data) {
   if (ready == 0) { work->timed_out = 1; return; }
   if (ready < 0) { work->error = errno; return; }
   work->accepted_fd = accept4(work->listener_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
-  if (work->accepted_fd < 0) { work->error = errno; return; }
+  if (work->accepted_fd < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK) work->timed_out = 1; else work->error = errno; return; }
   socklen_t length = sizeof(work->credentials);
   if (getsockopt(work->accepted_fd, SOL_SOCKET, SO_PEERCRED, &work->credentials, &length) != 0 ||
       length != sizeof(work->credentials) || work->credentials.pid <= 0) {
@@ -189,7 +191,7 @@ static napi_value close_fd(napi_env env, napi_callback_info info) {
     napi_throw_type_error(env, "ERR_ARGUMENTS", "close requires a valid fd"); return NULL;
   }
   if (close(fd) != 0) return throw_errno(env, errno, "close");
-  return NULL;
+  napi_value undefined; napi_get_undefined(env, &undefined); return undefined;
 }
 
 static napi_value init(napi_env env, napi_value exports) {
