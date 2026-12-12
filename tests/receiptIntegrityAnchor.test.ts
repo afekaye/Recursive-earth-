@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -96,6 +96,7 @@ test("missing external trust state is never treated as an empty archive", async 
   const f = await fixture();
   try {
     await rm(f.trustDir, { recursive: true, force: true });
+    await mkdir(f.trustDir, { recursive: true });
     await assert.rejects(
       verifyAndAdvanceAnchor({ payload: payload(1, "x"), integrity: {} }, f.trustDir),
       /external_trust_anchor_missing_or_unreadable/
