@@ -208,7 +208,12 @@ class SyntheticReceiptArchive {
     } finally { await handle.close(); }
   }
 
-  private async syncDirectory() {\n    const handle = await open(this.dir, "r");\n    try { await handle.sync(); } finally { await handle.close(); }\n  }\n\n  private async publishManifest(manifest: Manifest) {
+  private async syncDirectory() {
+    const handle = await open(this.dir, "r");
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  private async publishManifest(manifest: Manifest) {
     const bytes = Buffer.from(JSON.stringify(manifest));
     const temp = path.join(this.dir, `.manifest-${randomUUID()}.tmp`);
     await this.writeAndFlush(temp, bytes, "manifest");
