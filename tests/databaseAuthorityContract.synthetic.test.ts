@@ -204,7 +204,7 @@ class SyntheticDatabaseAuthority {
 function rebuildLocalArchive(checkpoint: Checkpoint, events: CommitEvent[]): AuthorityState {
   assert.equal(hash(checkpoint.snapshot), checkpoint.digest, 'checkpoint digest must verify');
   const rebuilt = clone(checkpoint.snapshot);
-  const ordered = [...events].sort((a, b) => a.sequence - b.sequence);
+  const ordered = [...events];
 
   for (const event of ordered) {
     if (event.sequence <= checkpoint.sequence) continue;
