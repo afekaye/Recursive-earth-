@@ -1259,3 +1259,90 @@ test('AT-151: a processed legacy transaction without a verifiable receipt requir
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-152: Owner passkey registration rolls back when its durable commit fails', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        owner_passkeys: Array<{ id: string; label: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.registerOwnerPasskeyMeta({ label: 'AT-152 synthetic passkey', rp_id: 'recursive.earth' }, owner)
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal(internals.state.owner_passkeys.some((item) => item.label === 'AT-152 synthetic passkey'), false);
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'OWNER_PASSKEY_META_REGISTERED'),
+      false,
+      'uncommitted registration audit must be rolled back'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'last-good state must remain byte-for-byte unchanged');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-153: Owner passkey removal exposes persistenceFailed and retains metadata when its durable commit fails', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const registered = f.store.registerOwnerPasskeyMeta(
+      { label: 'AT-153 synthetic passkey', rp_id: 'recursive.earth' },
+      owner
+    );
+    assert.equal(registered.ok, true);
+    assert.ok(registered.passkey);
+    const passkeyId = registered.passkey.id;
+    const internals = f.store as unknown as {
+      state: {
+        owner_passkeys: Array<{ id: string; label: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.removeOwnerPasskeyMeta(passkeyId, owner)
+    );
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.persistenceFailed, true, 'removal must explicitly classify local persistence failure');
+    assert.equal(attempt.result.notFound, undefined);
+    assert.equal(internals.state.owner_passkeys.some((item) => item.id === passkeyId), true, 'failed removal must retain passkey metadata');
+    assert.equal(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'OWNER_PASSKEY_META_REMOVED' && entry.resource_id === passkeyId),
+      false,
+      'uncommitted removal audit must be rolled back'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'OWNER_PASSKEY_META_REGISTERED' && entry.resource_id === passkeyId),
+      'the independently committed registration audit must remain'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'last-good state must remain byte-for-byte unchanged');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
