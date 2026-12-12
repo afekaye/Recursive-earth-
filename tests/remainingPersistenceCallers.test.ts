@@ -1610,3 +1610,58 @@ test('AT-157: successful isolation expiry commits the release and its audit toge
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-158: isolation expiry is idempotent across repeated lookups and store restart', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-158-expired-actor';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-158@example.invalid',
+      reason: 'Synthetic idempotent-expiry fixture',
+      isolated_until: new Date(Date.now() - 60_000).toISOString(),
+      strike_count: 1,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'expired active isolation must be durably seeded');
+
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null);
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null, 'repeated lookup must remain released');
+    const expiryAudits = () => internals.state.audit_logs.filter(
+      (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey
+    );
+    assert.equal(expiryAudits().length, 1, 'repeated lookup must not duplicate the expiry audit');
+
+    const restarted = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    });
+    assert.equal(restarted.getActiveActorIsolation(actorKey), null, 'restart must preserve the committed release');
+    const restartedInternals = restarted as unknown as {
+      state: { audit_logs: Array<{ event_type: string; resource_id: string | null }> };
+    };
+    assert.equal(
+      restartedInternals.state.audit_logs.filter(
+        (entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey
+      ).length,
+      1,
+      'restart must retain exactly one durable expiry audit'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
