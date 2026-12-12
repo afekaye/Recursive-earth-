@@ -81,3 +81,16 @@ The focused native append/verify, backup/restore, compaction, facade-integration
 ## Safety boundary
 
 No production store, backup manager, Supabase/SQL/Auth, canonical roots, historical backups, or `re_descendants` changes. No merge or deployment.
+
+## External-sort workspace and interrupted-stage recovery boundary
+
+The native verifier now creates a fresh .verify-work-<uuid> directory with mode 0700 beneath its already pinned archive directory capability, opens a separate opaque child capability, and performs all external-sort run creation, merge, read and normal cleanup relative to that child capability. The workspace is removed and the parent directory synced on normal completion and on handled verification failures. Adapter fault hooks cover sort-run write/sync/close, merge write/sync/close, workspace-open and pre-cleanup boundaries. The acceptance test verifies 250,001 receipts, cross-run duplicate and identity-conflict detection, an injected sort-run write failure, malformed-segment interruption, and removal of the private workspace.
+
+This is a bounded cleanup boundary, not a general hostile-same-UID cleanup guarantee: mode 0700 excludes other local users, but a process running under the same UID can still manipulate names within the workspace. The native API still exposes basename unlink rather than an inode-bound unlink primitive. Accordingly:
+- External-sort workspace cleanup is limited to the verifier's private, random, mode-0700 workspace and its pinned child capability.
+- This mechanism is not authorized for general archive orphan reclamation or cleanup of committed segment, backup, compaction, writer-lock, or restore artifacts.
+- A process crash may leave a .verify-work-<uuid> directory. The read-only orphan inventory reports it as an unreferenced candidate; it is never automatically adopted or deleted.
+- Interrupted .stage-* files remain diagnostic candidates. Recovery is by re-reading the manifest and verifying already-published segments; no stage file is promoted merely because it looks complete.
+- A stale-looking writer lock remains fail-closed. Age, PID appearance, or an abandoned-looking owner token do not authorize lock breaking. Owner-controlled recovery is required before resuming writes.
+
+The new adapter fault hooks complement but do not replace native syscall fault injection. They do not prove power-loss behavior for every filesystem, nor do they qualify a hostile same-UID directory attacker. Those remain explicit acceptance gates.
