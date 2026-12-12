@@ -68,7 +68,7 @@ After=local-fs.target $socket_unit
 
 [Service]
 Type=notify
-NotifyAccess=main
+NotifyAccess=all
 DynamicUser=yes
 StateDirectory=$state_name
 StateDirectoryMode=0700
