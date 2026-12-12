@@ -486,11 +486,27 @@ class SyntheticReceiptArchive {
       try { current = await this.verify(); }
       catch (error) {
         if (!(error instanceof ArchiveIntegrityError)) throw error;
-        // A missing target manifest is allowed only for an empty destination.
-        try {
-          const names = await readdir(this.dir);
-          if (names.some(name => name !== ".keep")) throw error;
-        } catch { throw error; }
+        // A missing target manifest may be a first restore interrupted before publication.
+        // Permit only this writer's lock, known restore staging files, and exact backup segments.
+        let names: string[];
+        try { names = await readdir(this.dir); }
+        catch { throw error; }
+        for (const name of names) {
+          if (name === ".keep" || name === ".receipt-writer.lock") continue;
+          const candidate = path.join(this.dir, name);
+          if (/^\.restore-[0-9a-f-]{36}\.tmp$/.test(name)) {
+            const metadata = await lstat(candidate);
+            if (!metadata.isFile() || metadata.isSymbolicLink()) throw error;
+            await rm(candidate, { force: true });
+            continue;
+          }
+          const expected = backupManifest.segments.find(ref => ref.file === name);
+          if (!expected) throw error;
+          const actualDigest = await this.digestFile(candidate);
+          if (actualDigest !== expected.sha256) {
+            throw new ArchiveIntegrityError("restore_segment_name_collision");
+          }
+        }
       }
       if (current && backupManifest.generation < current.generation) {
         throw new ArchiveIntegrityError("stale_backup_restore_rejected");
@@ -711,6 +727,39 @@ test("same-instance cache is invalidated when restore manifest rename succeeds b
     assert.deepEqual(await failing.lookup("restore-cache-ambiguous-new-1"), makeReceipt("restore-cache-ambiguous-new-1"));
   } finally {
     await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("first restore retry recovers from an orphan segment when the target had no manifest", async () => {
+  const source = await fixture();
+  const targetDir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-no-manifest-"));
+  const backupDir = path.join(source.dir, "backup");
+  let injected = false;
+  try {
+    await source.archive.append(makeReceipt("restore-no-manifest-1"));
+    await source.archive.append(makeReceipt("restore-no-manifest-2"));
+    await source.archive.exportBackup(backupDir);
+    const interrupted = new SyntheticReceiptArchive(targetDir, {
+      fault: point => {
+        if (point === "afterRestoreSegmentRename" && !injected) {
+          injected = true;
+          throw new Error("first_restore_segment_renamed");
+        }
+      }
+    });
+    await assert.rejects(interrupted.restoreBackup(backupDir), /first_restore_segment_renamed/);
+    await assert.rejects(access(path.join(targetDir, "manifest.json")), { code: "ENOENT" });
+
+    // The writer lock and the already-renamed, digest-matching backup segment are
+    // legitimate interrupted-restore artifacts; retry must finish publication.
+    const restarted = new SyntheticReceiptArchive(targetDir);
+    await restarted.restoreBackup(backupDir);
+    assert.equal((await restarted.verify()).generation, 2);
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-1"), makeReceipt("restore-no-manifest-1"));
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-2"), makeReceipt("restore-no-manifest-2"));
+  } finally {
+    await source.close();
+    await rm(targetDir, { recursive: true, force: true });
   }
 });
 
