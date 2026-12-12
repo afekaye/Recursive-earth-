@@ -40,6 +40,17 @@ jobs:
         run: node tests/native/native_archive_acceptor_test.cjs
       - name: Qualify isolated archive service identity, IPC and restart
         run: bash tests/native/qualify_archive_service_runtime.sh
+      - name: Qualify archive broker under a real systemd manager
+        run: |
+          set +e
+          bash tests/native/qualify_archive_service_systemd.sh
+          status=$?
+          set -e
+          if [ "$status" -eq 77 ]; then
+            echo "::warning::No live systemd PID 1 on this runner; real-systemd qualification remains pending."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
       - name: Exercise Node-API capability surface
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
