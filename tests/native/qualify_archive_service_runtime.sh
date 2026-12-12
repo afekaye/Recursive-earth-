@@ -3,8 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
 suffix="$$"
-service_user="rearcsvc$ suffix"
-service_user="${service_user// /}"
+service_user="rearcsvc${suffix}"
 client_user="rearccli$suffix"
 service_created=0
 client_created=0
