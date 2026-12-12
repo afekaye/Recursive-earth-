@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * Linux-only, test/development archive broker. Health-only IPC. Archive
+ * Linux-only, test/development archive broker. Health and capability-gated verify IPC. Archive
  * verification and durable journal replay finish before the listener accepts.
  * The socket is either created by the native acceptor for CI or inherited
  * from a systemd .socket unit (LISTEN_PID/LISTEN_FDS); no Node-private fields.
@@ -99,6 +99,11 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
   if (!Number.isSafeInteger(allowedGid) || allowedGid < 0) throw new Error('archive_service_client_gid_required');
   if (typeof rootPath !== 'string' || !rootPath.startsWith('/')) throw new Error('archive_service_absolute_root_required');
   if (socketPath && !socketPath.startsWith('/')) throw new Error('archive_service_absolute_socket_required');
+  if (typeof archiveId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(archiveId)) throw new Error('archive_service_archive_id_invalid');
+  if (ownerCapabilityPublicKey) {
+    try { crypto.createPublicKey(ownerCapabilityPublicKey); }
+    catch { throw new Error('archive_service_owner_capability_public_key_invalid'); }
+  }
 
   let resources;
   let listenerFd = -1;
