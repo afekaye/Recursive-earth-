@@ -963,6 +963,11 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
     assert.equal(attempt.injected, true);
     assert.equal(attempt.result?.active, true, 'failed expiry persistence must not lift the active restriction');
     assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+    assert.equal(
+      f.store.getIpProtectionSnapshot().active_isolations.some((item) => item.actor_key === actorKey),
+      true,
+      'an expired-but-still-active restriction must remain visible until expiry is durably committed'
+    );
     assert.ok(
       internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
       'the expiry persistence failure must remain visible in memory'
@@ -1498,7 +1503,9 @@ test('AT-156: failed incident commit rolls back audit, automatic isolation, and 
       };
     };
     const beforeIncidentIds = internals.state.security_incidents.map((item) => item.id);
-    const beforeAuditIds = internals.state.audit_logs.map((item) => item.resource_id);
+    const beforeSecurityAuditIds = internals.state.audit_logs
+      .filter((item) => item.event_type === 'SEC_API_ENUMERATION')
+      .map((item) => item.resource_id);
     const beforePrimary = fs.readFileSync(f.dataFile);
     const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
 
@@ -1516,9 +1523,15 @@ test('AT-156: failed incident commit rolls back audit, automatic isolation, and 
       'the incident must roll back with the failed transaction'
     );
     assert.deepEqual(
-      internals.state.audit_logs.map((item) => item.resource_id),
-      beforeAuditIds,
+      internals.state.audit_logs
+        .filter((item) => item.event_type === 'SEC_API_ENUMERATION')
+        .map((item) => item.resource_id),
+      beforeSecurityAuditIds,
       'the incident audit must roll back with the failed transaction'
+    );
+    assert.ok(
+      internals.state.audit_logs.some((item) => item.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'the failed write diagnostic may remain, but the incident audit must not'
     );
     assert.equal(internals.state.actor_isolations[actorKey]?.active, undefined);
     assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed transaction must preserve primary bytes');
@@ -1528,6 +1541,11 @@ test('AT-156: failed incident commit rolls back audit, automatic isolation, and 
     assert.equal(retry.persistenceFailed, undefined, 'the retried threshold probe must commit');
     assert.equal(retry.temporaryIsolationApplied, true, 'monitor history must roll back so this remains the fifteenth probe');
     assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+    assert.match(
+      internals.state.actor_isolations[actorKey]?.reason || '',
+      /15 suspicious probes/,
+      'the failed threshold increment must be rolled back before the successful retry'
+    );
 
     const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
       security_incidents: Array<{ id: string }>;
