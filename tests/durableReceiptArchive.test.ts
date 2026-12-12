@@ -66,7 +66,8 @@ class SyntheticReceiptArchive {
     try { manifest = JSON.parse(raw) as Manifest; }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
     if (manifest.version !== 2 || !Number.isSafeInteger(manifest.generation) ||
-        manifest.generation < 0 || !Array.isArray(manifest.segments)) {
+        manifest.generation < 0 || !Array.isArray(manifest.segments) ||
+        manifest.segments.length > MAX_SEGMENTS_BEFORE_COMPACTION) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
     }
     return manifest;
@@ -213,9 +214,13 @@ class SyntheticReceiptArchive {
         if (identity(prior) !== identity(receipt)) throw new ReceiptConflict();
         return "replayed";
       }
-      const manifest = await this.verify();
+      let manifest = await this.verify();
+      if (manifest.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) {
+        await this.compactUnlocked();
+        manifest = await this.verify();
+      }
       const segmentBytes = Buffer.from(JSON.stringify(receipt) + "\n");
-      const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.json`;
+      const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
       const temp = path.join(this.dir, `.${file}.tmp`);
       const finalPath = path.join(this.dir, file);
       await this.writeAndFlush(temp, segmentBytes, "segment");
