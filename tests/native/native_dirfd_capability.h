@@ -1,0 +1,25 @@
+#ifndef RE_NATIVE_DIRFD_CAPABILITY_H
+#define RE_NATIVE_DIRFD_CAPABILITY_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+typedef struct re_dir re_dir;
+typedef struct re_file re_file;
+
+/* Returns 0 or an errno value. All descriptors remain private to this API. */
+int re_dir_open_trusted(const char *absolute_path, re_dir **out);
+int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
+int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
+int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
+int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
+int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_read);
+int re_file_write(re_file *file, const void *buffer, size_t length, size_t *bytes_written);
+int re_file_sync(re_file *file);
+int re_file_close(re_file *file);
+int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace);
+int re_dir_unlink(re_dir *dir, const char *name);
+int re_dir_sync(re_dir *dir);
+int re_dir_close(re_dir *dir);
+
+#endif
