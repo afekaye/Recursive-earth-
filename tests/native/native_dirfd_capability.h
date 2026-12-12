@@ -22,6 +22,7 @@ int re_file_sync(re_file *file);
 int re_file_close(re_file *file);
 int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace);
 int re_dir_unlink(re_dir *dir, const char *name);
+int re_dir_rmdir(re_dir *dir, const char *name);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
 void re_dir_list_free(char **names, size_t count);
 int re_dir_sync(re_dir *dir);
