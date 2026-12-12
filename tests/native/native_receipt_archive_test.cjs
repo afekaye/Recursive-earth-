@@ -109,10 +109,10 @@ async function main() {
     // Abrupt process exit leaves a real reader lease behind; writers retain it and fail closed.
     const childScript = [
       "const native = require(process.env.NATIVE_DIRFD_ADDON);",
-      "const { withNativeReadLease } = require(" + JSON.stringify(require.resolve("../helpers/nativeReceiptArchive.cjs")) + ");",
-      "(async () => { const root = await native.openTrustedAsync(process.argv[1]);",
-      "await withNativeReadLease(root, async () => { require('node:fs').writeSync(1, 'reader-lease-active'); process.exit(0); });",
-      "})().catch(error => { console.error(error); process.exit(1); });"
+      "const { NativeReceiptArchive } = require(" + JSON.stringify(require.resolve("../helpers/nativeReceiptArchive.cjs")) + ");",
+      "(async () => { const archive = await NativeReceiptArchive.open(native, process.argv[1], { fault: point => {",
+      "if (point === 'after_sort_workspace_open') { require('node:fs').writeSync(1, 'verify-workspace-active'); process.exit(0); }",
+      "} }); await archive.verify(); })().catch(error => { console.error(error); process.exit(1); });"
     ].join("\n");
     const child = spawnSync(process.execPath, ['-e', childScript, rootPath], {
       encoding: 'utf8', env: { ...process.env, NATIVE_DIRFD_ADDON: addonPath }
@@ -122,13 +122,21 @@ async function main() {
     const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
     const crashedLeases = await cleanupReaders.listAsync();
     assert.equal(crashedLeases.length, 1, 'process exit preserves its reader lease');
+    const abandonedWorkspaces = (await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-'));
+    assert.equal(abandonedWorkspaces.length, 1, 'process exit preserves its verifier workspace');
     await assert.rejects(
       () => withNativeWriterLock(archive.root, async () => {}, { timeoutMs: 35, pollMs: 5 }),
       /reader_lease_timeout_fail_closed/
     );
-    await cleanupReaders.rmdirAsync(crashedLeases[0]);
-    await cleanupReaders.syncAsync();
+    assert.equal((await cleanupReaders.listAsync()).length, 1, 'ordinary writers do not guess a dead reader is stale');
     await cleanupReaders.closeAsync();
+    const recoveredWorkspaces = await archive.recoverAbandonedVerifyWorkspaces();
+    assert.deepEqual(recoveredWorkspaces, abandonedWorkspaces);
+    const afterRecoveryReaders = await archive.root.openChildAsync('.receipt-readers');
+    assert.deepEqual(await afterRecoveryReaders.listAsync(), [], 'identity-qualified recovery removes only the dead process lease');
+    await afterRecoveryReaders.closeAsync();
+    assert.equal((await archive.root.listAsync()).some(name => name.startsWith('.verify-work-')), false,
+      'recovery removes the abandoned private verifier workspace');
 
     // A changed outcome alone is an idempotent replay under the archive identity contract.
     // Change a fingerprint field to exercise a true transaction-identity conflict.
