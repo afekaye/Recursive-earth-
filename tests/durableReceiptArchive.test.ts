@@ -648,6 +648,45 @@ async function fixture(options: ArchiveOptions = {}) {
   return { dir, archive, close: () => rm(dir, { recursive: true, force: true }) };
 }
 
+
+test("ARCHIVE-PATH-01: archive append follows a substituted ancestor despite pinning only the final directory", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-archive-ancestor-race-"));
+  const trustedParent = path.join(root, "trusted-parent");
+  const displacedParent = path.join(root, "trusted-parent-displaced");
+  const attackerParent = path.join(root, "attacker-parent");
+  const archiveDir = path.join(trustedParent, "archive");
+  const attackerArchive = path.join(attackerParent, "archive");
+  try {
+    await mkdir(archiveDir, { recursive: true });
+    await mkdir(attackerArchive, { recursive: true });
+    await writeFile(path.join(archiveDir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 0, segments: []
+    }));
+    await writeFile(path.join(attackerArchive, "manifest.json"), JSON.stringify({
+      version: 2, generation: 0, segments: []
+    }));
+
+    // Construct the archive while its parent is the original directory.
+    const archive = new SyntheticReceiptArchive(archiveDir);
+    // Replace only an ancestor. The final archive component is still a real
+    // directory, so lstat/open(O_NOFOLLOW on the final component)/fstat agree.
+    await rename(trustedParent, displacedParent);
+    await symlink(attackerParent, trustedParent, "dir");
+
+    // The lock helper pins the resolved final directory, but that resolution
+    // has already traversed the substituted ancestor. Archive I/O still uses
+    // this.dir paths, so the append is redirected into attackerArchive.
+    await archive.append(makeReceipt("ancestor-redirected-write"));
+    const attackerManifest = JSON.parse(await readFile(path.join(attackerArchive, "manifest.json"), "utf8")) as Manifest;
+    const originalManifest = JSON.parse(await readFile(path.join(displacedParent, "archive", "manifest.json"), "utf8")) as Manifest;
+    assert.equal(attackerManifest.generation, 1);
+    assert.equal(originalManifest.generation, 0);
+    assert.deepEqual(await archive.lookup("ancestor-redirected-write"), makeReceipt("ancestor-redirected-write"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("restore interrupted during a partial segment copy leaves no authoritative partial filename and retries cleanly", async () => {
   const source = await fixture();
   const target = await fixture({
