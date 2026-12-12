@@ -266,7 +266,21 @@ class NativeReceiptArchive {
     const backupManifest = manifest.version === 3
       ? { ...manifest, segments: refs }
       : { ...manifest, segments: refs };
-    await publishBytes(destinationRoot, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), true, this.fault, 'backup_manifest');
+    try {
+      await publishBytes(destinationRoot, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), true, this.fault, 'backup_manifest');
+    } catch (error) {
+      // A rename may have published the backup manifest before directory sync/ack failed.
+      // Reconcile only if the complete manifest and every referenced segment verify, then sync again.
+      try {
+        const observed = await new NativeReceiptArchive(destinationRoot).verify();
+        if (JSON.stringify(observed) === JSON.stringify(backupManifest)) {
+          await destinationRoot.syncAsync();
+          const confirmed = await new NativeReceiptArchive(destinationRoot).verify();
+          if (JSON.stringify(confirmed) === JSON.stringify(backupManifest)) return backupManifest;
+        }
+      } catch {}
+      throw error;
+    }
     const backup = new NativeReceiptArchive(destinationRoot);
     await backup.verify();
     return backupManifest;
@@ -304,7 +318,21 @@ class NativeReceiptArchive {
         await copyVerifiedSegment(sourceRoot, this.root, ref, ref.file, this.fault, 'restore_segment');
       }
       // Manifest remains the final commit authority.
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false, this.fault, 'restore_manifest');
+      try {
+        await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false, this.fault, 'restore_manifest');
+      } catch (error) {
+        // If publication happened but acknowledgement/sync failed, verify the exact intended
+        // manifest and all its segments before retrying directory sync and reporting success.
+        try {
+          const observed = await this.verify();
+          if (JSON.stringify(observed) === JSON.stringify(backupManifest)) {
+            await this.root.syncAsync();
+            const confirmed = await this.verify();
+            if (JSON.stringify(confirmed) === JSON.stringify(backupManifest)) return backupManifest;
+          }
+        } catch {}
+        throw error;
+      }
       await this.verify();
       return backupManifest;
     });
@@ -329,11 +357,16 @@ class NativeReceiptArchive {
           for (const record of records) {
             hash.update(record);
             await writeAll(output, record);
+            await this.fault?.('after_compact_segment_write');
           }
           await output.syncAsync();
+          await this.fault?.('after_compact_segment_file_sync');
           await output.closeAsync();
+          await this.fault?.('after_compact_segment_close');
+          await this.fault?.('before_compact_segment_publish');
           await this.root.publishAsync(tempName, fileName, true);
           published = true;
+          await this.fault?.('after_compact_segment_publish_before_directory_sync');
         } catch (error) {
           await closeQuietly(output);
           if (!published) { try { await this.root.unlinkAsync(tempName); } catch {} }
@@ -351,10 +384,27 @@ class NativeReceiptArchive {
         }
       }
       await flush();
-      if (stagedRefs.length) await this.root.syncAsync();
+      if (stagedRefs.length) {
+        await this.root.syncAsync();
+        await this.fault?.('after_compact_segments_directory_sync');
+      }
       const next = { version: 3, generation: manifest.generation + 1,
         segments: stagedRefs, baseSegmentCount: stagedRefs.length };
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'compact_manifest');
+      try {
+        await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'compact_manifest');
+      } catch (error) {
+        // Manifest publication is the commit point. Reconcile uncertain acknowledgement by
+        // verifying the exact candidate and syncing the pinned directory again.
+        try {
+          const observed = await this.verify();
+          if (JSON.stringify(observed) === JSON.stringify(next)) {
+            await this.root.syncAsync();
+            const confirmed = await this.verify();
+            if (JSON.stringify(confirmed) === JSON.stringify(next)) return next;
+          }
+        } catch {}
+        throw error;
+      }
       await this.verify();
       // Old segments are intentionally retained. A separate reconciliation pass must prove
       // they are unreferenced before descriptor-relative unlink is allowed.
