@@ -28,6 +28,18 @@ The persistent lock file should not be removed during normal release. All cooper
 
 A library or native binding is not approved merely because it offers a lock API. Review maintenance, platform support, Bun/Node compatibility, native build requirements, lock semantics after process termination, and behavior on unsupported filesystems before selecting it. Do not add a dependency until that review is complete.
 
+## Candidate review — no dependency selected
+
+A preliminary documentation review found three distinct approaches; none is approved yet:
+
+- **`fs-ext` / `flock`:** exposes an advisory lock on an open file descriptor, which matches the desired kernel-released-on-process-exit model. The published npm documentation shows the descriptor-based API, but the package is a native addon and its listed release is old enough that Node ABI, Bun, build-toolchain, Windows, and current maintenance support must be verified before use. See [fs-ext npm documentation](https://www.npmjs.com/package/fs-ext).
+- **`proper-lockfile`:** uses an atomic directory-creation strategy with mtime-based stale detection. Its own documentation acknowledges that manually removing a live lock and immediately creating a replacement is not detected; stale-time takeover also means a paused but live owner can lose the lock. It is therefore not equivalent to a kernel-held descriptor lock for this critical section. See [proper-lockfile design and limitations](https://github.com/moxystudio/node-proper-lockfile#compromised).
+- **`@osdlc/file-lock`:** documents Node 22+/Bun support and Linux/macOS tests, but it is 0.x, depends on hard links, does not test Windows, and uses token/rename/stale-marker file protocol rather than a kernel-held lock. Its own documented takeover/reaper timing caveats mean it is not accepted as the production primitive without independent source review and adversarial tests. See [package platform and behavior notes](https://osdlc.github.io/osdlc/libraries/ts/file-lock/).
+
+An OS advisory lock is not protection against an actor who can rename or replace the lock file in a writable parent directory: a new opener may reach a different inode. Therefore, any descriptor-lock implementation must also keep the lock file in a private, owner-controlled directory, verify directory ownership/permissions at setup, and fail closed if that boundary is not satisfied. The adversarial path-replacement test must cover both replacement attempts and the permission boundary; it must not assume `flock` alone prevents pathname substitution.
+
+**Decision:** retain the existing test-only fail-closed behavior. Do not add `fs-ext`, `proper-lockfile`, or `@osdlc/file-lock` yet. First verify the intended deployment OS/filesystem matrix and native build constraints, then prototype a descriptor-lock adapter in a separate isolated test file and run independent-process tests. If cross-platform requirements cannot be met by one reviewed primitive, keep production integration blocked rather than silently switching lock protocols.
+
 ## Mandatory qualification matrix
 
 1. **Mutual exclusion:** two independent OS processes contend for the same archive; exactly one enters the critical section.
