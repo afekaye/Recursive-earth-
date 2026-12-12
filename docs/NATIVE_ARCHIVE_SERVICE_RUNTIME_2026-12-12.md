@@ -36,3 +36,11 @@ These tests run in GitHub Actions on disposable temporary directories and throwa
 ## Safety decision
 
 **General cleanup remains disabled.** The broker contains no cleanup operation. Existing archive-root orphan inventory remains read-only. No production archive caller, canonical root, historical backup, database, deployment, permission, RECOIN transaction, or descendant data is modified. PR #199 remains draft/open and is not merged.
+
+## Latest exact-head CI evidence
+
+On PR head `f7eb9ec9e3c91689249a535e3e7d83b232856dc3`:
+- Native Linux descriptor workflow [49016340342](https://github.com/afekaye/Recursive-earth-/actions/runs/49016340342) — success. The SO_PEERCRED addon compile/test and the end-to-end service UID/IPC/stop-restart qualification passed, as did journal replay, native archive, external sort, facade, and sanitizer steps.
+- Full Recursive Earth verification [49016340346](https://github.com/afekaye/Recursive-earth-/actions/runs/49016340346) — all four jobs passed.
+
+The end-to-end test ran the broker under a disposable dedicated service UID and the authorized client under a separate UID. It also proved an unrelated UID was rejected, the client could not read the service-owned archive directly, duplicate/extra/replayed request frames were rejected, the client-facing protocol exposed health only, and the broker restarted against the same synthetic archive. This is CI qualification with throwaway UIDs, not a real systemd DynamicUser host qualification.
