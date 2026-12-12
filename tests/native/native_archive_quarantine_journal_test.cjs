@@ -211,8 +211,9 @@ async function runCollisionAndTamperChecks() {
     const record = await layout.journal.openReadAsync('qj-000000000001.rec');
     const bytes = await record.readAsync(16 * 1024);
     await record.closeAsync();
-    const altered = Buffer.from(bytes);
-    altered[altered.length - 3] ^= 1;
+    const alteredRecord = JSON.parse(bytes.toString('utf8'));
+    alteredRecord.hash = (alteredRecord.hash[0] === '0' ? '1' : '0') + alteredRecord.hash.slice(1);
+    const altered = Buffer.from(JSON.stringify(alteredRecord) + '\n');
     await layout.journal.unlinkAsync('qj-000000000001.rec');
     const replacement = await layout.journal.createExclusiveAsync('qj-000000000001.rec', 0o600);
     await replacement.writeAsync(altered);
