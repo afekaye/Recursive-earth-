@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, mkdir, rename, unlink, readdir } from "node:fs/promises";
+import { lstat, open, mkdir, rename, unlink, readdir, link } from "node:fs/promises";
 
 /**
  * Linux/procfs-only test adapter. It pins one already-open directory and
@@ -83,6 +83,26 @@ class PinnedDirectory {
     // on a single filesystem, but this API intentionally does not claim
     // no-replace semantics for the destination.
     return rename(this.#child(fromName), this.#child(toName));
+  }
+  async publishNoReplace(stagedName, destinationName) {
+    // Atomic no-clobber publication for regular files on the same filesystem:
+    // link() fails with EEXIST instead of replacing an existing destination.
+    // The staged file must be closed, immutable and fully synced by its caller.
+    const stagedPath = this.#child(stagedName);
+    const destinationPath = this.#child(destinationName);
+    const stagedStat = await lstat(stagedPath);
+    if (stagedStat.isSymbolicLink() || !stagedStat.isFile()) {
+      throw new Error("pinned_fs_publish_source_not_regular_file");
+    }
+    await link(stagedPath, destinationPath);
+    const publishedStat = await lstat(destinationPath);
+    if (!publishedStat.isFile() || publishedStat.dev !== stagedStat.dev ||
+        publishedStat.ino !== stagedStat.ino) {
+      throw new Error("pinned_fs_publish_identity_mismatch");
+    }
+    // If this unlink fails, the destination is already published. The caller
+    // must treat the acknowledgement as uncertain and reconcile by reading it.
+    await unlink(stagedPath);
   }
   async unlink(name) {
     return unlink(this.#child(name));
