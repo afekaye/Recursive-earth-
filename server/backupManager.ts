@@ -716,13 +716,62 @@ export function readVerifiedBackupState<T>(
   validateState: (obj: unknown) => obj is T
 ): { state: T; report: BackupVerificationReport } | null {
   const report = verifyBackupRestorability(backupId, backupDir);
-  if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
+  if (!report.valid_and_recoverable || !SAFE_BACKUP_ID_REGEX.test(backupId)) return null;
+
+  const manifestPath = path.join(backupDir, backupId + '.manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  if (
+    !manifest ||
+    manifest.id !== backupId ||
+    typeof manifest.archive_filename !== 'string' ||
+    path.basename(manifest.archive_filename) !== manifest.archive_filename ||
+    !Number.isSafeInteger(manifest.raw_bytes) ||
+    manifest.raw_bytes < 0 ||
+    manifest.raw_bytes > MAX_BACKUP_PLAINTEXT_BYTES ||
+    !Number.isSafeInteger(manifest.compressed_bytes) ||
+    manifest.compressed_bytes < 0 ||
+    manifest.compressed_bytes > MAX_BACKUP_COMPRESSED_BYTES ||
+    typeof manifest.archive_sha256 !== 'string' ||
+    typeof manifest.state_sha256 !== 'string'
+  ) {
+    return null;
+  }
+
+  const archivePath = path.join(backupDir, manifest.archive_filename);
+  let archiveFd: number | null = null;
+  try {
+    // Pin one opened archive object for the complete size/hash/decompress read.
+    // O_NOFOLLOW is used where the host exposes it; descriptor-relative parent
+    // traversal remains a separate hardening requirement.
+    const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+    archiveFd = fs.openSync(archivePath, fs.constants.O_RDONLY | noFollow);
+    const before = fs.fstatSync(archiveFd);
+    if (!before.isFile() || before.size > MAX_BACKUP_COMPRESSED_BYTES ||
+        before.size !== manifest.compressed_bytes) {
+      return null;
+    }
+
+    const gzBuf = fs.readFileSync(archiveFd);
+    const after = fs.fstatSync(archiveFd);
+    if (!after.isFile() || after.size !== before.size || gzBuf.length !== before.size) {
+      return null;
+    }
+    if (sha256Hex(gzBuf) !== manifest.archive_sha256) return null;
+
+    const rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+    if (
+      rawBuf.length !== manifest.raw_bytes ||
+      sha256Hex(rawBuf) !== manifest.state_sha256
+    ) {
+      return null;
+    }
+
+    const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
+    if (!validateState(parsed)) return null;
+    return { state: parsed, report };
+  } finally {
+    if (archiveFd !== null) fs.closeSync(archiveFd);
+  }
 }
 
 export function recoverStateFromBackups<T>(params: {
