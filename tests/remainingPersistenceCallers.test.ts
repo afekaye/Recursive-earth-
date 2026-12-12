@@ -979,6 +979,12 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
       false,
       'a failed expiry must not leave behind an audit claiming the restriction was released'
     );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed expiry must preserve primary bytes before restart');
+    assert.deepEqual(
+      fs.readFileSync(`${f.dataFile}.last-good`),
+      beforeLastGood,
+      'failed expiry must preserve last-good bytes before restart'
+    );
     const restarted = new RecursiveEarthStore({
       dataFile: f.dataFile,
       backupRoot: path.join(f.root, 'backups'),
@@ -986,13 +992,7 @@ test('AT-134: expired actor isolation remains active when automatic expiry canno
     assert.equal(
       restarted.getIpProtectionSnapshot().active_isolations.some((item) => item.actor_key === actorKey),
       true,
-      'restart must load the still-active restriction from the unchanged durable state'
-    );
-    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
-    assert.deepEqual(
-      fs.readFileSync(`${f.dataFile}.last-good`),
-      beforeLastGood,
-      'last-good state must remain byte-for-byte unchanged'
+      'restart must load the still-active restriction from the durable state'
     );
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
