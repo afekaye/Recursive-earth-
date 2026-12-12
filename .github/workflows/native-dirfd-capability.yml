@@ -51,6 +51,19 @@ jobs:
         run: |
           set -euo pipefail
           docker run -d --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw --name re-systemd-qualification recursive-earth-systemd-qualification
+          for _ in $(seq 1 15); do
+            running="$(docker inspect -f '{{.State.Running}}' re-systemd-qualification 2>/dev/null || true)"
+            if [ "$running" != true ]; then
+              docker logs re-systemd-qualification
+              exit 1
+            fi
+            sleep 1
+          done
+          state="$(docker exec re-systemd-qualification systemctl is-system-running 2>/dev/null || true)"
+          if [ "$state" != running ] && [ "$state" != degraded ]; then
+            docker logs re-systemd-qualification
+            exit 1
+          fi
           docker exec re-systemd-qualification mkdir -p /workspace/tests/native /workspace/tests/helpers
           for file in nativeArchiveService.cjs nativeReceiptArchive.cjs nativeArchiveQuarantineJournal.cjs nativeReceiptExternalSort.cjs nativeReceiptOrphanRecovery.cjs; do
             docker cp "tests/helpers/$file" re-systemd-qualification:/workspace/tests/helpers/
@@ -58,15 +71,6 @@ jobs:
           for file in native_archive_service_fixture.cjs native_archive_service_client_test.cjs qualify_archive_service_systemd.sh native_dirfd_capability.c native_dirfd_capability_napi.c native_archive_acceptor_napi.c; do
             docker cp "tests/native/$file" re-systemd-qualification:/workspace/tests/native/
           done
-          for _ in $(seq 1 90); do
-            state="$(docker exec re-systemd-qualification systemctl is-system-running 2>/dev/null || true)"
-            if [ "$state" = running ] || [ "$state" = degraded ]; then break; fi
-            sleep 1
-          done
-          if [ "$state" != running ] && [ "$state" != degraded ]; then
-            docker logs re-systemd-qualification
-            exit 1
-          fi
           docker exec re-systemd-qualification cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
           docker exec re-systemd-qualification cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node /workspace/tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
           docker exec --user ci --workdir /workspace re-systemd-qualification bash tests/native/qualify_archive_service_systemd.sh
