@@ -339,3 +339,10 @@ Exact head `4d6f2d6333253450c1e57de0c4a1ee316257f104`:
 - PR #178 remains Draft/unmerged; successful CI is branch evidence, not production integration.
 
 **Current state:** PR #178 and PR #191 have successful exact-head CI at the SHAs above, remain Draft/open/unmerged, and require review. No deployment, database mutation, or protected-data change occurred.
+
+## 14. Latest consolidation-head CI closure — 12 December 2026, 16:07 WAT
+
+Latest document head `a35748228c0fc93e2df444397ecfffaa3f2cb5d5` is now verified:
+- Run #1491 (`48995283170`): typecheck-and-build job passed, including hardening regression tests, TypeScript validation, focused server/registry validation and production build.
+- Run #1500 (`48995283146`): persistence/authorization tests, canonical application/server TypeScript, server/test TypeScript and production build all passed.
+- PR #178 remains Draft/open/unmerged. These checks qualify the documentation/consolidation branch only; no merge, deploy or live platform mutation occurred.
