@@ -431,8 +431,12 @@ class NativeReceiptArchive {
   async loadManifest() {
     let file;
     try {
+      await this.fault?.('before_manifest_open');
       file = await this.root.openReadAsync('manifest.json');
-      return validateManifest(parseJson((await readBounded(file, MAX_MANIFEST_BYTES, 'manifest_too_large')).toString('utf8'), 'manifest_invalid_json'));
+      await this.fault?.('after_manifest_open');
+      const manifestBytes = await readBounded(file, MAX_MANIFEST_BYTES, 'manifest_too_large');
+      await this.fault?.('after_manifest_read');
+      return validateManifest(parseJson(manifestBytes.toString('utf8'), 'manifest_invalid_json'));
     } catch (error) {
       if (['manifest_too_large','manifest_invalid_json','manifest_invalid_shape','manifest_invalid_segment_reference','archive_duplicate_json_key'].includes(error.message)) throw error;
       throw new Error('manifest_missing_or_unreadable');
@@ -444,7 +448,9 @@ class NativeReceiptArchive {
     try {
       file = await this.root.openReadAsync(ref.file);
       while (true) {
+        await this.fault?.('before_segment_read');
         const chunk = await file.readAsync(64 * 1024);
+        await this.fault?.('after_segment_read');
         if (!chunk.length) break;
         total += chunk.length;
         if (total > MAX_SEGMENT_BYTES) throw new Error('segment_size_exceeded');
