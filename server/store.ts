@@ -3006,7 +3006,9 @@ export class RecursiveEarthStore {
   }
 
   public updatePolicies(patch: Partial<PlatformPolicies>, actor: EcosystemUser): PlatformPolicies {
-    this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies');
+    if (!this.createPreOperationBackup('pre_policy_update', actor.email, 'updatePolicies')) {
+      throw new Error('Global policy update aborted because the mandatory pre-operation safety backup could not be created. No policies were changed.');
+    }
     this.state.policies = {
       ...this.state.policies,
       ...patch,
@@ -3094,11 +3096,13 @@ export class RecursiveEarthStore {
   ): EcosystemSector | null {
     const sector = this.state.sectors.find((s) => s.id === sectorId);
     if (!sector) return null;
-    this.createPreOperationBackup(
+    if (!this.createPreOperationBackup(
       'pre_sector_update',
       actor.email,
       `updateSector(${sector.code})`
-    );
+    )) {
+      return null;
+    }
     Object.assign(sector, patch, { updated_at: new Date().toISOString() });
     this.recordAudit({
       actor_id: actor.id,
