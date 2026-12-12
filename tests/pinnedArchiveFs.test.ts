@@ -256,22 +256,34 @@ test("PINNED-CHAIN-02: substitution after a parent component is opened continues
   }
 });
 
-test("PINNED-CHAIN-03: substitution before a component is opened is rejected", async t => {
+test("PINNED-CHAIN-03: parent substitution after its parent is pinned but before child open is rejected", async t => {
   if (process.platform !== "linux") {
     t.skip("Linux /proc/self/fd is required for this adapter prototype");
     return;
   }
   const root = await mkdtemp(path.join(os.tmpdir(), "re-trusted-chain-swap-before-"));
   const parent = path.join(root, "parent");
+  const displaced = path.join(root, "parent-original");
   const attacker = path.join(root, "attacker");
+  await mkdir(path.join(parent, "archive"), { recursive: true });
   await mkdir(path.join(attacker, "archive"), { recursive: true });
-  await symlink(attacker, parent, "dir");
+  let substituted = false;
   try {
     await assert.rejects(
-      openTrustedDirectoryChain(path.join(parent, "archive")),
+      openTrustedDirectoryChain(path.join(parent, "archive"), {
+        beforeComponentOpen: async ({ component, index }) => {
+          if (!substituted && component === "parent" && index === 1) {
+            substituted = true;
+            await rename(parent, displaced);
+            await symlink(attacker, parent, "dir");
+          }
+        }
+      }),
       /pinned_fs_symlink_or_non_directory_component/
     );
+    assert.equal(substituted, true);
     await assert.rejects(access(path.join(attacker, "archive", "manifest.json")), { code: "ENOENT" });
+    await access(path.join(displaced, "archive"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
