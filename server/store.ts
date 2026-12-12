@@ -3027,8 +3027,12 @@ export class RecursiveEarthStore {
   }
 
   public revokeSession(sid: string): boolean {
-    if (!sid.trim()) return false;
-    if (this.state.revoked_session_ids.includes(sid)) return true;
+    return this.revokeSessionWithOutcome(sid).ok;
+  }
+
+  public revokeSessionWithOutcome(sid: string): { ok: boolean; persistenceFailed?: boolean } {
+    if (!sid.trim()) return { ok: false };
+    if (this.state.revoked_session_ids.includes(sid)) return { ok: true };
 
     const previousState = structuredClone(this.state);
     this.state.revoked_session_ids.push(sid);
@@ -3043,9 +3047,9 @@ export class RecursiveEarthStore {
         this.state.audit_logs.unshift(failureAudit);
         this.enforceAuditRetentionWithArchival(this.state);
       }
-      return false;
+      return { ok: false, persistenceFailed: true };
     }
-    return true;
+    return { ok: true };
   }
 
   public sanitizeUser(u: StoredUser): EcosystemUser {
