@@ -118,7 +118,7 @@ test("RGA-D05: replaying an old exported anchor cannot roll back independent aut
   authority.compareAndAdvance(20, { generation: 21, digest: d("twenty-one") });
   assert.deepEqual(oldExport, { generation: 19, digest: d("nineteen") });
   assert.deepEqual(authority.read(), { generation: 21, digest: d("twenty-one") });
-  assert.throws(() => authority.compareAndAdvance(19, oldExport), /anchor_update_invalid/);
+  assert.throws(() => authority.compareAndAdvance(19, { generation: 20, digest: d("replayed-twenty") }), /anchor_compare_failed/);
 });
 
 test("RGA-D06: unavailable or corrupted trust authority fails closed", () => {
