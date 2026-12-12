@@ -72,9 +72,13 @@ The 4 December source-recovery ledger is historical. Its old desktop-module bloc
 
 The current server contains a typed live-schema adapter in `server/supabaseBridge.ts` and `server/supabaseSync.ts`. It deliberately keeps `CLOUD_SYNC_ENABLED = false`. It expects an additive bridge contract, including `recursive_earth_sync_schema_status`, `recursive_earth_sync_records`, and `recursive_earth_sync_events`; these objects were not present in the 42-table live inventory. The current server must therefore remain fail-closed for cloud writes/hydration until the exact additive bridge migration, identity mapping, authorization, and conflict semantics are reviewed and separately approved.
 
+The seven live migration records are not fully mirrored as versioned migration files in the inspected repository tree: the repository has three root-level historical SQL files and no conventional `supabase/migrations/` directory. Treat the live migration ledger as a separate source that must be captured and reconciled before future migration work; never recreate or reapply migration history from names alone.
+
 Do not apply the historical `001_recursive_earth_rls.sql`, `002_recursive_earth_extensions.sql`, or `003_recursive_earth_ucre_recoin_atomic.sql` wholesale. Existing live `app_*`, `identities`, lineage, capability, resource, and governance tables must be reused where semantics match. The established direction is shared-core plus narrowly additive domain/bridge tables, not a parallel duplicate schema.
 
 ### Security and performance findings
+
+A fresh read-only function-definition query confirms that both `is_recursive_earth_owner()` and `is_recursive_network_owner(uuid)` currently require `identities.status = 'active'`; `is_recursive_earth_owner()` is therefore already stricter than the older 4–5 December proposal text, which said the live helper lacked this predicate. `is_recursive_network_loan_owner(uuid)` delegates to the network-owner helper. This supersedes that earlier finding. The linter still flags authenticated execution of four `SECURITY DEFINER` functions, so the remaining review is about intended exposure, exact caller scope, grants, RLS dependencies, and `create_child_app` behavior—not blindly adding the already-present active-status predicate.
 
 Current Supabase issue inspection reported:
 
@@ -84,6 +88,8 @@ Current Supabase issue inspection reported:
 4. 51 unindexed-foreign-key findings were returned by the current advisor snapshot. Prioritize from measured workload and query plans; do not add every possible index blindly.
 
 The active `recoin-private-bridge` Edge Function authenticates the bearer token, checks Owner status, and uses a service-role client to call the snapshot RPCs. Its current source was inspected in Supabase but is not represented under a conventional `supabase/functions/` source path in the repository tree. This is source-control drift: before modifying or redeploying it, capture the exact live source in a review branch, compare it with migrations/RPC contracts, review its wildcard CORS policy and input-size validation, and add a reproducible deployment manifest. Do not redeploy as part of this audit.
+
+The live `commit_recursive_earth_recoin_snapshot` and `read_recursive_earth_recoin_snapshot` RPCs are `SECURITY INVOKER`, have an empty search path, and their execute ACL is limited to `service_role` (not `authenticated`). This is consistent with the Edge Function's server-side service-role call path; preserve that boundary when source-controlling or reviewing the function.
 
 ## 5. GitHub workstream reconciliation
 
