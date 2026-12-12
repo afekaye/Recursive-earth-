@@ -318,3 +318,76 @@ test("PINNED-CHAIN-05: group/world-writable non-sticky directories are rejected 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("PINNED-FS-06: no-clobber publication atomically creates a destination and consumes its staged name", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-publish-"));
+  const archive = path.join(root, "archive");
+  await mkdir(archive);
+  const pinned = await openPinnedDirectory(archive);
+  try {
+    const staged = await pinned.createExclusive("manifest-next.tmp");
+    try {
+      await staged.writeFile("complete-manifest");
+      await staged.sync();
+    } finally { await staged.close(); }
+    await pinned.publishNoReplace("manifest-next.tmp", "manifest.json");
+    assert.equal(await readFile(path.join(archive, "manifest.json"), "utf8"), "complete-manifest");
+    await assert.rejects(access(path.join(archive, "manifest-next.tmp")), { code: "ENOENT" });
+    await pinned.sync();
+  } finally {
+    await pinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("PINNED-FS-07: no-clobber publication preserves an existing destination and leaves the staged file retryable", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-no-clobber-"));
+  const archive = path.join(root, "archive");
+  await mkdir(archive);
+  await writeFile(path.join(archive, "manifest.json"), "authoritative-old");
+  const pinned = await openPinnedDirectory(archive);
+  try {
+    const staged = await pinned.createExclusive("manifest-next.tmp");
+    try {
+      await staged.writeFile("candidate-new");
+      await staged.sync();
+    } finally { await staged.close(); }
+    await assert.rejects(pinned.publishNoReplace("manifest-next.tmp", "manifest.json"), { code: "EEXIST" });
+    assert.equal(await readFile(path.join(archive, "manifest.json"), "utf8"), "authoritative-old");
+    assert.equal(await readFile(path.join(archive, "manifest-next.tmp"), "utf8"), "candidate-new");
+  } finally {
+    await pinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("PINNED-FS-08: no-clobber publication rejects symlink staging sources", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-publish-symlink-"));
+  const archive = path.join(root, "archive");
+  const outside = path.join(root, "outside");
+  await mkdir(archive);
+  await writeFile(outside, "outside-content");
+  await symlink(outside, path.join(archive, "candidate.tmp"));
+  const pinned = await openPinnedDirectory(archive);
+  try {
+    await assert.rejects(pinned.publishNoReplace("candidate.tmp", "manifest.json"), /pinned_fs_publish_source_not_regular_file/);
+    await assert.rejects(access(path.join(archive, "manifest.json")), { code: "ENOENT" });
+    assert.equal(await readFile(outside, "utf8"), "outside-content");
+  } finally {
+    await pinned.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
