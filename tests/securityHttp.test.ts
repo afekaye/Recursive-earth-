@@ -34,16 +34,18 @@ function recorder(outcome: Outcome): SecurityIncidentRecorder {
   };
 }
 
-async function request(
-  app: express.Express,
-  method: 'GET' | 'POST',
-  path: string,
-  actor?: EcosystemUser
-): Promise<{ status: number; body: Record<string, unknown> }> {
+function attachActor(app: express.Express, actor?: EcosystemUser): void {
   app.use((req, _res, next) => {
     if (actor) (req as typeof req & { authUser?: EcosystemUser }).authUser = actor;
     next();
   });
+}
+
+async function request(
+  app: express.Express,
+  method: 'GET' | 'POST',
+  path: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const server = app.listen(0);
   try {
     const address = server.address() as AddressInfo;
@@ -61,6 +63,7 @@ async function request(
 
 test('HTTP boundary: Owner-only denial returns 503 when incident persistence fails', async () => {
   const app = express();
+  attachActor(app, nonOwner);
   app.get(
     '/owner-only',
     createRequireOwnerMiddleware(
@@ -69,13 +72,14 @@ test('HTTP boundary: Owner-only denial returns 503 when incident persistence fai
     ),
     (_req, res) => res.status(200).json({ allowed: true })
   );
-  const response = await request(app, 'GET', '/owner-only', nonOwner);
+  const response = await request(app, 'GET', '/owner-only');
   assert.equal(response.status, 503);
   assert.equal(response.body.security_incident_persisted, false);
 });
 
 test('HTTP boundary: Owner-only denial returns 403 after a durable incident commit', async () => {
   const app = express();
+  attachActor(app, nonOwner);
   app.get(
     '/owner-only',
     createRequireOwnerMiddleware(
@@ -84,13 +88,14 @@ test('HTTP boundary: Owner-only denial returns 403 after a durable incident comm
     ),
     (_req, res) => res.status(200).json({ allowed: true })
   );
-  const response = await request(app, 'GET', '/owner-only', nonOwner);
+  const response = await request(app, 'GET', '/owner-only');
   assert.equal(response.status, 403);
   assert.equal(response.body.security_incident_persisted, true);
 });
 
 test('HTTP boundary: Owner-only denial returns 429 only after durable anomaly commit', async () => {
   const app = express();
+  attachActor(app, nonOwner);
   app.get(
     '/owner-only',
     createRequireOwnerMiddleware(
@@ -99,13 +104,14 @@ test('HTTP boundary: Owner-only denial returns 429 only after durable anomaly co
     ),
     (_req, res) => res.status(200).json({ allowed: true })
   );
-  const response = await request(app, 'GET', '/owner-only', nonOwner);
+  const response = await request(app, 'GET', '/owner-only');
   assert.equal(response.status, 429);
   assert.equal(response.body.security_incident_persisted, true);
 });
 
 test('HTTP boundary: verified Owner passes the Owner-only middleware', async () => {
   const app = express();
+  attachActor(app, owner);
   app.get(
     '/owner-only',
     createRequireOwnerMiddleware(
@@ -114,7 +120,7 @@ test('HTTP boundary: verified Owner passes the Owner-only middleware', async () 
     ),
     (_req, res) => res.status(200).json({ allowed: true })
   );
-  const response = await request(app, 'GET', '/owner-only', owner);
+  const response = await request(app, 'GET', '/owner-only');
   assert.equal(response.status, 200);
   assert.equal(response.body.allowed, true);
 });
