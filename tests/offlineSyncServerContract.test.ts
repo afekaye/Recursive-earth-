@@ -69,7 +69,13 @@ test('corruption-blocked store marks reconciliation as a persistence failure', (
       base_revision: base, created_at: '2026-12-12T00:00:00.000Z', label: 'Blocked mutation',
       payload: { name: 'Must Remain Queued', purpose: 'blocked persistence contract test' },
     } as OfflineMutation;
-    const result = store.reconcileOfflineMutations([mutation], owner);
+    const captured = capture(undefined);
+    sendOfflineSyncReconcileResponse(store, [mutation], owner, captured.response);
+    assert.equal(captured.status, 409);
+    const result = captured.body as {
+      persistence_failed?: boolean;
+      results: Array<{ status: string; persistence_failed?: boolean; message: string }>;
+    };
     assert.equal(result.persistence_failed, true, JSON.stringify(result));
     assert.equal(result.results[0].status, 'error');
     assert.equal(result.results[0].persistence_failed, true);
