@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdtemp, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -427,7 +427,7 @@ test("BRI-07: lookup rejects a journal receipt whose bytes changed after index p
     await f.index.append(receipt);
     await f.index.compact();
     const journal = path.join(f.dir, "receipts.jsonl");
-    const original = await (await open(journal, "r")).readFile("utf8");
+    const original = await readFile(journal, "utf8");
     const altered = original.replace("fingerprint-5", "fingerprint-X");
     assert.notEqual(altered, original);
     const handle = await open(journal, "w");
