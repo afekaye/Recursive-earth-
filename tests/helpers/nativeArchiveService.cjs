@@ -1,0 +1,224 @@
+'use strict';
+
+/*
+ * Linux-only, test/development archive broker. It is intentionally limited to
+ * health + read-only verify. Quarantine/cleanup and restore-commit are absent.
+ * The archive root is configuration owned by the service manager, never IPC.
+ */
+const fs = require('node:fs');
+const net = require('node:net');
+const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
+const { replay, recover } = require('./nativeArchiveQuarantineJournal.cjs');
+
+const MAX_REQUEST_BYTES = 4096;
+const MAX_CONNECTIONS = 32;
+
+function peerFd(socket) {
+  const fd = socket && socket._handle && socket._handle.fd;
+  if (!Number.isInteger(fd) || fd < 0) throw new Error('peer_socket_fd_unavailable_fail_closed');
+  return fd;
+}
+
+async function prepareArchive({ native, rootPath }) {
+  const archive = await NativeReceiptArchive.open(native, rootPath);
+  const quarantine = await archive.root.openChildAsync('quarantine');
+  const journal = await archive.root.openChildAsync('journal');
+  await archive.root.assertPrivate();
+  await quarantine.assertPrivate();
+  await journal.assertPrivate();
+  const layout = { archive: archive.root, quarantine, journal };
+
+  let state;
+  try {
+    // No client socket exists until this sequence completes. The exclusive
+    // service process is the only writer during bootstrap.
+    state = await withNativeWriterLock(archive.root, async () => {
+      let observed = await replay(layout);
+      if (observed.status === 'moved_uncommitted') {
+        const verified = await archive.verify();
+        const expectedGeneration = observed.records[0].manifestGeneration;
+        if (verified.generation !== expectedGeneration) {
+          return { ...observed, status: 'manifest_generation_mismatch', cleanupEnabled: false };
+        }
+        observed = await recover(layout);
+      }
+      if (observed.status === 'moved' || observed.status === 'empty') {
+        const verified = await archive.verify();
+        if (observed.records?.length &&
+            verified.generation !== observed.records[0].manifestGeneration) {
+          return { ...observed, status: 'manifest_generation_mismatch', cleanupEnabled: false };
+        }
+        return { status: observed.status, manifestGeneration: verified.generation, cleanupEnabled: false };
+      }
+      return { status: observed.status, cleanupEnabled: false };
+    });
+  } catch (error) {
+    try { await journal.closeAsync(); } catch {}
+    try { await quarantine.closeAsync(); } catch {}
+    try { await archive.root.closeAsync(); } catch {}
+    throw error;
+  }
+
+  return { archive, quarantine, journal, state, readOnly: state.status !== 'empty' && state.status !== 'moved' };
+}
+
+function safeResponse(socket, response) {
+  if (socket.destroyed) return;
+  socket.end(JSON.stringify(response) + '\n');
+}
+
+function createArchiveService({ native, peercred, rootPath, socketPath, allowedUid, allowedGid }) {
+  if (process.platform !== 'linux') throw new Error('archive_service_linux_only');
+  if (!Number.isSafeInteger(allowedUid) || allowedUid < 1 || allowedUid === process.getuid()) {
+    throw new Error('archive_service_client_uid_must_be_distinct_nonroot');
+  }
+  if (!Number.isSafeInteger(allowedGid) || allowedGid < 0) throw new Error('archive_service_client_gid_required');
+  if (!pathIsAbsolute(rootPath) || !pathIsAbsolute(socketPath)) throw new Error('archive_service_absolute_paths_required');
+
+  let resources;
+  let activeConnections = 0;
+  const server = net.createServer({ pauseOnConnect: true }, socket => {
+    activeConnections++;
+    if (activeConnections > MAX_CONNECTIONS) {
+      activeConnections--;
+      socket.destroy();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      activeConnections--;
+    };
+    socket.once('close', finish);
+    socket.setTimeout(3000, () => socket.destroy());
+    try {
+      const credentials = peercred.peerCredentials(peerFd(socket));
+      if (credentials.uid !== allowedUid || credentials.gid !== allowedGid ||
+          credentials.uid === process.getuid() || credentials.pid <= 0) {
+        safeResponse(socket, { ok: false, error: 'peer_not_authorized' });
+        return;
+      }
+    } catch {
+      safeResponse(socket, { ok: false, error: 'peer_identity_unavailable' });
+      return;
+    }
+
+    let bytes = Buffer.alloc(0);
+    socket.on('data', async chunk => {
+      if (settled) return;
+      bytes = Buffer.concat([bytes, chunk]);
+      if (bytes.length > MAX_REQUEST_BYTES) {
+        safeResponse(socket, { ok: false, error: 'request_too_large' });
+        finish();
+        socket.destroy();
+        return;
+      }
+      const newline = bytes.indexOf(0x0a);
+      if (newline < 0) return;
+      if (newline !== bytes.length - 1) {
+        safeResponse(socket, { ok: false, error: 'trailing_request_data' });
+        finish();
+        return;
+      }
+      finish();
+      let request;
+      try { request = JSON.parse(bytes.subarray(0, newline).toString('utf8')); }
+      catch {
+        safeResponse(socket, { ok: false, error: 'invalid_request' });
+        return;
+      }
+      if (!request || Array.isArray(request) || Object.keys(request).length !== 2 ||
+          request.version !== 1 || typeof request.id !== 'string' ||
+          !/^[a-f0-9-]{36}$/.test(request.id) || typeof request.op !== 'string') {
+        safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
+        return;
+      }
+      if (request.op === 'health') {
+        safeResponse(socket, {
+          ok: true, id: request.id, ready: true,
+          mode: resources.readOnly ? 'read_only_unresolved' : 'read_only',
+          recovery: resources.state.status,
+          cleanupEnabled: false
+        });
+        return;
+      }
+      if (request.op === 'verify' && !resources.readOnly) {
+        try {
+          const verified = await resources.archive.verify();
+          safeResponse(socket, {
+            ok: true, id: request.id, generation: verified.generation,
+            segmentCount: verified.segments.length, cleanupEnabled: false
+          });
+        } catch {
+          safeResponse(socket, { ok: false, id: request.id, error: 'archive_verification_failed' });
+        }
+        return;
+      }
+      safeResponse(socket, { ok: false, id: request.id, error: 'operation_not_available' });
+    });
+    socket.resume();
+  });
+
+  return {
+    async start() {
+      if (process.getuid() === 0 || process.geteuid() === 0) throw new Error('archive_service_must_not_run_as_root');
+      resources = await prepareArchive({ native, rootPath });
+      // Never unlink a stale socket pathname. A pre-existing entry is an
+      // operator-visible startup failure, not something this process owns.
+      if (fs.existsSync(socketPath)) throw new Error('archive_service_socket_path_exists_fail_closed');
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(socketPath, () => {
+          server.removeListener('error', reject);
+          resolve();
+        });
+      });
+      fs.chmodSync(socketPath, 0o666);
+      return resources.state;
+    },
+    async stop() {
+      await new Promise(resolve => server.close(() => resolve()));
+      for (const key of ['journal', 'quarantine']) {
+        try { await resources?.[key].closeAsync(); } catch {}
+      }
+      try { await resources?.archive.root.closeAsync(); } catch {}
+      // systemd owns RuntimeDirectory lifecycle; never unlink socket by name.
+    }
+  };
+}
+
+function pathIsAbsolute(value) { return typeof value === 'string' && value.startsWith('/'); }
+
+async function main() {
+  const addonPath = process.env.RE_ARCHIVE_DIRFD_ADDON;
+  const peercredPath = process.env.RE_ARCHIVE_PEERCRED_ADDON;
+  const rootPath = process.env.RE_ARCHIVE_ROOT;
+  const socketPath = process.env.RE_ARCHIVE_SOCKET;
+  const allowedUid = Number(process.env.RE_ARCHIVE_ALLOWED_UID);
+  const allowedGid = Number(process.env.RE_ARCHIVE_ALLOWED_GID);
+  if (!addonPath || !peercredPath || !rootPath || !socketPath) throw new Error('archive_service_configuration_missing');
+  const service = createArchiveService({
+    native: require(addonPath),
+    peercred: require(peercredPath),
+    rootPath, socketPath, allowedUid, allowedGid
+  });
+  const state = await service.start();
+  process.stdout.write(JSON.stringify({ event: 'archive_service_ready', recovery: state.status, cleanupEnabled: false }) + '\n');
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    await service.stop();
+    process.exit(0);
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
+
+if (require.main === module) main().catch(error => {
+  process.stderr.write('archive_service_start_failed: ' + String(error.message || error) + '\n');
+  process.exit(1);
+});
+
+module.exports = { createArchiveService, prepareArchive };
