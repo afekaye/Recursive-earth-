@@ -123,6 +123,7 @@ int main(void) {
   re_dir *dir = NULL;
   rc_is(re_dir_open_trusted(root, &dir), 0, "open pinned test directory");
   rc_is(re_dir_mkdir(dir, "sub", 0700), 0, "create child for capability-wrap failure tests");
+  rc_is(re_dir_mkdir(dir, "rmdir-test", 0700), 0, "create rmdir fault target");
   re_file *file = NULL;
   rc_is(re_dir_create_exclusive(dir, "payload.tmp", 0600, &file), 0, "create payload");
   const unsigned char payload[] = "partial-progress-must-be-looped";
@@ -245,6 +246,9 @@ int main(void) {
   rc_is(re_dir_unlink(dir, "calloc-file.tmp"), 0, "remove failed-wrap file");
   rc_is(re_dir_unlink(dir, "mutex-file.tmp"), 0, "remove mutex-failed file");
   rc_is(re_dir_unlink(dir, "cond-file.tmp"), 0, "remove cond-failed file");
+  arm(UNLINKAT, EIO, 0);
+  rc_is(re_dir_rmdir(dir, "rmdir-test"), EIO, "propagate directory unlink EIO");
+  rc_is(re_dir_rmdir(dir, "rmdir-test"), 0, "rmdir succeeds after one-shot fault");
 
   /* Re-open one more file to verify the original ambiguous EIO close behavior. */
   rc_is(re_dir_create_exclusive(dir, "ambiguous-close-eio.tmp", 0600, &file), 0, "create EIO close-test file");
