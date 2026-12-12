@@ -208,8 +208,16 @@ static napi_value accept_once(napi_env env, napi_callback_info info) {
   work->env = env; work->listener_fd = fd; work->timeout_ms = timeout; work->accepted_fd = -1;
   napi_create_promise(env, &work->deferred, &promise);
   napi_create_string_utf8(env, "archive-native-accept", NAPI_AUTO_LENGTH, &resource_name);
-  if (napi_create_async_work(env, NULL, resource_name, execute_accept, complete_accept, work, &work->work) != napi_ok ||
-      napi_queue_async_work(env, work->work) != napi_ok) {
+  napi_status created = napi_create_async_work(env, NULL, resource_name,
+      execute_accept, complete_accept, work, &work->work);
+  if (created != napi_ok) {
+    napi_throw_error(env, "ERR_ACCEPT_CREATE", "unable to create native accept work");
+    free(work);
+    return NULL;
+  }
+  napi_status queued = napi_queue_async_work(env, work->work);
+  if (queued != napi_ok) {
+    napi_delete_async_work(env, work->work);
     napi_throw_error(env, "ERR_ACCEPT_QUEUE", "unable to queue native accept");
     free(work);
     return NULL;
