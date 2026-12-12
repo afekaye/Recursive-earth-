@@ -1606,3 +1606,132 @@ test("manifest and segment readers reject symbolic-link substitution", async () 
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+
+test("ARCHIVE-SEG-01: compaction streams into multiple row- and byte-bounded base segments", async () => {
+  const f = await fixture({ maxSegmentRecords: 2, maxSegmentBytes: 1024 });
+  try {
+    for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`seg-row-${i}`));
+    await f.archive.compact();
+    const manifest = await f.archive.verify();
+    assert.equal(manifest.version, 3);
+    assert.equal(manifest.baseSegmentCount, 3);
+    assert.equal(manifest.segments.length, 3);
+    let total = 0;
+    for (const ref of manifest.segments) {
+      const bytes = await readFile(path.join(f.dir, ref.file));
+      assert.ok(bytes.length <= 1024);
+      const rows = bytes.toString("utf8").trim().split("\n");
+      assert.ok(rows.length <= 2);
+      total += rows.length;
+    }
+    assert.equal(total, 5);
+    for (let i = 0; i < 5; i++) assert.deepEqual(await f.archive.lookup(`seg-row-${i}`), makeReceipt(`seg-row-${i}`));
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SEG-02: base segments do not trigger repeated compaction when new delta segments are appended", async () => {
+  const f = await fixture({ maxSegmentRecords: 2, maxSegmentBytes: 1024 });
+  try {
+    for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`base-${i}`));
+    await f.archive.compact();
+    const base = await f.archive.verify();
+    assert.equal(base.version, 3);
+    assert.equal(base.baseSegmentCount, base.segments.length);
+    for (let i = 0; i < 8; i++) await f.archive.append(makeReceipt(`delta-${i}`));
+    const compacted = await f.archive.verify();
+    assert.equal(compacted.version, 3);
+    assert.equal(compacted.baseSegmentCount, compacted.segments.length);
+    assert.equal(compacted.segments.length, 7);
+    const generation = compacted.generation;
+    const baseCount = compacted.baseSegmentCount;
+    await f.archive.append(makeReceipt("after-compaction-delta"));
+    const after = await f.archive.verify();
+    assert.equal(after.generation, generation + 1);
+    assert.equal(after.baseSegmentCount, baseCount);
+    assert.equal(after.segments.length, baseCount + 1);
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SEG-03: compaction splits on byte budget even before row-count budget", async () => {
+  const f = await fixture({ maxSegmentRecords: 100, maxSegmentBytes: 500 });
+  try {
+    const first = makeReceipt("byte-a", { fingerprint: "a".repeat(250) });
+    const second = makeReceipt("byte-b", { fingerprint: "b".repeat(250) });
+    assert.ok(Buffer.byteLength(JSON.stringify(first) + "\n") <= 500);
+    assert.ok(Buffer.byteLength(JSON.stringify(second) + "\n") <= 500);
+    await f.archive.append(first);
+    await f.archive.append(second);
+    await f.archive.compact();
+    const manifest = await f.archive.verify();
+    assert.equal(manifest.segments.length, 2);
+    for (const ref of manifest.segments) {
+      const bytes = await readFile(path.join(f.dir, ref.file));
+      assert.ok(bytes.length <= 500);
+      assert.equal(bytes.toString("utf8").trim().split("\n").length, 1);
+    }
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SEG-04: interrupted staged segment publication removes every uncommitted compacted segment", async () => {
+  let armed = false;
+  let renamed = 0;
+  const f = await fixture({
+    maxSegmentRecords: 1,
+    fault: point => {
+      if (armed && point === "afterSegmentRename" && ++renamed === 2) {
+        throw new Error("compact_second_segment_interrupted");
+      }
+    }
+  });
+  try {
+    for (let i = 0; i < 3; i++) await f.archive.append(makeReceipt(`rollback-${i}`));
+    const before = await f.archive.verify();
+    const namesBefore = new Set(await readdir(f.dir));
+    armed = true;
+    await assert.rejects(f.archive.compact(), /compact_second_segment_interrupted/);
+    const after = await f.archive.verify();
+    assert.deepEqual(after, before);
+    const namesAfter = await readdir(f.dir);
+    const unexpected = namesAfter.filter(name => !namesBefore.has(name) && (name.startsWith("compact-") || name.startsWith(".compact-")));
+    assert.deepEqual(unexpected, []);
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SEG-05: lost acknowledgement after manifest rename keeps all newly referenced segments verifiable", async () => {
+  let armed = false;
+  const f = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => { if (armed && point === "afterManifestRename") throw new Error("compact_manifest_ack_lost"); }
+  });
+  try {
+    for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`ack-${i}`));
+    const before = await f.archive.verify();
+    armed = true;
+    await assert.rejects(f.archive.compact(), /compact_manifest_ack_lost/);
+    const after = await f.archive.verify();
+    assert.equal(after.generation, before.generation + 1);
+    assert.equal(after.version, 3);
+    assert.equal(after.baseSegmentCount, after.segments.length);
+    for (let i = 0; i < 5; i++) assert.deepEqual(await f.archive.lookup(`ack-${i}`), makeReceipt(`ack-${i}`));
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SEG-06: directory-sync failure after manifest rename is uncertain but does not delete referenced segments", async () => {
+  let armed = false;
+  const f = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => { if (armed && point === "beforeManifestDirectorySync") throw new Error("compact_directory_sync_failed"); }
+  });
+  try {
+    for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`dirsync-${i}`));
+    const before = await f.archive.verify();
+    armed = true;
+    await assert.rejects(f.archive.compact(), /compact_directory_sync_failed/);
+    const after = await f.archive.verify();
+    assert.equal(after.generation, before.generation + 1);
+    assert.equal(after.version, 3);
+    assert.equal(after.baseSegmentCount, after.segments.length);
+    for (let i = 0; i < 5; i++) assert.ok(await f.archive.lookup(`dirsync-${i}`));
+  } finally { await f.close(); }
+});
