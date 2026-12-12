@@ -439,3 +439,11 @@ Latest documentation head `21714612a7a854f417bd76b6a46cf390073f6c01` passed both
 - Run #1509 (`48996550972`): server/test TypeScript, canonical application/server TypeScript, persistence/authorization tests and production build — passed.
 
 PR #178 remains Draft/open/unmerged. The Agent 2 attribution correction, Netlify unconfigured-shell finding, PR #192/#193 review findings, and canonical ledger status are now included in a CI-verified documentation head. This is a review artifact, not a merge or deployment.
+
+## 22. Final current-head CI confirmation — 12 December 2026, 16:20 WAT
+
+The latest documentation head `647b9a655a3c38e8ad6d62e96efe765051213daa` passed both exact-head workflows:
+- Run #1498 (`48996626952`): existing hardening regression tests, TypeScript validation, focused server/registry checks and production build — passed.
+- Run #1510 (`48996626903`): persistence/authorization tests, server/test TypeScript, canonical application/server TypeScript and production build — passed.
+
+PR #178 remains Draft/open/unmerged. This verifies the current Agent 2 consolidation artifact and its Netlify run-attribution correction; it does not link or deploy the Netlify shell.
