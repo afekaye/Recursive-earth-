@@ -7402,8 +7402,11 @@ export class RecursiveEarthStore {
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
     }[];
     current_revision: number;
+    persistence_failed?: boolean;
+    audit_warning?: string;
   } {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
@@ -7413,7 +7416,9 @@ export class RecursiveEarthStore {
       status: 'applied' | 'already_applied_idempotent' | 'conflict_review' | 'rejected_unauthorized' | 'error';
       message: string;
       current_revision: number;
+      persistence_failed?: boolean;
     }[] = [];
+    let persistenceFailed = false;
 
     if (!Array.isArray(mutations) || mutations.length === 0) {
       return {
@@ -7551,6 +7556,7 @@ export class RecursiveEarthStore {
           if (this.lastPersistError) {
             // Roll back in-memory state if atomic disk write failed so client queue retains mutation safely
             const persistMsg = this.lastPersistError;
+            persistenceFailed = true;
             this.state = JSON.parse(snapshotBeforeJson) as RecursiveEarthState;
             this.descendantSeals.clear();
             for (const d of this.state.descendants) {
@@ -7562,6 +7568,7 @@ export class RecursiveEarthStore {
               status: 'error',
               message: `Persistence failed (${persistMsg}); mutation retained in offline queue without silent data loss.`,
               current_revision: this.state.sync_revisions?.descendants || serverRev,
+              persistence_failed: true,
             });
           } else {
             processedSet.add(txId);
@@ -7608,9 +7615,17 @@ export class RecursiveEarthStore {
       details: `Reconciled ${results.length} offline queued mutations (rev=${finalRev}).`,
     });
 
+    const auditWarning = this.lastPersistError
+      ? 'The reconciliation summary audit could not be durably persisted.'
+      : this.lastAuditArchiveError
+        ? 'The audit archive reported a durability warning during reconciliation.'
+        : undefined;
+
     return {
       results,
       current_revision: finalRev,
+      ...(persistenceFailed ? { persistence_failed: true } : {}),
+      ...(auditWarning ? { audit_warning: auditWarning } : {}),
     };
   }
 
