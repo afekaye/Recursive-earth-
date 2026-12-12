@@ -1,0 +1,1524 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { access, lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
+
+/**
+ * Isolated filesystem protocol model. Deliberately not imported by production.
+ * The manifest is the sole commit authority; unreferenced segments are orphans.
+ */
+type Receipt = {
+  txId: string;
+  actorId: string;
+  fingerprint: string;
+  endpoint: string;
+  method: string;
+  baseRevision: number;
+  committedAt: string;
+  outcome: string;
+};
+type SegmentRef = { file: string; sha256: string };
+type Manifest = { version: 2; generation: number; segments: SegmentRef[] };
+type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite";
+type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
+
+const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
+const canonical = (r: Receipt) => JSON.stringify(r);
+const MAX_SEGMENTS_BEFORE_COMPACTION = 8;
+const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
+const identity = (r: Receipt) => digest(JSON.stringify([
+  r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
+]));
+const RECEIPT_KEYS = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
+const hasExactKeys = (value: unknown, expected: readonly string[]): value is Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === expected.length &&
+    expected.every(key => Object.prototype.hasOwnProperty.call(value, key));
+};
+
+class ReceiptConflict extends Error {
+  constructor() { super("conflict_review"); }
+}
+class ArchiveIntegrityError extends Error {}
+
+function parseJsonRejectingDuplicateKeys(source: string): unknown {
+  // JSON.parse validates the grammar first, but silently keeps the last duplicate key.
+  const parsed = JSON.parse(source) as unknown;
+  let offset = 0;
+  const whitespace = () => {
+    while (offset < source.length && /[\u0009\u000a\u000d\u0020]/.test(source[offset])) offset++;
+  };
+  const parseString = (): string => {
+    const start = offset;
+    if (source[offset] !== '"') throw new ArchiveIntegrityError("json_invalid_string");
+    offset++;
+    while (offset < source.length) {
+      const char = source[offset++];
+      if (char === '"') {
+        return JSON.parse(source.slice(start, offset)) as string;
+      }
+      if (char === "\\") offset++;
+    }
+    throw new ArchiveIntegrityError("json_invalid_string");
+  };
+  const parseValue = (depth: number): void => {
+    if (depth > 64) throw new ArchiveIntegrityError("json_nesting_too_deep");
+    whitespace();
+    const char = source[offset];
+    if (char === "{") {
+      offset++;
+      whitespace();
+      const keys = new Set<string>();
+      if (source[offset] === "}") { offset++; return; }
+      while (offset < source.length) {
+        whitespace();
+        const key = parseString();
+        if (keys.has(key)) throw new ArchiveIntegrityError("duplicate_json_object_key");
+        keys.add(key);
+        whitespace();
+        offset++; // The prior JSON.parse call guarantees this is a colon.
+        parseValue(depth + 1);
+        whitespace();
+        if (source[offset] === "}") { offset++; return; }
+        offset++; // The prior JSON.parse call guarantees this is a comma.
+      }
+      throw new ArchiveIntegrityError("json_invalid_object");
+    }
+    if (char === "[") {
+      offset++;
+      whitespace();
+      if (source[offset] === "]") { offset++; return; }
+      while (offset < source.length) {
+        parseValue(depth + 1);
+        whitespace();
+        if (source[offset] === "]") { offset++; return; }
+        offset++; // The prior JSON.parse call guarantees this is a comma.
+      }
+      throw new ArchiveIntegrityError("json_invalid_array");
+    }
+    if (char === '"') { parseString(); return; }
+    while (offset < source.length && !/[\u0009\u000a\u000d\u0020,\]}]/.test(source[offset])) offset++;
+  };
+  parseValue(0);
+  whitespace();
+  return parsed;
+}
+type PositionedWriter = {
+  write(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesWritten: number }>;
+};
+async function writeAll(handle: PositionedWriter, bytes: Buffer, position: number): Promise<void> {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    const result = await handle.write(bytes, offset, remaining, position + offset);
+    if (!Number.isSafeInteger(result.bytesWritten) ||
+        result.bytesWritten <= 0 || result.bytesWritten > remaining) {
+      throw new ArchiveIntegrityError("filesystem_write_no_progress");
+    }
+    offset += result.bytesWritten;
+  }
+}
+type ReadableFileHandle = Awaited<ReturnType<typeof open>>;
+async function* readHandleChunks(handle: ReadableFileHandle, chunkBytes = 64 * 1024): AsyncGenerator<Buffer> {
+  const buffer = Buffer.alloc(chunkBytes);
+  while (true) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (bytesRead === 0) return;
+    yield Buffer.from(buffer.subarray(0, bytesRead));
+  }
+}
+async function openRegularFileNoFollow(file: string) {
+  const before = await lstat(file);
+  if (before.isSymbolicLink() || !before.isFile()) {
+    throw new ArchiveIntegrityError("archive_path_not_regular_file");
+  }
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      throw new ArchiveIntegrityError("archive_path_not_regular_file");
+    }
+    throw error;
+  }
+  try {
+    const after = await handle.stat();
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino) {
+      throw new ArchiveIntegrityError("archive_path_changed_during_open");
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+class SyntheticReceiptArchive {
+  private cache = new Map<string, { receipt: Receipt; bytes: number }>();
+  private cacheSize = 0;
+  private cacheManifestFingerprint?: string;
+  private tail: Promise<unknown> = Promise.resolve();
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+
+  constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}) {
+    this.maxEntries = options.cacheEntries ?? 64;
+    this.maxBytes = options.cacheBytes ?? 64 * 1024;
+  }
+
+  private async serial<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(work, work);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private manifestPath() { return path.join(this.dir, "manifest.json"); }
+
+  private async loadManifest(): Promise<Manifest> {
+    let raw: string;
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await openRegularFileNoFollow(this.manifestPath());
+      const metadata = await handle.stat();
+      if (metadata.size > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
+      raw = await handle.readFile("utf8");
+    } catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      throw new ArchiveIntegrityError("manifest_missing_or_unreadable");
+    } finally {
+      await handle?.close();
+    }
+    let parsed: unknown;
+    try { parsed = parseJsonRejectingDuplicateKeys(raw); }
+    catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      throw new ArchiveIntegrityError("manifest_invalid_json");
+    }
+    if (!hasExactKeys(parsed, ["version", "generation", "segments"])) {
+      throw new ArchiveIntegrityError("manifest_invalid_shape");
+    }
+    const manifest = parsed as unknown as Manifest;
+    if (manifest.version !== 2 || !Number.isSafeInteger(manifest.generation) ||
+        manifest.generation < 0 || !Array.isArray(manifest.segments) ||
+        manifest.segments.length > MAX_SEGMENTS_BEFORE_COMPACTION) {
+      throw new ArchiveIntegrityError("manifest_invalid_shape");
+    }
+    const names = new Set<string>();
+    for (const candidate of manifest.segments as unknown[]) {
+      if (!hasExactKeys(candidate, ["file", "sha256"])) {
+        throw new ArchiveIntegrityError("manifest_invalid_segment_reference");
+      }
+      const ref = candidate as unknown as SegmentRef;
+      if (typeof ref.file !== "string" ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/.test(ref.file) ||
+          path.basename(ref.file) !== ref.file ||
+          typeof ref.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(ref.sha256) ||
+          names.has(ref.file)) {
+        throw new ArchiveIntegrityError("manifest_invalid_segment_reference");
+      }
+      names.add(ref.file);
+    }
+    return manifest;
+  }
+
+  // Chunked NDJSON parsing caps each in-memory record; archive-sized buffers are never constructed.
+  private async *iterateSegment(ref: SegmentRef): AsyncGenerator<Receipt> {
+    const file = path.join(this.dir, ref.file);
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await openRegularFileNoFollow(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new ArchiveIntegrityError("referenced_segment_missing");
+      }
+      throw error;
+    }
+    const hash = createHash("sha256");
+    let pending = Buffer.alloc(0);
+    const parseRecord = (bytes: Buffer): Receipt => {
+      if (bytes.length > MAX_RECEIPT_RECORD_BYTES) throw new ArchiveIntegrityError("segment_record_too_large");
+      if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
+      let parsed: unknown;
+      try { parsed = parseJsonRejectingDuplicateKeys(bytes.toString("utf8")); }
+      catch (error) {
+        if (error instanceof ArchiveIntegrityError) throw error;
+        throw new ArchiveIntegrityError("segment_invalid_json");
+      }
+      if (!hasExactKeys(parsed, RECEIPT_KEYS)) {
+        throw new ArchiveIntegrityError("segment_invalid_record");
+      }
+      const row = parsed as unknown as Receipt;
+      if (typeof row.txId !== "string" || !row.txId ||
+          typeof row.actorId !== "string" || !row.actorId ||
+          typeof row.fingerprint !== "string" || !row.fingerprint ||
+          typeof row.endpoint !== "string" || !row.endpoint ||
+          typeof row.method !== "string" || !row.method ||
+          !Number.isSafeInteger(row.baseRevision) || row.baseRevision < 0 ||
+          typeof row.committedAt !== "string" ||
+          !Number.isFinite(Date.parse(row.committedAt)) ||
+          new Date(row.committedAt).toISOString() !== row.committedAt ||
+          typeof row.outcome !== "string" || !row.outcome) {
+        throw new ArchiveIntegrityError("segment_invalid_record");
+      }
+      return row;
+    };
+    try {
+      for await (const chunk of readHandleChunks(handle)) {
+        const bytes = chunk as Buffer;
+        hash.update(bytes);
+        const data = pending.length ? Buffer.concat([pending, bytes]) : bytes;
+        let start = 0;
+        let newline = data.indexOf(0x0a, start);
+        while (newline !== -1) {
+          const rowBytes = data.subarray(start, newline);
+          yield parseRecord(rowBytes);
+          start = newline + 1;
+          newline = data.indexOf(0x0a, start);
+        }
+        pending = Buffer.from(data.subarray(start));
+        if (pending.length > MAX_RECEIPT_RECORD_BYTES) {
+          throw new ArchiveIntegrityError("segment_record_too_large");
+        }
+      }
+      if (pending.length !== 0) throw new ArchiveIntegrityError("segment_incomplete_trailing_record");
+    } catch (error) {
+      if (error instanceof ArchiveIntegrityError) throw error;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new ArchiveIntegrityError("referenced_segment_missing");
+      }
+      throw new ArchiveIntegrityError("segment_unreadable");
+    } finally {
+      await handle.close();
+    }
+    if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
+  }
+
+  private async findEarlier(txId: string, refs: SegmentRef[], priorCount: number, currentRef: SegmentRef, beforeIndex: number): Promise<Receipt | undefined> {
+    for (let refIndex = 0; refIndex < priorCount; refIndex++) {
+      for await (const row of this.iterateSegment(refs[refIndex])) {
+        if (row.txId === txId) return row;
+      }
+    }
+    let index = 0;
+    for await (const row of this.iterateSegment(currentRef)) {
+      if (index >= beforeIndex) break;
+      if (row.txId === txId) return row;
+      index++;
+    }
+    return undefined;
+  }
+
+  private async digestFile(file: string): Promise<string> {
+    const handle = await openRegularFileNoFollow(file);
+    const hash = createHash("sha256");
+    try {
+      for await (const chunk of readHandleChunks(handle)) hash.update(chunk);
+      return hash.digest("hex");
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async copySegment(sourceFile: string, destinationFile: string, expectedDigest: string): Promise<void> {
+    const hash = createHash("sha256");
+    const output = await open(destinationFile, "wx");
+    let sourceHandle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      sourceHandle = await openRegularFileNoFollow(sourceFile);
+      let firstChunk = true;
+      let writePosition = 0;
+      for await (const chunk of readHandleChunks(sourceHandle)) {
+        hash.update(chunk);
+        if (firstChunk && this.options.fault) {
+          this.options.fault("diskFullDuringSegmentWrite");
+          const partial = chunk.subarray(0, Math.max(1, Math.floor(chunk.length / 2)));
+          await writeAll(output, partial, writePosition);
+          this.options.fault("afterSegmentPartialWrite");
+          await output.truncate(0);
+          writePosition = 0;
+          firstChunk = false;
+        }
+        await writeAll(output, chunk, writePosition);
+        writePosition += chunk.length;
+      }
+      if (hash.digest("hex") !== expectedDigest) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
+      this.options.fault?.("beforeSegmentFlush");
+      await output.sync();
+    } finally {
+      await sourceHandle?.close();
+      await output.close();
+    }
+  }
+
+  // Exact duplicate detection deliberately rescans prior records: bounded memory, O(n²) worst-case CPU.
+  // Production should replace this scan with a qualified disk-backed exact index.
+  async verify(): Promise<Manifest> {
+    const manifest = await this.loadManifest();
+    for (let segmentIndex = 0; segmentIndex < manifest.segments.length; segmentIndex++) {
+      const ref = manifest.segments[segmentIndex];
+      let rowIndex = 0;
+      for await (const row of this.iterateSegment(ref)) {
+        const prior = await this.findEarlier(row.txId, manifest.segments, segmentIndex, ref, rowIndex);
+        if (prior) {
+          if (identity(prior) !== identity(row)) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
+          throw new ArchiveIntegrityError("duplicate_id");
+        }
+        rowIndex++;
+      }
+    }
+    return manifest;
+  }
+
+  private cachePut(receipt: Receipt) {
+    // Cache owns an immutable snapshot; callers never receive its internal object.
+    const stored = Object.freeze({ ...receipt });
+    const bytes = Buffer.byteLength(canonical(stored));
+    if (bytes > this.maxBytes || this.maxEntries <= 0) return;
+    const old = this.cache.get(stored.txId);
+    if (old) { this.cacheSize -= old.bytes; this.cache.delete(stored.txId); }
+    this.cache.set(stored.txId, { receipt: stored, bytes });
+    this.cacheSize += bytes;
+    while (this.cache.size > this.maxEntries || this.cacheSize > this.maxBytes) {
+      const first = this.cache.keys().next().value as string | undefined;
+      if (!first) break;
+      const entry = this.cache.get(first)!;
+      this.cache.delete(first);
+      this.cacheSize -= entry.bytes;
+    }
+  }
+
+  cacheStats() { return { entries: this.cache.size, bytes: this.cacheSize }; }
+
+  async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
+    // Cache is only an optimization: it must never mask a missing or corrupt archive.
+    const manifest = await this.verify();
+    const manifestFingerprint = digest(JSON.stringify(manifest));
+    if (this.cacheManifestFingerprint !== manifestFingerprint) {
+      this.cache.clear();
+      this.cacheSize = 0;
+      this.cacheManifestFingerprint = manifestFingerprint;
+    }
+    const cached = this.cache.get(txId);
+    if (cached) {
+      this.cache.delete(txId);
+      this.cache.set(txId, cached);
+      if (expected && identity(cached.receipt) !== identity(expected)) throw new ReceiptConflict();
+      return { ...cached.receipt };
+    }
+    for (const ref of manifest.segments) {
+      let match: Receipt | undefined;
+      // Drain the complete segment even after a match so its digest is checked at EOF.
+      for await (const row of this.iterateSegment(ref)) {
+        if (row.txId === txId) match = row;
+      }
+      if (!match) continue;
+      if (expected && identity(match) !== identity(expected)) throw new ReceiptConflict();
+      this.cachePut(match);
+      return { ...match };
+    }
+    return undefined;
+  }
+
+  async append(receipt: Receipt): Promise<"committed" | "replayed"> {
+    if (Buffer.byteLength(canonical(receipt)) > MAX_RECEIPT_RECORD_BYTES) {
+      throw new ArchiveIntegrityError("receipt_record_too_large");
+    }
+    return this.serial(() => withReceiptWriterLock(this.dir, async () => {
+      const prior = await this.lookup(receipt.txId);
+      if (prior) {
+        if (identity(prior) !== identity(receipt)) throw new ReceiptConflict();
+        return "replayed";
+      }
+      let manifest = await this.verify();
+      if (manifest.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) {
+        await this.compactUnlocked();
+        manifest = await this.verify();
+      }
+      const segmentBytes = Buffer.from(JSON.stringify(receipt) + "\n");
+      const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
+      const temp = path.join(this.dir, `.${file}.tmp`);
+      const finalPath = path.join(this.dir, file);
+      await this.writeAndFlush(temp, segmentBytes, "segment");
+      this.options.fault?.("beforeSegmentRename");
+      await rename(temp, finalPath);
+      this.options.fault?.("afterSegmentRename");
+      this.options.fault?.("beforeSegmentDirectorySync");
+      await this.syncDirectory();
+      this.options.fault?.("afterSegmentDirectorySync");
+      const next: Manifest = {
+        version: 2,
+        generation: manifest.generation + 1,
+        segments: [...manifest.segments, { file, sha256: digest(segmentBytes) }]
+      };
+      await this.publishManifest(next);
+      this.cacheManifestFingerprint = digest(JSON.stringify(next));
+      this.cachePut(receipt);
+      if (next.segments.length >= MAX_SEGMENTS_BEFORE_COMPACTION) await this.compactUnlocked();
+      return "committed";
+    }));
+  }
+
+  async exportBackup(destination: string): Promise<void> {
+    const manifest = await this.verify();
+    await mkdir(destination, { recursive: true });
+    for (const ref of manifest.segments) {
+      await this.copySegment(path.join(this.dir, ref.file), path.join(destination, ref.file), ref.sha256);
+    }
+    const manifestBytes = Buffer.from(JSON.stringify(manifest));
+    const temp = path.join(destination, `.manifest-${randomUUID()}.tmp`);
+    await this.writeAndFlush(temp, manifestBytes, "manifest");
+    await rename(temp, path.join(destination, "manifest.json"));
+    const handle = await open(destination, "r");
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  async restoreBackup(source: string): Promise<void> {
+    await this.serial(() => withReceiptWriterLock(this.dir, async () => {
+      const sourceArchive = new SyntheticReceiptArchive(source);
+      const backupManifest = await sourceArchive.verify();
+      let current: Manifest | undefined;
+      try { current = await this.verify(); }
+      catch (error) {
+        if (!(error instanceof ArchiveIntegrityError)) throw error;
+        // A missing target manifest may be a first restore interrupted before publication.
+        // Permit only this writer's lock, known restore staging files, and exact backup segments.
+        let names: string[];
+        try { names = await readdir(this.dir); }
+        catch { throw error; }
+        for (const name of names) {
+          if (name === ".keep" || name === ".receipt-writer.lock") continue;
+          const candidate = path.join(this.dir, name);
+          if (/^\.restore-[0-9a-f-]{36}\.tmp$/.test(name)) {
+            const metadata = await lstat(candidate);
+            if (!metadata.isFile() || metadata.isSymbolicLink()) throw error;
+            await rm(candidate, { force: true });
+            continue;
+          }
+          const expected = backupManifest.segments.find(ref => ref.file === name);
+          if (!expected) throw error;
+          const actualDigest = await this.digestFile(candidate);
+          if (actualDigest !== expected.sha256) {
+            throw new ArchiveIntegrityError("restore_segment_name_collision");
+          }
+        }
+      }
+      if (current && backupManifest.generation < current.generation) {
+        throw new ArchiveIntegrityError("stale_backup_restore_rejected");
+      }
+      if (current && backupManifest.generation === current.generation &&
+          digest(JSON.stringify(backupManifest)) !== digest(JSON.stringify(current))) {
+        throw new ArchiveIntegrityError("same_generation_backup_conflict");
+      }
+      for (const ref of backupManifest.segments) {
+        const sourceFile = path.join(source, ref.file);
+        const destination = path.join(this.dir, ref.file);
+        try {
+          const existingDigest = await this.digestFile(destination);
+          if (existingDigest !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_name_collision");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          // Never copy into the authoritative segment name. A crash during copy
+          // leaves only an unreferenced temporary file; a retry uses a fresh temp.
+          const temp = path.join(this.dir, `.restore-${randomUUID()}.tmp`);
+          await this.copySegment(sourceFile, temp, ref.sha256);
+          const copiedDigest = await this.digestFile(temp);
+          if (copiedDigest !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_digest_mismatch");
+          await rename(temp, destination);
+          this.options.fault?.("afterRestoreSegmentRename");
+          this.options.fault?.("beforeRestoreSegmentDirectorySync");
+          await this.syncDirectory();
+          this.options.fault?.("afterRestoreSegmentDirectorySync");
+        }
+      }
+      // Manifest publication is last: every referenced segment is complete,
+      // flushed, renamed into place, and its directory entry has been synced.
+      await this.publishManifest(backupManifest);
+      this.cache.clear();
+      this.cacheSize = 0;
+      await this.verify();
+    }));
+  }
+
+  async compact(): Promise<void> {
+    await this.serial(() => withReceiptWriterLock(this.dir, () => this.compactUnlocked()));
+  }
+
+  private async compactUnlocked(): Promise<void> {
+    const manifest = await this.verify();
+    const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
+    const temp = path.join(this.dir, `.${file}.tmp`);
+    const output = await open(temp, "wx");
+    const hash = createHash("sha256");
+    let firstRecord = true;
+    let writePosition = 0;
+    try {
+      for (const ref of manifest.segments) {
+        for await (const row of this.iterateSegment(ref)) {
+          const bytes = Buffer.from(JSON.stringify(row) + "\n");
+          if (firstRecord && this.options.fault) {
+            this.options.fault("diskFullDuringSegmentWrite");
+            const partial = bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2)));
+            await writeAll(output, partial, writePosition);
+            this.options.fault("afterSegmentPartialWrite");
+            await output.truncate(0);
+            writePosition = 0;
+            firstRecord = false;
+          }
+          await writeAll(output, bytes, writePosition);
+          writePosition += bytes.length;
+          hash.update(bytes);
+        }
+      }
+      this.options.fault?.("beforeSegmentFlush");
+      await output.sync();
+    } finally { await output.close(); }
+    const segmentDigest = hash.digest("hex");
+    this.options.fault?.("beforeSegmentRename");
+    await rename(temp, path.join(this.dir, file));
+    this.options.fault?.("afterSegmentRename");
+    this.options.fault?.("beforeSegmentDirectorySync");
+    await this.syncDirectory();
+    this.options.fault?.("afterSegmentDirectorySync");
+    await this.publishManifest({
+      version: 2,
+      generation: manifest.generation + 1,
+      segments: manifest.segments.length ? [{ file, sha256: segmentDigest }] : []
+    });
+    // Old files intentionally retained: garbage collection is a separate safe phase.
+
+  }
+
+  private async writeAndFlush(file: string, bytes: Buffer, kind: "segment" | "manifest") {
+    const handle = await open(file, "wx");
+    try {
+      if (kind === "segment" && this.options.fault) {
+        this.options.fault("diskFullDuringSegmentWrite");
+        await writeAll(handle, bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))), 0);
+        this.options.fault("afterSegmentPartialWrite");
+      } else if (kind === "manifest" && this.options.fault) {
+        await writeAll(handle, bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))), 0);
+        this.options.fault("afterManifestPartialWrite");
+      }
+      await handle.truncate(0);
+      await writeAll(handle, bytes, 0);
+      this.options.fault?.(kind === "segment" ? "beforeSegmentFlush" : "beforeManifestFlush");
+      await handle.sync();
+    } finally { await handle.close(); }
+  }
+
+  private async syncDirectory() {
+    const handle = await open(this.dir, "r");
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  private async publishManifest(manifest: Manifest) {
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    const temp = path.join(this.dir, `.manifest-${randomUUID()}.tmp`);
+    await this.writeAndFlush(temp, bytes, "manifest");
+    this.options.fault?.("beforeManifestRename");
+    await rename(temp, this.manifestPath());
+    this.options.fault?.("afterManifestRename");
+    this.options.fault?.("beforeManifestDirectorySync");
+    await this.syncDirectory();
+    this.options.fault?.("afterManifestDirectorySync");
+    const reread = await readFile(this.manifestPath());
+    if (!reread.equals(bytes)) throw new ArchiveIntegrityError("manifest_readback_mismatch");
+    const parsed = JSON.parse(reread.toString("utf8")) as Manifest;
+    if (parsed.generation !== manifest.generation) throw new ArchiveIntegrityError("manifest_generation_mismatch");
+  }
+}
+
+const makeReceipt = (txId: string, patch: Partial<Receipt> = {}): Receipt => ({
+  txId, actorId: "actor-1", fingerprint: "fp-1", endpoint: "/api/offline/sync",
+  method: "POST", baseRevision: 7, committedAt: "2026-12-12T00:00:00.000Z",
+  outcome: "revision-8", ...patch
+});
+async function fixture(options: ArchiveOptions = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-"));
+  await mkdir(dir, { recursive: true });
+  const archive = new SyntheticReceiptArchive(dir, options);
+  // Empty archive is represented by an explicit, verified generation-zero manifest.
+  await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+  return { dir, archive, close: () => rm(dir, { recursive: true, force: true }) };
+}
+
+
+test("ARCHIVE-PATH-01: archive append follows a substituted ancestor despite pinning only the final directory", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-archive-ancestor-race-"));
+  const trustedParent = path.join(root, "trusted-parent");
+  const displacedParent = path.join(root, "trusted-parent-displaced");
+  const attackerParent = path.join(root, "attacker-parent");
+  const archiveDir = path.join(trustedParent, "archive");
+  const attackerArchive = path.join(attackerParent, "archive");
+  try {
+    await mkdir(archiveDir, { recursive: true });
+    await mkdir(attackerArchive, { recursive: true });
+    await writeFile(path.join(archiveDir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 0, segments: []
+    }));
+    await writeFile(path.join(attackerArchive, "manifest.json"), JSON.stringify({
+      version: 2, generation: 0, segments: []
+    }));
+
+    // Construct the archive while its parent is the original directory.
+    const archive = new SyntheticReceiptArchive(archiveDir);
+    // Replace only an ancestor. The final archive component is still a real
+    // directory, so lstat/open(O_NOFOLLOW on the final component)/fstat agree.
+    await rename(trustedParent, displacedParent);
+    await symlink(attackerParent, trustedParent, "dir");
+
+    // The lock helper pins the resolved final directory, but that resolution
+    // has already traversed the substituted ancestor. Archive I/O still uses
+    // this.dir paths, so the append is redirected into attackerArchive.
+    await archive.append(makeReceipt("ancestor-redirected-write"));
+    const attackerManifest = JSON.parse(await readFile(path.join(attackerArchive, "manifest.json"), "utf8")) as Manifest;
+    const originalManifest = JSON.parse(await readFile(path.join(displacedParent, "archive", "manifest.json"), "utf8")) as Manifest;
+    assert.equal(attackerManifest.generation, 1);
+    assert.equal(originalManifest.generation, 0);
+    assert.deepEqual(await archive.lookup("ancestor-redirected-write"), makeReceipt("ancestor-redirected-write"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restore interrupted during a partial segment copy leaves no authoritative partial filename and retries cleanly", async () => {
+  const source = await fixture();
+  const target = await fixture({
+    fault: point => {
+      if (point === "afterSegmentPartialWrite") throw new Error("restore_partial_copy_crash");
+    }
+  });
+  try {
+    await source.archive.append(makeReceipt("restore-partial-1"));
+    await source.archive.exportBackup(path.join(source.dir, "backup"));
+    const backupDir = path.join(source.dir, "backup");
+    await assert.rejects(
+      target.archive.restoreBackup(backupDir),
+      /restore_partial_copy_crash/
+    );
+    const sourceManifest = JSON.parse(await readFile(path.join(backupDir, "manifest.json"), "utf8")) as Manifest;
+    const finalSegment = path.join(target.dir, sourceManifest.segments[0].file);
+    await assert.rejects(access(finalSegment), { code: "ENOENT" });
+    const unchanged = JSON.parse(await readFile(path.join(target.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(unchanged.generation, 0);
+    assert.equal(unchanged.segments.length, 0);
+
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    await restarted.restoreBackup(backupDir);
+    assert.deepEqual(await restarted.lookup("restore-partial-1"), makeReceipt("restore-partial-1"));
+    const verified = await restarted.verify();
+    assert.equal(verified.generation, sourceManifest.generation);
+    assert.equal(verified.segments.length, sourceManifest.segments.length);
+  } finally {
+    await source.close();
+    await target.close();
+  }
+});
+
+test("a separate archive instance invalidates cached receipts after restore changes the manifest", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-cache-peer-"));
+  try {
+    await target.archive.append(makeReceipt("restore-cache-old-only"));
+    const staleView = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await staleView.lookup("restore-cache-old-only"), makeReceipt("restore-cache-old-only"));
+
+    await source.archive.append(makeReceipt("restore-cache-new-1"));
+    await source.archive.append(makeReceipt("restore-cache-new-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.restoreBackup(backup);
+
+    assert.equal(await staleView.lookup("restore-cache-old-only"), undefined);
+    assert.deepEqual(await staleView.lookup("restore-cache-new-1"), makeReceipt("restore-cache-new-1"));
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("same-instance cache is invalidated when restore manifest rename succeeds but acknowledgement is lost", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-cache-ambiguous-"));
+  let injected = false;
+  try {
+    await target.archive.append(makeReceipt("restore-cache-ambiguous-old"));
+    await source.archive.append(makeReceipt("restore-cache-ambiguous-new-1"));
+    await source.archive.append(makeReceipt("restore-cache-ambiguous-new-2"));
+    await source.archive.exportBackup(backup);
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => {
+        if (point === "afterManifestRename" && !injected) {
+          injected = true;
+          throw new Error("restore_cache_manifest_ack_lost");
+        }
+      }
+    });
+    assert.deepEqual(await failing.lookup("restore-cache-ambiguous-old"), makeReceipt("restore-cache-ambiguous-old"));
+    await assert.rejects(failing.restoreBackup(backup), /restore_cache_manifest_ack_lost/);
+    assert.equal(await failing.lookup("restore-cache-ambiguous-old"), undefined);
+    assert.deepEqual(await failing.lookup("restore-cache-ambiguous-new-1"), makeReceipt("restore-cache-ambiguous-new-1"));
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("first restore retry recovers from an orphan segment when the target had no manifest", async () => {
+  const source = await fixture();
+  const targetDir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-no-manifest-"));
+  const backupDir = path.join(source.dir, "backup");
+  let injected = false;
+  try {
+    await source.archive.append(makeReceipt("restore-no-manifest-1"));
+    await source.archive.append(makeReceipt("restore-no-manifest-2"));
+    await source.archive.exportBackup(backupDir);
+    const interrupted = new SyntheticReceiptArchive(targetDir, {
+      fault: point => {
+        if (point === "afterRestoreSegmentRename" && !injected) {
+          injected = true;
+          throw new Error("first_restore_segment_renamed");
+        }
+      }
+    });
+    await assert.rejects(interrupted.restoreBackup(backupDir), /first_restore_segment_renamed/);
+    await assert.rejects(access(path.join(targetDir, "manifest.json")), { code: "ENOENT" });
+
+    // The writer lock and the already-renamed, digest-matching backup segment are
+    // legitimate interrupted-restore artifacts; retry must finish publication.
+    const restarted = new SyntheticReceiptArchive(targetDir);
+    await restarted.restoreBackup(backupDir);
+    assert.equal((await restarted.verify()).generation, 2);
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-1"), makeReceipt("restore-no-manifest-1"));
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-2"), makeReceipt("restore-no-manifest-2"));
+  } finally {
+    await source.close();
+    await rm(targetDir, { recursive: true, force: true });
+  }
+});
+
+test("first restore retry removes a partial staging file when the target has no manifest", async () => {
+  const source = await fixture();
+  const targetDir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-no-manifest-partial-"));
+  const backupDir = path.join(source.dir, "backup");
+  let injected = false;
+  try {
+    await source.archive.append(makeReceipt("restore-no-manifest-partial-1"));
+    await source.archive.exportBackup(backupDir);
+    const interrupted = new SyntheticReceiptArchive(targetDir, {
+      fault: point => {
+        if (point === "afterSegmentPartialWrite" && !injected) {
+          injected = true;
+          throw new Error("first_restore_partial_copy");
+        }
+      }
+    });
+    await assert.rejects(interrupted.restoreBackup(backupDir), /first_restore_partial_copy/);
+    const stagedBeforeRetry = (await readdir(targetDir)).filter(name => /^\.restore-[0-9a-f-]{36}\.tmp$/.test(name));
+    assert.equal(stagedBeforeRetry.length, 1);
+    await assert.rejects(access(path.join(targetDir, "manifest.json")), { code: "ENOENT" });
+
+    const restarted = new SyntheticReceiptArchive(targetDir);
+    await restarted.restoreBackup(backupDir);
+    assert.equal((await restarted.verify()).generation, 1);
+    assert.deepEqual(await restarted.lookup("restore-no-manifest-partial-1"), makeReceipt("restore-no-manifest-partial-1"));
+    const stagedAfterRetry = (await readdir(targetDir)).filter(name => /^\.restore-[0-9a-f-]{36}\.tmp$/.test(name));
+    assert.equal(stagedAfterRetry.length, 0);
+  } finally {
+    await source.close();
+    await rm(targetDir, { recursive: true, force: true });
+  }
+});
+
+test("restore interrupted after segment rename keeps manifest authoritative and retry is idempotent", async () => {
+  const source = await fixture();
+  const target = await fixture({
+    fault: point => {
+      if (point === "afterRestoreSegmentRename") throw new Error("restore_after_segment_rename_crash");
+    }
+  });
+  try {
+    await source.archive.append(makeReceipt("restore-renamed-1"));
+    const backupDir = path.join(source.dir, "backup");
+    await source.archive.exportBackup(backupDir);
+    await assert.rejects(target.archive.restoreBackup(backupDir), /restore_after_segment_rename_crash/);
+
+    const backupManifest = JSON.parse(await readFile(path.join(backupDir, "manifest.json"), "utf8")) as Manifest;
+    const targetManifest = JSON.parse(await readFile(path.join(target.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(targetManifest.generation, 0);
+    assert.equal(targetManifest.segments.length, 0);
+    assert.equal(await new SyntheticReceiptArchive(target.dir).lookup("restore-renamed-1"), undefined);
+    const orphanPath = path.join(target.dir, backupManifest.segments[0].file);
+    const orphanBytes = await readFile(orphanPath);
+    assert.equal(digest(orphanBytes), backupManifest.segments[0].sha256);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    await restarted.restoreBackup(backupDir);
+    assert.deepEqual(await restarted.lookup("restore-renamed-1"), makeReceipt("restore-renamed-1"));
+  } finally {
+    await source.close();
+    await target.close();
+  }
+});
+
+test("RAR-04: segment renamed before manifest is an orphan, not a committed receipt", async () => {
+  const f = await fixture({ fault: point => { if (point === "afterSegmentRename") throw new Error("simulated_crash"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("orphan-1")), /simulated_crash/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("orphan-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+    assert.ok((await readdir(f.dir)).some(name => name.startsWith("segment-")));
+  } finally { await f.close(); }
+});
+
+test("RAR-08: crash after manifest publication is recovered as an exact replay", async () => {
+  const f = await fixture({ fault: point => { if (point === "afterManifestRename") throw new Error("lost_response"); } });
+  try {
+    const receipt = makeReceipt("ambiguous-1");
+    await assert.rejects(f.archive.append(receipt), /lost_response/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+    assert.equal(await restarted.append(receipt), "replayed");
+    assert.equal((await restarted.verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-13: a modified segment fails closed", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("corrupt-1"));
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await writeFile(path.join(f.dir, manifest.segments[0].file), JSON.stringify(makeReceipt("corrupt-1", { outcome: "tampered" })) + "\n");
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("duplicate manifest object keys are rejected, including escaped-equivalent names", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("duplicate-manifest-key"));
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const raw = await readFile(manifestPath, "utf8");
+    const duplicated = raw.replace('"generation":1', '"generation":1,"gener\\u0061tion":1');
+    assert.notEqual(duplicated, raw);
+    await writeFile(manifestPath, duplicated);
+    await assert.rejects(f.archive.verify(), /duplicate_json_object_key/);
+  } finally { await f.close(); }
+});
+
+test("duplicate receipt object keys are rejected even when the segment digest is updated", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("duplicate-receipt-key");
+    await f.archive.append(receipt);
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+    const segmentPath = path.join(f.dir, manifest.segments[0].file);
+    const original = await readFile(segmentPath, "utf8");
+    const duplicated = original.replace('"txId":"duplicate-receipt-key"', '"txId":"duplicate-receipt-key","txId":"duplicate-receipt-key"');
+    assert.notEqual(duplicated, original);
+    await writeFile(segmentPath, duplicated);
+    manifest.segments[0].sha256 = digest(duplicated);
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /duplicate_json_object_key/);
+  } finally { await f.close(); }
+});
+
+test("RAR-15: a missing referenced segment is not an empty archive", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("missing-1"));
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await rm(path.join(f.dir, manifest.segments[0].file));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /referenced_segment_missing/);
+  } finally { await f.close(); }
+});
+
+test("RAR-17/18: compaction preserves replay identity and changed identity conflicts", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("compact-1");
+    await f.archive.append(receipt);
+    await f.archive.compact();
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+    assert.equal(await restarted.append(receipt), "replayed");
+    await assert.rejects(restarted.append(makeReceipt("compact-1", { fingerprint: "changed" })), ReceiptConflict);
+  } finally { await f.close(); }
+});
+
+test("RAR-19: cache entry and byte limits are hard bounds; evicted receipts remain on disk", async () => {
+  const f = await fixture({ cacheEntries: 2, cacheBytes: 4096 });
+  try {
+    for (let i = 0; i < 6; i++) await f.archive.append(makeReceipt(`cache-${i}`));
+    const stats = f.archive.cacheStats();
+    assert.ok(stats.entries <= 2);
+    assert.ok(stats.bytes <= 4096);
+    const restarted = new SyntheticReceiptArchive(f.dir, { cacheEntries: 2, cacheBytes: 4096 });
+    assert.equal((await restarted.lookup("cache-0"))?.txId, "cache-0");
+  } finally { await f.close(); }
+});
+
+test("RAR-24: concurrent same-ID writers commit one identity only", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("race-1");
+    const outcomes = await Promise.all([
+      f.archive.append(receipt), f.archive.append(receipt), f.archive.append(receipt)
+    ]);
+    assert.equal(outcomes.filter(value => value === "committed").length, 1);
+    assert.equal(outcomes.filter(value => value === "replayed").length, 2);
+    assert.equal((await f.archive.verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-24: concurrent changed identities cannot both win", async () => {
+  const f = await fixture();
+  try {
+    const results = await Promise.allSettled([
+      f.archive.append(makeReceipt("race-conflict", { fingerprint: "first" })),
+      f.archive.append(makeReceipt("race-conflict", { fingerprint: "second" }))
+    ]);
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(results.filter(result => result.status === "rejected" && result.reason instanceof ReceiptConflict).length, 1);
+    assert.equal((await f.archive.verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-24: independent archive instances fence different-ID writers without lost manifest updates", async () => {
+  const f = await fixture();
+  try {
+    const first = new SyntheticReceiptArchive(f.dir);
+    const second = new SyntheticReceiptArchive(f.dir);
+    const outcomes = await Promise.all([
+      first.append(makeReceipt("independent-writer-a")),
+      second.append(makeReceipt("independent-writer-b"))
+    ]);
+    assert.deepEqual(outcomes.sort(), ["committed", "committed"]);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.deepEqual(await restarted.lookup("independent-writer-a"), makeReceipt("independent-writer-a"));
+    assert.deepEqual(await restarted.lookup("independent-writer-b"), makeReceipt("independent-writer-b"));
+    assert.equal((await restarted.verify()).generation, 2);
+  } finally { await f.close(); }
+});
+
+test("RAR-24: independent archive instances serialize same-ID replay and reject changed identity", async () => {
+  const f = await fixture();
+  try {
+    const first = new SyntheticReceiptArchive(f.dir);
+    const second = new SyntheticReceiptArchive(f.dir);
+    const same = makeReceipt("independent-same-id");
+    const outcomes = await Promise.all([first.append(same), second.append(same)]);
+    assert.deepEqual(outcomes.sort(), ["committed", "replayed"]);
+    await assert.rejects(
+      new SyntheticReceiptArchive(f.dir).append(makeReceipt("independent-same-id", { fingerprint: "changed" })),
+      ReceiptConflict
+    );
+    assert.equal((await new SyntheticReceiptArchive(f.dir).verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-10: failed compaction before manifest leaves prior generation authoritative", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("compact-safe-1"));
+    const failing = new SyntheticReceiptArchive(f.dir, {
+      fault: point => { if (point === "afterSegmentRename") throw new Error("compact_crash"); }
+    });
+    await assert.rejects(failing.compact(), /compact_crash/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal((await restarted.lookup("compact-safe-1"))?.txId, "compact-safe-1");
+    assert.equal((await restarted.verify()).generation, 1);
+  } finally { await f.close(); }
+});
+
+test("RAR-11: crash after compaction manifest publication keeps compacted generation readable", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("compact-published-1"));
+    const failing = new SyntheticReceiptArchive(f.dir, {
+      fault: point => { if (point === "afterManifestRename") throw new Error("response_lost"); }
+    });
+    await assert.rejects(failing.compact(), /response_lost/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal((await restarted.lookup("compact-published-1"))?.txId, "compact-published-1");
+    assert.equal((await restarted.verify()).generation, 2);
+  } finally { await f.close(); }
+});
+
+test("RAR-16: duplicate IDs with conflicting identities in separate committed segments fail closed", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("duplicate-1"));
+    const original = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    const bad = makeReceipt("duplicate-1", { fingerprint: "other" });
+    const bytes = Buffer.from(JSON.stringify(bad) + "\n");
+    const file = "injected-duplicate.json";
+    await writeFile(path.join(f.dir, file), bytes);
+    original.generation++;
+    original.segments.push({ file, sha256: digest(bytes) });
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify(original));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /duplicate_id_identity_conflict/);
+  } finally { await f.close(); }
+});
+
+test("RAR-14: malformed manifest fails closed instead of degrading to an empty ledger", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, "manifest.json"), "{not-json");
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_invalid_json/);
+  } finally { await f.close(); }
+});
+
+test("RAR-01: interrupted partial segment write is never acknowledged", async () => {
+  const f = await fixture({ fault: point => { if (point === "afterSegmentPartialWrite") throw new Error("short_write"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("short-write-1")), /short_write/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("short-write-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-02: segment flush failure leaves the prior manifest authoritative", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentFlush") throw new Error("fsync_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("fsync-1")), /fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("fsync-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-03: segment rename failure leaves no committed receipt", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentRename") throw new Error("rename_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("rename-1")), /rename_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("rename-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-07: manifest rename failure preserves the previous generation", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeManifestRename") throw new Error("manifest_rename_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("manifest-rename-1")), /manifest_rename_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("manifest-rename-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-05: directory fsync failure after segment rename leaves an orphan", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeSegmentDirectorySync") throw new Error("segment_dir_fsync_failed"); } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("segment-dir-sync-1")), /segment_dir_fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("segment-dir-sync-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-06: manifest directory fsync failure is not acknowledged and replay is safe", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeManifestDirectorySync") throw new Error("manifest_dir_fsync_failed"); } });
+  try {
+    const receipt = makeReceipt("manifest-dir-sync-1");
+    await assert.rejects(f.archive.append(receipt), /manifest_dir_fsync_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    // The rename is visible in this process/filesystem, but durability is uncertain.
+    // Recovery must recognize either the committed record or a prior generation; it
+    // must never acknowledge a different transaction identity.
+    const found = await restarted.lookup(receipt.txId);
+    if (found) assert.deepEqual(found, receipt);
+    else assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-09: simulated ENOSPC during segment write leaves no committed receipt", async () => {
+  const f = await fixture({ fault: point => {
+    if (point === "diskFullDuringSegmentWrite") {
+      const error = new Error("ENOSPC: no space left on device");
+      Object.assign(error, { code: "ENOSPC" });
+      throw error;
+    }
+  } });
+  try {
+    await assert.rejects(f.archive.append(makeReceipt("disk-full-1")), /ENOSPC/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal(await restarted.lookup("disk-full-1"), undefined);
+    assert.equal((await restarted.verify()).generation, 0);
+  } finally { await f.close(); }
+});
+
+test("RAR-20: complete backup restores and verifies the exact receipt set", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-"));
+  try {
+    await source.archive.append(makeReceipt("backup-valid-1"));
+    await source.archive.append(makeReceipt("backup-valid-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.restoreBackup(backup);
+    assert.deepEqual(await target.archive.lookup("backup-valid-1"), makeReceipt("backup-valid-1"));
+    assert.deepEqual(await target.archive.lookup("backup-valid-2"), makeReceipt("backup-valid-2"));
+    assert.equal((await target.archive.verify()).generation, 2);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
+});
+
+test("RAR-21: incomplete or corrupted backup is rejected without publishing a target manifest", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-bad-"));
+  try {
+    await source.archive.append(makeReceipt("backup-bad-1"));
+    await source.archive.exportBackup(backup);
+    const manifest = JSON.parse(await readFile(path.join(backup, "manifest.json"), "utf8")) as Manifest;
+    await rm(path.join(backup, manifest.segments[0].file));
+    await assert.rejects(target.archive.restoreBackup(backup), /referenced_segment_missing/);
+    assert.equal((await target.archive.verify()).generation, 0);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
+});
+
+test("RAR-22: restoring an older backup cannot roll the target generation backward", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-stale-"));
+  try {
+    await source.archive.append(makeReceipt("stale-backup-1"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("target-newer-1"));
+    await target.archive.append(makeReceipt("target-newer-2"));
+    await assert.rejects(target.archive.restoreBackup(backup), /stale_backup_restore_rejected/);
+    assert.equal((await target.archive.verify()).generation, 2);
+    assert.equal(await target.archive.lookup("stale-backup-1"), undefined);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
+});
+
+
+test("RAR-12: disk full during compaction preserves the old committed generation and every receipt", async () => {
+  const f = await fixture();
+  try {
+    const receipts = [makeReceipt("compact-enospc-1"), makeReceipt("compact-enospc-2"), makeReceipt("compact-enospc-3")];
+    for (const receipt of receipts) await f.archive.append(receipt);
+    const before = await f.archive.verify();
+    const oldFiles = before.segments.map(segment => segment.file);
+    const failing = new SyntheticReceiptArchive(f.dir, {
+      fault: point => {
+        if (point === "diskFullDuringSegmentWrite") {
+          const error = new Error("ENOSPC: no space left during compaction");
+          Object.assign(error, { code: "ENOSPC" });
+          throw error;
+        }
+      }
+    });
+    await assert.rejects(failing.compact(), /ENOSPC/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    const after = await restarted.verify();
+    assert.equal(after.generation, before.generation);
+    assert.deepEqual(after.segments.map(segment => segment.file), oldFiles);
+    for (const receipt of receipts) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+  } finally { await f.close(); }
+});
+
+test("RAR-25: restart during recovery ignores temporary files and unreferenced segments repeatably", async () => {
+  const f = await fixture();
+  try {
+    const committed = [makeReceipt("recover-committed-1"), makeReceipt("recover-committed-2")];
+    for (const receipt of committed) await f.archive.append(receipt);
+    const manifestBefore = await f.archive.verify();
+    const orphanBytes = Buffer.from(JSON.stringify([makeReceipt("recover-orphan-1")]));
+    await writeFile(path.join(f.dir, "orphan-after-crash.json"), orphanBytes);
+    await writeFile(path.join(f.dir, ".manifest-interrupted.tmp"), "{partial");
+    await writeFile(path.join(f.dir, ".segment-interrupted.tmp"), "[");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const restarted = new SyntheticReceiptArchive(f.dir);
+      const recovered = await restarted.verify();
+      assert.deepEqual(recovered, manifestBefore);
+      for (const receipt of committed) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+      assert.equal(await restarted.lookup("recover-orphan-1"), undefined);
+      assert.equal(await restarted.append(committed[0]), "replayed");
+      assert.equal((await restarted.verify()).generation, manifestBefore.generation);
+    }
+  } finally { await f.close(); }
+});
+
+
+test("RAR-23: mutation, receipt, and pending sync intent share one local commit envelope before remote retry", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-outbox-"));
+  const commitPath = path.join(dir, "local-commit.json");
+  const receipt = makeReceipt("outbox-crash-1");
+  const envelope = {
+    version: 1,
+    revision: 8,
+    mutation: { entity: "wallet-entry", id: "entry-1", amount: 125 },
+    receipt,
+    outbox: { id: "sync-outbox-outbox-crash-1", txId: receipt.txId, status: "pending", payload: { revision: 8 } }
+  };
+  const bytes = Buffer.from(JSON.stringify(envelope));
+  const remoteEffects = new Map<string, unknown>();
+  let remoteAttempts = 0;
+  const deliver = async (pending: typeof envelope.outbox) => {
+    remoteAttempts++;
+    if (!remoteEffects.has(pending.id)) remoteEffects.set(pending.id, pending.payload);
+  };
+  try {
+    // This one atomic file is a synthetic stand-in for a transactional local journal.
+    // The injected crash is after rename: commit is durable, response/sync has not happened.
+    const temp = path.join(dir, ".local-commit.tmp");
+    const handle = await open(temp, "wx");
+    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    const commitThenCrash = async () => {
+      await rename(temp, commitPath);
+      const directory = await open(dir, "r");
+      try { await directory.sync(); } finally { await directory.close(); }
+      throw new Error("simulated_crash_before_remote_sync");
+    };
+    await assert.rejects(commitThenCrash(), /simulated_crash_before_remote_sync/);
+    assert.equal(remoteAttempts, 0);
+
+    // Fresh process view: the mutation, receipt, and pending outbox intent are all present.
+    const recovered = JSON.parse(await readFile(commitPath, "utf8")) as typeof envelope;
+    assert.deepEqual(recovered, envelope);
+    assert.equal(recovered.outbox.status, "pending");
+    assert.deepEqual(recovered.receipt, receipt);
+    assert.deepEqual(recovered.mutation, envelope.mutation);
+
+    // Simulate retry after restart and a lost remote acknowledgement.
+    await deliver(recovered.outbox);
+    await deliver(recovered.outbox);
+    assert.equal(remoteAttempts, 2);
+    assert.equal(remoteEffects.size, 1);
+    assert.deepEqual(remoteEffects.get(recovered.outbox.id), recovered.outbox.payload);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+
+test("restore interruption before imported segment flush keeps the previous target manifest authoritative", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-segment-"));
+  try {
+    await source.archive.append(makeReceipt("restore-import-1"));
+    await source.archive.append(makeReceipt("restore-import-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("restore-target-existing"));
+    const before = await target.archive.verify();
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => { if (point === "beforeSegmentFlush") throw new Error("restore_segment_flush_crash"); }
+    });
+    await assert.rejects(failing.restoreBackup(backup), /restore_segment_flush_crash/);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await restarted.verify(), before);
+    assert.deepEqual(await restarted.lookup("restore-target-existing"), makeReceipt("restore-target-existing"));
+    assert.equal(await restarted.lookup("restore-import-1"), undefined);
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("restore interruption before manifest rename leaves imported segments uncommitted and old receipts readable", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-manifest-"));
+  try {
+    await source.archive.append(makeReceipt("restore-publish-import-1"));
+    await source.archive.append(makeReceipt("restore-publish-import-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("restore-publish-existing"));
+    const before = await target.archive.verify();
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => { if (point === "beforeManifestRename") throw new Error("restore_manifest_publish_crash"); }
+    });
+    await assert.rejects(failing.restoreBackup(backup), /restore_manifest_publish_crash/);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await restarted.verify(), before);
+    assert.deepEqual(await restarted.lookup("restore-publish-existing"), makeReceipt("restore-publish-existing"));
+    assert.equal(await restarted.lookup("restore-publish-import-1"), undefined);
+    const segmentFiles = (await readdir(target.dir)).filter(name => name.startsWith("segment-"));
+    assert.ok(segmentFiles.length > before.segments.length);
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+
+test("streaming compaction bounds manifest segments and preserves exact historical lookup beyond cache capacity", async () => {
+  const f = await fixture({ cacheEntries: 3, cacheBytes: 4096 });
+  try {
+    const receipts = Array.from({ length: 25 }, (_, index) => makeReceipt(`stream-history-${index}`));
+    for (const receipt of receipts) await f.archive.append(receipt);
+    const manifest = await f.archive.verify();
+    assert.ok(manifest.segments.length < MAX_SEGMENTS_BEFORE_COMPACTION);
+    assert.ok(f.archive.cacheStats().entries <= 3);
+    assert.ok(f.archive.cacheStats().bytes <= 4096);
+    const restarted = new SyntheticReceiptArchive(f.dir, { cacheEntries: 3, cacheBytes: 4096 });
+    for (const receipt of receipts) assert.deepEqual(await restarted.lookup(receipt.txId), receipt);
+    const compacted = await restarted.verify();
+    assert.ok(compacted.segments.length < MAX_SEGMENTS_BEFORE_COMPACTION);
+  } finally { await f.close(); }
+});
+
+
+test("stream reader rejects oversized receipt records and oversized manifests before materializing them", async () => {
+  const f = await fixture();
+  try {
+    await f.archive.append(makeReceipt("bounded-record-1"));
+    await assert.rejects(f.archive.append(makeReceipt("too-large-append", { outcome: "x".repeat(MAX_RECEIPT_RECORD_BYTES) })), /receipt_record_too_large/);
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    const oversized = Buffer.from(JSON.stringify(makeReceipt("bounded-record-1", { outcome: "x".repeat(MAX_RECEIPT_RECORD_BYTES) })) + "\n");
+    await writeFile(path.join(f.dir, manifest.segments[0].file), oversized);
+    manifest.segments[0].sha256 = digest(oversized);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify(manifest));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_record_too_large/);
+    await writeFile(path.join(f.dir, "manifest.json"), " ".repeat(MAX_MANIFEST_BYTES + 1));
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_too_large/);
+  } finally { await f.close(); }
+});
+
+
+test("cache hit cannot hide a modified committed segment", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-corruption-1");
+    await f.archive.append(receipt); // append warms the cache
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await writeFile(
+      path.join(f.dir, manifest.segments[0].file),
+      JSON.stringify({ ...receipt, outcome: "tampered" }) + "\n"
+    );
+    await assert.rejects(f.archive.lookup(receipt.txId), /segment_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("cache hit cannot hide a missing committed segment", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-missing-1");
+    await f.archive.append(receipt); // append warms the cache
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await rm(path.join(f.dir, manifest.segments[0].file));
+    await assert.rejects(f.archive.lookup(receipt.txId), /referenced_segment_missing/);
+  } finally { await f.close(); }
+});
+
+test("mutating a returned receipt cannot mutate the internal cache", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-immutable-1");
+    await f.archive.append(receipt);
+    const first = await f.archive.lookup(receipt.txId);
+    assert.ok(first);
+    first.outcome = "caller-mutated";
+    assert.deepEqual(await f.archive.lookup(receipt.txId), receipt);
+  } finally { await f.close(); }
+});
+
+
+test("manifest rejects null segment references and malformed digests with typed integrity errors", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 1, segments: [null]
+    }));
+    await assert.rejects(f.archive.verify(), /manifest_invalid_segment_reference/);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 1, segments: [{ file: "segment-a.ndjson", sha256: "not-a-digest" }]
+    }));
+    await assert.rejects(f.archive.verify(), /manifest_invalid_segment_reference/);
+  } finally { await f.close(); }
+});
+
+test("receipt schema rejects negative revisions, invalid timestamps, and unknown fields", async () => {
+  const f = await fixture();
+  try {
+    const invalidRows = [
+      { ...makeReceipt("schema-negative"), baseRevision: -1 },
+      { ...makeReceipt("schema-time"), committedAt: "yesterday" },
+      { ...makeReceipt("schema-extra"), unexpected: true }
+    ];
+    for (let index = 0; index < invalidRows.length; index++) {
+      const bytes = Buffer.from(JSON.stringify(invalidRows[index]) + "\n");
+      const file = `schema-invalid-${index}.ndjson`;
+      await writeFile(path.join(f.dir, file), bytes);
+      await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+        version: 2, generation: index + 1, segments: [{ file, sha256: digest(bytes) }]
+      }));
+      await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_record/);
+    }
+  } finally { await f.close(); }
+});
+
+test("receipt schema rejects null and array records as typed integrity failures", async () => {
+  const f = await fixture();
+  try {
+    for (const [index, row] of [null, []].entries()) {
+      const bytes = Buffer.from(JSON.stringify(row) + "\n");
+      const file = `schema-nonobject-${index}.ndjson`;
+      await writeFile(path.join(f.dir, file), bytes);
+      await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+        version: 2, generation: index + 1, segments: [{ file, sha256: digest(bytes) }]
+      }));
+      await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_record/);
+    }
+  } finally { await f.close(); }
+});
+
+
+test("writeAll retries short writes until the complete buffer is persisted", async () => {
+  const target = Buffer.alloc(6);
+  let calls = 0;
+  const shortWriter = {
+    async write(buffer: Buffer, offset: number, length: number, position: number) {
+      const bytesWritten = Math.min(2, length);
+      buffer.copy(target, position, offset, offset + bytesWritten);
+      calls++;
+      return { bytesWritten };
+    }
+  };
+  await writeAll(shortWriter, Buffer.from("abcdef"), 0);
+  assert.equal(target.toString(), "abcdef");
+  assert.equal(calls, 3);
+});
+
+test("writeAll fails closed when a filesystem writer makes zero progress", async () => {
+  const stalledWriter = {
+    async write() { return { bytesWritten: 0 }; }
+  };
+  await assert.rejects(
+    writeAll(stalledWriter, Buffer.from("cannot-progress"), 0),
+    /filesystem_write_no_progress/
+  );
+});
+
+
+test("manifest and segment readers reject symbolic-link substitution", async () => {
+  const f = await fixture();
+  const outside = await mkdtemp(path.join(os.tmpdir(), "re-receipt-outside-"));
+  try {
+    const receipt = makeReceipt("symlink-segment-1");
+    await f.archive.append(receipt);
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+    const segmentPath = path.join(f.dir, manifest.segments[0].file);
+    const outsideSegment = path.join(outside, "outside-segment.ndjson");
+    await writeFile(outsideSegment, JSON.stringify(receipt) + "\n");
+    await rm(segmentPath);
+    await symlink(outsideSegment, segmentPath);
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /archive_path_not_regular_file/);
+
+    const outsideManifest = path.join(outside, "outside-manifest.json");
+    await writeFile(outsideManifest, JSON.stringify({ version: 2, generation: 0, segments: [] }));
+    await rm(manifestPath);
+    await symlink(outsideManifest, manifestPath);
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /archive_path_not_regular_file/);
+  } finally {
+    await f.close();
+    await rm(outside, { recursive: true, force: true });
+  }
+});
