@@ -8377,10 +8377,16 @@ export class RecursiveEarthStore {
 
     const curIdx = order.indexOf(project.lifecycle_stage);
     const nextIdx = order.indexOf(nextStage);
-    if (nextIdx === -1 || nextIdx > curIdx + 1) {
+    if (curIdx === -1) {
       return {
         ok: false,
-        error: `Strict lifecycle sequence enforced: cannot jump from "${project.lifecycle_stage}" directly to "${nextStage}".`,
+        error: 'Stored lifecycle stage is invalid; Owner review is required before progression.',
+      };
+    }
+    if (nextIdx === -1 || nextIdx !== curIdx + 1) {
+      return {
+        ok: false,
+        error: `Strict lifecycle sequence enforced: only the immediately following stage may follow "${project.lifecycle_stage}".`,
       };
     }
     if ((nextStage === 'validated' || nextStage === 'production') && actor.role !== 'owner') {
