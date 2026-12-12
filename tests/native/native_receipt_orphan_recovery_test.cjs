@@ -63,7 +63,7 @@ async function main() {
     }
     const after = await archive.root.listAsync();
     for (const name of files) assert.ok(after.includes(name), name + ' must be retained');
-    assert.ok(!report.artifacts.some(item => item.name === files[6]), 'unrelated files are not archive candidates');
+    assert.ok(!report.artifacts.some(item => item.name === files[7]), 'unrelated files are not archive candidates');
     assert.ok(!after.includes('.receipt-writer.lock'), 'inventory releases the native writer lock');
     process.stdout.write('PASS: locked native orphan inventory verifies manifest authority and retains every candidate without deletion\n');
   } finally {
