@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { getSupabaseAdmin, isSupabaseConfigured } from './security.ts';
 import { appendSyncEvent, readSyncEvents, readSyncRecords, resolveInternalIdentityId, writeSyncRecord } from './supabaseBridge.ts';
 import type {
@@ -147,17 +148,62 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
   };
 }
 
+/**
+ * Bind a direct Supabase bearer token to its own revocable Recursive Earth
+ * session. Hashing keeps the raw bearer token out of the persisted revocation
+ * registry and keeps logout scoped to this token rather than every device.
+ */
+export function createSupabaseSessionId(authUserId: string, authSessionId: string): string {
+  return `sb_${createHash('sha256').update(`${authUserId}:${authSessionId}`).digest('hex')}`;
+}
+
+export function getSupabaseSessionIdFromVerifiedClaims(
+  authUserId: string,
+  claims: unknown
+): string | null {
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) return null;
+  const verifiedClaims = claims as Record<string, unknown>;
+  if (
+    verifiedClaims.sub !== authUserId ||
+    typeof verifiedClaims.session_id !== 'string' ||
+    !verifiedClaims.session_id.trim()
+  ) return null;
+  return createSupabaseSessionId(authUserId, verifiedClaims.session_id);
+}
+
 export async function verifySupabaseAccessToken(
   token: string
-): Promise<{ authUserId: string; email: string } | null> {
+): Promise<{ authUserId: string; email: string; internalUserId: string; sessionId: string } | null> {
   const sb = getSupabaseAdmin();
   if (!sb) return null;
   try {
-    const { data, error } = await sb.auth.getUser(token);
-    if (error || !data?.user?.email) return null;
+    const [
+      { data: userData, error: userError },
+      { data: claimsData, error: claimsError },
+    ] = await Promise.all([
+      sb.auth.getUser(token),
+      sb.auth.getClaims(token),
+    ]);
+    if (userError || claimsError || !userData?.user?.id || !userData.user.email) return null;
+
+    const sessionId = getSupabaseSessionIdFromVerifiedClaims(
+      userData.user.id,
+      claimsData?.claims
+    );
+    if (!sessionId) return null;
+
+    // Email is descriptive only. Privileges are bound exclusively through the
+    // active, verified Auth-UUID -> Recursive Earth internal identity mapping.
+    const internalUserId = await resolveInternalIdentityId(sb, userData.user.id);
+    if (!internalUserId) return null;
+
     return {
-      authUserId: data.user.id,
-      email: data.user.email.toLowerCase(),
+      authUserId: userData.user.id,
+      email: userData.user.email.toLowerCase(),
+      internalUserId,
+      // The verified Supabase session_id survives access-token refreshes, so
+      // logout revokes that login session across its rotated bearer tokens.
+      sessionId,
     };
   } catch {
     return null;
