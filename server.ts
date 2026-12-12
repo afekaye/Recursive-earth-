@@ -475,7 +475,7 @@ async function startServer() {
     }
     const result = store.authenticateUser(email, password);
     if (!result.ok && result.error?.includes('audit could not be committed to durable storage')) {
-      res.status(409).json({ error: result.error });
+      res.status(503).json({ error: result.error });
       return;
     }
     if (result.ok && result.user) {
@@ -719,7 +719,7 @@ async function startServer() {
     );
 
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 503 : 403).json({ error: result.error });
       return;
     }
     res.status(201).json({ descendant: result.descendant });
@@ -743,7 +743,7 @@ async function startServer() {
       user
     );
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 503 : 403).json({ error: result.error });
       return;
     }
     res.json({ descendant: result.descendant });
@@ -754,7 +754,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.attemptDescendantExport(id, user);
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 503 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.payload);
@@ -766,7 +766,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.launchDescendantContained(id, user);
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 503 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.launch);
@@ -777,7 +777,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.updateDescendantPolicy(id, req.body ?? {}, user);
     if (!result.ok) {
-      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json(result);
+      res.status(result.persistenceFailed ? 503 : result.error?.includes('not found') ? 404 : 403).json(result);
       return;
     }
     res.json({ descendant: result.descendant });
@@ -832,7 +832,7 @@ async function startServer() {
       return;
     }
     const out = store.executeInterDescendantBridgeCall(sourceId, targetId, requestedAction, user);
-    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 503 : 403).json(out);
   });
 
   // Server-Side Native Language (RENL) Safe Execution & Telemetry Boundaries
@@ -938,7 +938,7 @@ async function startServer() {
       },
       user
     );
-    res.status(evaluation.persistenceFailed ? 409 : 200).json({ evaluation });
+    res.status(evaluation.persistenceFailed ? 503 : 200).json({ evaluation });
   });
 
   app.post('/api/governance/connections', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -997,7 +997,7 @@ async function startServer() {
       },
       user
     );
-    res.status(out.persistenceFailed ? 409 : out.ok ? 201 : 403).json(out);
+    res.status(out.persistenceFailed ? 503 : out.ok ? 201 : 403).json(out);
   });
 
   app.patch('/api/governance/connections/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -1048,7 +1048,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const action = req.body?.action === 'write' ? 'write' : 'read';
     const out = store.invokeGovernedChannelProbe(id, action, user);
-    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 503 : 403).json(out);
   });
 
   // Contained Descendant Compute Bridge — strictly mediated by Connection Governance Gateway
@@ -1057,7 +1057,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const launchOut = store.launchDescendantContained(id, user);
     if (!launchOut.ok || !launchOut.launch) {
-      res.status(launchOut.persistenceFailed ? 409 : 403).json({ error: launchOut.error || 'Descendant launch denied.' });
+      res.status(launchOut.persistenceFailed ? 503 : 403).json({ error: launchOut.error || 'Descendant launch denied.' });
       return;
     }
 
@@ -1085,7 +1085,7 @@ async function startServer() {
     );
 
     if (!gwEval.allowed) {
-      res.status(gwEval.persistenceFailed ? 409 : 403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
+      res.status(gwEval.persistenceFailed ? 503 : 403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
       return;
     }
 
@@ -1502,7 +1502,7 @@ async function startServer() {
     // durable-commit failure at HTTP level while preserving every per-item result
     // so clients can retain and retry only the affected offline queue entries.
     const persistenceFailed = out.results.some((result) => result.persistence_failed === true);
-    res.status(persistenceFailed ? 409 : 200).json({
+    res.status(persistenceFailed ? 503 : 200).json({
       ...out,
       persistence_failed: persistenceFailed,
     });
@@ -1560,7 +1560,7 @@ async function startServer() {
       actor,
     });
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ user: out.user });
@@ -1571,7 +1571,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.updateUserGovernance(id, req.body ?? {}, actor);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.json({ user: out.user });
@@ -1824,7 +1824,7 @@ async function startServer() {
       owner,
     });
     if (!out.ok || !out.result) {
-      res.status(out.persistenceFailed ? 409 : 400).json({
+      res.status(out.persistenceFailed ? 503 : 400).json({
         error: out.error || 'Encrypted backup restoration failed.',
         status: store.getBackupStatusSnapshot(),
       });
@@ -2118,7 +2118,7 @@ async function startServer() {
       },
       owner
     );
-    res.status(out.ok ? 201 : out.persistenceFailed ? 409 : 400).json(out);
+    res.status(out.ok ? 201 : out.persistenceFailed ? 503 : 400).json(out);
   });
 
   app.delete('/api/owner/ip-protection/exceptions/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2307,7 +2307,7 @@ async function startServer() {
       res.status(201).json({ report, recoin_state: store.getRecoinState() });
     } catch (error) {
       const failure = error as Error & { persistenceFailed?: boolean };
-      res.status(failure.persistenceFailed ? 409 : 500).json({
+      res.status(failure.persistenceFailed ? 503 : 500).json({
         error: failure.message || 'BALANCE evaluation could not be completed.',
         committed: false,
       });
@@ -2323,7 +2323,7 @@ async function startServer() {
     }
     const out = store.updateEcosystemConfig(rawFace, req.body ?? {}, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.json({ config: out.config });
@@ -2343,7 +2343,7 @@ async function startServer() {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
       const out = store.createEcosystemCheckpoint(rawFace, label, owner);
       if (!out.ok) {
-        res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+        res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
         return;
       }
       res.status(201).json({ checkpoint: out.checkpoint });
@@ -2365,7 +2365,7 @@ async function startServer() {
         confirm_phrase: confirmPhrase,
       });
       if (!out.ok) {
-        res.status(out.persistenceFailed ? 409 : out.status_code || 409).json({
+        res.status(out.persistenceFailed ? 503 : out.status_code || 409).json({
           error: out.error,
           persistence_failed: out.persistenceFailed === true,
           conflict_report: out.conflict_report || null,
@@ -2399,7 +2399,7 @@ async function startServer() {
     }
     const out = store.updateCreationLifecycle(sourceId, action, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true, entries: store.listCreationRegistry(owner) });
@@ -2559,7 +2559,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ module: out.module });
@@ -2575,7 +2575,7 @@ async function startServer() {
       : 'completed';
     const out = store.recordGamePlay(id, score, turns, outcome, user);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ session: out.session, module: out.module });
@@ -2592,7 +2592,7 @@ async function startServer() {
       : undefined;
     const out = store.updateGameModuleGovernance(id, { status, access_policy }, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : out.error === 'Game module not found.' ? 404 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : out.error === 'Game module not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ module: out.module });
@@ -2641,7 +2641,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ profile: out.profile });
@@ -2655,7 +2655,7 @@ async function startServer() {
       : 'revoked';
     const out = store.updateOsProfileStatus(id, status, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : out.error === 'OS profile not found.' ? 404 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : out.error === 'OS profile not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ profile: out.profile });
@@ -2692,7 +2692,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ community: out.community });
@@ -2709,7 +2709,7 @@ async function startServer() {
       body.scope === 'governed_external_notice' ? 'governed_external_notice' : 'internal_network';
     const out = store.postSocialMessage(body.community_id, body.content, scope, user);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ message: out.message });
@@ -2721,7 +2721,7 @@ async function startServer() {
     const moderated = req.body?.moderated === true;
     const out = store.moderateSocialMessage(id, moderated, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : out.error === 'Message not found.' ? 404 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : out.error === 'Message not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true });
@@ -2756,7 +2756,7 @@ async function startServer() {
     const notes = typeof req.body?.notes === 'string' ? req.body.notes : '';
     const out = store.declareLaunchStatus(nextStatus, notes, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.json(out);
@@ -2787,7 +2787,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
@@ -2807,7 +2807,7 @@ async function startServer() {
     const status = validStatuses.includes(req.body?.status) ? req.body.status : 'paused_by_sunset';
     const out = store.updateSponsorshipStatus(id, status, owner);
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
       return;
     }
     res.json({ record: out.record });
@@ -2879,7 +2879,7 @@ async function startServer() {
       );
     } catch (error) {
       const failure = error as Error & { persistenceFailed?: boolean };
-      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      res.status(failure.persistenceFailed ? 503 : 500).json({ error: failure.message });
       return;
     }
     res.status(201).json({ record });
@@ -2908,7 +2908,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ challenge: out.challenge, economy: store.getEconomyOverview(user) });
@@ -2957,7 +2957,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ ...out, economy: store.getEconomyOverview(user) });
@@ -3002,7 +3002,7 @@ async function startServer() {
       );
     } catch (error) {
       const failure = error as Error & { persistenceFailed?: boolean };
-      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      res.status(failure.persistenceFailed ? 503 : 500).json({ error: failure.message });
       return;
     }
     res.status(201).json({ item, economy: store.getEconomyOverview(user) });
@@ -3028,7 +3028,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.json({ ok: true, economy: store.getEconomyOverview(user) });
@@ -3104,7 +3104,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json(out);
@@ -3131,7 +3131,7 @@ async function startServer() {
     const out = store.advanceAtomicLifecycle(id, nextStage, user);
     if (!out.ok) {
       res
-        .status(out.persistenceFailed ? 409 : out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
+        .status(out.persistenceFailed ? 503 : out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
         .json({ error: out.error });
       return;
     }
@@ -3156,7 +3156,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
@@ -3180,7 +3180,7 @@ async function startServer() {
       owner
     );
     if (!out.ok) {
-      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 503 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ passkey: out.passkey });
