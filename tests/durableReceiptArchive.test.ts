@@ -1129,6 +1129,9 @@ if (nativeAddonPath) {
       const conflict = { ...receipts[0], actorId: "parity-conflicting-actor" };
       await assert.rejects(nativeFacade.append(conflict), /conflict_review/);
       await assert.rejects(legacyFacade.append(conflict), /conflict_review/);
+      assert.deepEqual(await nativeFacade.lookup("parity-missing-id"), await legacyFacade.lookup("parity-missing-id"));
+      await assert.rejects(() => nativeFacade.lookup(receipts[0].txId, conflict), /conflict_review/);
+      await assert.rejects(() => legacyFacade.lookup(receipts[0].txId, conflict), /conflict_review/);
 
       await nativeFacade.compact();
       await legacyFacade.compact();
@@ -1136,13 +1139,31 @@ if (nativeAddonPath) {
       const legacyManifest = await legacyFacade.verify();
       assert.equal(nativeManifest.generation, legacyManifest.generation);
       assert.equal(nativeManifest.segments.length, legacyManifest.segments.length);
+      assert.equal(nativeManifest.baseSegmentCount, legacyManifest.baseSegmentCount);
       for (const receipt of receipts) {
         assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
       }
 
+      const postCompact = makeReceipt("native-legacy-parity-post-compact");
+      receipts.push(postCompact);
+      assert.equal(await nativeFacade.append(postCompact), await legacyFacade.append(postCompact));
+      const nativeDelta = await nativeFacade.verify();
+      const legacyDelta = await legacyFacade.verify();
+      assert.equal(nativeDelta.generation, legacyDelta.generation);
+      assert.equal(nativeDelta.baseSegmentCount, legacyDelta.baseSegmentCount);
+      await nativeFacade.compact();
+      await legacyFacade.compact();
+      const nativeSecondCompact = await nativeFacade.verify();
+      const legacySecondCompact = await legacyFacade.verify();
+      assert.equal(nativeSecondCompact.generation, legacySecondCompact.generation);
+      assert.equal(nativeSecondCompact.segments.length, legacySecondCompact.segments.length);
+      assert.equal(nativeSecondCompact.baseSegmentCount, legacySecondCompact.baseSegmentCount);
+
       nativeBackup = await NativeReceiptArchive.open(native, nativeBackupDir);
       await nativeFacade.exportBackupWithCapability(nativeBackup.root);
       await legacyFacade.exportBackup(legacyBackupDir);
+      await assert.rejects(() => nativeFacade.exportBackupWithCapability(nativeBackup.root), /backup_destination_already_published/);
+      await assert.rejects(() => legacyFacade.exportBackup(legacyBackupDir), /backup_destination_already_published/);
 
       nativeRestoreBackend = await NativeReceiptArchive.open(native, nativeRestoreDir);
       const nativeRestoreFacade = new SyntheticReceiptArchive(
@@ -1151,10 +1172,19 @@ if (nativeAddonPath) {
       const legacyRestoreFacade = new SyntheticReceiptArchive(legacyRestoreDir);
       await nativeRestoreFacade.restoreBackupWithCapability(nativeBackup.root);
       await legacyRestoreFacade.restoreBackup(legacyBackupDir);
-      assert.equal((await nativeRestoreFacade.verify()).generation, (await legacyRestoreFacade.verify()).generation);
+      const nativeRestored = await nativeRestoreFacade.verify();
+      const legacyRestored = await legacyRestoreFacade.verify();
+      assert.equal(nativeRestored.generation, legacyRestored.generation);
+      assert.equal(nativeRestored.segments.length, legacyRestored.segments.length);
+      assert.equal(nativeRestored.baseSegmentCount, legacyRestored.baseSegmentCount);
       for (const receipt of receipts) {
         assert.deepEqual(await nativeRestoreFacade.lookup(receipt.txId), await legacyRestoreFacade.lookup(receipt.txId));
       }
+      const afterRestore = makeReceipt("native-legacy-parity-after-restore");
+      assert.equal(await nativeRestoreFacade.append(afterRestore), await legacyRestoreFacade.append(afterRestore));
+      await assert.rejects(() => nativeRestoreFacade.restoreBackupWithCapability(nativeBackup.root), /stale_backup_restore_rejected/);
+      await assert.rejects(() => legacyRestoreFacade.restoreBackup(legacyBackupDir), /stale_backup_restore_rejected/);
+      assert.equal((await nativeRestoreFacade.verify()).generation, (await legacyRestoreFacade.verify()).generation);
       await nativeRestoreFacade.closeNativeArchive();
     } finally {
       if (nativeRestoreBackend) { try { await nativeRestoreBackend.close(); } catch {} }
