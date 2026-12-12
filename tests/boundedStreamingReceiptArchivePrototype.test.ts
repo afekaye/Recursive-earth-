@@ -32,7 +32,7 @@ class BoundedStreamingArchive {
   private readonly fanIn: number;
   private readonly readBytes: number;
   private readonly maxLine: number;
-  private metrics = { maxBufferedRecords: 0, maxOpenReaders: 0, maxReadBytes: 0, recordsProcessed: 0 };
+  private metrics = { maxBufferedRecords: 0, maxOpenReaders: 0, maxReadBytes: 0, maxRetainedRunPaths: 0, recordsProcessed: 0 };
   constructor(private readonly dir: string, private readonly options: Options = {}) {
     this.chunk = options.chunkRecords ?? 32; this.fanIn = options.fanIn ?? 4;
     this.readBytes = options.readBytes ?? 1024; this.maxLine = options.maxLineBytes ?? 4096;
@@ -86,6 +86,7 @@ class BoundedStreamingArchive {
   private async mergeGroup(inputs: string[], output?: string): Promise<number> {
     const iterators = inputs.map(p => this.readRun(p)[Symbol.asyncIterator]());
     this.metrics.maxOpenReaders = Math.max(this.metrics.maxOpenReaders, iterators.length);
+    this.metrics.maxRetainedRunPaths = Math.max(this.metrics.maxRetainedRunPaths, inputs.length);
     const current = await Promise.all(iterators.map(i => i.next()));
     const out = output ? await open(output, "wx", 0o600) : undefined;
     let previous: string | undefined, count = 0;
@@ -112,8 +113,19 @@ class BoundedStreamingArchive {
       await Promise.all(iterators.map(i => i.return?.(undefined as never)));
     }
   }
-  private async buildRuns(source: string): Promise<string[]> {
-    const paths: string[] = []; let rows: Row[] = [];
+  private runPath(workDir: string, pass: number, index: number): string {
+    return path.join(workDir, `pass-${pass}-run-${String(index).padStart(12, "0")}.jsonl`);
+  }
+  private async buildRuns(source: string, workDir: string): Promise<number> {
+    let runCount = 0;
+    let rows: Row[] = [];
+    const flush = async () => {
+      if (!rows.length) return;
+      const current = rows;
+      await this.writeRun(current, this.runPath(workDir, 0, runCount));
+      runCount++;
+      rows = [];
+    };
     for await (const bytes of this.readLines(source)) {
       let parsed: unknown;
       try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("archive_record_invalid_json"); }
@@ -121,31 +133,29 @@ class BoundedStreamingArchive {
       rows.push({ txId: parsed.txId, receipt: parsed });
       this.metrics.recordsProcessed++;
       this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, rows.length);
-      if (rows.length >= this.chunk) {
-        const p = path.join(this.dir, ".verify-run-" + randomUUID());
-        await this.writeRun(rows, p); paths.push(p); rows = [];
-      }
+      if (rows.length >= this.chunk) await flush();
     }
-    if (rows.length) {
-      const p = path.join(this.dir, ".verify-run-" + randomUUID());
-      await this.writeRun(rows, p); paths.push(p);
-    }
-    return paths;
+    await flush();
+    return runCount;
   }
-  private async reduceRuns(initial: string[], finalPath?: string): Promise<number> {
-    let paths = initial, pass = 0;
-    while (paths.length > this.fanIn) {
-      const next: string[] = [];
-      for (let i = 0; i < paths.length; i += this.fanIn) {
-        const group = paths.slice(i, i + this.fanIn);
-        const merged = path.join(this.dir, ".verify-merge-" + pass + "-" + next.length);
-        await this.mergeGroup(group, merged);
-        await Promise.all(group.map(p => rm(p, { force: true })));
-        next.push(merged);
+  private async reduceRuns(workDir: string, initialCount: number, finalPath?: string): Promise<number> {
+    let runCount = initialCount;
+    let pass = 0;
+    while (runCount > this.fanIn) {
+      const nextCount = Math.ceil(runCount / this.fanIn);
+      for (let group = 0; group < nextCount; group++) {
+        const start = group * this.fanIn;
+        const length = Math.min(this.fanIn, runCount - start);
+        const inputs = Array.from({ length }, (_, i) => this.runPath(workDir, pass, start + i));
+        const merged = this.runPath(workDir, pass + 1, group);
+        await this.mergeGroup(inputs, merged);
+        await Promise.all(inputs.map(p => rm(p, { force: true })));
       }
-      paths = next; pass++;
+      runCount = nextCount;
+      pass++;
     }
-    return this.mergeGroup(paths, finalPath);
+    const finalInputs = Array.from({ length: runCount }, (_, i) => this.runPath(workDir, pass, i));
+    return this.mergeGroup(finalInputs, finalPath);
   }
   private async cleanup() {
     const d = await opendir(this.dir);
@@ -153,17 +163,24 @@ class BoundedStreamingArchive {
       await rm(path.join(this.dir,e.name), { force: true });
   }
   async verify(source: string): Promise<number> {
+    const workDir = path.join(this.dir, ".verify-work-" + randomUUID());
+    await mkdir(workDir, { mode: 0o700 });
     try {
-      const runs = await this.buildRuns(source);
-      return runs.length ? await this.reduceRuns(runs) : 0;
-    } finally { await this.cleanup(); }
+      const runs = await this.buildRuns(source, workDir);
+      return await this.reduceRuns(workDir, runs);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+      await this.cleanup();
+    }
   }
   async compact(source: string): Promise<{ generation: number; count: number; file: string; sha256: string }> {
+    const workDir = path.join(this.dir, ".verify-work-" + randomUUID());
+    await mkdir(workDir, { mode: 0o700 });
     try {
-      const runs = await this.buildRuns(source);
+      const runs = await this.buildRuns(source, workDir);
       const file = "archive-" + randomUUID() + ".jsonl";
       const tmp = path.join(this.dir, "." + file + ".tmp");
-      const count = runs.length ? await this.reduceRuns(runs, tmp) : 0;
+      const count = await this.reduceRuns(workDir, runs, tmp);
       if (!runs.length) {
         const empty = await open(tmp, "wx", 0o600);
         try { await empty.sync(); } finally { await empty.close(); }
@@ -187,7 +204,10 @@ class BoundedStreamingArchive {
       await rename(manifestTmp,path.join(this.dir,"manifest.json"));
       const dh = await open(this.dir,constants.O_RDONLY); try { await dh.sync(); } finally { await dh.close(); }
       return { generation: next.generation, count, file, sha256: next.sha256 };
-    } finally { await this.cleanup(); }
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+      await this.cleanup();
+    }
   }
   private async hashFile(file: string): Promise<string> {
     const h = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -316,7 +336,24 @@ test("BRSA-01: verification checks exact duplicate IDs using bounded chunks and 
     const stats=f.archive.stats();
     assert.ok(stats.maxBufferedRecords<=7);
     assert.ok(stats.maxOpenReaders<=3);
+    assert.ok(stats.maxRetainedRunPaths<=3);
     assert.ok(stats.maxReadBytes<=97);
+  } finally { await f.close(); }
+});
+
+
+test("BRSA-11: run-path retention stays bounded when the archive creates many sorted runs", async () => {
+  const f=await fixture({chunkRecords:1,fanIn:3,readBytes:113});
+  try {
+    const h=await open(f.source,"wx");
+    try { for(let i=0;i<257;i++) await h.write(line(receipt("many-"+String(i).padStart(4,"0"),i))); await h.sync(); }
+    finally { await h.close(); }
+    assert.equal(await f.archive.verify(f.source),257);
+    const stats=f.archive.stats();
+    assert.ok(stats.maxBufferedRecords<=1);
+    assert.ok(stats.maxOpenReaders<=3);
+    assert.ok(stats.maxRetainedRunPaths<=3);
+    assert.ok(stats.maxReadBytes<=113);
   } finally { await f.close(); }
 });
 
