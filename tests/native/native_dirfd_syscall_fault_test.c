@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "native_dirfd_capability.h"
 #include <dirent.h>
+#include <pthread.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
