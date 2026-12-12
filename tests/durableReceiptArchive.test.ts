@@ -1126,7 +1126,7 @@ if (nativeAddonPath) {
         assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
       }
       assert.equal(await nativeFacade.append(receipts[0]), await legacyFacade.append(receipts[0]), "replay outcome matches");
-      const conflict = { ...receipts[0], outcome: "parity-conflicting-outcome" };
+      const conflict = { ...receipts[0], actorId: "parity-conflicting-actor" };
       await assert.rejects(nativeFacade.append(conflict), /conflict_review/);
       await assert.rejects(legacyFacade.append(conflict), /conflict_review/);
 
