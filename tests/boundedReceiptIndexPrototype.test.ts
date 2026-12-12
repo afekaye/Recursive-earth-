@@ -169,7 +169,7 @@ class BoundedReceiptIndex {
   stats() { return { ...this.metrics, chunkRecords: this.chunkRecords, mergeFanIn: this.mergeFanIn, readChunkBytes: this.readChunkBytes }; }
 
   private hashTransactionId(txId: string): Buffer {
-    const digest = this.hashTransactionId(txId);
+    const digest = this.idHash(txId);
     if (!Buffer.isBuffer(digest) || digest.length !== 32) throw new Error("transaction_id_hash_invalid");
     return digest;
   }
