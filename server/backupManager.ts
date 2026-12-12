@@ -28,6 +28,137 @@ const MAX_PREOP_BACKUPS = 80;
 export const MAX_BACKUP_COMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
 
+
+/**
+ * Conservative preflight for the persisted JSON state shape.
+ *
+ * JSON.stringify has no output-size limit and can allocate a very large string
+ * before callers can inspect its size. This walk rejects unsupported values
+ * and computes an upper bound before serialization. The bound deliberately
+ * overestimates UTF-8 output (six bytes per UTF-16 code unit), including the
+ * two-space pretty-print indentation. A false rejection is safer than an
+ * allocation beyond the configured plaintext budget.
+ *
+ * Contract: plain objects (Object.prototype or null prototype), arrays,
+ * strings, finite numbers, booleans and null only. Accessors, toJSON hooks,
+ * unsupported primitive values, cycles and excessive nesting are rejected.
+ * Repeated non-cyclic references are allowed because JSON.stringify emits
+ * them independently at each occurrence.
+ */
+export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACKUP_PLAINTEXT_BYTES): number {
+  let estimatedBytes = 0;
+  const ancestors = new WeakSet<object>();
+  const maxDepth = 128;
+
+  const add = (bytes: number): void => {
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || estimatedBytes > maxBytes - bytes) {
+      throw new Error(\`Backup JSON exceeds configured plaintext budget before serialization (limit=\${maxBytes} bytes).\`);
+    }
+    estimatedBytes += bytes;
+  };
+
+  const indent = (depth: number): void => add(depth * 2);
+  const stringBytesUpperBound = (text: string): number => text.length * 6 + 2;
+
+  const visit = (current: unknown, depth: number): void => {
+    if (depth > maxDepth) {
+      throw new Error(\`Backup JSON nesting exceeds supported maximum depth (\${maxDepth}).\`);
+    }
+
+    if (current === null) {
+      add(4);
+      return;
+    }
+    if (typeof current === 'string') {
+      add(stringBytesUpperBound(current));
+      return;
+    }
+    if (typeof current === 'boolean') {
+      add(current ? 4 : 5);
+      return;
+    }
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) {
+        throw new Error('Backup state contains a non-finite number; normalize it before backup.');
+      }
+      // All finite ECMAScript number string representations fit within 32 bytes.
+      add(32);
+      return;
+    }
+    if (typeof current !== 'object') {
+      throw new Error(\`Backup state contains unsupported JSON value type: \${typeof current}.\`);
+    }
+
+    const objectValue = current as object;
+    if (ancestors.has(objectValue)) {
+      throw new Error('Backup state contains a circular reference.');
+    }
+    if (Object.getOwnPropertyDescriptor(objectValue, 'toJSON')) {
+      throw new Error('Backup state contains a toJSON hook; normalize it to plain data before backup.');
+    }
+
+    const isArray = Array.isArray(objectValue);
+    const prototype = Object.getPrototypeOf(objectValue);
+    if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
+      throw new Error('Backup state contains a non-plain object; normalize it to JSON data before backup.');
+    }
+
+    ancestors.add(objectValue);
+    try {
+      if (isArray) {
+        const arrayValue = objectValue as unknown[];
+        const length = arrayValue.length;
+        add(2); // brackets
+        if (length === 0) return;
+
+        // Even a sparse slot serializes as "null"; reject huge arrays before
+        // iterating every index or asking JSON.stringify to allocate output.
+        add(1 + (depth + 1) * 2); // first newline + indentation
+        for (let index = 0; index < length; index += 1) {
+          if (index > 0) add(2 + (depth + 1) * 2); // comma, newline, indentation
+          const descriptor = Object.getOwnPropertyDescriptor(arrayValue, String(index));
+          if (!descriptor) {
+            add(4); // sparse array slot becomes null
+          } else {
+            if (!descriptor.enumerable || !('value' in descriptor)) {
+              throw new Error('Backup state contains a non-enumerable or accessor array element.');
+            }
+            visit(descriptor.value, depth + 1);
+          }
+        }
+        add(1 + depth * 2); // closing newline + indentation
+        return;
+      }
+
+      add(1); // opening brace
+      let propertyCount = 0;
+      for (const key in objectValue as Record<string, unknown>) {
+        if (!Object.prototype.hasOwnProperty.call(objectValue, key)) continue;
+        const descriptor = Object.getOwnPropertyDescriptor(objectValue, key);
+        if (!descriptor || !descriptor.enumerable) continue;
+        if (!('value' in descriptor)) {
+          throw new Error(\`Backup state property "\${key}" is an accessor; normalize it to data before backup.\`);
+        }
+        if (descriptor.value === undefined) {
+          throw new Error(\`Backup state property "\${key}" is undefined; normalize it before backup.\`);
+        }
+        if (propertyCount > 0) add(2 + (depth + 1) * 2); // comma, newline, indentation
+        else add(1 + (depth + 1) * 2); // first newline + indentation
+        add(stringBytesUpperBound(key) + 2); // quoted key + colon and space
+        visit(descriptor.value, depth + 1);
+        propertyCount += 1;
+      }
+      if (propertyCount > 0) add(1 + depth * 2); // closing newline + indentation
+      add(1); // closing brace
+    } finally {
+      ancestors.delete(objectValue);
+    }
+  };
+
+  visit(value, 0);
+  return estimatedBytes;
+}
+
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
@@ -326,6 +457,8 @@ export function createBackupBundle(params: {
   preOperationAction?: string | null;
 }): BackupManifest {
   const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null } = params;
+  // Enforce a conservative output bound before JSON.stringify allocates its result.
+  estimateBackupJsonUpperBound(state, MAX_BACKUP_PLAINTEXT_BYTES);
   fs.mkdirSync(backupDir, { recursive: true });
 
   const now = new Date().toISOString();
