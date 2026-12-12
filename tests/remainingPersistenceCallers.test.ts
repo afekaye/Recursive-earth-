@@ -1740,3 +1740,44 @@ test('AT-159: same-actor security-event burst preserves every incident and match
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('AT-161: checkpoint restore commit failure is explicitly classified as persistence failure', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const created = f.store.createEcosystemCheckpoint('positive', 'AT-161 durable restore fixture', owner);
+    assert.equal(created.ok, true, 'synthetic checkpoint must be durably created before failure injection');
+    assert.ok(created.checkpoint);
+    const internals = f.store as unknown as {
+      state: {
+        descendants: Array<{ id: string; version: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const beforeDescendants = structuredClone(internals.state.descendants);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+
+    const attempt = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.restoreEcosystemCheckpoint(created.checkpoint!.id, owner)
+    );
+
+    assert.equal(attempt.injected, true, 'restore must reach the injected primary-state commit failure');
+    assert.equal(attempt.result.ok, false);
+    assert.equal(attempt.result.status_code, 503, 'durable commit failure must not be reported as a business conflict');
+    assert.equal(attempt.result.persistenceFailed, true, 'restore outcome must explicitly identify failed persistence');
+    assert.deepEqual(internals.state.descendants, beforeDescendants, 'failed restore must roll back descendant state');
+    assert.equal(
+      internals.state.audit_logs.some(
+        (entry) => entry.event_type === 'ECOSYSTEM_CHECKPOINT_RESTORED' && entry.resource_id === created.checkpoint!.id
+      ),
+      false,
+      'uncommitted restore audit must not survive rollback'
+    );
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed restore must preserve primary bytes');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'failed restore must preserve last-good bytes');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
