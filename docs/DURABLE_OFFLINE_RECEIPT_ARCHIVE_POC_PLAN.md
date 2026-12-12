@@ -165,3 +165,18 @@ This document is an isolated design artifact. PR #156 remains the verified draft
 - Directory-flush refactor verification: Actions run [#48968328247](https://github.com/afekaye/Recursive-earth-/actions/runs/48968328247) passed build and both TypeScript jobs but the persistence job failed because the helper called itself recursively. The helper was corrected at code commit `26a50f937891aed18be9f689d79e89d15331fecb`; exact-head CI for the correction is pending/not yet reported.
 - The corrected directory-flush run [#48968479988](https://github.com/afekaye/Recursive-earth-/actions/runs/48968479988) passed build and both TypeScript jobs, but persistence tests exposed two duplicate-JSON-key assertions being masked as generic invalid-JSON errors. The archive parser already detected duplicate keys; the callers now preserve the specific `duplicate_json_object_key` integrity error. Fix commit: `1a4fa8cb382be53eabe2f10d925aab374a980452`. Exact-head CI is pending.
 - Exact-head verification after the directory-flush and duplicate-key error-propagation fixes: commit `c2e9af888ac43eeae896f03f4fccad6d9d5e8797`, Actions run [#48968579002](https://github.com/afekaye/Recursive-earth-/actions/runs/48968579002): 271 tests passed, 0 failed, 0 skipped; all four jobs passed (persistence/authorization, production build, server/test TypeScript, canonical application/server TypeScript).
+## 0C. Restore publication boundary hardening — 2026-12-12
+
+The isolated restore adapter now copies each missing backup segment to a unique temporary file instead of writing directly to the final segment filename. It then verifies the copied digest, renames the complete segment into its immutable final name, and flushes the archive directory before publishing the backup manifest. The manifest remains the sole committed-set authority throughout.
+
+Two deterministic restart/retry cases were added:
+
+- Crash after a partial temporary segment write: the final segment filename remains absent and the target generation-zero manifest remains unchanged. A fresh archive instance retries from the backup and restores the receipt.
+- Crash after the complete segment has been renamed but before directory sync/manifest publication: the complete segment is an unreferenced orphan, the prior manifest still reports no imported receipt, and a fresh archive instance validates/reuses the segment and completes restore idempotently.
+
+Exact verification for source commit `58626250eb20c248256cb63bf9afbfd3bc4cf79b`:
+- Actions run [#48969707591](https://github.com/afekaye/Recursive-earth-/actions/runs/48969707591): **273 passed, 0 failed, 0 skipped**.
+- All four jobs passed: persistence/authorization tests, production build, server/test TypeScript validation, and canonical application/server TypeScript validation.
+- The first run for the preceding test edit caught a missing `access` import in the new assertion; that exact compiler error was fixed before this successful run.
+
+This improves the tested restore adapter's interruption/retry behavior but does not establish production restore safety. Parent-directory substitution remains unprotected; the path-based lock and leaf-file no-follow checks do not eliminate a hostile concurrent replacement of the archive's parent directory. Platform-specific filesystem durability, network filesystems, Android/Windows behavior, stale-lock recovery, and production integration remain unqualified.
