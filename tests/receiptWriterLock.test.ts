@@ -12,37 +12,53 @@ test("filesystem writer fence serializes independent operating-system processes"
   const dir = await mkdtemp(path.join(os.tmpdir(), "re-receipt-lock-"));
   const log = path.join(dir, "order.log");
   const helperUrl = pathToFileURL(path.resolve("tests/helpers/receiptWriterLock.mjs")).href;
-  const script = `
+  // String.raw preserves the escaped newlines for the child JavaScript source.
+  const script = String.raw`
     import { appendFile } from "node:fs/promises";
     import { withReceiptWriterLock } from ${JSON.stringify(helperUrl)};
     await withReceiptWriterLock(process.argv[1], async () => {
-      await appendFile(process.argv[2], "child-start\n");
+      await appendFile(process.argv[2], "child-start\\n");
       await new Promise(resolve => setTimeout(resolve, 180));
-      await appendFile(process.argv[2], "child-end\n");
+      await appendFile(process.argv[2], "child-end\\n");
     });
   `;
   const child = spawn("node", ["--input-type=module", "-e", script, dir, log], {
-    stdio: "ignore"
+    stdio: ["ignore", "pipe", "pipe"]
   });
-  const childExit = new Promise<number | null>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", code => resolve(code));
+  let childStderr = "";
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", chunk => { childStderr += chunk; });
+  const childExit = new Promise<{ code: number | null; error?: Error }>(resolve => {
+    child.once("error", error => resolve({ code: null, error }));
+    child.once("exit", code => resolve({ code }));
   });
+
   try {
     let started = false;
     const deadline = Date.now() + 3_000;
-    while (!started && Date.now() < deadline) {
-      try { await access(log); started = (await readFile(log, "utf8")).includes("child-start"); }
-      catch { /* child has not entered its critical section yet */ }
-      if (!started) await delay(10);
+    while (!started && Date.now() < deadline && child.exitCode === null) {
+      try {
+        await access(log);
+        started = (await readFile(log, "utf8")).includes("child-start\\n");
+      } catch {
+        // The child has not entered its critical section yet.
+      }
+      if (!started && child.exitCode === null) await delay(10);
     }
-    assert.equal(started, true, "child process should acquire the filesystem lock");
+    assert.equal(
+      started,
+      true,
+      `child process should acquire the filesystem lock; exitCode=${child.exitCode}; stderr=${childStderr}`
+    );
+
     await withReceiptWriterLock(dir, async () => {
-      await appendFile(log, "parent\n");
+      await appendFile(log, "parent\\n");
     }, { timeoutMs: 3_000, pollMs: 10 });
-    const exitCode = await childExit;
-    assert.equal(exitCode, 0);
-    assert.equal(await readFile(log, "utf8"), "child-start\nchild-end\nparent\n");
+
+    const exit = await childExit;
+    assert.equal(exit.error, undefined, exit.error?.message);
+    assert.equal(exit.code, 0, childStderr);
+    assert.equal(await readFile(log, "utf8"), "child-start\\nchild-end\\nparent\\n");
   } finally {
     child.kill();
     await rm(dir, { recursive: true, force: true });
