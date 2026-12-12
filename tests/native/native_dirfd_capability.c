@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <time.h>
 
 #ifndef SYS_openat2
 #error "Linux openat2 is required; no pathname fallback is permitted"
@@ -350,3 +351,17 @@ int re_file_destroy(re_file *file) {
   free(file);
   return 0;
 }
+
+#ifdef RE_TESTING
+int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier) {
+  int fd, rc = dir_acquire(dir, &fd);
+  (void)fd;
+  if (rc) return rc;
+  int barrier_rc = pthread_barrier_wait(barrier);
+  if (barrier_rc != 0 && barrier_rc != PTHREAD_BARRIER_SERIAL_THREAD) rc = barrier_rc;
+  struct timespec pause = { .tv_sec = 0, .tv_nsec = 100000000L };
+  while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+  dir_release(dir);
+  return rc;
+}
+#endif
