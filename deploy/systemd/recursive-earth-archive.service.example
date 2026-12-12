@@ -5,7 +5,8 @@ After=local-fs.target
 RequiresMountsFor=/var/lib/recursive-earth-archive
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
 DynamicUser=yes
 StateDirectory=recursive-earth-archive
 StateDirectoryMode=0700
