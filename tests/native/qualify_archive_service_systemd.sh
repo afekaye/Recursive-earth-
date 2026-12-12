@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'status=$?; echo "SYSTEMD_QUALIFICATION_ASSERTION_FAILED line=$LINENO status=$status command=$BASH_COMMAND" >&2' ERR
 
 suffix="$$"
 group="rearchipc$suffix"
+service_group="rearchsvc$suffix"
+service_user="rearchsvc$suffix"
 client="rearchclient$suffix"
 other="rearchother$suffix"
 unit="recursive-earth-archive-test-$suffix"
@@ -16,7 +19,10 @@ state_dir="/var/lib/$state_name"
 unit_dir="/run/systemd/system"
 service_file="$unit_dir/$service_unit"
 socket_file="$unit_dir/$socket_unit"
+probe_dir=""
 created_group=0
+created_service_group=0
+created_service_user=0
 created_client=0
 created_other=0
 
@@ -25,8 +31,11 @@ cleanup() {
   sudo rm -f "$socket_file" "$service_file"
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir"
+  if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
   if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
+  if [[ "$created_service_user" == 1 ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
+  if [[ "$created_service_group" == 1 ]]; then sudo groupdel "$service_group" >/dev/null 2>&1 || true; fi
   if [[ "$created_group" == 1 ]]; then sudo groupdel "$group" >/dev/null 2>&1 || true; fi
 }
 on_exit() {
@@ -54,10 +63,14 @@ for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
 done
 
 sudo groupadd --system "$group"; created_group=1
+sudo groupadd --system "$service_group"; created_service_group=1
+sudo useradd --system --no-create-home --gid "$service_group" --shell /usr/sbin/nologin "$service_user"; created_service_user=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$client"; created_client=1
 sudo useradd --system --no-create-home --gid "$group" --shell /usr/sbin/nologin "$other"; created_other=1
 client_uid="$(id -u "$client")"
 client_gid="$(getent group "$group" | cut -d: -f3)"
+service_uid_expected="$(id -u "$service_user")"
+service_gid_expected="$(getent group "$service_group" | cut -d: -f3)"
 
 sudo install -d -o root -g root -m 0755 "$install_dir" "$install_dir/helpers" "$install_dir/native"
 sudo install -m 0644 /tmp/native_dirfd_capability.node "$install_dir/native/"
@@ -71,6 +84,21 @@ sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptOrphanRecovery.cjs" 
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test.cjs" "$install_dir/native/"
 
+# /tmp is mounted no-exec in the disposable systemd container. Load the addon
+# from the executable, root-owned qualification directory after copying it.
+probe_dir="$(mktemp -d /tmp/re-openat2-probe.XXXXXX)"
+NATIVE_DIRFD_ADDON="$install_dir/native/native_dirfd_capability.node" node -e '
+  const addon = require(process.env.NATIVE_DIRFD_ADDON);
+  addon.openTrustedAsync(process.argv[1]).then(async directory => {
+    await directory.closeAsync();
+    process.stdout.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=PASS\\n");
+  }).catch(error => {
+    process.stderr.write("OPENAT2_PREFLIGHT_OUTSIDE_SYSTEMD_UNIT=FAIL " +
+      String(error.code || "") + " " + String(error.message || error) + "\\n");
+    process.exitCode = 1;
+  });
+' "$probe_dir"
+
 sudo tee "$service_file" >/dev/null <<UNIT
 [Unit]
 Description=Disposable Recursive Earth archive service isolation test
@@ -80,14 +108,26 @@ After=local-fs.target $socket_unit
 [Service]
 Type=notify
 NotifyAccess=all
-DynamicUser=yes
+DynamicUser=no
+User=$service_user
+Group=$service_group
+# DynamicUser=yes implies RestrictSUIDSGID=yes on systemd. That filter
+# unconditionally returns ENOSYS for openat2 because seccomp cannot inspect
+# struct open_how. Use a dedicated static service UID instead; NoNewPrivileges
+# and an empty capability set remain enforced.
+RestrictSUIDSGID=no
 StateDirectory=$state_name
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
-SystemCallFilter=@system-service openat2 renameat2
+# Keep the service's normal system-call allowlist while explicitly permitting
+# the filesystem syscall class and the two Linux primitives required by the
+# descriptor-relative archive implementation. The container itself is
+# disposable; this filter is the boundary under qualification here.
+SystemCallFilter=@system-service @file-system openat2 renameat2
+SystemCallArchitectures=native
 SystemCallErrorNumber=EPERM
 ProtectSystem=strict
 ProtectHome=yes
@@ -104,6 +144,7 @@ Environment=RE_ARCHIVE_ACCEPTOR_ADDON=$install_dir/native/native_archive_accepto
 Environment=RE_ARCHIVE_ALLOWED_UID=$client_uid
 Environment=RE_ARCHIVE_ALLOWED_GID=$client_gid
 Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
+ExecStartPre=/usr/bin/node -e 'const a=require(process.env.NATIVE_DIRFD_ADDON); a.openTrustedAsync(process.argv[1]).then(async d=>{await d.closeAsync(); console.log("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS")}).catch(e=>{console.error("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=FAIL",e.code||"",e.message||e);process.exit(1)})' /var/lib/$state_name
 ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
 ExecStart=/usr/bin/node $install_dir/helpers/nativeArchiveService.cjs
 UNIT
@@ -142,24 +183,51 @@ for _ in $(seq 1 100); do
   [[ "$active" == active ]] && break
   sleep 0.05
 done
-[[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p DynamicUser --value "$service_unit")" == no ]]
+[[ "$(sudo systemctl show -p User --value "$service_unit")" == "$service_user" ]]
+[[ "$(sudo systemctl show -p Group --value "$service_unit")" == "$service_group" ]]
 service_pid="$(sudo systemctl show -p MainPID --value "$service_unit")"
 [[ "$service_pid" =~ ^[0-9]+$ && "$service_pid" -gt 1 ]]
 uid_fields="$(sudo awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_uid effective_uid saved_uid fs_uid <<<"$uid_fields"
 service_uid="$real_uid"
 [[ "$service_uid" =~ ^[0-9]+$ && "$service_uid" -gt 0 ]]
+[[ "$service_uid" == "$service_uid_expected" ]]
 [[ "$effective_uid" == "$service_uid" && "$saved_uid" == "$service_uid" && "$fs_uid" == "$service_uid" ]]
 gid_fields="$(sudo awk '/^Gid:/ {print $2, $3, $4, $5}' "/proc/$service_pid/status")"
 read -r real_gid effective_gid saved_gid fs_gid <<<"$gid_fields"
 [[ "$real_gid" == "$effective_gid" && "$real_gid" == "$saved_gid" && "$real_gid" == "$fs_gid" ]]
+[[ "$real_gid" == "$service_gid_expected" ]]
 sudo -u "$client" -- test ! -r "$state_dir/manifest.json"
-cap_eff="$(sudo awk '/^CapEff:/ {print $2}' "/proc/$service_pid/status")"
-[[ "$cap_eff" == "0000000000000000" ]]
+# Verify every Linux capability set, not only the currently effective set.
+for capability_field in CapInh CapPrm CapEff CapBnd CapAmb; do
+  capability_value="$(sudo awk -v key="$capability_field:" '$1 == key {print $2}' "/proc/$service_pid/status")"
+  [[ "$capability_value" == "0000000000000000" ]] || {
+    echo "Unexpected $capability_field on archive service: $capability_value" >&2; exit 1;
+  }
+done
+# The kernel may report the primary service GID in Groups after systemd's
+# credential setup. Permit that one expected GID, but reject every additional
+# group so the service receives no ambient group privileges.
+supplementary_groups="$(sudo awk '/^Groups:/ {$1=""; sub(/^ /,""); print}' "/proc/$service_pid/status")"
+if [[ -n "$supplementary_groups" ]]; then
+  read -r -a observed_groups <<<"$supplementary_groups"
+  [[ "${#observed_groups[@]}" == 1 && "${observed_groups[0]}" == "$service_gid_expected" ]] || {
+    echo "Unexpected supplementary groups on archive service: $supplementary_groups (expected none or primary GID $service_gid_expected)" >&2; exit 1;
+  }
+fi
+no_new_privs="$(sudo awk '/^NoNewPrivs:/ {print $2}' "/proc/$service_pid/status")"
+[[ "$no_new_privs" == 1 ]]
 sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
 [[ "$(sudo systemctl show -p NoNewPrivileges --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p RestrictSUIDSGID --value "$service_unit")" == no ]]
 [[ "$(sudo systemctl show -p ProtectSystem --value "$service_unit")" == strict ]]
 [[ "$(sudo systemctl show -p PrivateTmp --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p SystemCallArchitectures --value "$service_unit")" == native ]]
+# A successful service start requires ExecStartPre to complete. Also assert its
+# explicit openat2 marker so this qualification cannot pass on socket checks alone.
+sudo journalctl -u "$service_unit" --no-pager -o cat |
+  grep -Fq "OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS"
 
 sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" unauthorized
 
@@ -173,4 +241,4 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ "$active" == active ]]
-echo "PASS: real systemd DynamicUser, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
+echo "PASS: real systemd dedicated service UID, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."

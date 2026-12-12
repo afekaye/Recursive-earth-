@@ -19,7 +19,7 @@ static const char *errno_name(int e) {
     case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
     case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR";
     case ENOTSUP: return "ENOTSUP"; case EPERM: return "EPERM";
-    case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY";
+    case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY"; case ESTALE: return "ESTALE";
     default: return "NATIVE_FS_ERROR";
   }
 }
@@ -202,6 +202,27 @@ static napi_value dir_publish_between(napi_env env, napi_callback_info info) {
   if (rc) return throw_errno(env, rc, "publishBetween");
   napi_value result; napi_get_undefined(env, &result); return result;
 }
+
+static napi_value dir_publish_file_between(napi_env env, napi_callback_info info) {
+  size_t argc = 5; napi_value argv[5], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *source = NULL, *target_dir = NULL; re_file *identity_file = NULL;
+  napi_unwrap(env, self, (void **)&source);
+  if (argc < 4 || !source) { napi_throw_type_error(env, "ERR_ARGUMENTS", "publishFileBetween requires source name, pinned file, target directory and target name."); return NULL; }
+  char *source_name = NULL, *target_name = NULL;
+  int rc = get_string(env, argv[0], &source_name);
+  if (!rc) napi_unwrap(env, argv[1], (void **)&identity_file);
+  if (!rc && !identity_file) rc = EINVAL;
+  if (!rc) napi_unwrap(env, argv[2], (void **)&target_dir);
+  if (!rc && !target_dir) rc = EINVAL;
+  if (!rc) rc = get_string(env, argv[3], &target_name);
+  bool no_replace = true;
+  if (!rc && argc > 4 && napi_get_value_bool(env, argv[4], &no_replace) != napi_ok) rc = EINVAL;
+  if (!rc) rc = re_dir_publish_file_between(source, source_name, identity_file, target_dir, target_name, no_replace ? 1 : 0);
+  free(source_name); free(target_name);
+  if (rc) return throw_errno(env, rc, "publishFileBetween");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 
 static napi_value dir_list(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
@@ -657,6 +678,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"openReadAsync", 0, dir_open_read_async, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
     {"publishBetween", 0, dir_publish_between, 0, 0, 0, napi_default, 0},
+    {"publishFileBetween", 0, dir_publish_file_between, 0, 0, 0, napi_default, 0},
     {"publishAsync", 0, dir_publish_async, 0, 0, 0, napi_default, 0},
     {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
     {"rmdir", 0, dir_rmdir, 0, 0, 0, napi_default, 0},

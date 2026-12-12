@@ -344,6 +344,43 @@ int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_di
   return rc;
 }
 
+int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file *identity_file, re_dir *target_dir, const char *target_name, int no_replace) {
+  if (!valid_name(source_name) || !valid_name(target_name) || !source || !target_dir || !identity_file) return EINVAL;
+  int rc = re_dir_assert_private(source);
+  if (rc) return rc;
+  rc = re_dir_assert_private(target_dir);
+  if (rc) return rc;
+
+  int source_fd = -1, target_fd = -1, file_fd = -1;
+  rc = dir_acquire(source, &source_fd);
+  if (rc) return rc;
+  rc = dir_acquire(target_dir, &target_fd);
+  if (rc) { dir_release(source); return rc; }
+  rc = file_acquire(identity_file, &file_fd);
+  if (rc) { dir_release(target_dir); dir_release(source); return rc; }
+
+  struct stat pinned, named;
+  if (fstat(file_fd, &pinned) != 0) rc = errno;
+  else if (!S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (fstatat(source_fd, source_name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+  else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+  else {
+    unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
+    if (syscall(SYS_renameat2, source_fd, source_name, target_fd, target_name, flags) != 0) {
+      rc = errno;
+      if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+    } else {
+      struct stat moved;
+      if (fstatat(target_fd, target_name, &moved, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+      else if (!S_ISREG(moved.st_mode) || moved.st_dev != pinned.st_dev || moved.st_ino != pinned.st_ino) rc = ESTALE;
+    }
+  }
+  file_release(identity_file);
+  dir_release(target_dir);
+  dir_release(source);
+  return rc;
+}
+
 int re_dir_unlink(re_dir *dir, const char *name) {
   if (!valid_name(name)) return EINVAL;
   int fd, rc = dir_acquire(dir, &fd);

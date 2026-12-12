@@ -77,6 +77,14 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_archive_service_bootstrap_test.cjs
+      - name: Exercise durable quarantine restoration crash, identity and collision matrix
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_archive_quarantine_restore_test.cjs
+      - name: Exercise manifest-bound segment and compaction orphan quarantine
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_manifest_bound_quarantine_test.cjs
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile

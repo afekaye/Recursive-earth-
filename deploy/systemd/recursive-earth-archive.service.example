@@ -9,14 +9,21 @@ RequiresMountsFor=/var/lib/recursive-earth-archive
 [Service]
 Type=notify
 NotifyAccess=all
-DynamicUser=yes
+DynamicUser=no
+User=recursive-earth-archive
+Group=recursive-earth-archive
+SupplementaryGroups=
 StateDirectory=recursive-earth-archive
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
-SystemCallFilter=@system-service openat2 renameat2
+# DynamicUser=yes implies a seccomp restriction that returns ENOSYS for openat2.
+# Keep a dedicated non-login service UID; NoNewPrivileges and no capabilities remain enforced.
+RestrictSUIDSGID=no
+SystemCallFilter=@system-service @file-system openat2 renameat2
+SystemCallArchitectures=native
 SystemCallErrorNumber=EPERM
 ProtectSystem=strict
 ProtectHome=yes
