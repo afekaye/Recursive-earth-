@@ -167,6 +167,9 @@ async function replay({ archive, quarantine, journal }) {
   const sourceHash = await digestNamed(archive, intent.sourceName);
   const quarantineHash = await digestNamed(quarantine, intent.quarantineName);
   if (read.records.length === 2) {
+    if (sourceHash !== null && quarantineHash !== null) {
+      return { status: 'restore_or_source_collision', records: read.records, cleanupEnabled: false };
+    }
     if (sourceHash === null && quarantineHash === intent.objectSha256) {
       return { status: 'moved', records: read.records, cleanupEnabled: false };
     }
