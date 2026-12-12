@@ -13,7 +13,7 @@ function normalizeCanonicalValue(value) {
   if (Array.isArray(value)) return value.map(normalizeCanonicalValue);
   if (typeof value === "object" &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
-    const normalized = {};
+    const normalized = Object.create(null);
     for (const key of Object.keys(value).sort()) {
       if (value[key] === undefined) throw new Error("manifest_payload_not_canonical_json");
       normalized[key] = normalizeCanonicalValue(value[key]);
