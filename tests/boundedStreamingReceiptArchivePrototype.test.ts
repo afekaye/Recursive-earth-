@@ -164,6 +164,10 @@ class BoundedStreamingArchive {
       const file = "archive-" + randomUUID() + ".jsonl";
       const tmp = path.join(this.dir, "." + file + ".tmp");
       const count = runs.length ? await this.reduceRuns(runs, tmp) : 0;
+      if (!runs.length) {
+        const empty = await open(tmp, "wx", 0o600);
+        try { await empty.sync(); } finally { await empty.close(); }
+      }
       const handle = await open(tmp, "r");
       const hash = createHash("sha256");
       try {
@@ -171,6 +175,9 @@ class BoundedStreamingArchive {
         while (true) { const {bytesRead}=await handle.read(buf,0,buf.length,null); if(!bytesRead) break; hash.update(buf.subarray(0,bytesRead)); }
       } finally { await handle.close(); }
       await rename(tmp, path.join(this.dir,file));
+      // Persist the segment directory entry before publishing a manifest that references it.
+      const segmentDir = await open(this.dir,constants.O_RDONLY);
+      try { await segmentDir.sync(); } finally { await segmentDir.close(); }
       const prior = JSON.parse(await readFile(path.join(this.dir,"manifest.json"),"utf8")) as {generation:number};
       const next = { version: 1, generation: prior.generation + 1, file, count, sha256: hash.digest("hex") };
       const manifestTmp = path.join(this.dir,".manifest-" + randomUUID() + ".tmp");
@@ -265,5 +272,16 @@ test("BRSA-06: oversized and truncated records fail closed without publishing", 
     await writeFile(f.source,Buffer.from("{\\"txId\\":\\"truncated\\""));
     await assert.rejects(f.archive.compact(f.source),/archive_receipt_invalid|archive_record_invalid_json/);
     assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
+  } finally { await f.close(); }
+});
+
+test("BRSA-07: empty archives compact to a valid empty generation", async () => {
+  const f=await fixture();
+  try {
+    await writeFile(f.source,Buffer.alloc(0));
+    const result=await f.archive.compact(f.source);
+    assert.equal(result.count,0);
+    assert.equal((await f.archive.lookup(result.file,"missing")),undefined);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,1);
   } finally { await f.close(); }
 });
