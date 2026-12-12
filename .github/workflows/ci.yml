@@ -46,3 +46,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
+
+  receipt-index-memory-benchmark:
+    name: Bounded receipt index RSS/heap benchmark (10k and 100k)
+    runs-on: ubuntu-latest
+    env:
+      RECEIPT_INDEX_MEMORY_BENCHMARK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx tsx --test tests/boundedReceiptIndexPrototype.test.ts
