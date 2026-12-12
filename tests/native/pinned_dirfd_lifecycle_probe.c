@@ -100,7 +100,10 @@ static int run_once(const char *path, unsigned iteration) {
   pthread_mutex_lock(&cap.mu);
   while (!cap.close_requested) pthread_cond_wait(&cap.cv, &cap.mu);
   int closed_early = cap.close_done;
+  pthread_mutex_unlock(&cap.mu);
+
   int rejected_new_work = begin_operation(&cap, &(int){-1}) == EBADF;
+  pthread_mutex_lock(&cap.mu);
   cap.release_operation = 1;
   pthread_cond_broadcast(&cap.cv);
   pthread_mutex_unlock(&cap.mu);
