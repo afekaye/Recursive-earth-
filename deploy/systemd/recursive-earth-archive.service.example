@@ -8,7 +8,7 @@ RequiresMountsFor=/var/lib/recursive-earth-archive
 
 [Service]
 Type=notify
-NotifyAccess=main
+NotifyAccess=all
 DynamicUser=yes
 StateDirectory=recursive-earth-archive
 StateDirectoryMode=0700
