@@ -178,6 +178,21 @@ static napi_value dir_publish(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value dir_list(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  char **names = NULL; size_t count = 0;
+  int rc = dir ? re_dir_list(dir, &names, &count) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory list");
+  napi_value result; napi_create_array_with_length(env, count, &result);
+  for (size_t i = 0; i < count; ++i) {
+    napi_value item; napi_create_string_utf8(env, names[i], NAPI_AUTO_LENGTH, &item);
+    napi_set_element(env, result, (uint32_t)i, item);
+  }
+  re_dir_list_free(names, count);
+  return result;
+}
+
 static napi_value dir_unlink(napi_env env, napi_callback_info info) {
   size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -266,6 +281,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
     {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
+    {"list", 0, dir_list, 0, 0, 0, napi_default, 0},
     {"sync", 0, dir_sync, 0, 0, 0, napi_default, 0},
     {"close", 0, dir_close, 0, 0, 0, napi_default, 0}
   };
