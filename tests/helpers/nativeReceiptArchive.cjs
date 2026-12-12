@@ -208,10 +208,15 @@ async function withNativeReadLease(root, work, options = {}) {
       leaseCreated = true;
       await readers.syncAsync();
       await root.syncAsync();
-      let writer;
+      let writerExists = false;
       try {
-        writer = await root.openChildAsync('.receipt-writer.lock');
+        const writer = await root.openChildAsync('.receipt-writer.lock');
+        writerExists = true;
         await writer.closeAsync();
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (writerExists) {
         await readers.rmdirAsync(leaseName);
         await readers.syncAsync();
         await readers.closeAsync();
@@ -219,9 +224,6 @@ async function withNativeReadLease(root, work, options = {}) {
         if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         continue;
-      } catch (error) {
-        if (error.message === 'reader_lease_timeout_fail_closed') throw error;
-        if (error.code !== 'ENOENT') throw error;
       }
       // The lease is durable/visible before checking the writer marker. A
       // writer already in progress must observe this lease; a later writer
@@ -617,4 +619,4 @@ class NativeReceiptArchive {
   }
 }
 
-module.exports = { NativeReceiptArchive, withNativeWriterLock, writeAll, readBounded, publishBytes, validateManifest, validateReceipt };
+module.exports = { NativeReceiptArchive, withNativeWriterLock, withNativeReadLease, writeAll, readBounded, publishBytes, validateManifest, validateReceipt };
