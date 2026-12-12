@@ -1362,8 +1362,8 @@ test('AT-154: failed Owner claim commit restores credentials and reports persist
       };
     };
     const beforeOwner = structuredClone(internals.state.users.find((user) => user.id === owner.id)!);
-    const beforePrimary = fs.readFileSync(f.dataFile);
-    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    let beforePrimary: Buffer;
+    let beforeLastGood: Buffer;
     assert.equal(internals.state.owner_claimed, false);
 
     const originalRename = fs.renameSync;
@@ -1375,6 +1375,9 @@ test('AT-154: failed Owner claim commit restores credentials and reports persist
     const originalCreateBackup = storeInternals.createPreOperationBackup.bind(f.store);
     storeInternals.createPreOperationBackup = (...args: unknown[]) => {
       const backup = originalCreateBackup(...args);
+      assert.ok(backup, 'mandatory pre-operation backup must succeed before injecting the state commit failure');
+      beforePrimary = fs.readFileSync(f.dataFile);
+      beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
       commitFailureArmed = true;
       return backup;
     };
