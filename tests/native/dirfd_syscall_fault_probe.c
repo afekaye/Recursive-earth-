@@ -90,9 +90,15 @@ static int run_case(const char *path, int injected_errno) {
 int main(void) {
   char path[] = "/tmp/re-dirfd-syscall-fault-XXXXXX";
   if (!mkdtemp(path)) { perror("mkdtemp"); return 1; }
-  int failed = run_case(path, 0) || run_case(path, EIO) || run_case(path, EBADF);
-  if (rmdir(path)) { perror("rmdir"); return 1; }
+  int failed = 0;
+  for (unsigned i = 0; i < 100; ++i) {
+    /* Do not short-circuit: collect all cases even after an earlier failure. */
+    failed |= run_case(path, 0);
+    failed |= run_case(path, EIO);
+    failed |= run_case(path, EBADF);
+  }
+  if (rmdir(path)) { perror("rmdir"); failed = 1; }
   if (failed) return 1;
-  puts("PASS: real fstatat success plus deterministic EIO/EBADF syscall-boundary failures; exactly-once release and close-after-in-flight verified");
+  puts("PASS: 100 cycles each of real fstatat success and deterministic EIO/EBADF syscall-boundary failures; exactly-once release and close-after-in-flight verified");
   return 0;
 }
