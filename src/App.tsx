@@ -10,6 +10,7 @@ import {
   saveOfflineSnapshot,
   updateOfflineMutation,
   validateOfflineReconcileResults,
+  isValidOfflineRevision,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -434,7 +435,7 @@ export default function App() {
         const res = await apiRequest<{
           results: {
             id: string;
-            transaction_id?: string;
+            transaction_id: string;
             status:
               | 'applied'
               | 'already_applied_idempotent'
@@ -442,7 +443,7 @@ export default function App() {
               | 'rejected_unauthorized'
               | 'error';
             message: string;
-            current_revision?: number;
+            current_revision: number;
           }[];
           current_revision?: number;
         }>('/api/sync/reconcile', {
@@ -455,9 +456,10 @@ export default function App() {
             `Offline reconciliation response was incomplete or invalid: ${acknowledgement.reason} All queued mutations were retained.`
           );
         }
-        if (typeof res.current_revision === 'number') {
-          setSyncRevision(res.current_revision);
+        if (!isValidOfflineRevision(res.current_revision)) {
+          throw new Error('Offline reconciliation returned an invalid server revision. All unprocessed queued mutations were retained.');
         }
+        setSyncRevision(res.current_revision);
         const byId = new Map(queued.map((m) => [m.id, m]));
         for (const item of acknowledgement.results) {
           const orig = byId.get(item.id);
