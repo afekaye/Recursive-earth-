@@ -38,7 +38,7 @@ test("filesystem writer fence serializes independent operating-system processes"
     while (!started && Date.now() < deadline && child.exitCode === null) {
       try {
         await access(log);
-        started = (await readFile(log, "utf8")).includes("child-start\\n");
+        started = (await readFile(log, "utf8")).includes("child-start\n");
       } catch {
         // The child has not entered its critical section yet.
       }
