@@ -31,21 +31,24 @@ async function snapshot(root) {
   const rootNames = (await root.listAsync()).filter(name => name !== '.receipt-readers').sort();
   const quarantine = await root.openChildAsync('quarantine');
   const journal = await root.openChildAsync('journal');
+  const capabilityJournal = await root.openChildAsync('capability-journal');
   try {
     return {
       rootNames,
       manifest: await readBytes(root, 'manifest.json'),
       quarantineNames: (await quarantine.listAsync()).sort(),
-      journalNames: (await journal.listAsync()).sort()
+      journalNames: (await journal.listAsync()).sort(),
+      capabilityJournalNames: (await capabilityJournal.listAsync()).sort()
     };
   } finally {
     await quarantine.closeAsync();
     await journal.closeAsync();
+    await capabilityJournal.closeAsync();
   }
 }
 
 async function close(resources) {
-  for (const item of [resources?.journal, resources?.quarantine, resources?.archive?.root]) {
+  for (const item of [resources?.capabilityJournal, resources?.journal, resources?.quarantine, resources?.archive?.root]) {
     try { await item?.closeAsync(); } catch {}
   }
 }
@@ -58,6 +61,7 @@ async function main() {
     Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
   await archive.root.mkdirAsync('quarantine', 0o700);
   await archive.root.mkdirAsync('journal', 0o700);
+  await archive.root.mkdirAsync('capability-journal', 0o700);
   await archive.root.syncAsync();
   await archive.root.closeAsync();
 
