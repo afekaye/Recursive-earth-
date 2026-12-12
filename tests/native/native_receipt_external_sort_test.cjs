@@ -58,7 +58,7 @@ async function main() {
       baseRevision: index, committedAt: '2026-12-12T00:00:00.000Z', outcome: 'filler'
     }));
     async function fixtureSegment(file, receipts) {
-      const bytes = Buffer.from(receipts.map(receipt => JSON.stringify(receipt)).join('\\n') + '\\n');
+      const bytes = Buffer.from(receipts.map(receipt => JSON.stringify(receipt)).join('\n') + '\n');
       await publishBytes(archive.root, file, bytes, true);
       return { file, sha256: createHash('sha256').update(bytes).digest('hex') };
     }
