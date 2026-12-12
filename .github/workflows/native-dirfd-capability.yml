@@ -20,6 +20,10 @@ jobs:
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
       - name: Exercise descriptor-relative lifecycle and failure boundaries
         run: /tmp/native_dirfd_capability_test
+      - name: Compile deterministic syscall fault-injection harness
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_syscall_fault_test.c -Wl,--wrap=write -Wl,--wrap=fsync -Wl,--wrap=close -Wl,--wrap=syscall -o /tmp/native_dirfd_fault_test
+      - name: Exercise deterministic syscall faults
+        run: /tmp/native_dirfd_fault_test
       - name: Compile Node-API addon with warnings as errors
         run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
       - name: Exercise Node-API capability surface
