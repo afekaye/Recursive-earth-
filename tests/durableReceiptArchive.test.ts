@@ -2054,3 +2054,107 @@ test("ARCHIVE-SORT-04: duplicate-run merge interruption cleans scratch files and
     for (const name of segmentNames) assert.ok((await readdir(f.dir)).includes(name));
   } finally { await f.close(); }
 });
+
+
+test("ARCHIVE-BACKUP-01: multi-segment export and restore preserve the complete compacted archive", async () => {
+  const source = await fixture({ maxSegmentRecords: 2, maxSegmentBytes: 1024 });
+  const target = await fixture({ maxSegmentRecords: 2, maxSegmentBytes: 1024 });
+  const backupDir = path.join(source.dir, "multi-backup");
+  try {
+    for (let i = 0; i < 5; i++) await source.archive.append(makeReceipt("backup-multi-" + i));
+    await source.archive.compact();
+    const sourceManifest = await source.archive.verify();
+    if (sourceManifest.version !== 3) throw new Error("manifest_v3_expected");
+    assert.equal(sourceManifest.segments.length, 3);
+    await source.archive.exportBackup(backupDir);
+    const backupManifest = await new SyntheticReceiptArchive(backupDir).verify();
+    assert.equal(backupManifest.segments.length, 3);
+    await target.archive.restoreBackup(backupDir);
+    const restored = await target.archive.verify();
+    assert.equal(restored.generation, sourceManifest.generation);
+    assert.equal(restored.segments.length, 3);
+    if (restored.version !== 3) throw new Error("manifest_v3_expected");
+    assert.equal(restored.baseSegmentCount, 3);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await target.archive.lookup("backup-multi-" + i), makeReceipt("backup-multi-" + i));
+    }
+  } finally { await source.close(); await target.close(); }
+});
+
+test("ARCHIVE-BACKUP-02: interrupted multi-segment export leaves no published backup manifest and can retry", async () => {
+  let armed = false;
+  let renamed = 0;
+  const source = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => {
+      if (armed && point === "afterBackupSegmentRename" && ++renamed === 2) {
+        throw new Error("backup_second_segment_rename_interrupted");
+      }
+    }
+  });
+  const backupDir = path.join(source.dir, "retry-backup");
+  try {
+    for (let i = 0; i < 5; i++) await source.archive.append(makeReceipt("backup-retry-" + i));
+    await source.archive.compact();
+    armed = true;
+    await assert.rejects(source.archive.exportBackup(backupDir), /backup_second_segment_rename_interrupted/);
+    await assert.rejects(access(path.join(backupDir, "manifest.json")), { code: "ENOENT" });
+    armed = false;
+    await source.archive.exportBackup(backupDir);
+    const manifest = await new SyntheticReceiptArchive(backupDir).verify();
+    assert.equal(manifest.segments.length, 3);
+    for (const ref of manifest.segments) assert.ok((await readdir(backupDir)).includes(ref.file));
+  } finally { await source.close(); }
+});
+
+test("ARCHIVE-BACKUP-03: lost acknowledgement after backup manifest rename leaves a verifiable backup", async () => {
+  let armed = false;
+  const source = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => { if (armed && point === "afterBackupManifestRename") throw new Error("backup_manifest_ack_lost"); }
+  });
+  const backupDir = path.join(source.dir, "ambiguous-backup");
+  try {
+    for (let i = 0; i < 5; i++) await source.archive.append(makeReceipt("backup-ambiguous-" + i));
+    await source.archive.compact();
+    armed = true;
+    await assert.rejects(source.archive.exportBackup(backupDir), /backup_manifest_ack_lost/);
+    const manifest = await new SyntheticReceiptArchive(backupDir).verify();
+    assert.equal(manifest.segments.length, 3);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await new SyntheticReceiptArchive(backupDir).lookup("backup-ambiguous-" + i), makeReceipt("backup-ambiguous-" + i));
+    }
+  } finally { await source.close(); }
+});
+
+test("ARCHIVE-BACKUP-04: interrupted restore after multiple segment renames retries without early manifest publication", async () => {
+  let armed = false;
+  let renamed = 0;
+  const source = await fixture({ maxSegmentRecords: 2 });
+  const target = await fixture({
+    maxSegmentRecords: 2,
+    fault: point => {
+      if (armed && point === "afterRestoreSegmentRename" && ++renamed === 2) {
+        throw new Error("restore_second_segment_rename_interrupted");
+      }
+    }
+  });
+  const backupDir = path.join(source.dir, "restore-multi-backup");
+  try {
+    for (let i = 0; i < 5; i++) await source.archive.append(makeReceipt("restore-multi-" + i));
+    await source.archive.compact();
+    await source.archive.exportBackup(backupDir);
+    armed = true;
+    await assert.rejects(target.archive.restoreBackup(backupDir), /restore_second_segment_rename_interrupted/);
+    const unchanged = JSON.parse(await readFile(path.join(target.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(unchanged.generation, 0);
+    assert.equal(unchanged.segments.length, 0);
+    armed = false;
+    await target.archive.restoreBackup(backupDir);
+    const restored = await target.archive.verify();
+    assert.equal(restored.segments.length, 3);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await target.archive.lookup("restore-multi-" + i), makeReceipt("restore-multi-" + i));
+    }
+  } finally { await source.close(); await target.close(); }
+});
