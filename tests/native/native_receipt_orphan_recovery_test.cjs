@@ -31,7 +31,9 @@ async function main() {
     const committedBytes = Buffer.from(JSON.stringify(receipt) + '\n');
     await publishBytes(archive.root, files[0], committedBytes, true);
     for (const name of files.slice(1)) {
-      if (name.startsWith('.stage-')) {
+      if (name.startsWith('.verify-work-')) {
+        await archive.root.mkdirAsync(name, 0o700);
+      } else if (name.startsWith('.stage-')) {
         const file = await archive.root.createExclusiveAsync(name);
         try {
           const bytes = Buffer.from('fixture\n');
@@ -53,10 +55,10 @@ async function main() {
     const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
     assert.equal(report.referencedCount, 1);
-    assert.equal(report.unreferencedCount, 5);
+    assert.equal(report.unreferencedCount, 6);
     assert.equal(report.destructiveActionsTaken, false);
     assert.equal(report.artifacts.find(item => item.name === files[0]).status, 'manifest-referenced');
-    for (const name of files.slice(1, 6)) {
+    for (const name of files.slice(1, 7)) {
       assert.equal(report.artifacts.find(item => item.name === name).status, 'unreferenced-candidate');
     }
     const after = await archive.root.listAsync();
