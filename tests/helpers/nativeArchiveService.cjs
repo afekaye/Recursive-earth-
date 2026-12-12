@@ -101,8 +101,10 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
   if (socketPath && !socketPath.startsWith('/')) throw new Error('archive_service_absolute_socket_required');
   if (typeof archiveId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(archiveId)) throw new Error('archive_service_archive_id_invalid');
   if (ownerCapabilityPublicKey) {
-    try { crypto.createPublicKey(ownerCapabilityPublicKey); }
-    catch { throw new Error('archive_service_owner_capability_public_key_invalid'); }
+    try {
+      const publicKey = crypto.createPublicKey(ownerCapabilityPublicKey);
+      if (publicKey.asymmetricKeyType !== 'ed25519') throw new Error('wrong_key_type');
+    } catch { throw new Error('archive_service_owner_capability_public_key_invalid'); }
   }
 
   let resources;
