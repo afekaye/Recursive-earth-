@@ -533,3 +533,57 @@ test("RAR-30: oversized manifest and segment files fail before full materializat
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_oversized/);
   } finally { await f.close(); }
 });
+
+
+test("RAR-05: manifest temporary-write failure preserves the prior committed generation", async () => {
+  const f = await fixture({ fault: point => {
+    if (point === "afterManifestPartialWrite") throw new Error("manifest_temp_write_failed");
+  } });
+  try {
+    const receipt = makeReceipt("manifest-temp-write-1");
+    await assert.rejects(f.archive.append(receipt), /manifest_temp_write_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal((await restarted.verify()).generation, 0);
+    assert.equal(await restarted.lookup(receipt.txId), undefined);
+  } finally { await f.close(); }
+});
+
+test("RAR-06: manifest flush failure never promotes an uncommitted segment", async () => {
+  const f = await fixture({ fault: point => {
+    if (point === "beforeManifestFlush") throw new Error("manifest_flush_failed");
+  } });
+  try {
+    const receipt = makeReceipt("manifest-flush-1");
+    await assert.rejects(f.archive.append(receipt), /manifest_flush_failed/);
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    assert.equal((await restarted.verify()).generation, 0);
+    assert.equal(await restarted.lookup(receipt.txId), undefined);
+  } finally { await f.close(); }
+});
+
+test("RAR-12: simulated disk-full during compaction leaves every old segment authoritative", async () => {
+  const f = await fixture();
+  try {
+    const first = makeReceipt("disk-full-compact-1");
+    const second = makeReceipt("disk-full-compact-2");
+    await f.archive.append(first);
+    await f.archive.append(second);
+    const before = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    assert.equal(before.generation, 2);
+    assert.equal(before.segments.length, 2);
+
+    const diskFull = new SyntheticReceiptArchive(f.dir, {
+      fault: point => {
+        if (point === "afterSegmentPartialWrite") throw new Error("ENOSPC");
+      }
+    });
+    await assert.rejects(diskFull.compact(), /ENOSPC/);
+
+    const restarted = new SyntheticReceiptArchive(f.dir);
+    const after = await restarted.verify();
+    assert.equal(after.generation, before.generation);
+    assert.deepEqual(after.segments, before.segments);
+    assert.deepEqual(await restarted.lookup(first.txId), first);
+    assert.deepEqual(await restarted.lookup(second.txId), second);
+  } finally { await f.close(); }
+});
