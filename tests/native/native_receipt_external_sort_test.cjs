@@ -127,6 +127,27 @@ async function main() {
     }
     archive.fault = undefined;
 
+    const cleanupRefs = [
+      await fixtureSegment('cleanup-first-run.ndjson', fillerRows),
+      await fixtureSegment('cleanup-second-run.ndjson', [
+        { ...fillerRows[0], txId: 'cleanup-extra-1' },
+        { ...fillerRows[1], txId: 'cleanup-extra-2' }
+      ])
+    ];
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
+      version: 3, generation: refs.length + 2, segments: cleanupRefs, baseSegmentCount: 0
+    })), false);
+    archive.fault = async point => {
+      if (point === 'before_sort_workspace_cleanup') throw new Error('injected_sort_cleanup_failure');
+    };
+    await assert.rejects(() => archive.verify(), /verify_workspace_cleanup_failed/);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+      'cleanup-boundary failure still removes the private workspace');
+    archive.fault = undefined;
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
+      version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
+    })), false);
+
     await assert.rejects(() => archive.verify(), /duplicate_id/);
     assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
       'duplicate rejection removes its private sort workspace');
