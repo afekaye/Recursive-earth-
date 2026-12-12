@@ -1366,14 +1366,37 @@ test('AT-154: failed Owner claim commit restores credentials and reports persist
     const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
     assert.equal(internals.state.owner_claimed, false);
 
-    const attempt = withPrimaryRenameFailure(
-      f.dataFile,
-      () => f.store.claimOwnerPassword(owner.email, 'AT-154-safe-test-password', 'at-154-test-claim-secret-at-least-32')
-    );
+    const originalRename = fs.renameSync;
+    let commitFailureArmed = false;
+    let injected = false;
+    const storeInternals = f.store as unknown as {
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    const originalCreateBackup = storeInternals.createPreOperationBackup.bind(f.store);
+    storeInternals.createPreOperationBackup = (...args: unknown[]) => {
+      const backup = originalCreateBackup(...args);
+      commitFailureArmed = true;
+      return backup;
+    };
+    let attempt: ReturnType<typeof f.store.claimOwnerPassword>;
+    try {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+        if (commitFailureArmed && !injected && String(newPath) === f.dataFile) {
+          injected = true;
+          const error = new Error('Injected Owner claim state commit failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+        return originalRename(oldPath, newPath);
+      }) as typeof fs.renameSync;
+      attempt = f.store.claimOwnerPassword(owner.email, 'AT-154-safe-test-password', 'at-154-test-claim-secret-at-least-32');
+    } finally {
+      (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    }
 
-    assert.equal(attempt.injected, true);
-    assert.equal(attempt.result.ok, false);
-    assert.equal(attempt.result.persistenceFailed, true);
+    assert.equal(injected, true, 'failure must be injected after the mandatory pre-operation backup succeeds');
+    assert.equal(attempt!.ok, false);
+    assert.equal(attempt!.persistenceFailed, true);
     assert.equal(internals.state.owner_claimed, false, 'failed claim must not mark Owner authority as claimed');
     assert.deepEqual(
       internals.state.users.find((user) => user.id === owner.id),
