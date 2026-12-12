@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -61,6 +61,31 @@ async function writeAll(handle: PositionedWriter, bytes: Buffer, position: numbe
     offset += result.bytesWritten;
   }
 }
+async function openRegularFileNoFollow(file: string) {
+  const before = await lstat(file);
+  if (before.isSymbolicLink() || !before.isFile()) {
+    throw new ArchiveIntegrityError("archive_path_not_regular_file");
+  }
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      throw new ArchiveIntegrityError("archive_path_not_regular_file");
+    }
+    throw error;
+  }
+  try {
+    const after = await handle.stat();
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino) {
+      throw new ArchiveIntegrityError("archive_path_changed_during_open");
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
 
 class SyntheticReceiptArchive {
   private cache = new Map<string, { receipt: Receipt; bytes: number }>();
@@ -84,13 +109,17 @@ class SyntheticReceiptArchive {
 
   private async loadManifest(): Promise<Manifest> {
     let raw: string;
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      const metadata = await stat(this.manifestPath());
+      handle = await openRegularFileNoFollow(this.manifestPath());
+      const metadata = await handle.stat();
       if (metadata.size > MAX_MANIFEST_BYTES) throw new ArchiveIntegrityError("manifest_too_large");
-      raw = await readFile(this.manifestPath(), "utf8");
+      raw = await handle.readFile("utf8");
     } catch (error) {
       if (error instanceof ArchiveIntegrityError) throw error;
       throw new ArchiveIntegrityError("manifest_missing_or_unreadable");
+    } finally {
+      await handle?.close();
     }
     let parsed: unknown;
     try { parsed = JSON.parse(raw) as unknown; }
@@ -124,7 +153,17 @@ class SyntheticReceiptArchive {
 
   // Chunked NDJSON parsing caps each in-memory record; archive-sized buffers are never constructed.
   private async *iterateSegment(ref: SegmentRef): AsyncGenerator<Receipt> {
-    const input = createReadStream(path.join(this.dir, ref.file));
+    const file = path.join(this.dir, ref.file);
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await openRegularFileNoFollow(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new ArchiveIntegrityError("referenced_segment_missing");
+      }
+      throw error;
+    }
+    const input = createReadStream(file, { fd: handle.fd, autoClose: false });
     const hash = createHash("sha256");
     let pending = Buffer.alloc(0);
     const parseRecord = (bytes: Buffer): Receipt => {
@@ -178,6 +217,7 @@ class SyntheticReceiptArchive {
       throw new ArchiveIntegrityError("segment_unreadable");
     } finally {
       input.destroy();
+      await handle.close();
     }
     if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
   }
@@ -198,17 +238,26 @@ class SyntheticReceiptArchive {
   }
 
   private async digestFile(file: string): Promise<string> {
+    const handle = await openRegularFileNoFollow(file);
+    const input = createReadStream(file, { fd: handle.fd, autoClose: false });
     const hash = createHash("sha256");
-    const input = createReadStream(file);
-    for await (const chunk of input) hash.update(chunk);
-    return hash.digest("hex");
+    try {
+      for await (const chunk of input) hash.update(chunk);
+      return hash.digest("hex");
+    } finally {
+      input.destroy();
+      await handle.close();
+    }
   }
 
   private async copySegment(sourceFile: string, destinationFile: string, expectedDigest: string): Promise<void> {
     const hash = createHash("sha256");
-    const input = createReadStream(sourceFile);
     const output = await open(destinationFile, "wx");
+    let sourceHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let input: ReturnType<typeof createReadStream> | undefined;
     try {
+      sourceHandle = await openRegularFileNoFollow(sourceFile);
+      input = createReadStream(sourceFile, { fd: sourceHandle.fd, autoClose: false });
       let firstChunk = true;
       let writePosition = 0;
       for await (const chunk of input) {
@@ -229,7 +278,8 @@ class SyntheticReceiptArchive {
       this.options.fault?.("beforeSegmentFlush");
       await output.sync();
     } finally {
-      input.destroy();
+      input?.destroy();
+      await sourceHandle?.close();
       await output.close();
     }
   }
@@ -1089,4 +1139,31 @@ test("writeAll fails closed when a filesystem writer makes zero progress", async
     writeAll(stalledWriter, Buffer.from("cannot-progress"), 0),
     /filesystem_write_no_progress/
   );
+});
+
+
+test("manifest and segment readers reject symbolic-link substitution", async () => {
+  const f = await fixture();
+  const outside = await mkdtemp(path.join(os.tmpdir(), "re-receipt-outside-"));
+  try {
+    const receipt = makeReceipt("symlink-segment-1");
+    await f.archive.append(receipt);
+    const manifestPath = path.join(f.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
+    const segmentPath = path.join(f.dir, manifest.segments[0].file);
+    const outsideSegment = path.join(outside, "outside-segment.ndjson");
+    await writeFile(outsideSegment, JSON.stringify(receipt) + "\n");
+    await rm(segmentPath);
+    await symlink(outsideSegment, segmentPath);
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /archive_path_not_regular_file/);
+
+    const outsideManifest = path.join(outside, "outside-manifest.json");
+    await writeFile(outsideManifest, JSON.stringify({ version: 2, generation: 0, segments: [] }));
+    await rm(manifestPath);
+    await symlink(outsideManifest, manifestPath);
+    await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /archive_path_not_regular_file/);
+  } finally {
+    await f.close();
+    await rm(outside, { recursive: true, force: true });
+  }
 });
