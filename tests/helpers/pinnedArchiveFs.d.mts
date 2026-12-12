@@ -1,0 +1,30 @@
+import type { FileHandle } from "node:fs/promises";
+
+export interface PinnedDirectory {
+  readonly path: string;
+  openRead(name: string): Promise<FileHandle>;
+  createExclusive(name: string, mode?: number): Promise<FileHandle>;
+  mkdir(name: string, mode?: number): Promise<void>;
+  renameReplace(fromName: string, toName: string): Promise<void>;
+  unlink(name: string): Promise<void>;
+  list(): Promise<string[]>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface TrustedDirectoryChainOptions {
+  afterComponentOpen?: (details: {
+    component: string;
+    index: number;
+    uid: number;
+    mode: number;
+    dev: number;
+    ino: number;
+  }) => Promise<void> | void;
+}
+
+export function openPinnedDirectory(directoryPath: string): Promise<PinnedDirectory>;
+export function openTrustedDirectoryChain(
+  absolutePath: string,
+  options?: TrustedDirectoryChainOptions
+): Promise<PinnedDirectory>;

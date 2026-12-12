@@ -101,3 +101,90 @@ class PinnedDirectory {
     await this.#handle.close();
   }
 }
+
+
+/**
+ * Opens an absolute directory path by traversing every component from the
+ * filesystem root through already-open directory descriptors. No component
+ * is followed if it is a symlink. Parent directories must not be group/world
+ * writable, except a root-owned sticky directory such as /tmp; each opened
+ * component must be root-owned or owned by the current service UID and must
+ * not be group/world writable.
+ *
+ * This remains a Linux /proc/self/fd prototype. It does not inspect extended
+ * ACLs or mount-namespace attacks; production should prefer openat2 with
+ * RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS and an
+ * independently established trusted root descriptor.
+ */
+export async function openTrustedDirectoryChain(absolutePath, options = {}) {
+  if (process.platform !== "linux" || typeof process.getuid !== "function") {
+    throw new Error("pinned_fs_unavailable_fail_closed");
+  }
+  if (typeof absolutePath !== "string" || !absolutePath.startsWith("/") ||
+      absolutePath.includes("\0")) {
+    throw new Error("pinned_fs_invalid_absolute_path");
+  }
+  const components = absolutePath.split("/").slice(1);
+  if (components.length === 0 || components.some(name => !name || name === "." || name === ".." || !SAFE_CHILD.test(name))) {
+    throw new Error("pinned_fs_invalid_path_component");
+  }
+
+  const flags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+  let handle = await open("/", flags);
+  let current = new PinnedDirectory(handle);
+  const uid = process.getuid();
+
+  try {
+    for (let index = 0; index < components.length; index++) {
+      const component = components[index];
+      const parentStat = await handle.stat();
+      const parentMode = parentStat.mode & 0o7777;
+      const parentWritable = (parentMode & 0o022) !== 0;
+      const rootStickyParent = (parentMode & 0o1000) !== 0 && parentStat.uid === 0;
+      if (parentStat.uid !== 0 && parentStat.uid !== uid) {
+        throw new Error("pinned_fs_untrusted_parent_owner");
+      }
+      if (parentWritable && !rootStickyParent) {
+        throw new Error("pinned_fs_untrusted_parent_permissions");
+      }
+
+      let nextHandle;
+      try {
+        nextHandle = await open(`${current.path}/${component}`, flags);
+        const childStat = await nextHandle.stat();
+        if (!childStat.isDirectory()) throw new Error("pinned_fs_component_not_directory");
+        if (childStat.uid !== 0 && childStat.uid !== uid) {
+          throw new Error("pinned_fs_untrusted_component_owner");
+        }
+        const childMode = childStat.mode & 0o7777;
+        const childWritable = (childMode & 0o0022) !== 0;
+        const rootStickyChild = (childMode & 0o1000) !== 0 && childStat.uid === 0;
+        if (childWritable && !rootStickyChild) {
+          throw new Error("pinned_fs_untrusted_component_permissions");
+        }
+        await options.afterComponentOpen?.({
+          component,
+          index,
+          uid: childStat.uid,
+          mode: childStat.mode & 0o7777,
+          dev: childStat.dev,
+          ino: childStat.ino,
+        });
+      } catch (error) {
+        if (nextHandle) await nextHandle.close();
+        if (error?.code === "ELOOP" || error?.code === "ENOTDIR") {
+          throw new Error("pinned_fs_symlink_or_non_directory_component");
+        }
+        throw error;
+      }
+
+      await current.close();
+      handle = nextHandle;
+      current = new PinnedDirectory(handle);
+    }
+    return current;
+  } catch (error) {
+    await current.close();
+    throw error;
+  }
+}
