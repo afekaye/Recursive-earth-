@@ -1564,3 +1564,49 @@ test('AT-156: failed incident commit rolls back audit, automatic isolation, and 
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-157: successful isolation expiry commits the release and its audit together', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-157-expired-actor';
+    const internals = f.store as unknown as {
+      state: {
+        actor_isolations: Record<string, {
+          actor_key: string;
+          actor_email: string;
+          reason: string;
+          isolated_until: string;
+          strike_count: number;
+          active: boolean;
+        }>;
+      };
+      persistToDisk: () => boolean;
+    };
+    internals.state.actor_isolations[actorKey] = {
+      actor_key: actorKey,
+      actor_email: 'at-157@example.invalid',
+      reason: 'Synthetic successful-expiry fixture',
+      isolated_until: new Date(Date.now() - 60_000).toISOString(),
+      strike_count: 1,
+      active: true,
+    };
+    assert.equal(internals.persistToDisk(), true, 'expired active isolation must be durably seeded');
+
+    assert.equal(f.store.getActiveActorIsolation(actorKey), null, 'successfully committed expiry must release the isolation');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, false);
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      actor_isolations: Record<string, { active: boolean }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+    };
+    assert.equal(diskState.actor_isolations[actorKey]?.active, false, 'release must be present in durable state');
+    assert.equal(
+      diskState.audit_logs.some((entry) => entry.event_type === 'ACTOR_ISOLATION_EXPIRED' && entry.resource_id === actorKey),
+      true,
+      'expiry audit must be present in the same durable state commit'
+    );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
