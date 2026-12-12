@@ -16,9 +16,9 @@ test("filesystem writer fence serializes independent operating-system processes"
     import { appendFile } from "node:fs/promises";
     import { withReceiptWriterLock } from ${JSON.stringify(helperUrl)};
     await withReceiptWriterLock(process.argv[1], async () => {
-      await appendFile(process.argv[2], "child-start\n");
+      await appendFile(process.argv[2], "child-start\\n");
       await new Promise(resolve => setTimeout(resolve, 180));
-      await appendFile(process.argv[2], "child-end\n");
+      await appendFile(process.argv[2], "child-end\\n");
     });
   `;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, log], {
