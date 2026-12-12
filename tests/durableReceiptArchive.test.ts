@@ -1936,3 +1936,74 @@ test("ARCHIVE-SEG-06: directory-sync failure after manifest rename is uncertain 
     for (let i = 0; i < 5; i++) assert.ok(await f.archive.lookup(`dirsync-${i}`));
   } finally { await f.close(); }
 });
+
+
+test("ARCHIVE-SORT-01: duplicate validation uses bounded sorted runs and bounded merge fan-in", async () => {
+  const f = await fixture({ maxDuplicateRunBytes: 512, duplicateMergeFanIn: 2 });
+  try {
+    for (let i = 0; i < 20; i++) await f.archive.append(makeReceipt("external-sort-" + String(i).padStart(3, "0")));
+    await f.archive.verify();
+    const stats = f.archive.duplicateValidationStats();
+    assert.ok(stats.runsCreated > 1);
+    assert.ok(stats.mergePasses > 0);
+    assert.ok(stats.maxBufferedBytes <= 512);
+    assert.ok(stats.maxMergeReaders <= 2);
+    assert.ok(stats.maxRetainedRunPaths <= MAX_DUPLICATE_RUN_LEVELS);
+    for (let i = 0; i < 20; i++) {
+      assert.deepEqual(await f.archive.lookup("external-sort-" + String(i).padStart(3, "0")), makeReceipt("external-sort-" + String(i).padStart(3, "0")));
+    }
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SORT-02: duplicate IDs with matching identity are rejected by the sorted-run validator", async () => {
+  const f = await fixture({ maxDuplicateRunBytes: 512, duplicateMergeFanIn: 2 });
+  try {
+    const receipt = makeReceipt("same-identity-duplicate");
+    await f.archive.append(receipt);
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    const bytes = Buffer.from(JSON.stringify(receipt) + "\n");
+    const file = "injected-same-identity-duplicate.ndjson";
+    await writeFile(path.join(f.dir, file), bytes);
+    manifest.generation++;
+    manifest.segments.push({ file, sha256: digest(bytes) });
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify(manifest));
+    await assert.rejects(f.archive.verify(), /duplicate_id/);
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SORT-03: duplicate-run creation interruption cleans scratch files and leaves the archive verifiable", async () => {
+  let armed = false;
+  const f = await fixture({
+    maxDuplicateRunBytes: 512,
+    fault: point => { if (armed && point === "afterDuplicateRunFlush") throw new Error("duplicate_run_flush_interrupted"); }
+  });
+  try {
+    await f.archive.append(makeReceipt("run-cleanup-a"));
+    await f.archive.append(makeReceipt("run-cleanup-b"));
+    armed = true;
+    await assert.rejects(f.archive.verify(), /duplicate_run_flush_interrupted/);
+    armed = false;
+    assert.equal((await f.archive.verify()).generation, 2);
+    assert.equal((await readdir(f.dir)).some(name => name.startsWith(".duplicate-run-")), false);
+  } finally { await f.close(); }
+});
+
+test("ARCHIVE-SORT-04: duplicate-run merge interruption cleans scratch files and preserves source segments", async () => {
+  let armed = false;
+  const f = await fixture({
+    maxDuplicateRunBytes: 512,
+    duplicateMergeFanIn: 2,
+    fault: point => { if (armed && point === "beforeDuplicateMergeFlush") throw new Error("duplicate_merge_interrupted"); }
+  });
+  try {
+    for (let i = 0; i < 12; i++) await f.archive.append(makeReceipt("merge-cleanup-" + i));
+    const manifestBefore = await f.archive.verify();
+    const segmentNames = new Set(manifestBefore.segments.map(ref => ref.file));
+    armed = true;
+    await assert.rejects(f.archive.verify(), /duplicate_merge_interrupted/);
+    armed = false;
+    assert.deepEqual(await f.archive.verify(), manifestBefore);
+    assert.equal((await readdir(f.dir)).some(name => name.startsWith(".duplicate-run-")), false);
+    for (const name of segmentNames) assert.ok((await readdir(f.dir)).includes(name));
+  } finally { await f.close(); }
+});
