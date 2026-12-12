@@ -27,7 +27,8 @@ async function readBytes(directory, name) {
 }
 
 async function snapshot(root) {
-  // Read leases intentionally create this coordination directory; it is not archive payload.\n  const rootNames = (await root.listAsync()).filter(name => name !== '.receipt-readers').sort();
+  // Read leases intentionally create this coordination directory; it is not archive payload.
+  const rootNames = (await root.listAsync()).filter(name => name !== '.receipt-readers').sort();
   const quarantine = await root.openChildAsync('quarantine');
   const journal = await root.openChildAsync('journal');
   try {
