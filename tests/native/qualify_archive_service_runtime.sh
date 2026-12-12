@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
+suffix="$$"
+service_user="rearcsvc$ suffix"
+service_user="${service_user// /}"
+client_user="rearccli$suffix"
+service_created=0
+client_created=0
+test_root="$(mktemp -d /tmp/re-archive-service-runtime-XXXXXX)"
+archive_dir="$test_root/archive"
+runtime_dir="$test_root/runtime"
+socket_path="$runtime_dir/archive.sock"
+service_uid=""
+service_log="$test_root/service.log"
+
+cleanup() {
+  local pid
+  pid="$(sudo pgrep -u "$service_uid" -f '[n]ode .*nativeArchiveService.cjs' 2>/dev/null | head -n1 || true)"
+  if [[ -n "$pid" ]]; then sudo kill -TERM "$pid" >/dev/null 2>&1 || true; fi
+  if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
+  if [[ "$client_created" == "1" ]]; then sudo userdel "$client_user" >/dev/null 2>&1 || true; fi
+  sudo rm -rf -- "$test_root"
+}
+trap cleanup EXIT
+
+if [[ "$(id -u)" == "0" ]] || ! sudo -n true 2>/dev/null; then
+  echo "Run as an unprivileged CI user with passwordless sudo." >&2
+  exit 2
+fi
+[[ -f /tmp/native_dirfd_capability.node && -f /tmp/native_archive_peercred.node ]] || {
+  echo "Native archive and peer credential addons must be compiled first." >&2; exit 2;
+}
+
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service_user"
+service_created=1
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$client_user"
+client_created=1
+service_uid="$(id -u "$service_user")"
+client_uid="$(id -u "$client_user")"
+client_gid="$(id -g "$client_user")"
+[[ "$service_uid" != "$client_uid" && "$service_uid" != "$(id -u)" ]] || {
+  echo "Service/client identity collision." >&2; exit 1;
+}
+
+sudo chown root:root "$test_root"
+sudo chmod 0755 "$test_root"
+sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
+sudo install -d -o "$service_user" -g "$service_user" -m 0711 "$runtime_dir"
+
+sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+  node "$repo_root/tests/native/native_archive_service_fixture.cjs" "$archive_dir"
+
+start_service() {
+  sudo -u "$service_user" -- env \
+    RE_ARCHIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+    RE_ARCHIVE_PEERCRED_ADDON=/tmp/native_archive_peercred.node \
+    RE_ARCHIVE_ROOT="$archive_dir" \
+    RE_ARCHIVE_SOCKET="$socket_path" \
+    RE_ARCHIVE_ALLOWED_UID="$client_uid" \
+    RE_ARCHIVE_ALLOWED_GID="$client_gid" \
+    node "$repo_root/tests/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
+  for _ in $(seq 1 100); do
+    if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
+    if [[ -S "$socket_path" ]] && grep -q 'archive_service_start_failed' "$service_log" 2>/dev/null; then
+      cat "$service_log" >&2; return 1;
+    fi
+    sleep 0.05
+  done
+  cat "$service_log" >&2
+  echo "Archive service did not become ready." >&2
+  return 1
+}
+
+stop_service() {
+  local pid
+  pid="$(sudo pgrep -u "$service_uid" -f '[n]ode .*nativeArchiveService.cjs' 2>/dev/null | head -n1 || true)"
+  [[ -n "$pid" ]] || { echo "Archive service process not found." >&2; return 1; }
+  sudo kill -TERM "$pid"
+  for _ in $(seq 1 100); do
+    if ! sudo kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 0.05
+  done
+  sudo rm -f -- "$socket_path" # disposable runtime socket only; simulates RuntimeDirectory cleanup
+}
+
+start_service
+sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+  node "$repo_root/tests/native/native_archive_service_client_test.cjs" authorized
+RE_ARCHIVE_SOCKET="$socket_path" node "$repo_root/tests/native/native_archive_service_client_test.cjs" unauthorized
+if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; then
+  echo "FAIL: IPC client UID can read service-private archive state." >&2; exit 1
+fi
+
+stop_service
+: > "$service_log"
+start_service
+sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+  node "$repo_root/tests/native/native_archive_service_client_test.cjs" authorized
+stop_service
+
+echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, read-only operations, and stop/restart behavior."
