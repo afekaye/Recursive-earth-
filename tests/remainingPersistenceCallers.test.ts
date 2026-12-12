@@ -1465,3 +1465,84 @@ test('AT-155: Owner claim aborts before credential mutation when mandatory pre-o
   }
 });
 
+
+
+test('AT-156: failed incident commit rolls back audit, automatic isolation, and anomaly-monitor history as one transaction', () => {
+  const f = fixture();
+  try {
+    const actorKey = 'at-156-actor';
+    const actorEmail = 'at-156@example.invalid';
+    const input = {
+      category: 'api_enumeration' as const,
+      severity: 'warning' as const,
+      actor_id: actorKey,
+      actor_email: actorEmail,
+      source_ip: '192.0.2.156',
+      endpoint: '/api/at-156-probe',
+      details: 'Synthetic anomaly transaction boundary test.',
+      action_taken: 'rate_limited_429' as const,
+      trackAnomaly: true,
+    };
+
+    for (let index = 0; index < 14; index += 1) {
+      const committed = f.store.recordSecurityIncident(input);
+      assert.equal(committed.persistenceFailed, undefined, 'the first fourteen probes must commit');
+      assert.equal(committed.temporaryIsolationApplied, false);
+    }
+
+    const internals = f.store as unknown as {
+      state: {
+        security_incidents: Array<{ id: string; category: string }>;
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+        actor_isolations: Record<string, { active: boolean }>;
+      };
+    };
+    const beforeIncidentIds = internals.state.security_incidents.map((item) => item.id);
+    const beforeAuditIds = internals.state.audit_logs.map((item) => item.resource_id);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+
+    const failed = withPrimaryRenameFailure(
+      f.dataFile,
+      () => f.store.recordSecurityIncident(input)
+    );
+
+    assert.equal(failed.injected, true, 'the automatic-isolation transaction must reach the injected disk failure');
+    assert.equal(failed.result.persistenceFailed, true);
+    assert.equal(failed.result.temporaryIsolationApplied, false, 'uncommitted isolation must not be reported as applied');
+    assert.deepEqual(
+      internals.state.security_incidents.map((item) => item.id),
+      beforeIncidentIds,
+      'the incident must roll back with the failed transaction'
+    );
+    assert.deepEqual(
+      internals.state.audit_logs.map((item) => item.resource_id),
+      beforeAuditIds,
+      'the incident audit must roll back with the failed transaction'
+    );
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, undefined);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'failed transaction must preserve primary bytes');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'failed transaction must preserve last-good bytes');
+
+    const retry = f.store.recordSecurityIncident(input);
+    assert.equal(retry.persistenceFailed, undefined, 'the retried threshold probe must commit');
+    assert.equal(retry.temporaryIsolationApplied, true, 'monitor history must roll back so this remains the fifteenth probe');
+    assert.equal(internals.state.actor_isolations[actorKey]?.active, true);
+
+    const diskState = JSON.parse(fs.readFileSync(f.dataFile, 'utf-8')) as {
+      security_incidents: Array<{ id: string }>;
+      audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      actor_isolations: Record<string, { active: boolean }>;
+    };
+    const committedIncident = diskState.security_incidents[0];
+    assert.ok(committedIncident, 'the incident must be present in the committed state');
+    assert.equal(
+      diskState.audit_logs.some((entry) => entry.event_type === 'SEC_API_ENUMERATION' && entry.resource_id === committedIncident.id),
+      true,
+      'the incident audit must share the same durable commit'
+    );
+    assert.equal(diskState.actor_isolations[actorKey]?.active, true, 'automatic isolation must share the same durable commit');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
