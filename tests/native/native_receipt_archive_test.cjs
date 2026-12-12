@@ -118,7 +118,7 @@ async function main() {
       encoding: 'utf8', env: { ...process.env, NATIVE_DIRFD_ADDON: addonPath }
     });
     assert.equal(child.status, 0, child.stderr);
-    assert.match(child.stdout, /reader-lease-active/);
+    assert.match(child.stdout, /verify-workspace-active/);
     const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
     const crashedLeases = await cleanupReaders.listAsync();
     assert.equal(crashedLeases.length, 1, 'process exit preserves its reader lease');
