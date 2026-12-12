@@ -260,7 +260,7 @@ class NativeReceiptArchive {
     for (let i = 0; i < manifest.segments.length; i++) {
       const sourceRef = manifest.segments[i];
       const targetName = 'backup-' + backupId + '-' + String(i).padStart(8, '0') + '.ndjson';
-      await copyVerifiedSegment(this.root, destinationRoot, sourceRef, targetName);
+      await copyVerifiedSegment(this.root, destinationRoot, sourceRef, targetName, this.fault, 'backup_segment');
       refs.push({ file: targetName, sha256: sourceRef.sha256 });
     }
     const backupManifest = manifest.version === 3
@@ -301,7 +301,7 @@ class NativeReceiptArchive {
           if (existingDigest !== ref.sha256) throw new Error('restore_segment_name_collision');
           continue;
         }
-        await copyVerifiedSegment(sourceRoot, this.root, ref, ref.file);
+        await copyVerifiedSegment(sourceRoot, this.root, ref, ref.file, this.fault, 'restore_segment');
       }
       // Manifest remains the final commit authority.
       await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false, this.fault, 'restore_manifest');
