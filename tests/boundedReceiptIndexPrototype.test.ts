@@ -597,3 +597,97 @@ test("BRI-15: conservative temporary-space budget rejects before creating unboun
     assert.equal((await readFile(path.join(f.dir, "receipts.jsonl"), "utf8")).split("\n").filter(Boolean).length, 2);
   } finally { await f.close(); }
 });
+
+
+// Opt-in qualification benchmark. It is deliberately excluded from the normal
+// test suite because the 1,000,000-row run is disk- and time-intensive.
+// Run: RECEIPT_INDEX_MEMORY_BENCHMARK=1 bunx tsx --test tests/boundedReceiptIndexPrototype.test.ts
+// Add 1m only after reviewing available disk/time: RECEIPT_INDEX_MEMORY_INCLUDE_1M=1
+test("BRI-MEM: opt-in RSS/heap benchmark streams synthetic archives without retaining expected rows", {
+  skip: process.env.RECEIPT_INDEX_MEMORY_BENCHMARK !== "1"
+}, async t => {
+  const counts = process.env.RECEIPT_INDEX_MEMORY_INCLUDE_1M === "1"
+    ? [10_000, 100_000, 1_000_000]
+    : [10_000, 100_000];
+  const sample = () => {
+    const m = process.memoryUsage();
+    return { rss: m.rss, heapUsed: m.heapUsed, external: m.external, arrayBuffers: m.arrayBuffers };
+  };
+  for (const count of counts) {
+    await t.test(String(count) + " receipts", async () => {
+      const f = await fixture({
+        chunkRecords: 128,
+        mergeFanIn: 8,
+        readChunkBytes: 64 * 1024,
+        maxRecordBytes: 4096,
+        maxJournalBytes: 1024 * 1024 * 1024,
+        maxIndexBytes: 128 * 1024 * 1024,
+        maxTemporaryBytes: 256 * 1024 * 1024
+      });
+      let peak = sample();
+      const capture = () => {
+        const now = sample();
+        peak = {
+          rss: Math.max(peak.rss, now.rss),
+          heapUsed: Math.max(peak.heapUsed, now.heapUsed),
+          external: Math.max(peak.external, now.external),
+          arrayBuffers: Math.max(peak.arrayBuffers, now.arrayBuffers)
+        };
+      };
+      const sampler = setInterval(capture, 20);
+      sampler.unref?.();
+      try {
+        const baseline = sample();
+        const journal = await open(path.join(f.dir, "receipts.jsonl"), "wx", 0o600);
+        try {
+          // Generate and write one receipt at a time. No expected-row array or
+          // transaction-ID Map is kept in memory.
+          for (let i = 0; i < count; i++) {
+            const id = "mem-" + String(i).padStart(8, "0");
+            const bytes = receiptLine(makeReceipt(id, i));
+            const written = await journal.write(bytes);
+            if (written.bytesWritten !== bytes.length) throw new Error("benchmark_journal_short_write");
+            if ((i & 1023) === 0) capture();
+          }
+          await journal.sync();
+        } finally { await journal.close(); }
+        capture();
+        const afterJournal = sample();
+        await f.index.compact();
+        capture();
+        const afterCompact = sample();
+        const selected = count - 1;
+        const expectedId = "mem-" + String(selected).padStart(8, "0");
+        const found = await f.index.lookup(expectedId);
+        assert.deepEqual(found, makeReceipt(expectedId, selected));
+        capture();
+        const afterLookup = sample();
+        const stats = f.index.stats();
+        assert.equal(stats.recordsIndexed, count);
+        assert.ok(stats.maxBufferedRecords <= 128);
+        assert.ok(stats.maxOpenRunReaders <= 8);
+        assert.ok(stats.maxRetainedRunPaths <= 8);
+        assert.ok(stats.maxReadChunkBytes <= 64 * 1024);
+        // Emit raw byte counts; no machine-specific pass/fail memory threshold
+        // is asserted until repeatable CI baselines have been collected.
+        process.stdout.write("[BRI-MEM] " + JSON.stringify({
+          records: count,
+          baseline,
+          afterJournal,
+          afterCompact,
+          afterLookup,
+          sampledPeak: peak,
+          structuralBounds: {
+            maxBufferedRecords: stats.maxBufferedRecords,
+            maxOpenRunReaders: stats.maxOpenRunReaders,
+            maxRetainedRunPaths: stats.maxRetainedRunPaths,
+            maxReadChunkBytes: stats.maxReadChunkBytes
+          }
+        }) + "\n");
+      } finally {
+        clearInterval(sampler);
+        await f.close();
+      }
+    });
+  }
+});
