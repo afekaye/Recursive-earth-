@@ -7,7 +7,8 @@ const CANDIDATE_PATTERNS = [
   /^backup-[A-Za-z0-9._-]+$/,
   /^compact-[A-Za-z0-9._-]+$/,
   /^\.stage-[A-Za-z0-9._-]+$/,
-  /^verify-run-[A-Za-z0-9._-]+\.tmp$/
+  /^verify-run-[A-Za-z0-9._-]+\.tmp$/,
+  /^\.verify-work-[a-f0-9-]{36}$/
 ];
 
 function isCandidate(name) {
