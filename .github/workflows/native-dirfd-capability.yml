@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           docker run -d --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw --name re-systemd-qualification recursive-earth-systemd-qualification
           docker exec re-systemd-qualification mkdir -p /workspace/tests/native /workspace/tests/helpers
-          for file in nativeArchiveService.cjs nativeReceiptArchive.cjs nativeArchiveQuarantineJournal.cjs; do
+          for file in nativeArchiveService.cjs nativeReceiptArchive.cjs nativeArchiveQuarantineJournal.cjs nativeReceiptExternalSort.cjs nativeReceiptOrphanRecovery.cjs; do
             docker cp "tests/helpers/$file" re-systemd-qualification:/workspace/tests/helpers/
           done
           for file in native_archive_service_fixture.cjs native_archive_service_client_test.cjs qualify_archive_service_systemd.sh native_dirfd_capability.c native_dirfd_capability_napi.c native_archive_acceptor_napi.c; do
