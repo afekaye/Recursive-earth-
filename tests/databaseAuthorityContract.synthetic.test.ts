@@ -46,6 +46,7 @@ type CommitEvent = {
   mutation: BusinessMutation;
   receipt: Receipt;
   audit: AuditRecord;
+  previous_digest: string;
   digest: string;
 };
 
@@ -59,6 +60,7 @@ type AuthorityState = {
 type Checkpoint = {
   sequence: number;
   snapshot: AuthorityState;
+  lastEventDigest: string;
   digest: string;
 };
 
@@ -97,6 +99,12 @@ function eventDigest(event: Omit<CommitEvent, 'digest'>): string {
   return hash(event);
 }
 
+const GENESIS_DIGEST = hash('RECURSIVE_EARTH_SYNTHETIC_AUDIT_GENESIS');
+
+function checkpointDigest(checkpoint: Omit<Checkpoint, 'digest'>): string {
+  return hash({ sequence: checkpoint.sequence, snapshot: checkpoint.snapshot, lastEventDigest: checkpoint.lastEventDigest });
+}
+
 class SyntheticDatabaseAuthority {
   private state: AuthorityState = {
     sequence: 0,
@@ -105,6 +113,7 @@ class SyntheticDatabaseAuthority {
     audit: [],
   };
   private commitLog: CommitEvent[] = [];
+  private lastEventDigest = GENESIS_DIGEST;
   private lock: Promise<void> = Promise.resolve();
 
   private async serialized<T>(work: () => T | Promise<T>): Promise<T> {
@@ -170,6 +179,7 @@ class SyntheticDatabaseAuthority {
         mutation: clone(mutation),
         receipt: clone(receipt),
         audit: clone(audit),
+        previous_digest: this.lastEventDigest,
       };
       const event: CommitEvent = { ...unsignedEvent, digest: eventDigest(unsignedEvent) };
       if (options.failAt === 'publish') throw new Error('INJECTED_PUBLISH_FAILURE');
@@ -177,6 +187,7 @@ class SyntheticDatabaseAuthority {
       // This assignment models one atomic database transaction commit.
       this.state = candidate;
       this.commitLog.push(event);
+      this.lastEventDigest = event.digest;
 
       if (options.loseAcknowledgement) throw new AmbiguousAcknowledgementError();
       return { status: 'committed', receipt: clone(receipt) };
@@ -189,7 +200,8 @@ class SyntheticDatabaseAuthority {
 
   checkpoint(): Checkpoint {
     const snapshot = this.snapshot();
-    return { sequence: snapshot.sequence, snapshot, digest: hash(snapshot) };
+    const unsigned = { sequence: snapshot.sequence, snapshot, lastEventDigest: this.lastEventDigest };
+    return { ...unsigned, digest: checkpointDigest(unsigned) };
   }
 
   authoritativeEventsAfter(sequence: number): CommitEvent[] {
@@ -202,23 +214,46 @@ class SyntheticDatabaseAuthority {
 }
 
 function rebuildLocalArchive(checkpoint: Checkpoint, events: CommitEvent[]): AuthorityState {
-  assert.equal(hash(checkpoint.snapshot), checkpoint.digest, 'checkpoint digest must verify');
+  assert.equal(checkpoint.sequence, checkpoint.snapshot.sequence, 'checkpoint sequence must match snapshot');
+  const { digest: checkpointHash, ...unsignedCheckpoint } = checkpoint;
+  assert.equal(checkpointDigest(unsignedCheckpoint), checkpointHash, 'checkpoint digest must verify');
   const rebuilt = clone(checkpoint.snapshot);
   const ordered = [...events];
+  let expectedSequence = checkpoint.sequence + 1;
+  let previousDigest = checkpoint.lastEventDigest;
 
   for (const event of ordered) {
-    if (event.sequence <= checkpoint.sequence) continue;
-    assert.equal(event.sequence, rebuilt.sequence + 1, 'authoritative commit sequence must be contiguous');
+    assert.equal(event.sequence, expectedSequence, 'authoritative commit sequence must be contiguous');
+    assert.equal(event.previous_digest, previousDigest, 'authoritative audit chain must be continuous');
     const { digest, ...unsigned } = event;
     assert.equal(eventDigest(unsigned), digest, 'commit event digest must verify');
-    assert.equal(event.receipt.transaction_id, event.transaction_id);
-    assert.equal(event.audit.transaction_id, event.transaction_id);
+    assert.equal(event.receipt.transaction_id, event.transaction_id, 'receipt transaction ID must match event');
+    assert.equal(event.receipt.actor_id, event.actor_id, 'receipt actor must match event');
+    assert.equal(event.receipt.fingerprint, event.fingerprint, 'receipt fingerprint must match event');
+    assert.equal(event.receipt.sequence, event.sequence, 'receipt sequence must match event');
+    assert.equal(event.receipt.status, 'committed', 'only committed receipts may be archived');
+    assert.deepEqual(event.receipt.result, event.mutation, 'receipt result must match business mutation');
+    assert.equal(event.audit.transaction_id, event.transaction_id, 'audit transaction ID must match event');
+    assert.equal(event.audit.actor_id, event.actor_id, 'audit actor must match event');
+    assert.equal(event.audit.sequence, event.sequence, 'audit sequence must match event');
     rebuilt.business.push(clone(event.mutation));
     rebuilt.receipts.push(clone(event.receipt));
     rebuilt.audit.push(clone(event.audit));
     rebuilt.sequence = event.sequence;
+    expectedSequence += 1;
+    previousDigest = event.digest;
   }
   return rebuilt;
+}
+
+function rebuildArchiveAtomically(current: AuthorityState, checkpoint: Checkpoint, events: CommitEvent[]): AuthorityState {
+  try { return rebuildLocalArchive(checkpoint, events); }
+  catch { return clone(current); }
+}
+
+function compactArchive(checkpoint: Checkpoint, events: CommitEvent[]): { checkpoint: Checkpoint; retainedEvents: CommitEvent[] } {
+  rebuildLocalArchive(checkpoint, events);
+  return { checkpoint: clone(checkpoint), retainedEvents: clone(events.filter((event) => event.sequence > checkpoint.sequence)) };
 }
 
 type OfflineReceipt = {
