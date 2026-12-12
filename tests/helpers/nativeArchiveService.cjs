@@ -84,6 +84,7 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
 
   let resources;
   let activeConnections = 0;
+  const seenRequestIds = new Set();
   const server = net.createServer({ pauseOnConnect: true }, socket => {
     activeConnections++;
     if (activeConnections > MAX_CONNECTIONS) {
@@ -91,13 +92,14 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
       socket.destroy();
       return;
     }
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
+    let requestHandled = false;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
       activeConnections--;
     };
-    socket.once('close', finish);
+    socket.once('close', release);
     socket.setTimeout(3000, () => socket.destroy());
     try {
       const credentials = peercred.peerCredentials(peerFd(socket));
@@ -113,34 +115,39 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
 
     let bytes = Buffer.alloc(0);
     socket.on('data', async chunk => {
-      if (settled) return;
+      if (requestHandled) return;
       bytes = Buffer.concat([bytes, chunk]);
       if (bytes.length > MAX_REQUEST_BYTES) {
         safeResponse(socket, { ok: false, error: 'request_too_large' });
-        finish();
+        requestHandled = true;
         socket.destroy();
         return;
       }
       const newline = bytes.indexOf(0x0a);
       if (newline < 0) return;
       if (newline !== bytes.length - 1) {
+        requestHandled = true;
         safeResponse(socket, { ok: false, error: 'trailing_request_data' });
-        finish();
         return;
       }
-      finish();
-      let request;
-      try { request = JSON.parse(bytes.subarray(0, newline).toString('utf8')); }
-      catch {
-        safeResponse(socket, { ok: false, error: 'invalid_request' });
-        return;
-      }
-      if (!request || Array.isArray(request) || Object.keys(request).length !== 2 ||
-          request.version !== 1 || typeof request.id !== 'string' ||
-          !/^[a-f0-9-]{36}$/.test(request.id) || typeof request.op !== 'string') {
+      requestHandled = true;
+      // Canonical fixed-field framing rejects duplicate JSON keys, unknown
+      // fields, alternate encodings and trailing data before parsing.
+      const match = bytes.subarray(0, newline).toString('utf8').match(/^\\{\"version\":1,\"id\":\"([a-f0-9-]{36})\",\"op\":\"(health|verify)\"\\}$/);
+      if (!match) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
         return;
       }
+      const request = { version: 1, id: match[1], op: match[2] };
+      if (seenRequestIds.has(request.id)) {
+        safeResponse(socket, { ok: false, error: 'replayed_request_id' });
+        return;
+      }
+      if (seenRequestIds.size >= 8192) {
+        safeResponse(socket, { ok: false, error: 'request_id_window_full' });
+        return;
+      }
+      seenRequestIds.add(request.id);
       if (request.op === 'health') {
         safeResponse(socket, {
           ok: true, id: request.id, ready: true,
