@@ -2444,11 +2444,11 @@ test("BACKUP-PIN-API-01: pinned backup APIs reject path strings, forged objects 
   const archive = new SyntheticReceiptArchive(root);
   try {
     await assert.rejects(
-      archive.exportBackupPinned(root),
+      archive.exportBackupPinned(root as unknown as { path: string }),
       /backup_destination_capability_required/
     );
     await assert.rejects(
-      archive.restoreBackupPinned(root),
+      archive.restoreBackupPinned(root as unknown as { path: string }),
       /backup_source_capability_required/
     );
     await assert.rejects(
