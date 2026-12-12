@@ -133,6 +133,21 @@ class SyntheticDatabaseAuthority {
     options: { failAt?: 'business' | 'receipt' | 'audit' | 'publish'; loseAcknowledgement?: boolean } = {},
   ): Promise<{ status: 'committed' | 'already_committed'; receipt: Receipt }> {
     return this.serialized(() => {
+      if (!request || typeof request.transaction_id !== 'string' || !request.transaction_id.trim()) {
+        throw new Error('INVALID_TRANSACTION_ID');
+      }
+      if (typeof request.actor_id !== 'string' || !request.actor_id.trim()) {
+        throw new Error('INVALID_ACTOR_ID');
+      }
+      if (!request.mutation || typeof request.mutation !== 'object' ||
+          typeof request.mutation.id !== 'string' || !request.mutation.id.trim() ||
+          typeof request.mutation.actor_id !== 'string' ||
+          request.mutation.actor_id !== request.actor_id ||
+          !Number.isFinite(request.mutation.amount) ||
+          typeof request.mutation.description !== 'string' || !request.mutation.description.trim()) {
+        throw new Error('INVALID_BUSINESS_MUTATION');
+      }
+
       const requestFingerprint = fingerprint(request);
       const prior = this.state.receipts.find((entry) => entry.transaction_id === request.transaction_id);
       if (prior) {
@@ -713,4 +728,46 @@ test('DA-014: every interrupted reconstruction prefix preserves the prior archiv
 
   const completed = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream, db.snapshot().sequence);
   assert.deepEqual(completed, db.snapshot(), 'complete validated stream may be atomically published');
+});
+
+test('DA-015: transaction and business actor identities are validated before any candidate state is published', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const valid = requestFor('identity-guard-valid');
+
+  const invalidRequests: Array<[string, CommitRequest]> = [
+    ['empty transaction identity', { ...valid, transaction_id: '   ' }],
+    ['empty request actor', { ...valid, actor_id: '   ' }],
+    ['mismatched business actor', { ...valid, mutation: { ...valid.mutation, actor_id: 'actor-B' } }],
+    ['empty business identity', { ...valid, mutation: { ...valid.mutation, id: ' ' } }],
+    ['non-finite amount', { ...valid, mutation: { ...valid.mutation, amount: Number.NaN } }],
+    ['empty description', { ...valid, mutation: { ...valid.mutation, description: ' ' } }],
+  ];
+
+  for (const [label, request] of invalidRequests) {
+    await assert.rejects(db.commit(request), /INVALID_/ , label);
+    assert.deepEqual(
+      db.snapshot(),
+      { sequence: 0, business: [], receipts: [], audit: [] },
+      `invalid request (${label}) must not publish business, receipt, or audit state`,
+    );
+    assert.deepEqual(db.authoritativeEventsAfter(0), [], `invalid request (${label}) must not append a commit event`);
+  }
+});
+
+test('DA-016: a failed serialized commit releases the queue for a later valid transaction', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const failedRequest = requestFor('lock-release-failed');
+  const nextRequest = requestFor('lock-release-next');
+
+  const failed = db.commit(failedRequest, { failAt: 'audit' });
+  const following = db.commit(nextRequest);
+
+  await assert.rejects(failed, /INJECTED_AUDIT_FAILURE/);
+  const committed = await following;
+
+  assert.equal(committed.status, 'committed');
+  assert.equal(db.snapshot().sequence, 1);
+  assert.deepEqual(db.snapshot().business, [nextRequest.mutation]);
+  assert.deepEqual(db.snapshot().receipts.map((item) => item.transaction_id), [nextRequest.transaction_id]);
+  assert.deepEqual(db.snapshot().audit.map((item) => item.transaction_id), [nextRequest.transaction_id]);
 });
