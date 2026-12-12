@@ -99,34 +99,49 @@ async function mergeRuns(root, leftName, rightName) {
 
 async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
   let rows = [], bytes = 0;
-  const runs = new Set();
+  const ownedRuns = new Set();
+  const levels = [];
+  async function addRun(initialName) {
+    let name = initialName;
+    ownedRuns.add(name);
+    let level = 0;
+    while (levels[level]) {
+      const left = levels[level];
+      levels[level] = undefined;
+      const merged = await mergeRuns(root, left, name);
+      ownedRuns.add(merged);
+      await root.unlinkAsync(left); ownedRuns.delete(left);
+      await root.unlinkAsync(name); ownedRuns.delete(name);
+      name = merged;
+      level++;
+    }
+    levels[level] = name;
+  }
   try {
     for await (const receipt of iterateReceipts()) {
       const pair = [receipt.txId, identityOf(receipt)];
       const size = Buffer.byteLength(JSON.stringify(pair)) + 1;
       if (rows.length && (rows.length >= RUN_RECORD_LIMIT || bytes + size > RUN_BYTE_LIMIT)) {
-        runs.add(await createRun(root, rows)); rows = []; bytes = 0;
+        await addRun(await createRun(root, rows)); rows = []; bytes = 0;
       }
       rows.push(pair); bytes += size;
     }
-    if (rows.length) runs.add(await createRun(root, rows));
-    let active = [...runs];
-    while (active.length > 1) {
-      const next = [];
-      for (let i = 0; i < active.length; i += 2) {
-        if (i + 1 === active.length) { next.push(active[i]); continue; }
-        const merged = await mergeRuns(root, active[i], active[i + 1]);
-        runs.add(merged);
-        await root.unlinkAsync(active[i]);
-        await root.unlinkAsync(active[i + 1]);
-        runs.delete(active[i]); runs.delete(active[i + 1]);
-        next.push(merged);
-      }
-      active = next;
+    if (rows.length) await addRun(await createRun(root, rows));
+
+    // Binary-level merging bounds in-memory run metadata to O(log(number of runs)).
+    let finalName;
+    for (const name of levels) {
+      if (!name) continue;
+      if (!finalName) { finalName = name; continue; }
+      const merged = await mergeRuns(root, finalName, name);
+      ownedRuns.add(merged);
+      await root.unlinkAsync(finalName); ownedRuns.delete(finalName);
+      await root.unlinkAsync(name); ownedRuns.delete(name);
+      finalName = merged;
     }
-    if (active.length) {
+    if (finalName) {
       let prior;
-      for await (const pair of readRun(root, active[0])) {
+      for await (const pair of readRun(root, finalName)) {
         if (prior && prior[0] === pair[0]) {
           if (prior[1] !== pair[1]) throw new Error('duplicate_id_identity_conflict');
           throw new Error('duplicate_id');
@@ -135,7 +150,7 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
       }
     }
   } finally {
-    for (const name of runs) { try { await root.unlinkAsync(name); } catch {} }
+    for (const name of ownedRuns) { try { await root.unlinkAsync(name); } catch {} }
   }
 }
 module.exports = { verifyUniqueTransactionIds };
