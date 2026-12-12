@@ -78,7 +78,7 @@ class BoundedStreamingArchive {
     rows.sort((a,b) => a.txId < b.txId ? -1 : a.txId > b.txId ? 1 : 0);
     const h = await open(file, "wx", 0o600);
     try {
-      for (const row of rows) await h.write(line(row.receipt));
+      for (const row of rows) await h.writeFile(line(row.receipt));
       await h.sync();
     } finally { await h.close(); }
     this.options.fault?.("afterRunFlush");
@@ -100,7 +100,7 @@ class BoundedStreamingArchive {
         previous = row.txId; count++;
         if (out) {
           const bytes = line(row.receipt);
-          await out.write(bytes);
+          await out.writeFile(bytes);
           this.options.fault?.("duringFinalWrite");
         }
         current[selected] = await iterators[selected].next();
@@ -253,6 +253,17 @@ test("BRSA-05: manifest publication failure preserves prior committed generation
   try {
     await writeFile(f.source,line(receipt("one")));
     await assert.rejects(f.archive.compact(f.source),/manifest_publish_failed/);
+    assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
+  } finally { await f.close(); }
+});
+
+test("BRSA-06: oversized and truncated records fail closed without publishing", async () => {
+  const f=await fixture({maxLineBytes:256,readBytes:31});
+  try {
+    await writeFile(f.source,Buffer.alloc(300,65));
+    await assert.rejects(f.archive.verify(f.source),/archive_record_oversized/);
+    await writeFile(f.source,Buffer.from("{\\"txId\\":\\"truncated\\""));
+    await assert.rejects(f.archive.compact(f.source),/archive_receipt_invalid|archive_record_invalid_json/);
     assert.equal(JSON.parse(await readFile(path.join(f.dir,"manifest.json"),"utf8")).generation,0);
   } finally { await f.close(); }
 });
