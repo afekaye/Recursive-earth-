@@ -385,3 +385,14 @@ Independent review of PR #158 found its direct Supabase JWT fallback still used 
 - PR #193: queued; pending.
 
 All four remain Draft/open/unmerged. CI evidence is branch evidence only; no production integration, deployment, database mutation, or protected-data change is implied.
+
+## 18. PR #193 CI failure analysis and correction — 12 December 2026, 16:15 WAT
+
+The first exact-head CI run for PR #193 (`48996149845`, run #1504) failed. The failure was traced to an existing hardening test that still imported the removed `getSupabaseSessionRevocationId` helper from `server/security.ts`. The new implementation moved revocation identity to the stable Auth UUID + verified Supabase `session_id` helper in `server/supabaseSync.ts`.
+
+- Updated `ws1_ws2_hardening.test.ts` to import `createSupabaseSessionId` and test that refreshes in one session share a key while different sessions/users do not.
+- The first failed run's application build passed; TypeScript validation and test execution failed on the stale import. The new direct-auth tests themselves passed before the legacy test module failed to load.
+- Corrected head: `b640b50aa1d1fc3c5d81d7b13bd33e42b0495ce8`.
+- Exact-head Actions for the corrected SHA have not yet been returned; do not claim the correction is verified until a fresh run passes.
+
+This is an example of why the integration lane checks the complete combined test suite rather than relying only on the newly added test file.
