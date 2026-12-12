@@ -2,7 +2,7 @@
 
 /*
  * Linux-only, test/development archive broker. It is intentionally limited to
- * health + read-only verify. Quarantine/cleanup and restore-commit are absent.
+ * health only. Archive verification and journal replay happen before readiness; all client mutations are absent.
  * The archive root is configuration owned by the service manager, never IPC.
  */
 const fs = require('node:fs');
@@ -141,7 +141,7 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
       requestHandled = true;
       // Canonical fixed-field framing rejects duplicate JSON keys, unknown
       // fields, alternate encodings and trailing data before parsing.
-      const match = bytes.subarray(0, newline).toString("utf8").match(/^\{"version":1,"id":"([a-f0-9-]{36})","op":"(health|verify)"\}$/);
+      const match = bytes.subarray(0, newline).toString("utf8").match(/^\{"version":1,"id":"([a-f0-9-]{36})","op":"(health)"\}$/);
       if (!match) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
         return;
@@ -163,18 +163,6 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
           recovery: resources.state.status,
           cleanupEnabled: false
         });
-        return;
-      }
-      if (request.op === 'verify' && !resources.readOnly) {
-        try {
-          const verified = await resources.archive.verify();
-          safeResponse(socket, {
-            ok: true, id: request.id, generation: verified.generation,
-            segmentCount: verified.segments.length, cleanupEnabled: false
-          });
-        } catch {
-          safeResponse(socket, { ok: false, id: request.id, error: 'archive_verification_failed' });
-        }
         return;
       }
       safeResponse(socket, { ok: false, id: request.id, error: 'operation_not_available' });
