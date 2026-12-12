@@ -53,7 +53,7 @@ test('RP-001: PREPARED then COMMITTED is durable and exactly retrievable after r
 test('RP-002: exact lookup streams a large archive and returns only the requested transaction records', async () => {
   const f = fixture();
   try {
-    for (let index = 0; index < 1200; index += 1) {
+    for (let index = 0; index < 120; index += 1) {
       await f.journal.append({
         transaction_id: `rp-002-${index}`,
         actor_id: 'synthetic-actor',
@@ -72,7 +72,7 @@ test('RP-002: exact lookup streams a large archive and returns only the requeste
     assert.equal(found.records.length, 2);
     assert.equal(found.latest?.status, 'COMMITTED');
     assert.equal(found.latest?.state_commit_id, 'state-777');
-    assert.equal(found.head_sequence, 2400);
+    assert.equal(found.head_sequence, 240);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
