@@ -178,6 +178,31 @@ static napi_value dir_publish(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value dir_publish_between(napi_env env, napi_callback_info info) {
+  size_t argc = 4; napi_value argv[4], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *source = NULL, *target_dir = NULL;
+  napi_unwrap(env, self, (void **)&source);
+  if (argc < 3 || !source) {
+    napi_throw_type_error(env, "ERR_ARGUMENTS", "publishBetween requires staged name, target directory capability, and target name.");
+    return NULL;
+  }
+  napi_unwrap(env, argv[1], (void **)&target_dir);
+  if (!target_dir) {
+    napi_throw_type_error(env, "ERR_ARGUMENTS", "publishBetween requires a native target directory capability.");
+    return NULL;
+  }
+  char *staged = NULL, *target = NULL;
+  int rc = get_string(env, argv[0], &staged);
+  if (!rc) rc = get_string(env, argv[2], &target);
+  bool no_replace = true;
+  if (argc > 3 && napi_get_value_bool(env, argv[3], &no_replace) != napi_ok) rc = EINVAL;
+  if (!rc) rc = re_dir_publish_between(source, staged, target_dir, target, no_replace ? 1 : 0);
+  free(staged); free(target);
+  if (rc) return throw_errno(env, rc, "publishBetween");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 static napi_value dir_list(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -610,6 +635,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
     {"openReadAsync", 0, dir_open_read_async, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
+    {"publishBetween", 0, dir_publish_between, 0, 0, 0, napi_default, 0},
     {"publishAsync", 0, dir_publish_async, 0, 0, 0, napi_default, 0},
     {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
     {"rmdir", 0, dir_rmdir, 0, 0, 0, napi_default, 0},
