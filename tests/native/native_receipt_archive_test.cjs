@@ -12,8 +12,9 @@ async function main() {
   const rootPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-receipt-'));
   const backupPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-backup-'));
   const restorePath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-restore-'));
-  for (const dir of [rootPath, backupPath, restorePath]) fs.chmodSync(dir, 0o700);
-  let archive, backup, restored;
+  const faultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-fault-'));
+  for (const dir of [rootPath, backupPath, restorePath, faultPath]) fs.chmodSync(dir, 0o700);
+  let archive, backup, restored, faultArchive;
   try {
     archive = await NativeReceiptArchive.open(native, rootPath);
     const initial = Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] }));
@@ -69,6 +70,21 @@ async function main() {
     assert.equal((await restored.verify()).segments.length, 4);
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
 
+    faultArchive = await NativeReceiptArchive.open(native, faultPath, { fault(point) {
+      if (point === 'after_manifest_publish_before_directory_sync' && this.failOnce !== false) {
+        this.failOnce = false;
+        throw new Error('injected_directory_sync_failure');
+      }
+    } });
+    await publishBytes(faultArchive.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
+    const uncertain = { ...receipt, txId: 'native-uncertain', baseRevision: 11, outcome: 'revision-12' };
+    await assert.rejects(() => faultArchive.append(uncertain), /injected_directory_sync_failure/);
+    // The rename may have published the authoritative manifest before sync failed.
+    // Retrying must reconcile by reading the manifest, not publish a duplicate receipt.
+    assert.equal(await faultArchive.append(uncertain), 'replayed');
+    assert.equal((await faultArchive.verify()).generation, 1);
+    assert.ok(!(await faultArchive.root.listAsync()).includes('.receipt-writer.lock'));
+
     const compacted = await archive.compact();
     assert.equal(compacted.generation, 5);
     assert.equal(compacted.baseSegmentCount, compacted.segments.length);
@@ -83,10 +99,11 @@ async function main() {
     fs.writeFileSync(target, Buffer.concat([bytes, Buffer.from('tamper')]));
     await assert.rejects(() => archive.verify(), /segment_digest_mismatch/);
   } finally {
+    if (faultArchive) { try { await faultArchive.close(); } catch {} }
     if (restored) { try { await restored.close(); } catch {} }
     if (backup) { try { await backup.close(); } catch {} }
     if (archive) { try { await archive.close(); } catch {} }
-    for (const dir of [rootPath, backupPath, restorePath]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of [rootPath, backupPath, restorePath, faultPath]) fs.rmSync(dir, { recursive: true, force: true });
   }
   process.stdout.write('PASS: native descriptor archive append/verify/replay/conflict, cross-capability writer lock, backup/restore, compaction and digest rejection\n');
 }
