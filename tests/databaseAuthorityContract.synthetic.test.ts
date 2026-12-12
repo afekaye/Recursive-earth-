@@ -690,7 +690,13 @@ test('DA-014: every interrupted reconstruction prefix preserves the prior archiv
     audit: [],
   };
 
-  for (let cut = 0; cut < completeStream.length; cut += 1) {
+  // A verified checkpoint with no tail is itself a complete recovery point.
+  const checkpointOnly = rebuildArchiveAtomically(lastKnownGood, checkpoint, []);
+  assert.deepEqual(checkpointOnly, checkpoint.snapshot);
+
+  // Every non-empty but incomplete tail must fail closed and preserve the
+  // previously published archive rather than publish a partial replay.
+  for (let cut = 1; cut < completeStream.length; cut += 1) {
     const interrupted = rebuildArchiveAtomically(lastKnownGood, checkpoint, completeStream.slice(0, cut));
     assert.deepEqual(interrupted, lastKnownGood, `crash after ${cut} events must not publish a partial archive`);
   }
