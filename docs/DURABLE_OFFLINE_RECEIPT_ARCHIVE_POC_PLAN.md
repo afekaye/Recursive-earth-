@@ -4,6 +4,22 @@ Status: design checkpoint only; not production integration.
 Parent: PR #156, head `a5c571d0fa4ac76e54875fe5ef20cfe9b8d82db7`.
 Scope: synthetic archive protocol and failure-injection qualification. No live store, queue, RECOIN ledger, database, Supabase, backup, permission, protected root, or descendant is modified.
 
+## 0A. Current isolated prototype status — 2026-12-12
+
+The test-only adapter has moved to manifest format version 2 and newline-delimited JSON (NDJSON) immutable receipt segments.
+
+- Segment verification, historical lookup, backup export/restore copying, and compaction process stream chunks/records rather than materializing the complete receipt archive.
+- A single receipt record is capped at 64 KiB; the manifest is capped at 64 KiB and at eight referenced segments.
+- The adapter automatically streams compaction when the segment-reference threshold is reached. The old segment files remain untouched; only the newly published manifest determines the committed set.
+- The LRU cache remains bounded by both entry count and bytes.
+- Exact duplicate detection uses bounded-memory rescanning rather than a resident all-history ID map. This trades CPU time for memory: worst-case duplicate verification is quadratic in receipt count. A production design should use a qualified disk-backed index or another bounded-memory exact index.
+- RAR-23 has a synthetic transaction-envelope test only. It is not evidence that the production store commits mutation, receipt, revision, and sync-outbox intent atomically.
+- Two additional restore tests inject failure before imported-segment flush and before manifest rename.
+
+Latest exact-head verification: commit `a1c36cf6a6c07915c97e90322aa5b0b2de7bc587`, GitHub Actions run [#48964761243](https://github.com/afekaye/Recursive-earth-/actions/runs/48964761243): 244 tests passed, 0 failed, 0 skipped; all four CI jobs passed.
+
+This remains a Linux-CI synthetic prototype. Cross-process writer fencing, authenticated anti-rollback anchors, full restore-boundary coverage, Windows/Android filesystem qualification, and production integration remain open.
+
 ## 1. Problem and invariants
 
 The durable `offline_tx_receipts` map in PR #156 fixes replay after eviction from the 2,000-ID hot window, but it is still embedded in the main JSON state and grows without bound. The archive must bound resident memory without forgetting transaction identities.
