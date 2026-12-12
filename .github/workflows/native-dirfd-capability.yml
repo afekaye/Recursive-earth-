@@ -54,6 +54,7 @@ jobs:
           for _ in $(seq 1 15); do
             running="$(docker inspect -f '{{.State.Running}}' re-systemd-qualification 2>/dev/null || true)"
             if [ "$running" != true ]; then
+              docker inspect -f "exit={{.State.ExitCode}} error={{.State.Error}} oom={{.State.OOMKilled}}" re-systemd-qualification
               docker logs re-systemd-qualification
               exit 1
             fi
