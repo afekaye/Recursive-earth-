@@ -80,12 +80,13 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
       }
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
+      // Ignore only known unsupported directory-sync errors. EBADF and EISDIR
+      // can indicate descriptor misuse or an unexpected filesystem condition;
+      // treating them as unsupported would silently weaken durability.
       const unsupportedDirectorySyncCodes = new Set([
         'EINVAL',
         'ENOTSUP',
         'EOPNOTSUPP',
-        'EBADF',
-        'EISDIR',
       ]);
       if (!unsupportedDirectorySyncCodes.has(code || '')) {
         throw new Error(
