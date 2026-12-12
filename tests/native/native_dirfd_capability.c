@@ -301,6 +301,15 @@ int re_dir_unlink(re_dir *dir, const char *name) {
   return rc;
 }
 
+int re_dir_rmdir(re_dir *dir, const char *name) {
+  if (!valid_name(name)) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+  dir_release(dir);
+  return rc;
+}
+
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);
   if (rc) return rc;
