@@ -10,7 +10,7 @@ import {
   verifyAndAdvanceAnchor
 } from "./helpers/receiptIntegrityAnchor.mjs";
 
-const digest = value => createHash("sha256").update(value).digest("hex");
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "re-receipt-anchor-"));
   const archiveDir = path.join(root, "archive");
@@ -19,7 +19,7 @@ async function fixture() {
   await initializeExternalAnchor(trustDir, randomBytes(32), genesisDigest);
   return { root, archiveDir, trustDir, genesisDigest };
 }
-const payload = (generation, marker) => ({ generation, entries: [marker] });
+const payload = (generation: number, marker: string) => ({ generation, entries: [marker] });
 
 test("external monotonic anchor accepts a signed next generation and survives verifier restart", async () => {
   const f = await fixture();
