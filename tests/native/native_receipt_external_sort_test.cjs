@@ -52,13 +52,20 @@ async function main() {
       committedAt: '2026-12-12T00:00:00.000Z', outcome: 'revision-8'
     };
     const duplicateB = { ...duplicateA, outcome: 'revision-9' };
-    const duplicateRefs = [];
-    for (const [index, receipt] of [duplicateA, duplicateB].entries()) {
-      const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
-      const file = 'duplicate-' + index + '.ndjson';
+    const fillerRows = Array.from({ length: 4095 }, (_, index) => ({
+      txId: 'filler-' + String(index).padStart(5, '0'), actorId: 'owner-1',
+      fingerprint: 'filler-fp-' + index, endpoint: '/api/offline/sync', method: 'POST',
+      baseRevision: index, committedAt: '2026-12-12T00:00:00.000Z', outcome: 'filler'
+    }));
+    async function fixtureSegment(file, receipts) {
+      const bytes = Buffer.from(receipts.map(receipt => JSON.stringify(receipt)).join('\\n') + '\\n');
       await publishBytes(archive.root, file, bytes, true);
-      duplicateRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
+      return { file, sha256: createHash('sha256').update(bytes).digest('hex') };
     }
+    const duplicateRefs = [
+      await fixtureSegment('duplicate-first-run.ndjson', [...fillerRows, duplicateA]),
+      await fixtureSegment('duplicate-second-run.ndjson', [duplicateB])
+    ];
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
       version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
     })), false);
@@ -67,13 +74,10 @@ async function main() {
       'duplicate rejection removes its own completed sort runs');
 
     const conflict = { ...duplicateA, actorId: 'different-owner' };
-    const conflictRefs = [];
-    for (const [index, receipt] of [duplicateA, conflict].entries()) {
-      const bytes = Buffer.from(JSON.stringify(receipt) + '\n');
-      const file = 'conflict-' + index + '.ndjson';
-      await publishBytes(archive.root, file, bytes, true);
-      conflictRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
-    }
+    const conflictRefs = [
+      await fixtureSegment('conflict-first-run.ndjson', [...fillerRows, duplicateA]),
+      await fixtureSegment('conflict-second-run.ndjson', [conflict])
+    ];
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
       version: 3, generation: refs.length + 2, segments: conflictRefs, baseSegmentCount: 0
     })), false);
