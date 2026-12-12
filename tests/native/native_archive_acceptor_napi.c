@@ -95,7 +95,7 @@ static napi_value create_listener(napi_env env, napi_callback_info info) {
   if (bind(fd, (struct sockaddr *)&address, address_len) != 0) {
     int error = errno; close(fd); close(parent_fd); return throw_errno(env, error, "bind");
   }
-  struct stat before, after;
+  struct stat before = {0}, after = {0};
   if (fstatat(parent_fd, base, &before, AT_SYMLINK_NOFOLLOW) != 0 ||
       !S_ISSOCK(before.st_mode) || before.st_uid != geteuid() ||
       fchownat(parent_fd, base, (uid_t)-1, (gid_t)gid, AT_SYMLINK_NOFOLLOW) != 0 ||
@@ -107,7 +107,7 @@ static napi_value create_listener(napi_env env, napi_callback_info info) {
       listen(fd, 64) != 0) {
     int error = errno ? errno : ESTALE;
     if (fstatat(parent_fd, base, &after, AT_SYMLINK_NOFOLLOW) == 0 &&
-        S_ISSOCK(after.st_mode) && before.st_dev == after.st_dev && before.st_ino == after.st_ino)
+        before.st_ino != 0 && S_ISSOCK(after.st_mode) && before.st_dev == after.st_dev && before.st_ino == after.st_ino)
       unlinkat(parent_fd, base, 0);
     close(fd); close(parent_fd);
     return throw_errno(env, error, "configure_listener");
