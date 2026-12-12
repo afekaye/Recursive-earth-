@@ -34,6 +34,13 @@ const MAX_RECEIPT_RECORD_BYTES = 64 * 1024;
 const identity = (r: Receipt) => digest(JSON.stringify([
   r.actorId, r.fingerprint, r.endpoint, r.method, r.baseRevision
 ]));
+const RECEIPT_KEYS = ["txId", "actorId", "fingerprint", "endpoint", "method", "baseRevision", "committedAt", "outcome"];
+const hasExactKeys = (value: unknown, expected: readonly string[]): value is Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length === expected.length &&
+    expected.every(key => Object.prototype.hasOwnProperty.call(value, key));
+};
 
 class ReceiptConflict extends Error {
   constructor() { super("conflict_review"); }
@@ -70,13 +77,32 @@ class SyntheticReceiptArchive {
       if (error instanceof ArchiveIntegrityError) throw error;
       throw new ArchiveIntegrityError("manifest_missing_or_unreadable");
     }
-    let manifest: Manifest;
-    try { manifest = JSON.parse(raw) as Manifest; }
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw) as unknown; }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
+    if (!hasExactKeys(parsed, ["version", "generation", "segments"])) {
+      throw new ArchiveIntegrityError("manifest_invalid_shape");
+    }
+    const manifest = parsed as unknown as Manifest;
     if (manifest.version !== 2 || !Number.isSafeInteger(manifest.generation) ||
         manifest.generation < 0 || !Array.isArray(manifest.segments) ||
         manifest.segments.length > MAX_SEGMENTS_BEFORE_COMPACTION) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
+    }
+    const names = new Set<string>();
+    for (const candidate of manifest.segments as unknown[]) {
+      if (!hasExactKeys(candidate, ["file", "sha256"])) {
+        throw new ArchiveIntegrityError("manifest_invalid_segment_reference");
+      }
+      const ref = candidate as unknown as SegmentRef;
+      if (typeof ref.file !== "string" ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/.test(ref.file) ||
+          path.basename(ref.file) !== ref.file ||
+          typeof ref.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(ref.sha256) ||
+          names.has(ref.file)) {
+        throw new ArchiveIntegrityError("manifest_invalid_segment_reference");
+      }
+      names.add(ref.file);
     }
     return manifest;
   }
@@ -89,13 +115,23 @@ class SyntheticReceiptArchive {
     const parseRecord = (bytes: Buffer): Receipt => {
       if (bytes.length > MAX_RECEIPT_RECORD_BYTES) throw new ArchiveIntegrityError("segment_record_too_large");
       if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
-      let row: Receipt;
-      try { row = JSON.parse(bytes.toString("utf8")) as Receipt; }
+      let parsed: unknown;
+      try { parsed = JSON.parse(bytes.toString("utf8")) as unknown; }
       catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
-      if (!row || typeof row.txId !== "string" || !row.txId ||
-          typeof row.actorId !== "string" || typeof row.fingerprint !== "string" ||
-          typeof row.endpoint !== "string" || typeof row.method !== "string" ||
-          !Number.isSafeInteger(row.baseRevision)) {
+      if (!hasExactKeys(parsed, RECEIPT_KEYS)) {
+        throw new ArchiveIntegrityError("segment_invalid_record");
+      }
+      const row = parsed as unknown as Receipt;
+      if (typeof row.txId !== "string" || !row.txId ||
+          typeof row.actorId !== "string" || !row.actorId ||
+          typeof row.fingerprint !== "string" || !row.fingerprint ||
+          typeof row.endpoint !== "string" || !row.endpoint ||
+          typeof row.method !== "string" || !row.method ||
+          !Number.isSafeInteger(row.baseRevision) || row.baseRevision < 0 ||
+          typeof row.committedAt !== "string" ||
+          !Number.isFinite(Date.parse(row.committedAt)) ||
+          new Date(row.committedAt).toISOString() !== row.committedAt ||
+          typeof row.outcome !== "string" || !row.outcome) {
         throw new ArchiveIntegrityError("segment_invalid_record");
       }
       return row;
@@ -189,7 +225,6 @@ class SyntheticReceiptArchive {
     const manifest = await this.loadManifest();
     for (let segmentIndex = 0; segmentIndex < manifest.segments.length; segmentIndex++) {
       const ref = manifest.segments[segmentIndex];
-      if (!ref.file || path.basename(ref.file) !== ref.file) throw new ArchiveIntegrityError("invalid_segment_path");
       let rowIndex = 0;
       for await (const row of this.iterateSegment(ref)) {
         const prior = await this.findEarlier(row.txId, manifest.segments, segmentIndex, ref, rowIndex);
@@ -961,5 +996,55 @@ test("mutating a returned receipt cannot mutate the internal cache", async () =>
     assert.ok(first);
     first.outcome = "caller-mutated";
     assert.deepEqual(await f.archive.lookup(receipt.txId), receipt);
+  } finally { await f.close(); }
+});
+
+
+test("manifest rejects null segment references and malformed digests with typed integrity errors", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 1, segments: [null]
+    }));
+    await assert.rejects(f.archive.verify(), /manifest_invalid_segment_reference/);
+    await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+      version: 2, generation: 1, segments: [{ file: "segment-a.ndjson", sha256: "not-a-digest" }]
+    }));
+    await assert.rejects(f.archive.verify(), /manifest_invalid_segment_reference/);
+  } finally { await f.close(); }
+});
+
+test("receipt schema rejects negative revisions, invalid timestamps, and unknown fields", async () => {
+  const f = await fixture();
+  try {
+    const invalidRows = [
+      { ...makeReceipt("schema-negative"), baseRevision: -1 },
+      { ...makeReceipt("schema-time"), committedAt: "yesterday" },
+      { ...makeReceipt("schema-extra"), unexpected: true }
+    ];
+    for (let index = 0; index < invalidRows.length; index++) {
+      const bytes = Buffer.from(JSON.stringify(invalidRows[index]) + "\n");
+      const file = `schema-invalid-${index}.ndjson`;
+      await writeFile(path.join(f.dir, file), bytes);
+      await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+        version: 2, generation: index + 1, segments: [{ file, sha256: digest(bytes) }]
+      }));
+      await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_record/);
+    }
+  } finally { await f.close(); }
+});
+
+test("receipt schema rejects null and array records as typed integrity failures", async () => {
+  const f = await fixture();
+  try {
+    for (const [index, row] of [null, []].entries()) {
+      const bytes = Buffer.from(JSON.stringify(row) + "\n");
+      const file = `schema-nonobject-${index}.ndjson`;
+      await writeFile(path.join(f.dir, file), bytes);
+      await writeFile(path.join(f.dir, "manifest.json"), JSON.stringify({
+        version: 2, generation: index + 1, segments: [{ file, sha256: digest(bytes) }]
+      }));
+      await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_invalid_record/);
+    }
   } finally { await f.close(); }
 });
