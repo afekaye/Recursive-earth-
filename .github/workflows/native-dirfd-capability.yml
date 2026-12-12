@@ -21,7 +21,7 @@ jobs:
       - name: Exercise descriptor-relative lifecycle and failure boundaries
         run: /tmp/native_dirfd_capability_test
       - name: Compile deterministic syscall fault-injection harness
-        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_syscall_fault_test.c -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=fsync -Wl,--wrap=close -Wl,--wrap=syscall -Wl,--wrap=unlinkat -Wl,--wrap=readdir -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=closedir -Wl,--wrap=calloc -Wl,--wrap=pthread_mutex_init -Wl,--wrap=pthread_cond_init -o /tmp/native_dirfd_fault_test
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_syscall_fault_test.c -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=fsync -Wl,--wrap=close -Wl,--wrap=syscall -Wl,--wrap=unlinkat -Wl,--wrap=readdir -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=closedir -Wl,--wrap=calloc -Wl,--wrap=pthread_mutex_init -Wl,--wrap=pthread_cond_init -Wl,--wrap=mkdirat -o /tmp/native_dirfd_fault_test
       - name: Exercise deterministic syscall faults
         run: /tmp/native_dirfd_fault_test
       - name: Compile Node-API addon with warnings as errors
