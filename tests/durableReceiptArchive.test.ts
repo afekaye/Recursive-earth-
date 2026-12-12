@@ -668,3 +668,51 @@ test("RAR-23: mutation, receipt, and pending sync intent share one local commit 
     assert.deepEqual(remoteEffects.get(recovered.outbox.id), recovered.outbox.payload);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+
+test("restore interruption before imported segment flush keeps the previous target manifest authoritative", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-segment-"));
+  try {
+    await source.archive.append(makeReceipt("restore-import-1"));
+    await source.archive.append(makeReceipt("restore-import-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("restore-target-existing"));
+    const before = await target.archive.verify();
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => { if (point === "beforeSegmentFlush") throw new Error("restore_segment_flush_crash"); }
+    });
+    await assert.rejects(failing.restoreBackup(backup), /restore_segment_flush_crash/);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await restarted.verify(), before);
+    assert.deepEqual(await restarted.lookup("restore-target-existing"), makeReceipt("restore-target-existing"));
+    assert.equal(await restarted.lookup("restore-import-1"), undefined);
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
+
+test("restore interruption before manifest rename leaves imported segments uncommitted and old receipts readable", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-receipt-restore-manifest-"));
+  try {
+    await source.archive.append(makeReceipt("restore-publish-import-1"));
+    await source.archive.append(makeReceipt("restore-publish-import-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("restore-publish-existing"));
+    const before = await target.archive.verify();
+    const failing = new SyntheticReceiptArchive(target.dir, {
+      fault: point => { if (point === "beforeManifestRename") throw new Error("restore_manifest_publish_crash"); }
+    });
+    await assert.rejects(failing.restoreBackup(backup), /restore_manifest_publish_crash/);
+    const restarted = new SyntheticReceiptArchive(target.dir);
+    assert.deepEqual(await restarted.verify(), before);
+    assert.deepEqual(await restarted.lookup("restore-publish-existing"), makeReceipt("restore-publish-existing"));
+    assert.equal(await restarted.lookup("restore-publish-import-1"), undefined);
+    assert.ok((await readdir(target.dir)).some(name => name.startsWith("segment-")));
+  } finally {
+    await source.close(); await target.close(); await rm(backup, { recursive: true, force: true });
+  }
+});
