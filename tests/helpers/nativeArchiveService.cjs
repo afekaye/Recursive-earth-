@@ -157,19 +157,23 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         expectedGeneration: verified.generation,
         expectedManifestSha256: manifestSha256,
       };
-      const receipt = await withNativeWriterLock(resources.archive.root, async () => {
+      const committed = await withNativeWriterLock(resources.archive.root, async () => {
         const currentManifestBytes = await readBytes(resources.archive.root, 'manifest.json');
         const currentDigest = crypto.createHash('sha256').update(currentManifestBytes).digest('hex');
         if (currentDigest !== manifestSha256) throw new Error('owner_capability_manifest_changed');
-        return consumeOwnerCapability({
+        const receipt = await consumeOwnerCapability({
           directory: resources.capabilityJournal,
           capability: request.capability,
           publicKey: ownerCapabilityPublicKey,
           expected,
           fault: capabilityFault,
         });
+        const ledger = await readCapabilityLedger(resources.capabilityJournal);
+        if (ledger.status !== 'clean') throw new Error('owner_capability_journal_unresolved_after_commit');
+        return { receipt, ledger };
       });
-      resources.capabilityLedger = await readCapabilityLedger(resources.capabilityJournal);
+      const receipt = committed.receipt;
+      resources.capabilityLedger = committed.ledger;
       safeResponse(socket, {
         ok: true,
         id: requestId,
