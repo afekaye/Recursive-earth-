@@ -24,7 +24,19 @@ async function main() {
       'verify-run-abandoned.tmp',
       'unrelated-notes.txt'
     ];
-    for (const name of files) await publishBytes(archive.root, name, Buffer.from('fixture\n'), true);
+    for (const name of files) {
+      if (name.startsWith('.stage-')) {
+        const file = await archive.root.createExclusiveAsync(name);
+        try {
+          const bytes = Buffer.from('fixture\\n');
+          const written = await file.writeAsync(bytes);
+          assert.equal(written, bytes.length);
+          await file.syncAsync();
+        } finally { await file.closeAsync(); }
+      } else {
+        await publishBytes(archive.root, name, Buffer.from('fixture\\n'), true);
+      }
+    }
     const manifest = {
       version: 3,
       generation: 1,
