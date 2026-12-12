@@ -50,7 +50,7 @@ jobs:
       - name: Run archive broker under a live systemd manager
         run: |
           set -euo pipefail
-          docker run -d --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw --name re-systemd-qualification recursive-earth-systemd-qualification
+          docker run -d --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock --tmpfs /var/lib:rw,nosuid,nodev -v /sys/fs/cgroup:/sys/fs/cgroup:rw --name re-systemd-qualification recursive-earth-systemd-qualification
           for _ in $(seq 1 15); do
             running="$(docker inspect -f '{{.State.Running}}' re-systemd-qualification 2>/dev/null || true)"
             if [ "$running" != true ]; then
