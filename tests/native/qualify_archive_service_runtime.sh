@@ -29,7 +29,13 @@ cleanup() {
   sudo rm -rf -- "$test_root"
   rm -f -- "$service_log"
 }
-trap cleanup EXIT
+on_exit() {
+  local status=$?
+  if [[ "$status" != "0" ]]; then cat "$service_log" >&2 || true; fi
+  cleanup
+  exit "$status"
+}
+trap on_exit EXIT
 
 if [[ "$(id -u)" == "0" ]] || ! sudo -n true 2>/dev/null; then
   echo "Run as an unprivileged CI user with passwordless sudo." >&2
