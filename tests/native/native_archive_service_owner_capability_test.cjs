@@ -79,7 +79,7 @@ async function main() {
 
   const consumed = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
   const replayed = await request(verifyRequest(consumed));
-  assert.equal(replayed.response?.ok, false);
+  assert.equal(replayed.response?.ok, false, JSON.stringify(replayed));
   assert.equal(replayed.response?.error, 'owner_capability_replayed',
     'a capability consumed before the previous process crash must remain spent after restart');
 
