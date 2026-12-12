@@ -5,6 +5,32 @@ const os = require('node:os');
 const path = require('node:path');
 const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
 
+function identity(receipt) {
+  return JSON.stringify([receipt.actorId, receipt.fingerprint, receipt.endpoint, receipt.method, receipt.baseRevision]);
+}
+class ReferenceReceiptModel {
+  constructor() { this.rows = new Map(); this.generation = 0; }
+  append(receipt) {
+    const prior = this.rows.get(receipt.txId);
+    if (prior) {
+      if (identity(prior) !== identity(receipt)) throw new Error('conflict_review');
+      return 'replayed';
+    }
+    this.rows.set(receipt.txId, { ...receipt });
+    this.generation++;
+    return 'committed';
+  }
+  lookup(txId) { const row = this.rows.get(txId); return row && { ...row }; }
+  verify() {
+    const seen = new Set();
+    for (const row of this.rows.values()) {
+      if (seen.has(row.txId)) throw new Error('duplicate_id');
+      seen.add(row.txId);
+    }
+    return { generation: this.generation, rows: [...this.rows.values()].map(row => ({ ...row })) };
+  }
+}
+
 async function main() {
   const addonPath = process.env.NATIVE_DIRFD_ADDON;
   if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
@@ -19,13 +45,14 @@ async function main() {
     archive = await NativeReceiptArchive.open(native, rootPath);
     const initial = Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] }));
     await publishBytes(archive.root, 'manifest.json', initial, true);
+    const reference = new ReferenceReceiptModel();
     const receipt = {
       txId: 'native-tx-1', actorId: 'owner-1', fingerprint: 'fp-native',
       endpoint: '/api/offline/sync', method: 'POST', baseRevision: 7,
       committedAt: '2026-12-12T00:00:00.000Z', outcome: 'revision-8'
     };
-    assert.equal(await archive.append(receipt), 'committed');
-    assert.equal(await archive.append(receipt), 'replayed');
+    assert.equal(await archive.append(receipt), reference.append(receipt));
+    assert.equal(await archive.append(receipt), reference.append(receipt));
     assert.deepEqual(await archive.lookup(receipt.txId), receipt);
     const verified = await archive.verify();
     assert.equal(verified.generation, 1);
@@ -34,11 +61,14 @@ async function main() {
 
     // A changed outcome alone is an idempotent replay under the archive identity contract.
     // Change a fingerprint field to exercise a true transaction-identity conflict.
+    const changedOutcome = { ...receipt, outcome: 'replayed-outcome-is-not-identity' };
+    assert.equal(await archive.append(changedOutcome), reference.append(changedOutcome));
     const changed = { ...receipt, fingerprint: 'different-fingerprint' };
+    assert.throws(() => reference.append(changed), /conflict_review/);
     await assert.rejects(() => archive.append(changed), /conflict_review/);
 
     const second = { ...receipt, txId: 'native-tx-2', baseRevision: 8, outcome: 'revision-9' };
-    assert.equal(await archive.append(second), 'committed');
+    assert.equal(await archive.append(second), reference.append(second));
     const finalManifest = await archive.verify();
     assert.equal(finalManifest.generation, 2);
     assert.equal(finalManifest.segments.length, 2);
@@ -48,15 +78,22 @@ async function main() {
     const secondHandle = await NativeReceiptArchive.open(native, rootPath);
     const third = { ...receipt, txId: 'native-tx-3', baseRevision: 9, outcome: 'revision-10' };
     const fourth = { ...receipt, txId: 'native-tx-4', baseRevision: 10, outcome: 'revision-11' };
+    const expectedThird = reference.append(third);
+    const expectedFourth = reference.append(fourth);
     const results = await Promise.all([archive.append(third), secondHandle.append(fourth)]);
-    assert.deepEqual(results.sort(), ['committed', 'committed']);
+    assert.deepEqual(results.sort(), [expectedThird, expectedFourth].sort());
     assert.equal((await archive.verify()).segments.length, 4);
     await secondHandle.close();
 
     // Re-open from a fresh trusted root capability and verify persisted bytes.
     await archive.close();
     archive = await NativeReceiptArchive.open(native, rootPath);
-    assert.equal((await archive.verify()).generation, 4);
+    const nativeVerified = await archive.verify();
+    const referenceVerified = reference.verify();
+    assert.equal(nativeVerified.generation, referenceVerified.generation);
+    assert.equal(nativeVerified.segments.length, referenceVerified.rows.length);
+    assert.equal(nativeVerified.baseSegmentCount, 0);
+    for (const expected of referenceVerified.rows) assert.deepEqual(await archive.lookup(expected.txId), expected);
 
     backup = await NativeReceiptArchive.open(native, backupPath);
     const exported = await archive.exportBackup(backup.root);
