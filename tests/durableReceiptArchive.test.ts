@@ -80,6 +80,7 @@ class SyntheticReceiptArchive {
     return manifest;
   }
 
+  // Chunked NDJSON parsing caps each in-memory record; archive-sized buffers are never constructed.
   private async *iterateSegment(ref: SegmentRef): AsyncGenerator<Receipt> {
     const input = createReadStream(path.join(this.dir, ref.file));
     const hash = createHash("sha256");
@@ -181,6 +182,8 @@ class SyntheticReceiptArchive {
     }
   }
 
+  // Exact duplicate detection deliberately rescans prior records: bounded memory, O(n²) worst-case CPU.
+  // Production should replace this scan with a qualified disk-backed exact index.
   async verify(): Promise<Manifest> {
     const manifest = await this.loadManifest();
     for (let segmentIndex = 0; segmentIndex < manifest.segments.length; segmentIndex++) {
