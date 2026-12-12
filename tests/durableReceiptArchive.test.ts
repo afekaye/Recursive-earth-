@@ -2432,3 +2432,44 @@ test("BACKUP-PIN-INTEGRATION-02: pinned export and restore recover after segment
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test("BACKUP-PIN-API-01: pinned backup APIs reject path strings, forged objects and closed capabilities", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-api-"));
+  const pin = await openTrustedDirectoryChain(root);
+  const archive = new SyntheticReceiptArchive(root);
+  try {
+    await assert.rejects(
+      archive.exportBackupPinned(root),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned(root),
+      /backup_source_capability_required/
+    );
+    await assert.rejects(
+      archive.exportBackupPinned({ path: root }),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned({ path: root }),
+      /backup_source_capability_required/
+    );
+    await pin.close();
+    await assert.rejects(
+      archive.exportBackupPinned(pin),
+      /backup_destination_capability_required/
+    );
+    await assert.rejects(
+      archive.restoreBackupPinned(pin),
+      /backup_source_capability_required/
+    );
+  } finally {
+    await pin.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
