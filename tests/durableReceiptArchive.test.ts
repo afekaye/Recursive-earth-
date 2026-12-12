@@ -204,11 +204,13 @@ class SyntheticReceiptArchive {
   }
 
   private cachePut(receipt: Receipt) {
-    const bytes = Buffer.byteLength(canonical(receipt));
+    // Cache owns an immutable snapshot; callers never receive its internal object.
+    const stored = Object.freeze({ ...receipt });
+    const bytes = Buffer.byteLength(canonical(stored));
     if (bytes > this.maxBytes || this.maxEntries <= 0) return;
-    const old = this.cache.get(receipt.txId);
-    if (old) { this.cacheSize -= old.bytes; this.cache.delete(receipt.txId); }
-    this.cache.set(receipt.txId, { receipt, bytes });
+    const old = this.cache.get(stored.txId);
+    if (old) { this.cacheSize -= old.bytes; this.cache.delete(stored.txId); }
+    this.cache.set(stored.txId, { receipt: stored, bytes });
     this.cacheSize += bytes;
     while (this.cache.size > this.maxEntries || this.cacheSize > this.maxBytes) {
       const first = this.cache.keys().next().value as string | undefined;
@@ -222,21 +224,25 @@ class SyntheticReceiptArchive {
   cacheStats() { return { entries: this.cache.size, bytes: this.cacheSize }; }
 
   async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
+    // Cache is only an optimization: it must never mask a missing or corrupt archive.
+    const manifest = await this.verify();
     const cached = this.cache.get(txId);
     if (cached) {
       this.cache.delete(txId);
       this.cache.set(txId, cached);
       if (expected && identity(cached.receipt) !== identity(expected)) throw new ReceiptConflict();
-      return cached.receipt;
+      return { ...cached.receipt };
     }
-    const manifest = await this.verify();
     for (const ref of manifest.segments) {
-      for await (const found of this.iterateSegment(ref)) {
-        if (found.txId !== txId) continue;
-        if (expected && identity(found) !== identity(expected)) throw new ReceiptConflict();
-        this.cachePut(found);
-        return found;
+      let match: Receipt | undefined;
+      // Drain the complete segment even after a match so its digest is checked at EOF.
+      for await (const row of this.iterateSegment(ref)) {
+        if (row.txId === txId) match = row;
       }
+      if (!match) continue;
+      if (expected && identity(match) !== identity(expected)) throw new ReceiptConflict();
+      this.cachePut(match);
+      return { ...match };
     }
     return undefined;
   }
@@ -917,5 +923,43 @@ test("stream reader rejects oversized receipt records and oversized manifests be
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /segment_record_too_large/);
     await writeFile(path.join(f.dir, "manifest.json"), " ".repeat(MAX_MANIFEST_BYTES + 1));
     await assert.rejects(new SyntheticReceiptArchive(f.dir).verify(), /manifest_too_large/);
+  } finally { await f.close(); }
+});
+
+
+test("cache hit cannot hide a modified committed segment", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-corruption-1");
+    await f.archive.append(receipt); // append warms the cache
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await writeFile(
+      path.join(f.dir, manifest.segments[0].file),
+      JSON.stringify({ ...receipt, outcome: "tampered" }) + "\n"
+    );
+    await assert.rejects(f.archive.lookup(receipt.txId), /segment_digest_mismatch/);
+  } finally { await f.close(); }
+});
+
+test("cache hit cannot hide a missing committed segment", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-missing-1");
+    await f.archive.append(receipt); // append warms the cache
+    const manifest = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
+    await rm(path.join(f.dir, manifest.segments[0].file));
+    await assert.rejects(f.archive.lookup(receipt.txId), /referenced_segment_missing/);
+  } finally { await f.close(); }
+});
+
+test("mutating a returned receipt cannot mutate the internal cache", async () => {
+  const f = await fixture();
+  try {
+    const receipt = makeReceipt("cache-immutable-1");
+    await f.archive.append(receipt);
+    const first = await f.archive.lookup(receipt.txId);
+    assert.ok(first);
+    first.outcome = "caller-mutated";
+    assert.deepEqual(await f.archive.lookup(receipt.txId), receipt);
   } finally { await f.close(); }
 });
