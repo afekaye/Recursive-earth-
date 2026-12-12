@@ -63,13 +63,20 @@ async function main() {
       env: process.env, encoding: 'utf8', timeout: 10000
     });
     assert.equal(crashed.status, 73, crashed.stderr || 'staging child should exit at the simulated crash point');
-    files.push(crashStageName);
+    const crashSegmentName = 'segment-crash-before-manifest.ndjson';
+    const crashedSegment = spawnSync(process.execPath, [__filename, '--crash-segment-child', rootPath, crashSegmentName], {
+      env: process.env, encoding: 'utf8', timeout: 10000
+    });
+    assert.equal(crashedSegment.status, 74, crashedSegment.stderr || 'segment child should exit after publish but before manifest commit');
+    files.push(crashStageName, crashSegmentName);
     const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
     assert.equal(report.referencedCount, 1);
-    assert.equal(report.unreferencedCount, 8);
+    assert.equal(report.unreferencedCount, 9);
     assert.equal(report.destructiveActionsTaken, false);
     assert.equal(report.artifacts.find(item => item.name === files[0]).status, 'manifest-referenced');
+    assert.equal(report.artifacts.find(item => item.name === crashStageName).status, 'unreferenced-candidate');
+    assert.equal(report.artifacts.find(item => item.name === crashSegmentName).status, 'unreferenced-candidate');
     for (const name of files.slice(1, 7)) {
       assert.equal(report.artifacts.find(item => item.name === name).status, 'unreferenced-candidate');
     }
@@ -132,19 +139,22 @@ async function main() {
     fs.rmSync(rootPath, { recursive: true, force: true });
   }
 }
-if (process.argv[2] === '--crash-stage-child') {
+if (process.argv[2] === '--crash-stage-child' || process.argv[2] === '--crash-segment-child') {
   (async () => {
     const native = require(process.env.NATIVE_DIRFD_ADDON);
     const directory = await native.openTrustedAsync(process.argv[3]);
-    const file = await directory.createExclusiveAsync(process.argv[4]);
+    const isSegmentCrash = process.argv[2] === '--crash-segment-child';
+    const stageName = isSegmentCrash ? '.stage-crash-segment.tmp' : process.argv[4];
+    const file = await directory.createExclusiveAsync(stageName);
     const bytes = Buffer.from('durable but unpublished staging payload\\n');
     const written = await file.writeAsync(bytes);
     assert.equal(written, bytes.length);
     await file.syncAsync();
     await file.closeAsync();
+    if (isSegmentCrash) await directory.publishAsync(stageName, process.argv[4], true);
     await directory.syncAsync();
-    // Exit without publishing or cleaning the stage file.
-    process.exit(73);
+    // Exit without publishing the manifest or cleaning up an uncommitted artifact.
+    process.exit(isSegmentCrash ? 74 : 73);
   })().catch(error => { console.error(error); process.exitCode = 1; });
 } else {
   main().catch(error => { console.error(error); process.exitCode = 1; });
