@@ -37,7 +37,7 @@ async function crashAfterRename(rootPath) {
   process.exit(0);
 }
 async function close(resources) {
-  for (const item of [resources?.journal, resources?.quarantine, resources?.archive?.root]) {
+  for (const item of [resources?.capabilityJournal, resources?.journal, resources?.quarantine, resources?.archive?.root]) {
     try { await item?.closeAsync(); } catch {}
   }
 }
