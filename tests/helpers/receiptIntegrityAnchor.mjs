@@ -67,10 +67,13 @@ export async function initializeExternalAnchor(trustDir, key, genesisDigest) {
     throw new Error("external_trust_anchor_invalid_initialization");
   }
   await mkdir(trustDir, { recursive: true });
-  await (await open(keyPath(trustDir), "wx", 0o600)).then(async handle => {
-    try { await handle.writeFile(key); await handle.sync(); }
-    finally { await handle.close(); }
-  });
+  const keyHandle = await open(keyPath(trustDir), "wx", 0o600);
+  try {
+    await keyHandle.writeFile(key);
+    await keyHandle.sync();
+  } finally {
+    await keyHandle.close();
+  }
   const handle = await open(anchorPath(trustDir), "wx", 0o600);
   try {
     await handle.writeFile(canonical({ generation: 0, manifestDigest: genesisDigest }));
