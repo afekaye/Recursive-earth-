@@ -1620,7 +1620,7 @@ test("ARCHIVE-SEG-01: compaction streams into multiple row- and byte-bounded bas
     for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`seg-row-${i}`));
     await f.archive.compact();
     const manifest = await f.archive.verify();
-    assert.equal(manifest.version, 3);
+    if (manifest.version !== 3) throw new Error("manifest_v3_expected");
     assert.equal(manifest.baseSegmentCount, 3);
     assert.equal(manifest.segments.length, 3);
     let total = 0;
@@ -1642,11 +1642,11 @@ test("ARCHIVE-SEG-02: base segments do not trigger repeated compaction when new 
     for (let i = 0; i < 5; i++) await f.archive.append(makeReceipt(`base-${i}`));
     await f.archive.compact();
     const base = await f.archive.verify();
-    assert.equal(base.version, 3);
+    if (base.version !== 3) throw new Error("manifest_v3_expected");
     assert.equal(base.baseSegmentCount, base.segments.length);
     for (let i = 0; i < 8; i++) await f.archive.append(makeReceipt(`delta-${i}`));
     const compacted = await f.archive.verify();
-    assert.equal(compacted.version, 3);
+    if (compacted.version !== 3) throw new Error("manifest_v3_expected");
     assert.equal(compacted.baseSegmentCount, compacted.segments.length);
     assert.equal(compacted.segments.length, 7);
     const generation = compacted.generation;
@@ -1654,6 +1654,7 @@ test("ARCHIVE-SEG-02: base segments do not trigger repeated compaction when new 
     await f.archive.append(makeReceipt("after-compaction-delta"));
     const after = await f.archive.verify();
     assert.equal(after.generation, generation + 1);
+    if (after.version !== 3) throw new Error("manifest_v3_expected");
     assert.equal(after.baseSegmentCount, baseCount);
     assert.equal(after.segments.length, baseCount + 1);
   } finally { await f.close(); }
@@ -1717,7 +1718,7 @@ test("ARCHIVE-SEG-05: lost acknowledgement after manifest rename keeps all newly
     await assert.rejects(f.archive.compact(), /compact_manifest_ack_lost/);
     const after = await f.archive.verify();
     assert.equal(after.generation, before.generation + 1);
-    assert.equal(after.version, 3);
+    if (after.version !== 3) throw new Error("manifest_v3_expected");
     assert.equal(after.baseSegmentCount, after.segments.length);
     for (let i = 0; i < 5; i++) assert.deepEqual(await f.archive.lookup(`ack-${i}`), makeReceipt(`ack-${i}`));
   } finally { await f.close(); }
