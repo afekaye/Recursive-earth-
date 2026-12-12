@@ -55,6 +55,7 @@ int main(void) {
   if (written != sizeof(payload) - 1) fail("short write", EIO);
   check(re_file_sync(file), "sync staged file");
   check(re_file_close(file), "close staged file");
+  check(re_file_destroy(file), "destroy staged file capability");
 
   check(re_dir_publish(dir, "stage.tmp", "published.dat", 1), "publish no replace");
   int exists_rc = re_dir_publish(dir, "published.dat", "published.dat", 1);
@@ -66,8 +67,8 @@ int main(void) {
   check(re_file_read(file, buffer, sizeof(buffer), &count), "read published file");
   if (count != sizeof(payload) - 1 || memcmp(buffer, payload, count) != 0) fail("readback mismatch", EIO);
   check(re_file_close(file), "close read file");
+  check(re_file_destroy(file), "destroy read file capability");
 
-  if (symlink("/etc/passwd", (char[300]){0}) == 0) { /* no-op: leaf symlink is tested below */ }
   char linkpath[300];
   snprintf(linkpath, sizeof(linkpath), "%s/link", archive);
   if (symlink("/etc/passwd", linkpath) != 0) { perror("symlink"); return 1; }
@@ -77,6 +78,7 @@ int main(void) {
   if (rename(archive, displaced) || symlink(attacker, archive)) { perror("substitute parent"); return 1; }
   check(re_dir_create_exclusive(dir, "after-substitution.tmp", 0600, &file), "create via pinned directory after pathname substitution");
   check(re_file_close(file), "close after-substitution file");
+  check(re_file_destroy(file), "destroy after-substitution file capability");
   check(re_dir_sync(dir), "directory fsync");
 
   race_args args = { .dir = dir, .successes = 0, .closed = 0 };
@@ -84,12 +86,20 @@ int main(void) {
   int thread_rc = pthread_create(&worker, NULL, race_open_child, &args);
   if (thread_rc) fail("start close-race worker", thread_rc);
   usleep(1000);
+  check(re_dir_unlink(dir, "link"), "unlink symlink leaf through pinned directory");
+  check(re_dir_unlink(dir, "published.dat"), "unlink published file through pinned directory");
+  check(re_dir_unlink(dir, "after-substitution.tmp"), "unlink post-substitution file through pinned directory");
   check(re_dir_close(dir), "close directory during operations");
+  check(re_dir_destroy(dir), "destroy closed directory capability");
   if (pthread_join(worker, NULL) != 0) fail("join close-race worker", EIO);
   if (args.successes == 0) fail("race did not exercise any successful in-flight operations", EIO);
 
+  rmdir((char[300]){0}); /* harmless ENOENT cleanup probe */
   unlink(linkpath);
-  unlinkat(AT_FDCWD, displaced, 0);
+  char cleanup_path[320];
+  snprintf(cleanup_path, sizeof(cleanup_path), "%s/published.dat", displaced); unlink(cleanup_path);
+  snprintf(cleanup_path, sizeof(cleanup_path), "%s/after-substitution.tmp", displaced); unlink(cleanup_path);
+  snprintf(cleanup_path, sizeof(cleanup_path), "%s/sub", displaced); rmdir(cleanup_path);
   rmdir(displaced);
   rmdir(attacker);
   rmdir(root);
