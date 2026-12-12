@@ -98,50 +98,57 @@ async function mergeRuns(root, leftName, rightName) {
 }
 
 async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
-  let rows = [], bytes = 0;
+  const workspaceName = '.verify-work-' + randomUUID();
+  let workspace;
+  let workspaceCreated = false;
+  let primaryError;
   const ownedRuns = new Set();
-  const levels = [];
-  async function addRun(initialName) {
-    let name = initialName;
-    ownedRuns.add(name);
-    let level = 0;
-    while (levels[level]) {
-      const left = levels[level];
-      levels[level] = undefined;
-      const merged = await mergeRuns(root, left, name);
-      ownedRuns.add(merged);
-      await root.unlinkAsync(left); ownedRuns.delete(left);
-      await root.unlinkAsync(name); ownedRuns.delete(name);
-      name = merged;
-      level++;
-    }
-    levels[level] = name;
-  }
   try {
+    await root.mkdirAsync(workspaceName, 0o700);
+    workspaceCreated = true;
+    workspace = await root.openChildAsync(workspaceName);
+    let rows = [], bytes = 0;
+    const levels = [];
+    async function addRun(initialName) {
+      let name = initialName;
+      ownedRuns.add(name);
+      let level = 0;
+      while (levels[level]) {
+        const left = levels[level];
+        levels[level] = undefined;
+        const merged = await mergeRuns(workspace, left, name);
+        ownedRuns.add(merged);
+        await workspace.unlinkAsync(left); ownedRuns.delete(left);
+        await workspace.unlinkAsync(name); ownedRuns.delete(name);
+        name = merged;
+        level++;
+      }
+      levels[level] = name;
+    }
     for await (const receipt of iterateReceipts()) {
       const pair = [receipt.txId, identityOf(receipt)];
       const size = Buffer.byteLength(JSON.stringify(pair)) + 1;
       if (rows.length && (rows.length >= RUN_RECORD_LIMIT || bytes + size > RUN_BYTE_LIMIT)) {
-        await addRun(await createRun(root, rows)); rows = []; bytes = 0;
+        await addRun(await createRun(workspace, rows)); rows = []; bytes = 0;
       }
       rows.push(pair); bytes += size;
     }
-    if (rows.length) await addRun(await createRun(root, rows));
+    if (rows.length) await addRun(await createRun(workspace, rows));
 
     // Binary-level merging bounds in-memory run metadata to O(log(number of runs)).
     let finalName;
     for (const name of levels) {
       if (!name) continue;
       if (!finalName) { finalName = name; continue; }
-      const merged = await mergeRuns(root, finalName, name);
+      const merged = await mergeRuns(workspace, finalName, name);
       ownedRuns.add(merged);
-      await root.unlinkAsync(finalName); ownedRuns.delete(finalName);
-      await root.unlinkAsync(name); ownedRuns.delete(name);
+      await workspace.unlinkAsync(finalName); ownedRuns.delete(finalName);
+      await workspace.unlinkAsync(name); ownedRuns.delete(name);
       finalName = merged;
     }
     if (finalName) {
       let prior;
-      for await (const pair of readRun(root, finalName)) {
+      for await (const pair of readRun(workspace, finalName)) {
         if (prior && prior[0] === pair[0]) {
           if (prior[1] !== pair[1]) throw new Error('duplicate_id_identity_conflict');
           throw new Error('duplicate_id');
@@ -149,8 +156,28 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf) {
         prior = pair;
       }
     }
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    for (const name of ownedRuns) { try { await root.unlinkAsync(name); } catch {} }
+    let cleanupError;
+    if (workspace) {
+      for (const name of ownedRuns) {
+        try { await workspace.unlinkAsync(name); }
+        catch (error) { cleanupError ||= error; }
+      }
+      try { await workspace.closeAsync(); }
+      catch (error) { cleanupError ||= error; }
+    }
+    if (workspaceCreated) {
+      try { await root.rmdirAsync(workspaceName); }
+      catch (error) { cleanupError ||= error; }
+      if (!cleanupError) {
+        try { await root.syncAsync(); }
+        catch (error) { cleanupError ||= error; }
+      }
+    }
+    if (cleanupError && !primaryError) throw new Error('verify_workspace_cleanup_failed', { cause: cleanupError });
   }
 }
 module.exports = { verifyUniqueTransactionIds };
