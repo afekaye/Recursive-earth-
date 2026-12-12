@@ -85,3 +85,12 @@ test('corruption-blocked store marks reconciliation as a persistence failure', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('offline reconciliation route adapter returns an empty successful acknowledgement for an empty batch', () => {
+  const payload = { results: [], current_revision: 1 };
+  const store = { reconcileOfflineMutations: () => payload } as unknown as StoreType;
+  const captured = capture(payload);
+  sendOfflineSyncReconcileResponse(store, [], actor, captured.response);
+  assert.equal(captured.status, 200);
+  assert.deepEqual(captured.body, payload);
+});
