@@ -98,7 +98,8 @@ export async function sealNextManifest(payload, trustDir) {
 }
 
 export async function verifyAndAdvanceAnchor(envelope, trustDir) {
-  return withReceiptWriterLock(trustDir, async () => {
+  try {
+    return await withReceiptWriterLock(trustDir, async () => {
   const { key, state } = await readTrust(trustDir);
   const payload = envelope?.payload;
   const integrity = envelope?.integrity;
@@ -136,5 +137,9 @@ export async function verifyAndAdvanceAnchor(envelope, trustDir) {
     manifestDigest
   });
   return { status: "anchor_advanced", generation: payload.generation };
-  });
+    });
+  } catch (error) {
+    if (error?.code === "ENOENT") throw new Error("external_trust_anchor_missing_or_unreadable");
+    throw error;
+  }
 }
