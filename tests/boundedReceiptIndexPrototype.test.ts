@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, open, opendir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -234,7 +234,7 @@ class BoundedReceiptIndex {
   private async compactLocked() {
     const journalStat = await stat(this.journalPath()).catch(() => undefined);
     if (!journalStat?.isFile()) throw new Error("journal_missing");
-    const runs: string[] = [];
+    let runCount = 0;
     let chunk: Entry[] = [];
     let count = 0;
     try {
@@ -251,31 +251,36 @@ class BoundedReceiptIndex {
         if (HEADER_BYTES + count * ENTRY_BYTES * 2 > this.maxTemporaryBytes) throw new Error("temporary_capacity_exceeded");
         this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, chunk.length);
         if (chunk.length >= this.chunkRecords) {
-          const run = path.join(this.dir, ".receipt-run-" + randomUUID());
+          const run = path.join(this.dir, ".receipt-run-" + runCount);
           await this.writeRun(chunk, run);
-          runs.push(run);
+          runCount++;
           chunk = [];
         }
       }
       if (chunk.length) {
-        const run = path.join(this.dir, ".receipt-run-" + randomUUID());
+        const run = path.join(this.dir, ".receipt-run-" + runCount);
         await this.writeRun(chunk, run);
-        runs.push(run);
+        runCount++;
       }
 
-      // Multi-pass merge: at most mergeFanIn run readers are open at once.
-      let currentRuns = runs.slice();
+      // Multi-pass merge: retain only counts/prefixes, never an archive-sized path array.
+      let currentPrefix = ".receipt-run-";
+      let currentCount = runCount;
       let pass = 0;
-      while (currentRuns.length > this.mergeFanIn) {
-        const next: string[] = [];
-        for (let i = 0; i < currentRuns.length; i += this.mergeFanIn) {
-          const group = currentRuns.slice(i, i + this.mergeFanIn);
-          const merged = path.join(this.dir, ".receipt-merge-" + pass + "-" + randomUUID());
+      while (currentCount > this.mergeFanIn) {
+        let nextCount = 0;
+        for (let i = 0; i < currentCount; i += this.mergeFanIn) {
+          const group: string[] = [];
+          for (let j = i; j < Math.min(i + this.mergeFanIn, currentCount); j++) {
+            group.push(path.join(this.dir, currentPrefix + j));
+          }
+          const merged = path.join(this.dir, ".receipt-merge-" + pass + "-" + nextCount);
           await this.mergeGroup(group, merged);
-          next.push(merged);
           await Promise.all(group.map(file => rm(file, { force: true })));
+          nextCount++;
         }
-        currentRuns = next;
+        currentPrefix = ".receipt-merge-" + pass + "-";
+        currentCount = nextCount;
         pass++;
       }
 
@@ -289,7 +294,7 @@ class BoundedReceiptIndex {
       try {
         await index.write(header, 0, header.length, 0);
         let outPosition = HEADER_BYTES;
-        const readers = await Promise.all(currentRuns.map(file => open(file, constants.O_RDONLY | constants.O_NOFOLLOW)));
+        const readers = await Promise.all(Array.from({ length: currentCount }, (_, i) => open(path.join(this.dir, currentPrefix + i), constants.O_RDONLY | constants.O_NOFOLLOW)));
         this.metrics.maxOpenRunReaders = Math.max(this.metrics.maxOpenRunReaders, readers.length);
         const positions = readers.map(() => 0);
         const current = await Promise.all(readers.map((h, i) => this.readEntry(h, positions[i])));
@@ -330,10 +335,11 @@ class BoundedReceiptIndex {
       this.options.fault?.("afterIndexRename");
       this.metrics.recordsIndexed = count;
     } finally {
-      await Promise.all(runs.map(file => rm(file, { force: true })));
-      // Intermediate runs are also safe to remove: only the final index is authoritative.
-      for (const name of await readdir(this.dir)) {
-        if (name.startsWith(".receipt-merge-") || name.startsWith(".receipt-index-") && name.endsWith(".tmp") || name.startsWith(".receipt-run-")) {
+      // Stream directory entries: cleanup memory does not scale with run count.
+      const directory = await opendir(this.dir);
+      for await (const entry of directory) {
+        const name = entry.name;
+        if (name.startsWith(".receipt-merge-") || (name.startsWith(".receipt-index-") && name.endsWith(".tmp")) || name.startsWith(".receipt-run-")) {
           await rm(path.join(this.dir, name), { force: true });
         }
       }
