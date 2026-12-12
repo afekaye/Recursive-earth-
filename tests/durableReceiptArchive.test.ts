@@ -166,6 +166,62 @@ class SyntheticReceiptArchive {
     });
   }
 
+  async exportBackup(destination: string): Promise<void> {
+    const manifest = await this.verify();
+    await mkdir(destination, { recursive: true });
+    for (const ref of manifest.segments) {
+      const bytes = await readFile(path.join(this.dir, ref.file));
+      if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("backup_source_segment_corrupt");
+      await this.writeAndFlush(path.join(destination, ref.file), bytes, "segment");
+    }
+    const manifestBytes = Buffer.from(JSON.stringify(manifest));
+    const temp = path.join(destination, `.manifest-${randomUUID()}.tmp`);
+    await this.writeAndFlush(temp, manifestBytes, "manifest");
+    await rename(temp, path.join(destination, "manifest.json"));
+    const handle = await open(destination, "r");
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  async restoreBackup(source: string): Promise<void> {
+    await this.serial(async () => {
+      const sourceArchive = new SyntheticReceiptArchive(source);
+      const backupManifest = await sourceArchive.verify();
+      let current: Manifest | undefined;
+      try { current = await this.verify(); }
+      catch (error) {
+        if (!(error instanceof ArchiveIntegrityError)) throw error;
+        // A missing target manifest is allowed only for an empty destination.
+        try {
+          const names = await readdir(this.dir);
+          if (names.some(name => name !== ".keep")) throw error;
+        } catch { throw error; }
+      }
+      if (current && backupManifest.generation < current.generation) {
+        throw new ArchiveIntegrityError("stale_backup_restore_rejected");
+      }
+      if (current && backupManifest.generation === current.generation &&
+          digest(JSON.stringify(backupManifest)) !== digest(JSON.stringify(current))) {
+        throw new ArchiveIntegrityError("same_generation_backup_conflict");
+      }
+      for (const ref of backupManifest.segments) {
+        const bytes = await readFile(path.join(source, ref.file));
+        if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
+        const destination = path.join(this.dir, ref.file);
+        try {
+          const existing = await readFile(destination);
+          if (digest(existing) !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_name_collision");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          await this.writeAndFlush(destination, bytes, "segment");
+        }
+      }
+      await this.publishManifest(backupManifest);
+      this.cache.clear();
+      this.cacheSize = 0;
+      await this.verify();
+    });
+  }
+
   async compact(): Promise<void> {
     await this.serial(async () => {
       const manifest = await this.verify();
@@ -469,4 +525,48 @@ test("RAR-09: simulated ENOSPC during segment write leaves no committed receipt"
     assert.equal(await restarted.lookup("disk-full-1"), undefined);
     assert.equal((await restarted.verify()).generation, 0);
   } finally { await f.close(); }
+});
+
+test("RAR-20: complete backup restores and verifies the exact receipt set", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-"));
+  try {
+    await source.archive.append(makeReceipt("backup-valid-1"));
+    await source.archive.append(makeReceipt("backup-valid-2"));
+    await source.archive.exportBackup(backup);
+    await target.archive.restoreBackup(backup);
+    assert.deepEqual(await target.archive.lookup("backup-valid-1"), makeReceipt("backup-valid-1"));
+    assert.deepEqual(await target.archive.lookup("backup-valid-2"), makeReceipt("backup-valid-2"));
+    assert.equal((await target.archive.verify()).generation, 2);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
+});
+
+test("RAR-21: incomplete or corrupted backup is rejected without publishing a target manifest", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-bad-"));
+  try {
+    await source.archive.append(makeReceipt("backup-bad-1"));
+    await source.archive.exportBackup(backup);
+    const manifest = JSON.parse(await readFile(path.join(backup, "manifest.json"), "utf8")) as Manifest;
+    await rm(path.join(backup, manifest.segments[0].file));
+    await assert.rejects(target.archive.restoreBackup(backup), /referenced_segment_missing/);
+    assert.equal((await target.archive.verify()).generation, 0);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
+});
+
+test("RAR-22: restoring an older backup cannot roll the target generation backward", async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const backup = await mkdtemp(path.join(os.tmpdir(), "re-backup-stale-"));
+  try {
+    await source.archive.append(makeReceipt("stale-backup-1"));
+    await source.archive.exportBackup(backup);
+    await target.archive.append(makeReceipt("target-newer-1"));
+    await target.archive.append(makeReceipt("target-newer-2"));
+    await assert.rejects(target.archive.restoreBackup(backup), /stale_backup_restore_rejected/);
+    assert.equal((await target.archive.verify()).generation, 2);
+    assert.equal(await target.archive.lookup("stale-backup-1"), undefined);
+  } finally { await source.close(); await target.close(); await rm(backup, { recursive: true, force: true }); }
 });
