@@ -200,6 +200,28 @@ The following approved architecture additions remain part of the Master Blueprin
 - Worldwide multilingual operation and sector-wide internal validation with external validation where appropriate.
 - Personal verification tiers Basic, Standard, Enhanced; WILL/AFEKAYE Novice, Amateur, Professional modes; and the broader Medical/Hospital/Pharmaceutical/Organic Medicine architecture.
 
+### Original ecosystem architecture and retained requirements
+
+The original project vision remains a unified ecosystem, not a collection of unrelated replacement apps:
+
+- A unified **POSITIVE / NEGATIVE / BALANCE** functional model, universal OS intelligence, and a contained alternate desktop environment.
+- Non-destructive, authorized OS reverse engineering and interoperability across desktop, mobile, server/cloud, embedded, virtualized, and hardware environments. Clearance, reference attestation, and Owner authorization remain mandatory; no unauthorized access or destructive testing.
+- A Social Intelligence & Connectivity Hub; Owner Creation Registry; modular billing; a curated sector catalogue and global “world/universe buyable” discovery experience; and a future VOTE app. The sponsorship-intelligence component is intended to sunset rather than expand.
+- Owner Authority over users/loves, permissions, sectors, descendants, AIs, integrations, commercialization, sharing, exports, architecture, releases, and security. Enforce permissions server-side. External sharing and commercialization remain off by default.
+- Existing module history includes Owner Authority (Love/Steward/Restricted governance and policy controls), Descendant Forge (identity, owner, lineage, generation, access, version, and export restrictions), Quantum sector (1–6 qubit state-vector simulation and Qiskit export strategies), Reverse Engineering (clearance/reference attestation), AFEKAYE owner-only AI workflows, and offline synchronization. These modules are present in the project history/repository; this consolidation did not requalify every UI path or permission edge.
+- Physical QPU connectors such as IBM Runtime and Amazon Braket remain disabled unless both global and per-user Owner capabilities explicitly permit them. Simulators and export strategies do not imply hardware execution.
+- AFEKAYE remains Owner-only. Earlier project configuration referenced `gemini-4-hydrogen` at high thinking level; reverify the model ID and current Google AI Studio/API availability before any production release.
+- Global multilingual and country operation, with language/culture accessibility and local context across all sectors.
+- Personal Verification has exactly three tiers—Basic, Standard, Enhanced—with transaction limits at each tier; Owner authorization and consent are separate controls.
+- WILL/AFEKAYE modes are Novice, Amateur, and Professional. The intended persistent sun-like human avatar must support hide, undo, mute, and explanatory motion without disrupting core work.
+- RECOIN includes ecosystem transfers, borrowing/lending, consolidated accounting and limits, and a Verified Loved Ones Network only after privacy-preserving verification, explicit consent, and Owner authorization. Rewards require verified defensive value/outcomes.
+- The Universal Positive Values Framework is a constitutional layer: dignity and rights, fairness, accessibility, language/culture, transparency, accountability, and responsible governance.
+- The Medical Sector is global: Hospital flagship with all departments and patient-care pathways (qualified external clinician or Recursive-qualified clinician), advanced simulation/research, Pharmaceutical and Organic Medicine, local ingredients, and a translation unit. Do not restrict this architecture to Nigeria or Africa.
+- Global Business Intelligence & Ecosystem Engine and the Universal Business Ecosystem & Sustainability Sector include connected business cycles, consolidated ecosystem profit/loss, separate liquidity monitoring, self-management intelligence, and quantum experiments.
+- Every sector supports internal validation and an external-validation option where appropriate, with the dual-validation evidence model described above.
+- Intended release channel remains `2.4.0-sovereign`; release readiness must be proven rather than inferred from a version label.
+- The Game sector component exists in the repository, but an earlier UI review reported it was not visible in the desktop. Its current visibility and launch path remain an explicit re-verification item.
+
 These are blueprint requirements, not claims that all corresponding modules are currently implemented or externally certified. Real-world medical, financial, legal, and safety functions must retain qualified professional review and applicable regulatory requirements.
 
 ## 9. Consolidated status vocabulary
