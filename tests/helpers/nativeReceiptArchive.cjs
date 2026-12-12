@@ -415,7 +415,7 @@ class NativeReceiptArchive {
       const manifest = await this.verify();
       const referenced = new Set(manifest.segments.map(ref => ref.file));
       const candidates = (await this.root.listAsync()).filter(name =>
-        /^(?:segment|compact)-[A-Za-z0-9._-]+\\.ndjson$/.test(name) && !referenced.has(name)
+        /^(?:segment|compact)-[A-Za-z0-9._-]+\.ndjson$/.test(name) && !referenced.has(name)
       );
       const removed = [];
       for (const name of candidates) {
