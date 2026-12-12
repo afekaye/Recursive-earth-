@@ -222,3 +222,9 @@ Exact-head verification for commit `4a8c62f81f1b63fa5d3d7615bb5419a2da9718ad`, A
 - All four CI jobs passed: persistence/authorization tests, production build, server/test TypeScript validation, and canonical application/server TypeScript validation.
 
 Qualification limits remain: this is a Linux/procfs-specific test helper, not a portable `openat`/directory-capability abstraction. It does not yet pin the full ancestor chain before the archive directory is opened, nor does it protect against an attacker who can replace children inside the pinned archive directory. Windows, Android variants without accessible procfs, macOS, network filesystems, and other filesystem/mount configurations remain unqualified. The archive implementation's other path-based reads, writes, renames, deletes, restore operations, and directory syncs have not been converted to this pinned-directory model. Therefore parent-directory race resistance is demonstrated only for this isolated lock-helper path, not for the receipt archive as a whole.
+
+### 0D follow-up — ancestor-symlink boundary test
+
+- `PINNED-FS-04` exercises the actual test-only `openPinnedDirectory` adapter using a pre-existing symlink in an ancestor component. It confirms the adapter follows that ancestor while opening the final archive directory, then pins the resolved target. The final-component `O_NOFOLLOW` check therefore does not establish that the entire supplied path chain was trusted.
+- This is an expected limitation test, not a mitigation claim. A future portable implementation must establish the trusted root/ancestor chain from a trusted directory handle and traverse each component without following symlinks; otherwise the caller must supply a path whose ancestors are already trusted.
+- Added at commit `bf151e2de54cc8c1420c59006bd0230e781e44d6`. Exact-head CI is pending; do not count this case as verified until the run completes.
