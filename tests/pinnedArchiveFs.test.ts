@@ -272,7 +272,7 @@ test("PINNED-CHAIN-03: parent substitution after its parent is pinned but before
     await assert.rejects(
       openTrustedDirectoryChain(path.join(parent, "archive"), {
         beforeComponentOpen: async ({ component, index }) => {
-          if (!substituted && component === "parent" && index === 1) {
+          if (!substituted && component === "parent" && index > 0) {
             substituted = true;
             await rename(parent, displaced);
             await symlink(attacker, parent, "dir");
