@@ -91,6 +91,26 @@ async function digestNamed(directory, name) {
   if (!names.includes(name)) return null;
   return sha256(await readNamed(directory, name));
 }
+async function publishPinnedIdentityBetween(source, sourceName, target, targetName, expectedSha256, fault, faultPoint) {
+  const pinned = await source.openReadAsync(sourceName);
+  try {
+    const hash = createHash('sha256');
+    for (;;) {
+      const chunk = await pinned.readAsync(64 * 1024);
+      if (!chunk.length) break;
+      hash.update(chunk);
+    }
+    if (hash.digest('hex') !== expectedSha256) throw new Error('quarantine_pinned_source_identity_mismatch');
+    await faultAt(fault, faultPoint);
+    // The native call compares this still-open inode with sourceName immediately
+    // before renameat2 and verifies the destination inode afterwards. Its
+    // security boundary assumes the private directories are writable only by
+    // the dedicated archive-service UID; it is not a same-UID adversary barrier.
+    source.publishFileBetween(sourceName, pinned, target, targetName, true);
+  } finally {
+    await pinned.closeAsync();
+  }
+}
 async function faultAt(fault, point) {
   if (!fault) return;
   await fault(point);
@@ -228,8 +248,8 @@ async function recover({ archive, quarantine, journal, fault }) {
         await digestNamed(quarantine, intent.quarantineName) !== intent.objectSha256) {
       return { status: 'restore_identity_mismatch', records: state.records, cleanupEnabled: false };
     }
-    await faultAt(fault, 'before_recovery_restore_rename');
-    quarantine.publishBetween(intent.quarantineName, archive, intent.sourceName, true);
+    await publishPinnedIdentityBetween(quarantine, intent.quarantineName, archive, intent.sourceName,
+      intent.objectSha256, fault, 'before_recovery_restore_rename');
     await faultAt(fault, 'recovery_restore_renamed');
     if (await digestNamed(archive, intent.sourceName) !== intent.objectSha256 ||
         await digestNamed(quarantine, intent.quarantineName) !== null) {
@@ -255,8 +275,8 @@ async function restoreQuarantined({ archive, quarantine, journal, fault }) {
   if (sourceHash !== null) throw new Error('quarantine_restore_source_collision');
   if (quarantineHash !== intent.objectSha256) throw new Error('quarantine_restore_identity_mismatch');
   const afterIntent = await appendRecord(journal, { ...intent, type: 'RESTORE_INTENT' }, state.records, fault);
-  await faultAt(fault, 'before_restore_rename');
-  quarantine.publishBetween(intent.quarantineName, archive, intent.sourceName, true);
+  await publishPinnedIdentityBetween(quarantine, intent.quarantineName, archive, intent.sourceName,
+    intent.objectSha256, fault, 'before_restore_rename');
   await faultAt(fault, 'restore_renamed');
   const restoredHash = await digestNamed(archive, intent.sourceName);
   const quarantineAfter = await digestNamed(quarantine, intent.quarantineName);
@@ -288,8 +308,8 @@ async function quarantineCandidate({ archive, quarantine, journal, sourceName, q
     objectSha256
   };
   const afterIntent = await appendRecord(journal, fields, [], fault);
-  await faultAt(fault, 'before_quarantine_rename');
-  archive.publishBetween(sourceName, quarantine, quarantineName, true);
+  await publishPinnedIdentityBetween(archive, sourceName, quarantine, quarantineName,
+    objectSha256, fault, 'before_quarantine_rename');
   await faultAt(fault, 'quarantine_renamed');
   await faultAt(fault, 'before_source_directory_sync');
   await archive.syncAsync();
