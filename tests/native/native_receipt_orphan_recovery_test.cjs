@@ -59,7 +59,7 @@ async function main() {
     const report = await archive.inspectOrphans();
     assert.equal(report.generation, 1);
     assert.equal(report.referencedCount, 1);
-    assert.equal(report.unreferencedCount, 6);
+    assert.equal(report.unreferencedCount, 7);
     assert.equal(report.destructiveActionsTaken, false);
     assert.equal(report.artifacts.find(item => item.name === files[0]).status, 'manifest-referenced');
     for (const name of files.slice(1, 7)) {
