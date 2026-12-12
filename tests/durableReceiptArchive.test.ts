@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
-import { openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
+import { isPinnedDirectoryCapability, openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
 /**
  * Isolated filesystem protocol model. Deliberately not imported by production.
@@ -701,6 +701,20 @@ class SyntheticReceiptArchive {
       }
       return "committed";
     }));
+  }
+
+  async exportBackupPinned(destination: { path: string }): Promise<void> {
+    if (!isPinnedDirectoryCapability(destination)) {
+      throw new ArchiveIntegrityError("backup_destination_capability_required");
+    }
+    return this.exportBackup(destination.path);
+  }
+
+  async restoreBackupPinned(source: { path: string }): Promise<void> {
+    if (!isPinnedDirectoryCapability(source)) {
+      throw new ArchiveIntegrityError("backup_source_capability_required");
+    }
+    return this.restoreBackup(source.path);
   }
 
   async exportBackup(destination: string): Promise<void> {
@@ -2317,13 +2331,13 @@ test("BACKUP-PIN-INTEGRATION-01: archive export and restore use independently pi
     const original = await source.verify();
 
     // Export receives the separately pinned destination capability path.
-    await source.exportBackup(backupPin.path);
+    await source.exportBackupPinned(backupPin);
     const exported = await new SyntheticReceiptArchive(backupPin.path).verify();
     assert.equal(exported.generation, original.generation);
     assert.equal(exported.segments.length, original.segments.length);
 
     // Restore receives the separately pinned backup-source capability path.
-    await target.restoreBackup(backupPin.path);
+    await target.restoreBackupPinned(backupPin);
     const restored = await target.verify();
     assert.equal(restored.generation, original.generation);
     for (let i = 0; i < 5; i++) {
@@ -2405,7 +2419,7 @@ test("BACKUP-PIN-INTEGRATION-02: pinned export and restore recover after segment
     assert.equal(stillUnpublished.segments.length, 0);
 
     const recoveredTarget = new SyntheticReceiptArchive(targetPin.path);
-    await recoveredTarget.restoreBackup(backupPin.path);
+    await recoveredTarget.restoreBackupPinned(backupPin);
     const restored = await recoveredTarget.verify();
     assert.equal(restored.generation, backupManifest.generation);
     for (let i = 0; i < 5; i++) {
