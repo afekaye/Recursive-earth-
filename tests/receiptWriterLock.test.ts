@@ -22,8 +22,11 @@ test("filesystem writer fence serializes independent operating-system processes"
     });
   `;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, log], {
-    stdio: "ignore"
+    stdio: ["ignore", "pipe", "pipe"]
   });
+  let childOutput = "";
+  child.stdout?.on("data", chunk => { childOutput += chunk.toString(); });
+  child.stderr?.on("data", chunk => { childOutput += chunk.toString(); });
   const childExit = new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", code => resolve(code));
@@ -36,7 +39,7 @@ test("filesystem writer fence serializes independent operating-system processes"
       catch { /* child has not entered its critical section yet */ }
       if (!started) await delay(10);
     }
-    assert.equal(started, true, "child process should acquire the filesystem lock");
+    if (!started) {\n      const exitCode = await childExit.catch(error => String(error));\n      assert.fail(`child process did not acquire the lock; exit=${exitCode}; output=${childOutput}`);\n    }
     await withReceiptWriterLock(dir, async () => {
       await appendFile(log, "parent\n");
     }, { timeoutMs: 3_000, pollMs: 10 });
