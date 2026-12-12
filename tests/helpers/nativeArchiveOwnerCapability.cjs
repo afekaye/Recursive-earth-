@@ -159,7 +159,7 @@ async function readCapabilityLedger(directory) {
         !NONCE_RE.test(parsed.nonce || '') || nonces.has(parsed.nonce) ||
         !HASH_RE.test(parsed.capabilitySha256 || '') ||
         parsed.operation !== 'archive.verify' || parsed.storageDomain !== 'receipt-archive' ||
-        typeof parsed.archiveId !== 'string' ||
+        typeof parsed.archiveId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(parsed.archiveId) ||
         !Number.isSafeInteger(parsed.expectedGeneration) || parsed.expectedGeneration < 0 ||
         !HASH_RE.test(parsed.expectedManifestSha256 || '') ||
         typeof parsed.consumedAt !== 'string' || !Number.isFinite(Date.parse(parsed.consumedAt)) ||
