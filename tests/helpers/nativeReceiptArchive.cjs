@@ -129,6 +129,49 @@ function validateReceipt(value) {
 }
 function identity(receipt) { return JSON.stringify([receipt.actorId, receipt.fingerprint, receipt.endpoint, receipt.method, receipt.baseRevision]); }
 
+async function hashNamedFile(root, name) {
+  const file = await root.openReadAsync(name);
+  const hash = createHash('sha256');
+  let total = 0;
+  try {
+    while (true) {
+      const chunk = await file.readAsync(64 * 1024);
+      if (!chunk.length) break;
+      total += chunk.length;
+      if (total > MAX_SEGMENT_BYTES) throw new Error('segment_size_exceeded');
+      hash.update(chunk);
+    }
+    return hash.digest('hex');
+  } finally { await closeQuietly(file); }
+}
+async function copyVerifiedSegment(sourceRoot, destinationRoot, ref, targetName) {
+  const source = await sourceRoot.openReadAsync(ref.file);
+  const stagedName = '.stage-' + randomUUID() + '.tmp';
+  let target;
+  const hash = createHash('sha256');
+  let total = 0;
+  try {
+    target = await destinationRoot.createExclusiveAsync(stagedName);
+    while (true) {
+      const chunk = await source.readAsync(64 * 1024);
+      if (!chunk.length) break;
+      total += chunk.length;
+      if (total > MAX_SEGMENT_BYTES) throw new Error('segment_size_exceeded');
+      hash.update(chunk);
+      await writeAll(target, chunk);
+    }
+    if (hash.digest('hex') !== ref.sha256) throw new Error('backup_segment_digest_mismatch');
+    await target.syncAsync();
+    await target.closeAsync(); target = undefined;
+    await destinationRoot.publishAsync(stagedName, targetName, true);
+    await destinationRoot.syncAsync();
+  } catch (error) {
+    await closeQuietly(target);
+    try { await destinationRoot.unlinkAsync(stagedName); } catch {}
+    throw error;
+  } finally { await closeQuietly(source); }
+}
+
 async function withNativeWriterLock(root, work, options = {}) {
   const token = randomUUID(), timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
   const deadline = Date.now() + timeoutMs;
@@ -180,6 +223,122 @@ class NativeReceiptArchive {
   static async open(nativeAddon, absoluteTrustedRoot) {
     if (!nativeAddon || typeof nativeAddon.openTrustedAsync !== 'function') throw new Error('native_archive_addon_required');
     return new NativeReceiptArchive(await nativeAddon.openTrustedAsync(absoluteTrustedRoot));
+  }
+  async exportBackup(destinationRoot) {
+    if (!destinationRoot || typeof destinationRoot.openReadAsync !== 'function') throw new Error('backup_destination_capability_required');
+    const manifest = await this.verify();
+    let existing;
+    try {
+      existing = await destinationRoot.openReadAsync('manifest.json');
+      await closeQuietly(existing);
+      throw new Error('backup_destination_already_published');
+    } catch (error) {
+      if (error.message === 'backup_destination_already_published') throw error;
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const backupId = randomUUID();
+    const refs = [];
+    for (let i = 0; i < manifest.segments.length; i++) {
+      const sourceRef = manifest.segments[i];
+      const targetName = 'backup-' + backupId + '-' + String(i).padStart(8, '0') + '.ndjson';
+      await copyVerifiedSegment(this.root, destinationRoot, sourceRef, targetName);
+      refs.push({ file: targetName, sha256: sourceRef.sha256 });
+    }
+    const backupManifest = manifest.version === 3
+      ? { ...manifest, segments: refs }
+      : { ...manifest, segments: refs };
+    await publishBytes(destinationRoot, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), true);
+    const backup = new NativeReceiptArchive(destinationRoot);
+    await backup.verify();
+    return backupManifest;
+  }
+  async restoreBackup(sourceRoot) {
+    if (!sourceRoot || typeof sourceRoot.openReadAsync !== 'function') throw new Error('backup_source_capability_required');
+    const sourceArchive = new NativeReceiptArchive(sourceRoot);
+    const backupManifest = await sourceArchive.verify();
+    return withNativeWriterLock(this.root, async () => {
+      let current;
+      try { current = await this.verify(); }
+      catch (error) {
+        if (error.message !== 'manifest_missing_or_unreadable') throw error;
+        const names = await this.root.listAsync();
+        for (const name of names) {
+          if (name === '.receipt-writer.lock') continue;
+          const expected = backupManifest.segments.find(ref => ref.file === name);
+          if (!expected) throw error;
+          if (await hashNamedFile(this.root, name) !== expected.sha256) throw new Error('restore_segment_name_collision');
+        }
+      }
+      if (current && backupManifest.generation < current.generation) throw new Error('stale_backup_restore_rejected');
+      if (current && backupManifest.generation === current.generation &&
+          sha256(Buffer.from(JSON.stringify(backupManifest))) !== sha256(Buffer.from(JSON.stringify(current)))) {
+        throw new Error('same_generation_backup_conflict');
+      }
+      for (const ref of backupManifest.segments) {
+        let existingDigest;
+        try { existingDigest = await hashNamedFile(this.root, ref.file); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        if (existingDigest !== undefined) {
+          if (existingDigest !== ref.sha256) throw new Error('restore_segment_name_collision');
+          continue;
+        }
+        await copyVerifiedSegment(sourceRoot, this.root, ref, ref.file);
+      }
+      // Manifest remains the final commit authority.
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(backupManifest)), false);
+      await this.verify();
+      return backupManifest;
+    });
+  }
+  async compact() {
+    return withNativeWriterLock(this.root, async () => {
+      const manifest = await this.verify();
+      const runId = randomUUID();
+      const stagedRefs = [];
+      let records = [];
+      let bytes = 0;
+      const flush = async () => {
+        if (!records.length) return;
+        const index = stagedRefs.length;
+        const fileName = 'compact-' + String(manifest.generation + 1).padStart(8, '0') + '-' +
+          runId + '-' + String(index).padStart(8, '0') + '.ndjson';
+        const tempName = '.stage-' + randomUUID() + '.tmp';
+        const output = await this.root.createExclusiveAsync(tempName);
+        const hash = createHash('sha256');
+        try {
+          for (const record of records) {
+            hash.update(record);
+            await writeAll(output, record);
+          }
+          await output.syncAsync();
+        } catch (error) {
+          await closeQuietly(output);
+          try { await this.root.unlinkAsync(tempName); } catch {}
+          throw error;
+        }
+        await output.closeAsync();
+        await this.root.publishAsync(tempName, fileName, true);
+        stagedRefs.push({ file: fileName, sha256: hash.digest('hex') });
+        records = []; bytes = 0;
+      };
+      for (const ref of manifest.segments) {
+        for await (const row of this.iterateSegment(ref)) {
+          const record = Buffer.from(JSON.stringify(row) + '\n');
+          if (record.length > MAX_SEGMENT_BYTES) throw new Error('compacted_record_exceeds_segment_limit');
+          if (records.length && (records.length >= 10000 || bytes + record.length > MAX_SEGMENT_BYTES)) await flush();
+          records.push(record); bytes += record.length;
+        }
+      }
+      await flush();
+      if (stagedRefs.length) await this.root.syncAsync();
+      const next = { version: 3, generation: manifest.generation + 1,
+        segments: stagedRefs, baseSegmentCount: stagedRefs.length };
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false);
+      await this.verify();
+      // Old segments are intentionally retained. A separate reconciliation pass must prove
+      // they are unreferenced before descriptor-relative unlink is allowed.
+      return next;
+    });
   }
   async close() { await this.root.closeAsync(); }
   async serial(work) { const run = this.tail.then(work, work); this.tail = run.then(() => undefined, () => undefined); return run; }
