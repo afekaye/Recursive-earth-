@@ -1,0 +1,201 @@
+# Recursive Earth — Project-Wide Consolidation and Integration Register
+
+**Snapshot:** 12 December 2026, 14:09 WAT  
+**Repository:** `afekaye/Recursive-earth-`  
+**Main baseline inspected:** `a58535c85d0888ca79ce941eb4922bb3d4f6c868`  
+**Live Supabase project:** `nekhagvhliunivnqyeje` (Recursive app, `eu-west-2`)  
+**Netlify site:** `recursive-earth-app` (`539b7356-3083-46fc-aae7-3b4dfac42310`)  
+**AI Studio app referenced by the repository README:** `1761c73c-83ae-4c41-a14a-bd651035ef07`
+
+## 1. Purpose and authority
+
+This document is an additive, evidence-backed consolidation of the repository, open integration work, live platform configuration, and the existing Master Blueprint. It is a coordination record, not a replacement for the Master Blueprint, source code, database, or historical project records.
+
+The Original Owner retains final project authority. Delegated agents and connected services may inspect, research, test, propose, and make explicitly authorized review-branch changes. They may not self-expand permissions or convert recommendations into production execution.
+
+### Preservation invariants
+
+- Preserve the existing repository, canonical application, data, identities, permissions, backups, last-good state, quarantine evidence, and historical lineage.
+- Preserve canonical root `a4252bc8-47ab-423b-b391-bd22c7c06c1c`.
+- Preserve historical roots `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c`; they remain explicitly linked as historical duplicates.
+- Do not modify `re_descendants` or the three protected root records.
+- No destructive replacement, bulk merge, data reset, schema migration, RLS/Auth change, production data write, production deployment, release, commercialization, or external sharing is authorized by this consolidation record.
+- All new work must remain additive, reviewable, testable, and traceable. Preserve justified redundancy and specialist implementations; consolidate only after semantics and ownership are proven equivalent.
+
+## 2. Source-of-truth map
+
+| Domain | Current authoritative or working source | Verified state |
+|---|---|---|
+| Application source and review history | GitHub repository `afekaye/Recursive-earth-` | Public repository; `main` remains the canonical baseline. Numerous separate draft PRs exist. |
+| Runtime architecture | React 19 + Vite 8 client; Express 4 + TypeScript server; Bun CI | Existing app, not a replacement project. |
+| AI model integration | `@google/genai`, `server/gemini.ts`, `GEMINI_API_KEY` | Code integration exists. Live AI Studio account/project sync has not yet been verified in this session. |
+| Database and app registry | Supabase project `nekhagvhliunivnqyeje` | Active/healthy PostgreSQL 17 project with 40 public tables and 2 private-schema tables. |
+| Local persistence and offline work | `server/store.ts`, `server/backupManager.ts`, client offline sync | Local durable state remains important; the live cloud sync rollout is separately gated. |
+| Deployment | Netlify site `recursive-earth-app` | Site exists, but the Netlify deployment listing returned no deploys and the project record has no published deploy ID. |
+| Receipt and transaction research | Isolated test-only prototypes and dependent draft PRs | Not production-integrated or production-qualified. |
+
+The repository README still begins with generic “Run and deploy your AI Studio app” starter text. It should be modernized only after the verified build/deployment and AI Studio source-of-truth relationship is documented; do not remove its existing bootstrap/security instructions.
+
+## 3. Repository and application inventory
+
+The inspected `main` tree includes:
+
+- Core client: `src/App.tsx`, `src/main.tsx`, `src/index.css`, and `src/types/recursiveEarth.ts`.
+- Desktop and sector UI: `src/components/desktop/`, including `DesktopEnvironment.tsx`, `WindowManager.tsx`, `EcosystemHubApps.tsx`, `DualEcosystemApps.tsx`, `SystemApps.tsx`, `GameSectorView.tsx`, and `RecoinEconomyView.tsx`.
+- Desktop registry and state: `src/lib/desktopRegistry.ts`, `desktopWindowState.ts`, `desktopWindowActions.ts`, `useDirtySignal.ts`.
+- Server: `server.ts`, `server/store.ts`, `server/backupManager.ts`, `server/security.ts`, `server/supabaseBridge.ts`, `server/supabaseSync.ts`, `server/gemini.ts`, `server/quantumEngine.ts`.
+- Tests: persistence, authorization, offline sync, desktop governance, sector catalogue, Supabase contract, receipt journal/index/anchor prototypes.
+- Database SQL and proposals: three root-level historical SQL files plus additive bridge/security/performance design documents under `docs/`.
+
+The 4 December source-recovery ledger is historical. Its old desktop-module blocker was superseded by the 5 December recovery and subsequent merges; the modules are now present in `main`. Do not repeat the old missing-module finding as a current defect.
+
+## 4. Live Supabase reconciliation
+
+### Verified state
+
+- Project status: `ACTIVE_HEALTHY`; PostgreSQL 17; region `eu-west-2`.
+- Live schema inventory: 40 public tables and 2 tables in `recursive_earth_private`.
+- RLS is enabled on the listed public and private tables. The public tables each currently have one policy in the inspected policy inventory.
+- The two private RECOIN sync tables have RLS enabled but no policies; they are intentionally private/service-role-oriented and must not be given broad client policies merely to silence a linter.
+- Seven migration records are present:
+  - `20261205091402` — `recursive_earth_owner_auth_and_rpc_hardening_20261205`
+  - `20261205091437` — `recursive_earth_child_creation_owner_scope_20261205`
+  - `20261205200740` — `recursive_earth_recoin_transactional_sync_20261205`
+  - `20261206130613` — `fix_child_app_delegated_access_expiry`
+  - `20261206130935` — `index_child_creation_authorization_and_audit_fks`
+  - `20261206131037` — `modernize_child_app_jwt_role_claim`
+  - `20261206131355` — `complete_child_creation_foreign_key_indexes`
+- The root registry contains exactly the canonical root and two preserved historical duplicate records described in the preservation invariants. Their recorded roles and links remain intact.
+- Edge Function `recoin-private-bridge` is active at version 2 with JWT verification enabled.
+
+### Application/cloud-sync contract
+
+The current server contains a typed live-schema adapter in `server/supabaseBridge.ts` and `server/supabaseSync.ts`. It deliberately keeps `CLOUD_SYNC_ENABLED = false`. It expects an additive bridge contract, including `recursive_earth_sync_schema_status`, `recursive_earth_sync_records`, and `recursive_earth_sync_events`; these objects were not present in the 42-table live inventory. The current server must therefore remain fail-closed for cloud writes/hydration until the exact additive bridge migration, identity mapping, authorization, and conflict semantics are reviewed and separately approved.
+
+Do not apply the historical `001_recursive_earth_rls.sql`, `002_recursive_earth_extensions.sql`, or `003_recursive_earth_ucre_recoin_atomic.sql` wholesale. Existing live `app_*`, `identities`, lineage, capability, resource, and governance tables must be reused where semantics match. The established direction is shared-core plus narrowly additive domain/bridge tables, not a parallel duplicate schema.
+
+### Security and performance findings
+
+Current Supabase issue inspection reported:
+
+1. Leaked-password protection is disabled.
+2. Four `SECURITY DEFINER` functions are executable by `authenticated`: `create_child_app(...)`, `is_recursive_earth_owner()`, `is_recursive_network_owner(uuid)`, and `is_recursive_network_loan_owner(uuid)`. Their configured search path is empty. Review exact function bodies, grants, caller requirements, RLS dependencies, and active-identity semantics before changing any grants or definitions; do not blanket-revoke.
+3. Two private RECOIN sync tables have RLS enabled and no policies.
+4. 51 unindexed-foreign-key findings were returned by the current advisor snapshot. Prioritize from measured workload and query plans; do not add every possible index blindly.
+
+The active `recoin-private-bridge` Edge Function authenticates the bearer token, checks Owner status, and uses a service-role client to call the snapshot RPCs. Its current source was inspected in Supabase but is not represented under a conventional `supabase/functions/` source path in the repository tree. This is source-control drift: before modifying or redeploying it, capture the exact live source in a review branch, compare it with migrations/RPC contracts, review its wildcard CORS policy and input-size validation, and add a reproducible deployment manifest. Do not redeploy as part of this audit.
+
+## 5. GitHub workstream reconciliation
+
+The repository has a large set of parallel branches and draft PRs. Their status must not be conflated with completed or merged application functionality.
+
+### Important integration candidates
+
+| PR | Scope | Current disposition |
+|---:|---|---|
+| #158 | Main reconciliation: persistence hardening, offline sync, UI/design changes | Draft, open, unmerged; previously passed its recorded CI run. Candidate integration base, not a release. |
+| #149 | Backup publication/recovery and persistence hardening | Draft, open, unmerged. W1 remains incomplete; its own record identifies many remaining persistence call sites and audit/transaction boundaries. |
+| #160 | Test-only bounded receipt index v2 and schema/cache hardening | Draft, open, unmerged; head `11d0f4ca57b0f56b49af34d89c9acd7419e43cc1`. Latest run #1414 passed all five jobs. |
+| #165 | Test-only streaming receipt archive compaction | Draft, open, unmerged; based on an earlier #160 commit. Its source CI passed, but its new test file was not included in the standard test script. |
+| #177 | Reconciles the #165 streaming prototype onto the latest #160 head and adds it to the standard test script | New draft PR; CI run #48978431606 was in progress at this snapshot. |
+| #174 | Durable security incident, audit, isolation, and expiry transaction boundaries | Draft, open, unmerged; separate hardening branch. |
+| #175 | Isolated durable receipt journal and recovery model | Draft, open, unmerged; separate test-only prototype. |
+| #176 | Synthetic database-authority contract tests | Draft, open, unmerged; separate test-only model. |
+
+Additional open work includes offline acknowledgement identity/revision hardening, partial HTTP 409 recovery, account-scoped offline queues, backup-failure gates for Owner governance/RECOIN/Creation Registry/IP protection, checkpoint reconciliation, and earlier recovery cycles.
+
+### Integration rules
+
+- Treat `main` as the canonical source baseline; each draft branch is a proposal, not an installed capability.
+- Integrate in dependency order, preserving parent/base lineage and comparing exact changed files before copying or rebasing.
+- Do not merge all open PRs or treat a green CI run on one branch as validation of another branch.
+- Keep test-only prototypes outside production imports and routes until their independent qualification and a separately approved production design.
+- Add every new test-only prototype to an executed CI command; a test file existing in a PR is not evidence it ran.
+- Preserve each PR's known limitations and failure cases in a central remediation register.
+- Keep W1 open until the complete store/route/audit/backup/recovery scope has evidence-backed exit criteria.
+
+## 6. Receipt, archive, and transaction engineering direction
+
+The latest receipt-index v2 prototype stores full transaction IDs alongside hashes, distinguishes true duplicate IDs from hash collisions, validates UTF-8 byte limits within the prototype only, and falls back to the authoritative journal on an index miss. This prevents a corrupted index hash from silently hiding a journal-authoritative receipt, at the cost of O(n) negative lookup fallback.
+
+Latest CI run #1414:
+- Persistence and authorization tests: passed.
+- Production build: passed.
+- Canonical application/server TypeScript: passed.
+- Server/test TypeScript: passed.
+- Bounded receipt index RSS/heap benchmark (10k, 100k, 1m): passed.
+- Index suite: 34 passed, 0 failed.
+- One-million-record sampled peak: approximately 291 MB RSS and 100 MB heap; structural bounds were 128 buffered records, 8 merge readers, 8 retained run paths, and 64 KiB read chunks. These are Ubuntu/Bun prototype measurements, not production capacity guarantees.
+
+The streaming archive prototype adds bounded external duplicate validation and staged multi-segment compaction. It must be run by CI on the latest index base before being accepted. It does not yet establish OS-level parent-directory race protection, hostile lock-path protection, cross-platform durability, authenticated anti-rollback, or database atomicity.
+
+### Required next qualification gates
+
+1. Run PR #177's new streaming archive tests in the normal persistence suite and resolve every failure.
+2. Add explicit failure-injection tests for parent-directory substitution, destination replacement, restore interruption, compaction interruption, and directory-sync failure.
+3. Keep path-race claims bounded to the actual OS primitive. Node path checks and final-component `O_NOFOLLOW` do not secure ancestor directories against replacement races.
+4. Qualify cross-process locking with an OS-held descriptor lock or an explicitly limited adapter; do not automatically steal stale locks.
+5. Complete bounded-memory archive verification and streaming compaction, including checksum, staged segment, manifest publication, backup/restore, and recovery tests.
+6. Compare the synthetic database-authority contract with the actual local receipt, server reconciliation, Supabase RPC, and live schema contracts before any production integration.
+7. Keep offline uncommitted receipts visibly pending; only the authoritative database commit may establish a globally completed transaction if the separately approved database-authority model is adopted.
+
+## 7. Netlify and Google AI Studio coordination
+
+### Netlify
+
+- The existing site is `recursive-earth-app`; the deployment listing returned no deploys and no active deployment.
+- Do not create a replacement site, publish, or change environment variables as a substitute for missing repository linkage.
+- A prior Netlify Agent Runner task, “Implement durable autonomous completion agent for Recursive Earth app,” is waiting for GitHub service authorization in the Netlify dashboard. Its task brief is appropriately bounded: read-only discovery first, new review branch/draft PR only, production Supabase read-only, no merges or production deployment, and no protected-root or `re_descendants` changes.
+- If continuing that run, connect GitHub through its dashboard authorization step; verify its resulting branch and draft PR against this register. Do not assume the Netlify agent is running while its state is `await_input`.
+
+### Google AI Studio
+
+- The repository README references existing AI Studio app `1761c73c-83ae-4c41-a14a-bd651035ef07`.
+- A Google sign-in connection has been initiated for the owner; it is not yet confirmed complete in this snapshot.
+- After connection, compare the AI Studio app's source/import relationship with GitHub `main`, inspect its configured model/provider and secret references without exposing secret values, and document the authoritative source direction. Do not create a second app or overwrite either source tree.
+- If AI Studio cannot provide a supported automated sync, use a documented, reviewable GitHub import/export process and show provider status as unverified until proven.
+
+## 8. Master Blueprint consolidation
+
+The following approved architecture additions remain part of the Master Blueprint and must not be dropped during technical consolidation:
+
+- Universal Architecture and Systems Coordination Office: function-first capability registry, inventory, dependency/impact mapping, duplication controls, justified redundancy, and traceable decisions.
+- Universal Data Governance and Interoperability Authority: authoritative data sources, stable IDs, provenance, lineage, versioning, reconciliation, and cross-sector interoperability.
+- Owner Command and Oversight Centre: unified view of identities, authority, sectors, descendants, AI, integrations, businesses, security, audit, health, and releases.
+- Dual Validation Framework: separate internal validation and independent external validation with scope, evidence, date, limitations, validator, and status.
+- Global Business Intelligence and Ecosystem Engine.
+- Universal Business Ecosystem and Sustainability Sector with consolidated ecosystem profit/loss, separate liquidity monitoring, connected business cycles, and self-management intelligence.
+- Offline-first durable local storage, queued writes, reconnect synchronization, conflict handling, and clear pending/committed states.
+- RECOIN governance, verified-loved-one workflows, consent, Owner authorization, auditable accounting, and rewards only for independently validated value/outcomes.
+- Worldwide multilingual operation and sector-wide internal validation with external validation where appropriate.
+- Personal verification tiers Basic, Standard, Enhanced; WILL/AFEKAYE Novice, Amateur, Professional modes; and the broader Medical/Hospital/Pharmaceutical/Organic Medicine architecture.
+
+These are blueprint requirements, not claims that all corresponding modules are currently implemented or externally certified. Real-world medical, financial, legal, and safety functions must retain qualified professional review and applicable regulatory requirements.
+
+## 9. Consolidated status vocabulary
+
+Use one status model in future reports and dashboards:
+
+- **Implemented — verified:** present in the canonical branch/runtime and supported by reproducible tests or platform evidence.
+- **Implemented — partial:** some paths work; explicit gaps remain.
+- **Prototype — isolated:** test-only, not imported into production.
+- **Design approved:** architecture/requirements accepted, implementation not yet established.
+- **Blocked:** a named dependency, approval, source artifact, platform connection, or failed test prevents progress.
+- **Unverified:** evidence is missing, stale, or insufficient.
+- **Not started:** no implementation evidence found.
+
+Every finding must include evidence, root cause, a safe fix if authorized or a technically actionable alternative, dependencies/approval gates, acceptance criteria, and next action. Do not report completion percentages without measured denominator and evidence.
+
+## 10. Immediate execution order
+
+1. Finish and review PR #177 CI; correct the test harness if it exposes failures.
+2. Complete the streaming receipt/archive and parent-directory race qualification as isolated prototypes.
+3. Reconcile PR #149/#158 persistence and integration work against current `main`, then map dependent PRs by exact base/head ancestry.
+4. Complete the local receipt, offline queue, and synthetic database-authority comparison against the live Supabase schema and RPCs.
+5. Prepare a minimal additive Supabase bridge migration and security remediation plan for review only; keep cloud writes disabled until separately approved.
+6. Capture the live Edge Function source and add a controlled source/deployment manifest to GitHub after exact comparison.
+7. Complete Netlify GitHub authorization, verify repository linkage/build settings, and produce review previews only after a safe branch is selected.
+8. Complete Google AI Studio connection and source-of-truth reconciliation.
+9. Maintain one consolidated project register and update it after every verified integration; retain historical records and superseded findings with clear supersession notes.
+
+**Current release posture:** no production deploy, no database mutation, no PR merge, and no W1 completion claim. The next safe implementation focus is the isolated streaming archive test integration and its full CI qualification.
