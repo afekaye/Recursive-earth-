@@ -96,6 +96,28 @@ try {
   assert.ok(messages.includes('queued') && messages.includes('done'));
   await worker.terminate();
 
+  /* Terminate a Worker while N-API async filesystem work is queued/running. */
+  const cancelSource = String.raw`const { parentPort, workerData } = require('node:worker_threads');
+    const native = require(workerData.addonPath);
+    (async () => {
+      const d = await native.openTrustedAsync(workerData.root);
+      const f = await d.createExclusiveAsync(workerData.name);
+      const pending = [];
+      for (let i = 0; i < 8; i++) pending.push(f.writeAsync(Buffer.alloc(4 * 1024 * 1024, 0x6b)));
+      parentPort.postMessage('queued');
+      await new Promise(() => {});
+    })().catch(e => parentPort.postMessage({ error: e.message, code: e.code }));`;
+  const cancelWorker = new Worker(cancelSource, { eval: true, workerData: { addonPath: addonResolved, root: displaced, name: 'worker-cancel.tmp' } });
+  await new Promise((resolve, reject) => {
+    cancelWorker.on('message', message => {
+      if (message === 'queued') resolve();
+      else if (message && message.error) reject(new Error(message.error));
+    });
+    cancelWorker.on('error', reject);
+  });
+  const cancelledExitCode = await cancelWorker.terminate();
+  assert.equal(cancelledExitCode, 1);
+
   dir.close();
   assert.throws(() => dir.openChild('nested'), { code: 'EBADF' });
 } finally {
