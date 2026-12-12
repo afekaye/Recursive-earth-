@@ -465,6 +465,16 @@ async function startServer() {
       if (failedClaim.persistenceFailed) {
         res.status(409).json({
           error: 'Owner claim was rejected, but its security incident could not be committed to durable storage.',
+          owner_claim_persisted: result.persistenceFailed === true ? false : null,
+          security_incident_persisted: false,
+        });
+        return;
+      }
+      if (result.persistenceFailed) {
+        res.status(409).json({
+          error: 'Owner claim credentials were not committed to durable storage.',
+          owner_claim_persisted: false,
+          security_incident_persisted: true,
         });
         return;
       }
