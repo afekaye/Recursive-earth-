@@ -15,6 +15,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <time.h>
+#ifdef RE_DIRFD_DIAGNOSTICS
+#include <stdio.h>
+#endif
 
 #ifndef SYS_openat2
 #error "Linux openat2 is required; no pathname fallback is permitted"
@@ -51,6 +54,9 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
   };
   int fd = (int)syscall(SYS_openat2, dirfd, name, &how, sizeof(how));
   if (fd < 0 && (errno == ENOSYS || errno == EPERM || errno == EINVAL)) {
+#ifdef RE_DIRFD_DIAGNOSTICS
+    fprintf(stderr, "re_openat2_unsupported: component=%s raw_errno=%d flags=0x%x resolve=0x%llx\n", name, errno, flags, (unsigned long long)how.resolve);
+#endif
     errno = ENOTSUP;
   }
   return fd;
@@ -87,6 +93,17 @@ static void dir_release(re_dir *dir) {
   if (dir->active) dir->active--;
   if (!dir->active) pthread_cond_broadcast(&dir->changed);
   pthread_mutex_unlock(&dir->mutex);
+}
+
+int re_dir_assert_private(re_dir *dir) {
+  int fd = -1;
+  int rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  struct stat st;
+  if (fstat(fd, &st) < 0) rc = errno;
+  else if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) rc = EPERM;
+  dir_release(dir);
+  return rc;
 }
 
 static int file_acquire(re_file *file, int *fd) {
@@ -187,12 +204,21 @@ int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode) {
   if (mkdirat(fd, name, mode & 0700) != 0) rc = errno;
   else {
     int child = openat2_call(fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (child < 0) rc = errno;
-    else {
+    if (child < 0) {
+      int primary_error = errno;
+      /* Roll back the directory created by this call if post-create validation fails. */
+      if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+      else rc = primary_error;
+    } else {
       struct stat st;
       if (fstat(child, &st) != 0) rc = errno;
       else if (!S_ISDIR(st.st_mode)) rc = ENOTDIR;
       close(child);
+      if (rc) {
+        int primary_error = rc;
+        if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+        else rc = primary_error;
+      }
     }
   }
   dir_release(parent);
@@ -254,7 +280,9 @@ int re_file_write(re_file *file, const void *buffer, size_t length, size_t *byte
 int re_file_sync(re_file *file) {
   int fd, rc = file_acquire(file, &fd);
   if (rc) return rc;
-  if (fsync(fd) != 0) rc = errno;
+  int sync_rc;
+  do { sync_rc = fsync(fd); } while (sync_rc != 0 && errno == EINTR);
+  if (sync_rc != 0) rc = errno;
   file_release(file);
   return rc;
 }
@@ -292,6 +320,30 @@ int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_r
   return rc;
 }
 
+int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_dir, const char *target, int no_replace) {
+  if (!valid_name(staged) || !valid_name(target)) return EINVAL;
+  if (!source || !target_dir) return EINVAL;
+  int rc = re_dir_assert_private(source);
+  if (rc) return rc;
+  rc = re_dir_assert_private(target_dir);
+  if (rc) return rc;
+
+  int source_fd = -1, target_fd = -1;
+  rc = dir_acquire(source, &source_fd);
+  if (rc) return rc;
+  rc = dir_acquire(target_dir, &target_fd);
+  if (rc) { dir_release(source); return rc; }
+
+  unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
+  if (syscall(SYS_renameat2, source_fd, staged, target_fd, target, flags) != 0) {
+    rc = errno;
+    if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+  }
+  dir_release(target_dir);
+  dir_release(source);
+  return rc;
+}
+
 int re_dir_unlink(re_dir *dir, const char *name) {
   if (!valid_name(name)) return EINVAL;
   int fd, rc = dir_acquire(dir, &fd);
@@ -301,10 +353,21 @@ int re_dir_unlink(re_dir *dir, const char *name) {
   return rc;
 }
 
+int re_dir_rmdir(re_dir *dir, const char *name) {
+  if (!valid_name(name)) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  if (unlinkat(fd, name, AT_REMOVEDIR) != 0) rc = errno;
+  dir_release(dir);
+  return rc;
+}
+
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);
   if (rc) return rc;
-  if (fsync(fd) != 0) rc = errno;
+  int sync_rc;
+  do { sync_rc = fsync(fd); } while (sync_rc != 0 && errno == EINTR);
+  if (sync_rc != 0) rc = errno;
   dir_release(dir);
   return rc;
 }

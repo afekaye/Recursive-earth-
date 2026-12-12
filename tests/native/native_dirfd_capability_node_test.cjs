@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+async function main() {
 
 const addonPath = process.env.NATIVE_DIRFD_ADDON;
 if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled addon');
@@ -17,6 +20,8 @@ fs.mkdirSync(attacker, { mode: 0o700 });
 let dir;
 try {
   dir = native.openTrusted(archive);
+  assert.equal(typeof dir.assertPrivate, 'function');
+  dir.assertPrivate();
   dir.mkdir('nested');
   const staged = dir.createExclusive('state.tmp');
   assert.equal(staged.write(Buffer.from('native descriptor capability')), 28);
@@ -41,10 +46,97 @@ try {
   dir.unlink('link');
   dir.unlink('state.dat');
   dir.sync();
+
+  const asyncFile = dir.createExclusive('async.dat');
+  const asyncPayload = Buffer.from('asynchronous descriptor operation');
+  assert.equal(await asyncFile.writeAsync(asyncPayload), asyncPayload.length);
+  await asyncFile.syncAsync();
+  await asyncFile.close();
+  const asyncRead = dir.openRead('async.dat');
+  assert.equal((await asyncRead.readAsync(128)).toString(), asyncPayload.toString());
+  await asyncRead.close();
+  await dir.syncAsync();
+
+  /* Every archive-facing directory operation also has a nonblocking variant. */
+  const asyncRoot = await native.openTrustedAsync(displaced);
+  asyncRoot.assertPrivate();
+  const sharedDir = path.join(root, 'shared-permissions');
+  fs.mkdirSync(sharedDir, { mode: 0o755 });
+  fs.chmodSync(sharedDir, 0o755);
+  const sharedCapability = await native.openTrustedAsync(sharedDir);
+  assert.throws(() => sharedCapability.assertPrivate(), { code: 'EPERM' });
+  await sharedCapability.closeAsync();
+  await asyncRoot.mkdirAsync('async-child');
+  const asyncChild = await asyncRoot.openChildAsync('async-child');
+  const asyncStage = await asyncChild.createExclusiveAsync('staged.tmp');
+  const asyncStageBytes = Buffer.from('fully asynchronous directory API');
+  assert.equal(await asyncStage.writeAsync(asyncStageBytes), asyncStageBytes.length);
+  await asyncStage.syncAsync();
+  await asyncStage.closeAsync();
+  await asyncChild.publishAsync('staged.tmp', 'published.dat', true);
+  assert.ok((await asyncChild.listAsync()).includes('published.dat'));
+  const asyncChildRead = await asyncChild.openReadAsync('published.dat');
+  assert.equal((await asyncChildRead.readAsync(128)).toString(), asyncStageBytes.toString());
+  await asyncChildRead.closeAsync();
+  await assert.rejects(asyncChildRead.readAsync(1), { code: 'EBADF' });
+  await asyncChild.unlinkAsync('published.dat');
+  await asyncChild.syncAsync();
+  await asyncChild.closeAsync();
+  await assert.rejects(asyncChild.listAsync(), { code: 'EBADF' });
+  await asyncRoot.rmdirAsync('async-child');
+  await asyncRoot.closeAsync();
+
+  /* Exercise per-Worker addon state and asynchronous work completion. */
+  const workerSource = String.raw`const { parentPort, workerData } = require('node:worker_threads');
+    const native = require(workerData.addonPath);
+    (async () => {
+      const d = await native.openTrustedAsync(workerData.root);
+      const f = await d.createExclusiveAsync(workerData.name);
+      const p = f.writeAsync(Buffer.alloc(workerData.size, 0x5a));
+      parentPort.postMessage('queued');
+      await p; await f.syncAsync(); await f.closeAsync(); await d.syncAsync(); await d.closeAsync();
+      parentPort.postMessage('done');
+    })().catch(e => { parentPort.postMessage({ error: e.message, code: e.code }); });`;
+  const addonResolved = require.resolve(addonPath);
+  const worker = new Worker(workerSource, { eval: true, workerData: { addonPath: addonResolved, root: displaced, name: 'worker.dat', size: 2 * 1024 * 1024 } });
+  const messages = [];
+  await new Promise((resolve, reject) => {
+    worker.on('message', message => { messages.push(message); if (message === 'done') resolve(); else if (message && message.error) reject(new Error(message.error)); });
+    worker.on('error', reject);
+    worker.on('exit', code => { if (code !== 0 && !messages.includes('done')) reject(new Error('Worker exited ' + code)); });
+  });
+  assert.ok(messages.includes('queued') && messages.includes('done'));
+  await worker.terminate();
+
+  /* Terminate a Worker while N-API async filesystem work is queued/running. */
+  const cancelSource = String.raw`const { parentPort, workerData } = require('node:worker_threads');
+    const native = require(workerData.addonPath);
+    (async () => {
+      const d = await native.openTrustedAsync(workerData.root);
+      const f = await d.createExclusiveAsync(workerData.name);
+      const pending = [];
+      for (let i = 0; i < 8; i++) pending.push(f.writeAsync(Buffer.alloc(4 * 1024 * 1024, 0x6b)));
+      parentPort.postMessage('queued');
+      await new Promise(() => {});
+    })().catch(e => parentPort.postMessage({ error: e.message, code: e.code }));`;
+  const cancelWorker = new Worker(cancelSource, { eval: true, workerData: { addonPath: addonResolved, root: displaced, name: 'worker-cancel.tmp' } });
+  await new Promise((resolve, reject) => {
+    cancelWorker.on('message', message => {
+      if (message === 'queued') resolve();
+      else if (message && message.error) reject(new Error(message.error));
+    });
+    cancelWorker.on('error', reject);
+  });
+  const cancelledExitCode = await cancelWorker.terminate();
+  assert.equal(cancelledExitCode, 1);
+
   dir.close();
   assert.throws(() => dir.openChild('nested'), { code: 'EBADF' });
 } finally {
   if (dir) { try { dir.close(); } catch {} }
   fs.rmSync(root, { recursive: true, force: true });
 }
-process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed\n');
+process.stdout.write('PASS: Node-API opaque capabilities, sync/async I/O, async fsync, Worker lifecycle, traversal/symlink rejection and closed-state checks passed\n');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

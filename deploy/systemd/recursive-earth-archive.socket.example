@@ -1,0 +1,17 @@
+# EXAMPLE ONLY — provision recursive-earth-clients as a dedicated local group.
+# Socket activation makes systemd own the path, inode, mode and listener lifetime.
+[Unit]
+Description=Recursive Earth archive broker IPC socket (experimental)
+
+[Socket]
+ListenStream=/run/recursive-earth-archive/archive.sock
+Accept=no
+SocketUser=root
+SocketGroup=recursive-earth-clients
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Service=recursive-earth-archive.service
+
+[Install]
+WantedBy=sockets.target

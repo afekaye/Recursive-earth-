@@ -4,7 +4,9 @@ import { constants } from "node:fs";
 import { access, lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import test from "node:test";
+const require = createRequire(import.meta.url);
 import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
 import { isPinnedDirectoryCapability, openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
@@ -28,6 +30,15 @@ type Manifest =
   | { version: 3; generation: number; segments: SegmentRef[]; baseSegmentCount: number };
 type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "afterRestoreSegmentRename" | "beforeRestoreSegmentDirectorySync" | "afterRestoreSegmentDirectorySync" | "diskFullDuringSegmentWrite" | "afterDuplicateRunFlush" | "beforeDuplicateMergeFlush" | "afterDuplicateMergeFlush" | "beforeBackupSegmentRename" | "afterBackupSegmentRename" | "beforeBackupSegmentsDirectorySync" | "afterBackupSegmentsDirectorySync" | "beforeBackupManifestRename" | "afterBackupManifestRename" | "beforeBackupManifestDirectorySync" | "afterBackupManifestDirectorySync";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; maxSegmentBytes?: number; maxSegmentRecords?: number; maxDuplicateRunBytes?: number; duplicateMergeFanIn?: number; fault?: (point: FaultPoint) => void };
+type NativeArchiveBackend = {
+  verify(): Promise<Manifest>;
+  lookup(txId: string): Promise<Receipt | undefined>;
+  append(receipt: Receipt): Promise<"committed" | "replayed">;
+  exportBackup(destinationRoot: object): Promise<Manifest>;
+  restoreBackup(sourceRoot: object): Promise<Manifest>;
+  compact(): Promise<Manifest>;
+  close(): Promise<void>;
+};
 
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const canonical = (r: Receipt) => JSON.stringify(r);
@@ -188,7 +199,7 @@ class SyntheticReceiptArchive {
   private readonly duplicateMergeFanIn: number;
   private duplicateStats = { maxBufferedBytes: 0, maxRetainedRunPaths: 0, maxMergeReaders: 0, runsCreated: 0, mergePasses: 0 };
 
-  constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}) {
+  constructor(private readonly dir: string, private readonly options: ArchiveOptions = {}, private readonly nativeArchive?: NativeArchiveBackend) {
     this.maxEntries = options.cacheEntries ?? 64;
     this.maxBytes = options.cacheBytes ?? 64 * 1024;
     this.maxSegmentBytes = options.maxSegmentBytes ?? MAX_SEGMENT_BYTES;
@@ -598,6 +609,7 @@ class SyntheticReceiptArchive {
   // Exact duplicate validation uses bounded sorted runs and bounded fan-in merging.
   // Scratch runs are disposable; the manifest and receipt segments remain authoritative.
   async verify(): Promise<Manifest> {
+    if (this.nativeArchive) return this.nativeArchive.verify();
     const manifest = await this.loadManifest();
     await this.validateUniqueTransactionIds(manifest);
     return manifest;
@@ -624,6 +636,11 @@ class SyntheticReceiptArchive {
   cacheStats() { return { entries: this.cache.size, bytes: this.cacheSize }; }
 
   async lookup(txId: string, expected?: Receipt): Promise<Receipt | undefined> {
+    if (this.nativeArchive) {
+      const found = await this.nativeArchive.lookup(txId);
+      if (found && expected && identity(found) !== identity(expected)) throw new ReceiptConflict();
+      return found ? { ...found } : undefined;
+    }
     // Cache is only an optimization: it must never mask a missing or corrupt archive.
     const manifest = await this.verify();
     const manifestFingerprint = digest(JSON.stringify(manifest));
@@ -657,6 +674,7 @@ class SyntheticReceiptArchive {
     if (Buffer.byteLength(canonical(receipt)) > MAX_RECEIPT_RECORD_BYTES) {
       throw new ArchiveIntegrityError("receipt_record_too_large");
     }
+    if (this.nativeArchive) return this.nativeArchive.append(receipt);
     return this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const prior = await this.lookup(receipt.txId);
       if (prior) {
@@ -703,6 +721,21 @@ class SyntheticReceiptArchive {
     }));
   }
 
+  async exportBackupWithCapability(destination: object): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.exportBackup(destination);
+  }
+
+  async restoreBackupWithCapability(source: object): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.restoreBackup(source);
+  }
+
+  async closeNativeArchive(): Promise<void> {
+    if (!this.nativeArchive) throw new ArchiveIntegrityError("native_archive_backend_required");
+    await this.nativeArchive.close();
+  }
+
   async exportBackupPinned(destination: { path: string }): Promise<void> {
     if (!isPinnedDirectoryCapability(destination)) {
       throw new ArchiveIntegrityError("backup_destination_capability_required");
@@ -718,6 +751,7 @@ class SyntheticReceiptArchive {
   }
 
   async exportBackup(destination: string): Promise<void> {
+    if (this.nativeArchive) throw new ArchiveIntegrityError("native_archive_requires_capability_destination");
     const manifest = await this.verify();
     await mkdir(destination, { recursive: true });
     const destinationManifest = path.join(destination, "manifest.json");
@@ -779,6 +813,7 @@ class SyntheticReceiptArchive {
   }
 
   async restoreBackup(source: string): Promise<void> {
+    if (this.nativeArchive) throw new ArchiveIntegrityError("native_archive_requires_capability_source");
     await this.serial(() => withReceiptWriterLock(this.dir, async () => {
       const sourceArchive = new SyntheticReceiptArchive(source);
       const backupManifest = await sourceArchive.verify();
@@ -846,6 +881,7 @@ class SyntheticReceiptArchive {
   }
 
   async compact(): Promise<void> {
+    if (this.nativeArchive) { await this.nativeArchive.compact(); return; }
     await this.serial(() => withReceiptWriterLock(this.dir, () => this.compactUnlocked()));
   }
 
@@ -1019,6 +1055,146 @@ async function pinnedFixture(options: ArchiveOptions = {}) {
       await rm(dir, { recursive: true, force: true });
     }
   };
+}
+
+
+const nativeAddonPath = process.env.NATIVE_DIRFD_ADDON;
+if (nativeAddonPath) {
+  test("NATIVE-ARCHIVE-FACADE-01: SyntheticReceiptArchive delegates append, verify, backup, restore and compaction to opaque native capabilities", async () => {
+    const native = require(nativeAddonPath);
+    const NativeReceiptArchive = require("./helpers/nativeReceiptArchive.cjs").NativeReceiptArchive;
+    const dir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-"));
+    const backupDir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-backup-"));
+    const restoreDir = await mkdtemp(path.join(os.tmpdir(), "re-native-facade-restore-"));
+    let backend: any, backup: any, restoreBackend: any;
+    try {
+      await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+      backend = await NativeReceiptArchive.open(native, dir);
+      const archive = new SyntheticReceiptArchive(dir, {}, backend as NativeArchiveBackend);
+      assert.equal(await archive.append(makeReceipt("facade-native-1")), "committed");
+      assert.equal((await archive.lookup("facade-native-1"))?.txId, "facade-native-1");
+      assert.equal((await archive.verify()).generation, 1);
+      await archive.compact();
+      assert.equal((await archive.verify()).segments.length, 1);
+
+      backup = await NativeReceiptArchive.open(native, backupDir);
+      await archive.exportBackupWithCapability(backup.root);
+      assert.equal((await backup.verify()).generation, 2);
+
+      await writeFile(path.join(restoreDir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
+      restoreBackend = await NativeReceiptArchive.open(native, restoreDir);
+      const restoreFacade = new SyntheticReceiptArchive(restoreDir, {}, restoreBackend as NativeArchiveBackend);
+      await restoreFacade.restoreBackupWithCapability(backup.root);
+      assert.equal((await restoreFacade.verify()).generation, 2);
+      assert.equal((await restoreFacade.lookup("facade-native-1"))?.txId, "facade-native-1");
+      await restoreFacade.closeNativeArchive();
+    } finally {
+      if (restoreBackend) { try { await restoreBackend.close(); } catch {} }
+      if (backup) { try { await backup.close(); } catch {} }
+      if (backend) { try { await backend.close(); } catch {} }
+      await rm(dir, { recursive: true, force: true });
+      await rm(backupDir, { recursive: true, force: true });
+      await rm(restoreDir, { recursive: true, force: true });
+    }
+  });
+
+}
+
+if (nativeAddonPath) {
+  test("NATIVE-ARCHIVE-PARITY-01: native and legacy facades agree on append, replay, conflict, compaction, backup and restore", async () => {
+    const native = require(nativeAddonPath);
+    const NativeReceiptArchive = require("./helpers/nativeReceiptArchive.cjs").NativeReceiptArchive;
+    const nativeDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-"));
+    const legacyDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-"));
+    const nativeBackupDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-backup-"));
+    const legacyBackupDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-backup-"));
+    const nativeRestoreDir = await mkdtemp(path.join(os.tmpdir(), "re-native-parity-restore-"));
+    const legacyRestoreDir = await mkdtemp(path.join(os.tmpdir(), "re-legacy-parity-restore-"));
+    const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+    for (const dir of [nativeDir, legacyDir, nativeRestoreDir, legacyRestoreDir]) {
+      await writeFile(path.join(dir, "manifest.json"), empty);
+    }
+    let nativeBackend: any, nativeBackup: any, nativeRestoreBackend: any;
+    try {
+      nativeBackend = await NativeReceiptArchive.open(native, nativeDir);
+      const nativeFacade = new SyntheticReceiptArchive(nativeDir, {}, nativeBackend as NativeArchiveBackend);
+      const legacyFacade = new SyntheticReceiptArchive(legacyDir);
+      const receipts = Array.from({ length: 6 }, (_, index) => makeReceipt("native-legacy-parity-" + index));
+
+      for (const receipt of receipts) {
+        assert.equal(await nativeFacade.append(receipt), await legacyFacade.append(receipt));
+        assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
+      }
+      assert.equal(await nativeFacade.append(receipts[0]), await legacyFacade.append(receipts[0]), "replay outcome matches");
+      const conflict = { ...receipts[0], actorId: "parity-conflicting-actor" };
+      await assert.rejects(nativeFacade.append(conflict), /conflict_review/);
+      await assert.rejects(legacyFacade.append(conflict), /conflict_review/);
+      assert.deepEqual(await nativeFacade.lookup("parity-missing-id"), await legacyFacade.lookup("parity-missing-id"));
+      await assert.rejects(() => nativeFacade.lookup(receipts[0].txId, conflict), /conflict_review/);
+      await assert.rejects(() => legacyFacade.lookup(receipts[0].txId, conflict), /conflict_review/);
+
+      await nativeFacade.compact();
+      await legacyFacade.compact();
+      const nativeManifest = await nativeFacade.verify();
+      const legacyManifest = await legacyFacade.verify();
+      assert.equal(nativeManifest.generation, legacyManifest.generation);
+      assert.equal(nativeManifest.segments.length, legacyManifest.segments.length);
+      assert.equal((nativeManifest.version === 3 ? nativeManifest.baseSegmentCount : 0), (legacyManifest.version === 3 ? legacyManifest.baseSegmentCount : 0));
+      for (const receipt of receipts) {
+        assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
+      }
+
+      const postCompact = makeReceipt("native-legacy-parity-post-compact");
+      receipts.push(postCompact);
+      assert.equal(await nativeFacade.append(postCompact), await legacyFacade.append(postCompact));
+      const nativeDelta = await nativeFacade.verify();
+      const legacyDelta = await legacyFacade.verify();
+      assert.equal(nativeDelta.generation, legacyDelta.generation);
+      assert.equal((nativeDelta.version === 3 ? nativeDelta.baseSegmentCount : 0), (legacyDelta.version === 3 ? legacyDelta.baseSegmentCount : 0));
+      await nativeFacade.compact();
+      await legacyFacade.compact();
+      const nativeSecondCompact = await nativeFacade.verify();
+      const legacySecondCompact = await legacyFacade.verify();
+      assert.equal(nativeSecondCompact.generation, legacySecondCompact.generation);
+      assert.equal(nativeSecondCompact.segments.length, legacySecondCompact.segments.length);
+      assert.equal((nativeSecondCompact.version === 3 ? nativeSecondCompact.baseSegmentCount : 0), (legacySecondCompact.version === 3 ? legacySecondCompact.baseSegmentCount : 0));
+
+      nativeBackup = await NativeReceiptArchive.open(native, nativeBackupDir);
+      await nativeFacade.exportBackupWithCapability(nativeBackup.root);
+      await legacyFacade.exportBackup(legacyBackupDir);
+      await assert.rejects(() => nativeFacade.exportBackupWithCapability(nativeBackup.root), /backup_destination_already_published/);
+      await assert.rejects(() => legacyFacade.exportBackup(legacyBackupDir), /backup_destination_already_published/);
+
+      nativeRestoreBackend = await NativeReceiptArchive.open(native, nativeRestoreDir);
+      const nativeRestoreFacade = new SyntheticReceiptArchive(
+        nativeRestoreDir, {}, nativeRestoreBackend as NativeArchiveBackend
+      );
+      const legacyRestoreFacade = new SyntheticReceiptArchive(legacyRestoreDir);
+      await nativeRestoreFacade.restoreBackupWithCapability(nativeBackup.root);
+      await legacyRestoreFacade.restoreBackup(legacyBackupDir);
+      const nativeRestored = await nativeRestoreFacade.verify();
+      const legacyRestored = await legacyRestoreFacade.verify();
+      assert.equal(nativeRestored.generation, legacyRestored.generation);
+      assert.equal(nativeRestored.segments.length, legacyRestored.segments.length);
+      assert.equal((nativeRestored.version === 3 ? nativeRestored.baseSegmentCount : 0), (legacyRestored.version === 3 ? legacyRestored.baseSegmentCount : 0));
+      for (const receipt of receipts) {
+        assert.deepEqual(await nativeRestoreFacade.lookup(receipt.txId), await legacyRestoreFacade.lookup(receipt.txId));
+      }
+      const afterRestore = makeReceipt("native-legacy-parity-after-restore");
+      assert.equal(await nativeRestoreFacade.append(afterRestore), await legacyRestoreFacade.append(afterRestore));
+      await assert.rejects(() => nativeRestoreFacade.restoreBackupWithCapability(nativeBackup.root), /stale_backup_restore_rejected/);
+      await assert.rejects(() => legacyRestoreFacade.restoreBackup(legacyBackupDir), /stale_backup_restore_rejected/);
+      assert.equal((await nativeRestoreFacade.verify()).generation, (await legacyRestoreFacade.verify()).generation);
+      await nativeRestoreFacade.closeNativeArchive();
+    } finally {
+      if (nativeRestoreBackend) { try { await nativeRestoreBackend.close(); } catch {} }
+      if (nativeBackup) { try { await nativeBackup.close(); } catch {} }
+      if (nativeBackend) { try { await nativeBackend.close(); } catch {} }
+      for (const dir of [nativeDir, legacyDir, nativeBackupDir, legacyBackupDir, nativeRestoreDir, legacyRestoreDir]) {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
 }
 
 
@@ -2444,11 +2620,11 @@ test("BACKUP-PIN-API-01: pinned backup APIs reject path strings, forged objects 
   const archive = new SyntheticReceiptArchive(root);
   try {
     await assert.rejects(
-      archive.exportBackupPinned(root),
+      archive.exportBackupPinned(root as unknown as { path: string }),
       /backup_destination_capability_required/
     );
     await assert.rejects(
-      archive.restoreBackupPinned(root),
+      archive.restoreBackupPinned(root as unknown as { path: string }),
       /backup_source_capability_required/
     );
     await assert.rejects(

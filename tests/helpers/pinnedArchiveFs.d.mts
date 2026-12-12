@@ -2,6 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 
 export interface PinnedDirectory {
   readonly path: string;
+  isOpen(): boolean;
   openRead(name: string): Promise<FileHandle>;
   createExclusive(name: string, mode?: number): Promise<FileHandle>;
   mkdir(name: string, mode?: number): Promise<void>;
@@ -29,6 +30,8 @@ export interface TrustedDirectoryChainOptions {
     ino: number;
   }) => Promise<void> | void;
 }
+
+export function isPinnedDirectoryCapability(value: unknown): value is PinnedDirectory;
 
 export function openPinnedDirectory(directoryPath: string): Promise<PinnedDirectory>;
 export function openTrustedDirectoryChain(

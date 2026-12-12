@@ -2,6 +2,7 @@
 #include "native_dirfd_capability.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,37 @@ static void check(int code, const char *what) { if (code) fail(what, code); }
 static void *hold_active_operation(void *opaque) {
   hold_args *args = opaque;
   args->result = re_dir_test_hold(args->dir, args->barrier);
+  return NULL;
+}
+
+
+typedef struct { re_dir *dir; pthread_barrier_t *barrier; int worker_id; int result; } race_args;
+
+static void *enumerate_and_mutate(void *opaque) {
+  race_args *args = opaque;
+  int br = pthread_barrier_wait(args->barrier);
+  if (br != 0 && br != PTHREAD_BARRIER_SERIAL_THREAD) { args->result = br; return NULL; }
+  for (int i = 0; i < 120; ++i) {
+    char name[80];
+    snprintf(name, sizeof(name), "race-%d-%d.tmp", args->worker_id, i);
+    re_file *file = NULL;
+    int rc = re_dir_create_exclusive(args->dir, name, 0600, &file);
+    if (rc) { args->result = rc; return NULL; }
+    rc = re_file_close(file);
+    if (!rc) rc = re_file_destroy(file);
+    if (rc) { args->result = rc; return NULL; }
+    char **names = NULL; size_t count = 0;
+    rc = re_dir_list(args->dir, &names, &count);
+    if (rc) { args->result = rc; return NULL; }
+    for (size_t n = 0; n < count; ++n) {
+      if (!names[n] || !names[n][0] || strchr(names[n], '/')) {
+        re_dir_list_free(names, count); args->result = EIO; return NULL;
+      }
+    }
+    re_dir_list_free(names, count);
+    rc = re_dir_unlink(args->dir, name);
+    if (rc) { args->result = rc; return NULL; }
+  }
   return NULL;
 }
 
@@ -84,11 +116,56 @@ int main(void) {
   int link_rc = re_dir_open_read(dir, "link", &file);
   if (link_rc != ELOOP && link_rc != EXDEV) fail("symlink leaf must be rejected", link_rc ? link_rc : EIO);
 
+  /* Demonstrate the exact limit of basename unlink: after a name is inspected,
+     another same-UID actor can replace it and unlink(name) removes the replacement. */
+  char identity_path[300], identity_saved[300];
+  snprintf(identity_path, sizeof(identity_path), "%s/cleanup-race.tmp", archive);
+  snprintf(identity_saved, sizeof(identity_saved), "%s/cleanup-race-original.saved", archive);
+  check(re_dir_create_exclusive(dir, "cleanup-race.tmp", 0600, &file), "create cleanup identity original");
+  check(re_file_close(file), "close cleanup identity original");
+  check(re_file_destroy(file), "destroy cleanup identity original");
+  struct stat original_identity, saved_identity;
+  if (stat(identity_path, &original_identity) != 0) fail("stat cleanup identity original", errno);
+  if (rename(identity_path, identity_saved) != 0) fail("move inspected cleanup object", errno);
+  int replacement_fd = open(identity_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (replacement_fd < 0) fail("create substituted cleanup object", errno);
+  const char substitute[] = "not-the-inspected-inode";
+  if (write(replacement_fd, substitute, sizeof(substitute) - 1) != (ssize_t)(sizeof(substitute) - 1)) fail("write substituted cleanup object", errno ? errno : EIO);
+  if (close(replacement_fd) != 0) fail("close substituted cleanup object", errno);
+  check(re_dir_unlink(dir, "cleanup-race.tmp"), "basename unlink removes current name occupant");
+  if (stat(identity_saved, &saved_identity) != 0 ||
+      saved_identity.st_dev != original_identity.st_dev || saved_identity.st_ino != original_identity.st_ino) {
+    fail("name substitution must not alter the previously inspected inode", EIO);
+  }
+  errno = 0;
+  if (lstat(identity_path, &saved_identity) == 0 || errno != ENOENT) {
+    fail("basename unlink removed the replacement at the name, proving it is not identity-bound", EIO);
+  }
+
   if (rename(archive, displaced) || symlink(attacker, archive)) { perror("substitute parent"); return 1; }
   check(re_dir_create_exclusive(dir, "after-substitution.tmp", 0600, &file), "create via pinned directory after pathname substitution");
   check(re_file_close(file), "close after-substitution file");
   check(re_file_destroy(file), "destroy after-substitution file capability");
   check(re_dir_sync(dir), "directory fsync");
+
+  /* Concurrent enumeration and descriptor-relative mutation on independent threads. */
+  pthread_barrier_t race_barrier;
+  int race_rc = pthread_barrier_init(&race_barrier, NULL, 5);
+  if (race_rc) fail("initialize enumeration/mutation barrier", race_rc);
+  pthread_t racers[4];
+  race_args race_workers[4];
+  for (int i = 0; i < 4; ++i) {
+    race_workers[i] = (race_args){ .dir = dir, .barrier = &race_barrier, .worker_id = i, .result = 0 };
+    race_rc = pthread_create(&racers[i], NULL, enumerate_and_mutate, &race_workers[i]);
+    if (race_rc) fail("start enumeration/mutation worker", race_rc);
+  }
+  int race_wait = pthread_barrier_wait(&race_barrier);
+  if (race_wait != 0 && race_wait != PTHREAD_BARRIER_SERIAL_THREAD) fail("release enumeration/mutation workers", race_wait);
+  for (int i = 0; i < 4; ++i) {
+    if (pthread_join(racers[i], NULL) != 0) fail("join enumeration/mutation worker", EIO);
+    if (race_workers[i].result) fail("concurrent enumeration/mutation operation", race_workers[i].result);
+  }
+  pthread_barrier_destroy(&race_barrier);
 
   pthread_barrier_t barrier;
   int rc = pthread_barrier_init(&barrier, NULL, 2);
@@ -118,9 +195,10 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/link", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/published.dat", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/after-substitution.tmp", displaced); unlink(cleanup);
+  snprintf(cleanup, sizeof(cleanup), "%s/cleanup-race-original.saved", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
   unlink(archive); /* remove the attacker-controlled symlink at the original pathname */
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
-  printf("PASS: trusted component walk, descriptor-relative create/read/publish/unlink/sync, no-replace and replace, symlink rejection, parent-path substitution, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
+  printf("PASS: trusted component walk, descriptor-relative create/read/publish, no-replace and replace, symlink and parent-path substitution, demonstrated basename-unlink identity limitation, and close-vs-operation lifecycle (close waited %ld ms for the active operation)\n", elapsed_ms);
   return 0;
 }

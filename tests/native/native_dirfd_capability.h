@@ -13,6 +13,8 @@ typedef struct re_file re_file;
 /* Returns 0 or an errno value. All descriptors remain private to this API. */
 int re_dir_open_trusted(const char *absolute_path, re_dir **out);
 int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
+/* Require a service-private directory owned by the effective UID with no group/other access. */
+int re_dir_assert_private(re_dir *dir);
 int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
 int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
 int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
@@ -21,7 +23,10 @@ int re_file_write(re_file *file, const void *buffer, size_t length, size_t *byte
 int re_file_sync(re_file *file);
 int re_file_close(re_file *file);
 int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace);
+/* Atomic cross-directory rename; both pinned directories must be private to euid. */
+int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_dir, const char *target, int no_replace);
 int re_dir_unlink(re_dir *dir, const char *name);
+int re_dir_rmdir(re_dir *dir, const char *name);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
 void re_dir_list_free(char **names, size_t count);
 int re_dir_sync(re_dir *dir);
