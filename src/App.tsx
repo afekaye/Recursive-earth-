@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthGate } from './components/AuthGate';
 import { DesktopEnvironment } from './components/desktop/DesktopEnvironment';
 import { ProjectArchiveDownloadGate } from './components/ProjectArchiveDownloadGate';
-import { apiRequest, setAuthToken } from './lib/api';
+import { ApiError, apiRequest, setAuthToken } from './lib/api';
 import {
   clearOfflineMutation,
   listOfflineMutations,
@@ -433,7 +433,7 @@ export default function App() {
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
-        const res = await apiRequest<{
+        type ReconcileResponse = {
           results: {
             id: string;
             transaction_id: string;
@@ -445,12 +445,30 @@ export default function App() {
               | 'error';
             message: string;
             current_revision: number;
+            persistence_failed?: boolean;
           }[];
           current_revision?: number;
-        }>('/api/sync/reconcile', {
-          method: 'POST',
-          body: { mutations: queued },
-        });
+          persistence_failed?: boolean;
+          audit_warning?: string;
+        };
+        let res: ReconcileResponse;
+        try {
+          res = await apiRequest<ReconcileResponse>('/api/sync/reconcile', {
+            method: 'POST',
+            body: { mutations: queued },
+          });
+        } catch (error) {
+          // HTTP 409 is used only when one or more per-item commits failed.
+          // Preserve and process the complete response so already committed
+          // items can be acknowledged locally while failed items remain queued.
+          if (!(error instanceof ApiError) || error.status !== 409 ||
+              !error.data || typeof error.data !== 'object' ||
+              (error.data as ReconcileResponse).persistence_failed !== true ||
+              !Array.isArray((error.data as ReconcileResponse).results)) {
+            throw error;
+          }
+          res = error.data as ReconcileResponse;
+        }
         const acknowledgement = validateOfflineReconcileResults(queued, res.results);
         if (!acknowledgement.ok) {
           throw new Error(
@@ -480,7 +498,7 @@ export default function App() {
           item.status !== 'conflict_review'
         );
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
-        setSyncBanner(summary);
+        setSyncBanner([summary, res.audit_warning].filter(Boolean).join(' | '));
       }
       await refreshOfflineQueue();
       await loadEcosystem();
