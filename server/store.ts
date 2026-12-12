@@ -5967,16 +5967,16 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may grant IP exceptions.' };
     }
+    const targetUser = this.state.users.find((u) => u.id === input.user_id);
+    if (!targetUser) {
+      return { ok: false, error: 'Target user not found.' };
+    }
     if (!this.createPreOperationBackup('pre_ip_exception_grant', owner.email, 'grantIpException')) {
       return {
         ok: false,
         persistenceFailed: true,
         error: 'IP exception grant aborted because the mandatory pre-operation safety backup could not be created.',
       };
-    }
-    const targetUser = this.state.users.find((u) => u.id === input.user_id);
-    if (!targetUser) {
-      return { ok: false, error: 'Target user not found.' };
     }
     const hours = Math.max(1, Math.min(168, Number(input.hours_valid) || 4));
     const now = new Date();
