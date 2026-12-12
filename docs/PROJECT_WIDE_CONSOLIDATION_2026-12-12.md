@@ -254,3 +254,48 @@ Every finding must include evidence, root cause, a safe fix if authorized or a t
 9. Maintain one consolidated project register and update it after every verified integration; retain historical records and superseded findings with clear supersession notes.
 
 **Current release posture:** no production deploy, no database mutation, no PR merge, and no W1 completion claim. The next safe implementation focus is the isolated streaming archive test integration and its full CI qualification.
+
+---
+
+## 11. Supplemental Agent 2 re-read — 12 December 2026, 16:00 WAT
+
+This section supersedes earlier status statements where this checkpoint has newer evidence. It is additive; it does not erase the historical snapshots above.
+
+### Agent 2 / Netlify execution state
+- Re-fetched Agent Runner run `6b1a9495588302a8665fa22a`: state **interrupted**, activity idle, `interruptReason=credit_reserve`; last task was a Bun install/test command. No result, PR, or preview URL was produced. Earlier wording that this same run was waiting for GitHub OAuth authorization is stale and superseded.
+- Netlify project `recursive-earth-app` exists (site ID `539b7356-3083-46fc-aae7-3b4dfac42310`), but the latest read-only deployment listing returns no deploys and no active deployment. Do not describe the app as deployed or the Agent 2 worker as active.
+- No new Agent Runner run was started in this checkpoint. A fresh/follow-up Agent Runner execution consumes Netlify AI credits and is separately gated; do not retry an exhausted credit path or alter billing/credentials to bypass it.
+
+### GitHub current baseline and open work
+- Latest commit search confirms `main` remains at `a58535c85d0888ca79ce941eb4922bb3d4f6c868` (11 December 2026), with sector-catalogue and EARTH Heritage theme work present on main.
+- PR #127 remains an open Draft evidence snapshot, not a live dashboard. PR #136 (Agent 2 offline-acknowledgement validation) remains open Draft. PR #158 remains an open Draft integration candidate (304 commits, 15 files) and must be reviewed as a combined candidate, not treated as merged.
+- PR #178 remains open Draft; its consolidation document is a coordination artifact, not production integration. PRs #180/#181 remain open Draft test prototypes. PRs #190/#191 remain open Draft descriptor-lifecycle/syscall-fault prototypes.
+- The repository search returned 100 open PR results at the configured result limit; this is a lower bound, not a verified total. The large draft inventory requires dependency/base/head ancestry mapping before any integration.
+- PR #191 latest head after its second commit is `53798fcdcc715918a23349cd46941c31702c89c0`. No GitHub Actions workflow run was returned for that exact head in the checked push/pull-request event lookups. The local test assertions recorded in its PR body must not be represented as repository CI evidence.
+
+### Supabase read-only recheck
+- Project `nekhagvhliunivnqyeje` is `ACTIVE_HEALTHY`, PostgreSQL 17, region `eu-west-2`.
+- Schema inventory: 40 public tables and 2 `recursive_earth_private` RECOIN tables; RLS is enabled on all 42 inspected tables. The two private tables have no RLS policies, and their comments/ACL review identify them as server-only. Preserve that boundary; do not add client policies just to silence a linter.
+- Seven applied migrations remain present, latest `20261206131355` (`complete_child_creation_foreign_key_indexes`).
+- Current `get_issues` security check reports: leaked-password protection disabled; four authenticated-executable `SECURITY DEFINER` functions (`create_child_app`, `is_recursive_earth_owner`, `is_recursive_network_owner`, `is_recursive_network_loan_owner`); and two private tables with RLS enabled/no policies. These are review findings, not authorization to change grants, functions, Auth settings, or RLS.
+- Current `get_issues` performance and health checks returned no findings. Earlier 51-unindexed-FK and 13-unused-index counts were not reproduced by this current check; retain those earlier counts as historical/stale observations, not as confirmed current findings and not as proven resolved.
+- No SQL, migration, Auth/RLS, database, or production-data changes were made.
+
+### Google AI Studio / Gemini connection status
+- Main contains a server-side `@google/genai` integration in `server/gemini.ts`, reading `GEMINI_API_KEY` from server environment and requesting model `gemini-4-hydrogen` at `ThinkingLevel.HIGH`. This verifies source-code integration only.
+- The repository README references AI Studio app `1761c73c-83ae-4c41-a14a-bd651035ef07`. This workspace exposes no Google AI Studio connector; live account sign-in, project import/sync, key validity, model availability, quota, and deployed environment configuration remain unverified. Do not claim AI Studio synchronization or successful live model invocation.
+
+### Standardization findings still open on main
+- Main README still contains generic “Run and deploy your AI Studio app” starter wording and npm instructions. PR #178 proposes a project-specific README, but remains Draft/unmerged.
+- Main `package.json` still identifies the package as `react-example` version `0.0.0`; treat package metadata and operational documentation as standardization candidates, not proof of application failure. Review package naming, runtime/lockfile commands, Netlify hosting requirements, and secret configuration together before changing them.
+
+### Revised immediate queue
+1. Keep the Netlify Agent 2 run marked interrupted/credit-blocked; continue independent read-only and GitHub-based verification without retrying exhausted credits.
+2. Finish dependency mapping and exact-head CI review for the open integration candidates, especially #136, #149, #158, #177, #180, #181, #190 and #191. Do not bulk-merge.
+3. Keep PR #191 test-only and add it to an executed CI workflow before claiming CI qualification; first harden bounded waits and thread-creation cleanup.
+4. Continue the archive-source/export-destination pinning gap and cross-platform limitations as explicit test-only work.
+5. Review the current Supabase security findings against exact function definitions, ACLs, callers and role tests; retain production read-only until a separately approved remediation plan exists.
+6. Verify the Google AI Studio account/import path through an available owner-authorized Google session or documented manual export/import; do not invent connector access.
+7. Update the Owner dashboard only from timestamped evidence with source freshness. Keep the overall project percentage unquantified until a complete launch-scope denominator and evidence model are established.
+
+**Checkpoint boundary:** no merge, production deployment, SQL/migration/Auth/RLS changes, production data writes, secret changes, protected-root changes, or `re_descendants` modifications.
