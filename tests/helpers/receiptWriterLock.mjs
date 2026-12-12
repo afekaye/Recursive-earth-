@@ -7,6 +7,10 @@ import { setTimeout as delay } from "node:timers/promises";
  * Cross-process filesystem mutex for the isolated receipt-archive prototype.
  * Atomic mkdir acquires the lock. Stale locks are not auto-reclaimed: a crashed
  * writer causes a fail-closed timeout and requires verified manual recovery.
+ *
+ * afterLockDirectoryCreated is a deterministic fault-injection seam for tests.
+ * It is not a security control; the current path-based implementation remains
+ * vulnerable if an attacker can replace archiveDir between filesystem calls.
  */
 export async function withReceiptWriterLock(archiveDir, work, options = {}) {
   const lockDir = path.join(archiveDir, ".receipt-writer.lock");
@@ -21,6 +25,7 @@ export async function withReceiptWriterLock(archiveDir, work, options = {}) {
     try {
       await mkdir(lockDir);
       acquired = true;
+      await options.afterLockDirectoryCreated?.({ archiveDir, lockDir, ownerFile, token });
       const handle = await open(ownerFile, "wx");
       try {
         await handle.writeFile(JSON.stringify({
