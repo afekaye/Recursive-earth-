@@ -294,13 +294,13 @@ async function main() {
 
     const stageDirectory = '.stage-00000000-0000-4000-8000-000000000002.tmp';
     await archive.root.mkdirAsync(stageDirectory, 0o700);
-    await assert.rejects(() => archive.cleanupStagingOrphans(), 'directory candidates are never unlinked');
+    await assert.rejects(() => archive.cleanupStagingOrphans());
     assert.ok((await archive.root.listAsync()).includes(stageDirectory));
     await archive.root.rmdirAsync(stageDirectory);
 
     const stageSymlink = '.stage-00000000-0000-4000-8000-000000000003.tmp';
     fs.symlinkSync('manifest.json', path.join(rootPath, stageSymlink));
-    await assert.rejects(() => archive.cleanupStagingOrphans(), 'symlink candidates are never unlinked');
+    await assert.rejects(() => archive.cleanupStagingOrphans());
     assert.equal(fs.lstatSync(path.join(rootPath, stageSymlink)).isSymbolicLink(), true);
     fs.unlinkSync(path.join(rootPath, stageSymlink));
 
