@@ -72,7 +72,7 @@ class BoundedReceiptIndex {
   private readonly mergeFanIn: number;
   private readonly readChunkBytes: number;
   private readonly maxRecordBytes: number;
-  private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0 };
+  private metrics = { maxBufferedRecords: 0, maxOpenRunReaders: 0, maxReadChunkBytes: 0, recordsIndexed: 0, lastLookupIndexReads: 0 };
 
   constructor(private readonly dir: string, private readonly options: Options = {}) {
     this.chunkRecords = options.chunkRecords ?? 64;
@@ -308,12 +308,14 @@ class BoundedReceiptIndex {
       const expectedIndexSize = HEADER_BYTES + count * ENTRY_BYTES;
       if ((await index.stat()).size !== expectedIndexSize) throw new Error("index_size_invalid");
       const target = hashId(txId);
+      let indexReads = 0;
       let low = 0, high = count;
       // Lower-bound binary search over fixed-width disk records.
       while (low < high) {
         const mid = Math.floor((low + high) / 2);
         const raw = Buffer.alloc(ENTRY_BYTES);
         const read = await index.read(raw, 0, ENTRY_BYTES, HEADER_BYTES + mid * ENTRY_BYTES);
+        indexReads++;
         if (read.bytesRead !== ENTRY_BYTES) throw new Error("index_truncated");
         if (Buffer.compare(raw.subarray(0, 32), target) < 0) low = mid + 1;
         else high = mid;
@@ -322,11 +324,13 @@ class BoundedReceiptIndex {
       for (let i = low; i < count; i++) {
         const raw = Buffer.alloc(ENTRY_BYTES);
         const read = await index.read(raw, 0, ENTRY_BYTES, HEADER_BYTES + i * ENTRY_BYTES);
+        indexReads++;
         if (read.bytesRead !== ENTRY_BYTES) throw new Error("index_truncated");
         if (!raw.subarray(0, 32).equals(target)) break;
         const receipt = await this.readReceiptAt(journal, decodeEntry(raw));
-        if (receipt.txId === txId) return receipt;
+        if (receipt.txId === txId) { this.metrics.lastLookupIndexReads = indexReads; return receipt; }
       }
+      this.metrics.lastLookupIndexReads = indexReads;
       return undefined;
     } finally {
       await journal.close();
@@ -359,6 +363,7 @@ test("BRI-01: many historical receipts remain exactly searchable after bounded e
     }
     assert.equal(await restarted.lookup("not-present"), undefined);
     const stats = f.index.stats();
+    assert.ok(stats.lastLookupIndexReads <= 12, "lookup must use logarithmic index reads, not scan the archive");
     assert.ok(stats.maxBufferedRecords <= 17);
     assert.ok(stats.maxOpenRunReaders <= 3);
     assert.ok(stats.maxReadChunkBytes <= 257);
