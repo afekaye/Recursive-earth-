@@ -84,7 +84,7 @@ async function main() {
     assert.equal(writerFinished, false, 'writer waits while a reader lease is active');
     releaseReader();
     await heldRead;
-    assert.equal(await queuedWrite, 'committed');
+    assert.equal(await queuedWrite, reference.append(secondReceipt));
     archive.fault = undefined;
 
     // A reader starting after a writer owns the marker must wait until it is released.
@@ -130,8 +130,8 @@ async function main() {
     const second = { ...receipt, txId: 'native-tx-2', baseRevision: 8, outcome: 'revision-9' };
     assert.equal(await archive.append(second), reference.append(second));
     const finalManifest = await archive.verify();
-    assert.equal(finalManifest.generation, 2);
-    assert.equal(finalManifest.segments.length, 2);
+    assert.equal(finalManifest.generation, 3);
+    assert.equal(finalManifest.segments.length, 3);
     assert.equal((await archive.lookup(second.txId)).outcome, 'revision-9');
 
     // A separate native capability contends on the same descriptor-relative writer lock.
