@@ -156,7 +156,7 @@ test("PINNED-FS-05: manifest-authoritative append and lookup stay on the pinned 
     try { return await handle.readFile("utf8"); } finally { await handle.close(); }
   };
   const atomicWrite = async (name: string, bytes: string) => {
-    const temp = `.tmp-${name}-${process.pid}`;
+    const temp = `tmp-${name}-${process.pid}`;
     const handle = await pinned.createExclusive(temp);
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
     await pinned.renameReplace(temp, name);
