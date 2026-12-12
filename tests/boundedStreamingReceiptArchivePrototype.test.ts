@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, mkdir, mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -202,14 +202,45 @@ class BoundedStreamingArchive {
     } finally { await h.close(); }
     return hash.digest("hex");
   }
+  private async copyVerifiedFile(source: string, destination: string, expectedSha: string): Promise<void> {
+    const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let output;
+    const hash = createHash("sha256");
+    try {
+      if (!(await input.stat()).isFile()) throw new Error("backup_source_not_regular_file");
+      output = await open(destination, "wx", 0o600);
+      const buf = Buffer.alloc(this.readBytes);
+      while (true) {
+        const { bytesRead } = await input.read(buf, 0, buf.length, null);
+        if (!bytesRead) break;
+        const chunk = buf.subarray(0, bytesRead);
+        hash.update(chunk);
+        await output.writeFile(chunk);
+      }
+      if (hash.digest("hex") !== expectedSha) throw new Error("backup_digest_mismatch");
+      await output.sync();
+    } catch (error) {
+      await output?.close().catch(() => undefined);
+      await rm(destination, { force: true });
+      throw error;
+    } finally {
+      await input.close();
+      if (output) await output.close();
+    }
+  }
   async createBackup(backupDir: string): Promise<void> {
     const manifestPath = path.join(this.dir, "manifest.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { file?: string };
     if (typeof manifest.file !== "string" || path.basename(manifest.file) !== manifest.file)
       throw new Error("archive_generation_missing");
     await mkdir(backupDir, { recursive: true });
-    await copyFile(path.join(this.dir, manifest.file), path.join(backupDir, manifest.file), constants.COPYFILE_EXCL);
-    await copyFile(manifestPath, path.join(backupDir, "manifest.json"), constants.COPYFILE_EXCL);
+    const parsed = JSON.parse(await readFile(manifestPath, "utf8")) as { sha256?: string; count?: number };
+    if (typeof parsed.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(parsed.sha256) || !Number.isSafeInteger(parsed.count))
+      throw new Error("archive_manifest_invalid");
+    await this.copyVerifiedFile(path.join(this.dir, manifest.file), path.join(backupDir, manifest.file), parsed.sha256);
+    if (await this.verify(path.join(backupDir, manifest.file)) !== parsed.count)
+      throw new Error("backup_count_mismatch");
+    await writeFile(path.join(backupDir, "manifest.json"), await readFile(manifestPath), { flag: "wx", mode: 0o600 });
     for (const file of [manifest.file, "manifest.json"]) {
       const h = await open(path.join(backupDir, file), "r+");
       try { await h.sync(); } finally { await h.close(); }
@@ -236,9 +267,11 @@ class BoundedStreamingArchive {
       throw new Error("restore_generation_rollback_rejected");
     const file = "restored-" + randomUUID() + ".jsonl";
     const destination = path.join(this.dir, file);
-    await copyFile(path.join(backupDir, backup.file), destination, constants.COPYFILE_EXCL);
-    const segment = await open(destination, "r+");
-    try { await segment.sync(); } finally { await segment.close(); }
+    await this.copyVerifiedFile(path.join(backupDir, backup.file), destination, backup.sha256);
+    if (await this.verify(destination) !== backup.count) {
+      await rm(destination, { force: true });
+      throw new Error("backup_count_mismatch");
+    }
     const d = await open(this.dir, constants.O_RDONLY);
     try { await d.sync(); } finally { await d.close(); }
     const next = { ...backup, file };
