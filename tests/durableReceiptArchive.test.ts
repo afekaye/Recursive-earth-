@@ -257,6 +257,8 @@ class SyntheticReceiptArchive {
     }
     const hash = createHash("sha256");
     let pending = Buffer.alloc(0);
+    let segmentBytes = 0;
+    let segmentRecords = 0;
     const parseRecord = (bytes: Buffer): Receipt => {
       if (bytes.length > MAX_RECEIPT_RECORD_BYTES) throw new ArchiveIntegrityError("segment_record_too_large");
       if (bytes.length === 0) throw new ArchiveIntegrityError("segment_invalid_record");
@@ -282,11 +284,15 @@ class SyntheticReceiptArchive {
           typeof row.outcome !== "string" || !row.outcome) {
         throw new ArchiveIntegrityError("segment_invalid_record");
       }
+      segmentRecords++;
+      if (segmentRecords > this.maxSegmentRecords) throw new ArchiveIntegrityError("segment_record_count_exceeded");
       return row;
     };
     try {
       for await (const chunk of readHandleChunks(handle)) {
         const bytes = chunk as Buffer;
+        segmentBytes += bytes.length;
+        if (segmentBytes > this.maxSegmentBytes) throw new ArchiveIntegrityError("segment_size_exceeded");
         hash.update(bytes);
         const data = pending.length ? Buffer.concat([pending, bytes]) : bytes;
         let start = 0;
@@ -464,6 +470,7 @@ class SyntheticReceiptArchive {
         throw new ArchiveIntegrityError("manifest_segment_reference_limit");
       }
       const segmentBytes = Buffer.from(JSON.stringify(receipt) + "\n");
+      if (segmentBytes.length > this.maxSegmentBytes) throw new ArchiveIntegrityError("receipt_exceeds_segment_limit");
       const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
       const temp = path.join(this.dir, `.${file}.tmp`);
       const finalPath = path.join(this.dir, file);
@@ -614,7 +621,6 @@ class SyntheticReceiptArchive {
       temp = undefined;
       file = undefined;
       hash = undefined;
-      await Promise.resolve();
       this.options.fault?.("afterSegmentRename");
     };
 
