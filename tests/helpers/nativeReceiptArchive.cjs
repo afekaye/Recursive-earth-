@@ -340,7 +340,7 @@ class NativeReceiptArchive {
       if (stagedRefs.length) await this.root.syncAsync();
       const next = { version: 3, generation: manifest.generation + 1,
         segments: stagedRefs, baseSegmentCount: stagedRefs.length };
-      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'manifest');
+      await publishBytes(this.root, 'manifest.json', Buffer.from(JSON.stringify(next)), false, this.fault, 'compact_manifest');
       await this.verify();
       // Old segments are intentionally retained. A separate reconciliation pass must prove
       // they are unreferenced before descriptor-relative unlink is allowed.
