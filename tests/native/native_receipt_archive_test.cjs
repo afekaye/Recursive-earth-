@@ -39,8 +39,10 @@ async function main() {
   const backupPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-backup-'));
   const restorePath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-restore-'));
   const faultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-fault-'));
-  for (const dir of [rootPath, backupPath, restorePath, faultPath]) fs.chmodSync(dir, 0o700);
-  let archive, backup, restored, faultArchive;
+  const backupFaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-backup-fault-'));
+  const restoreFaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-restore-fault-'));
+  for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath]) fs.chmodSync(dir, 0o700);
+  let archive, backup, restored, faultArchive, backupFault, restoreFault;
   try {
     archive = await NativeReceiptArchive.open(native, rootPath);
     const initial = Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] }));
@@ -100,12 +102,80 @@ async function main() {
     assert.equal(exported.generation, 4);
     assert.equal((await backup.verify()).segments.length, 4);
 
+    // Backup copy failures before manifest publication leave no authoritative backup.
+    backupFault = await NativeReceiptArchive.open(native, backupFaultPath);
+    let failBackupWrite = true;
+    archive.fault = point => {
+      if (point === 'after_backup_segment_write' && failBackupWrite) {
+        failBackupWrite = false; throw new Error('injected_backup_segment_write');
+      }
+    };
+    await assert.rejects(() => archive.exportBackup(backupFault.root), /injected_backup_segment_write/);
+    await assert.rejects(() => backupFault.verify(), /manifest_missing_or_unreadable/);
+    assert.ok(!(await backupFault.root.listAsync()).some(name => name.startsWith('.stage-')), 'backup staging file cleaned after write fault');
+
+    // A published segment with a failed directory sync is an orphan until manifest commit.
+    let failBackupSegmentSync = true;
+    archive.fault = point => {
+      if (point === 'after_backup_segment_publish_before_directory_sync' && failBackupSegmentSync) {
+        failBackupSegmentSync = false; throw new Error('injected_backup_segment_directory_sync');
+      }
+    };
+    await assert.rejects(() => archive.exportBackup(backupFault.root), /injected_backup_segment_directory_sync/);
+    await assert.rejects(() => backupFault.verify(), /manifest_missing_or_unreadable/);
+    archive.fault = undefined;
+    const recoveredBackup = await archive.exportBackup(backupFault.root);
+    assert.equal((await backupFault.verify()).generation, recoveredBackup.generation);
+
+    // Lost acknowledgement after backup-manifest rename is reconciled by verify + directory sync.
+    await backupFault.root.unlinkAsync('manifest.json');
+    await backupFault.root.syncAsync();
+    let failBackupManifestAck = true;
+    archive.fault = point => {
+      if (point === 'after_backup_manifest_publish_before_directory_sync' && failBackupManifestAck) {
+        failBackupManifestAck = false; throw new Error('injected_backup_manifest_ack');
+      }
+    };
+    const reconciledBackup = await archive.exportBackup(backupFault.root);
+    assert.equal((await backupFault.verify()).generation, reconciledBackup.generation);
+    archive.fault = undefined;
+
     restored = await NativeReceiptArchive.open(native, restorePath);
     await publishBytes(restored.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
     const restoredManifest = await restored.restoreBackup(backup.root);
     assert.equal(restoredManifest.generation, 4);
     assert.equal((await restored.verify()).segments.length, 4);
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
+
+    // Restore can resume from already-published verified segments after an interrupted directory sync.
+    restoreFault = await NativeReceiptArchive.open(native, restoreFaultPath);
+    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
+    let failRestoreSegmentSync = true;
+    restoreFault.fault = point => {
+      if (point === 'after_restore_segment_publish_before_directory_sync' && failRestoreSegmentSync) {
+        failRestoreSegmentSync = false; throw new Error('injected_restore_segment_directory_sync');
+      }
+    };
+    await assert.rejects(() => restoreFault.restoreBackup(backup.root), /injected_restore_segment_directory_sync/);
+    assert.equal((await restoreFault.verify()).generation, 0);
+    restoreFault.fault = undefined;
+    const recoveredRestore = await restoreFault.restoreBackup(backup.root);
+    assert.equal(recoveredRestore.generation, 4);
+    assert.equal((await restoreFault.verify()).segments.length, 4);
+
+    // Missing manifest recovery and ambiguous manifest acknowledgement use the pinned target.
+    await restoreFault.root.unlinkAsync('manifest.json');
+    await restoreFault.root.syncAsync();
+    let failRestoreManifestAck = true;
+    restoreFault.fault = point => {
+      if (point === 'after_restore_manifest_publish_before_directory_sync' && failRestoreManifestAck) {
+        failRestoreManifestAck = false; throw new Error('injected_restore_manifest_ack');
+      }
+    };
+    const reconciledRestore = await restoreFault.restoreBackup(backup.root);
+    assert.equal(reconciledRestore.generation, 4);
+    assert.equal((await restoreFault.verify()).generation, 4);
+    restoreFault.fault = undefined;
 
     faultArchive = await NativeReceiptArchive.open(native, faultPath);
     await publishBytes(faultArchive.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
@@ -135,7 +205,33 @@ async function main() {
     }
     faultArchive.fault = undefined;
 
+    // Compaction outputs are not authoritative until the compacted manifest is published.
+    let failCompactSegmentPublish = true;
+    archive.fault = point => {
+      if (point === 'after_compact_segment_publish_before_directory_sync' && failCompactSegmentPublish) {
+        failCompactSegmentPublish = false; throw new Error('injected_compact_segment_publish');
+      }
+    };
+    await assert.rejects(() => archive.compact(), /injected_compact_segment_publish/);
+    assert.equal((await archive.verify()).generation, 4);
+
+    let failCompactSegmentsSync = true;
+    archive.fault = point => {
+      if (point === 'after_compact_segments_directory_sync' && failCompactSegmentsSync) {
+        failCompactSegmentsSync = false; throw new Error('injected_compact_segments_sync');
+      }
+    };
+    await assert.rejects(() => archive.compact(), /injected_compact_segments_sync/);
+    assert.equal((await archive.verify()).generation, 4);
+
+    let failCompactManifestAck = true;
+    archive.fault = point => {
+      if (point === 'after_compact_manifest_publish_before_directory_sync' && failCompactManifestAck) {
+        failCompactManifestAck = false; throw new Error('injected_compact_manifest_ack');
+      }
+    };
     const compacted = await archive.compact();
+    archive.fault = undefined;
     assert.equal(compacted.generation, 5);
     assert.equal(compacted.baseSegmentCount, compacted.segments.length);
     assert.equal((await archive.verify()).segments.length, 1);
@@ -152,10 +248,12 @@ async function main() {
     await assert.rejects(() => archive.verify(), /segment_digest_mismatch/);
   } finally {
     if (faultArchive) { try { await faultArchive.close(); } catch {} }
+    if (restoreFault) { try { await restoreFault.close(); } catch {} }
+    if (backupFault) { try { await backupFault.close(); } catch {} }
     if (restored) { try { await restored.close(); } catch {} }
     if (backup) { try { await backup.close(); } catch {} }
     if (archive) { try { await archive.close(); } catch {} }
-    for (const dir of [rootPath, backupPath, restorePath, faultPath]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of [rootPath, backupPath, restorePath, faultPath, backupFaultPath, restoreFaultPath]) fs.rmSync(dir, { recursive: true, force: true });
   }
   process.stdout.write('PASS: native descriptor archive append/verify/replay/conflict, cross-capability writer lock, backup/restore, compaction and digest rejection\n');
 }
