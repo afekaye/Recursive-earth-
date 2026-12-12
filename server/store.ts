@@ -4955,6 +4955,9 @@ export class RecursiveEarthStore {
     patch: Partial<AntiReverseEngineeringPolicy>,
     actor: EcosystemUser
   ): AntiReverseEngineeringPolicy {
+    if (!this.createPreOperationBackup('pre_anti_re_policy', actor.email, 'updateAntiRePolicy')) {
+      throw new Error('Anti-RE policy update aborted because the mandatory pre-operation safety backup could not be created. No policy was changed.');
+    }
     const current = this.getAntiRePolicy();
     const next: AntiReverseEngineeringPolicy = {
       lock_native_language_internals:
@@ -5152,6 +5155,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') return false;
     const map = this.state.actor_isolations || {};
     if (!map[actorKey]) return false;
+    if (!this.createPreOperationBackup('pre_actor_isolation_release', owner.email, `clearActorIsolation(${actorKey})`)) return false;
     map[actorKey].active = false;
     this.recordAudit({
       actor_id: owner.id,
@@ -5267,6 +5271,9 @@ export class RecursiveEarthStore {
     if (!targetUser) {
       return { ok: false, error: 'Target user not found.' };
     }
+    if (!this.createPreOperationBackup('pre_ip_exception_grant', owner.email, 'grantIpException')) {
+      return { ok: false, error: 'IP exception grant aborted because the mandatory pre-operation safety backup could not be created.' };
+    }
     const hours = Math.max(1, Math.min(168, Number(input.hours_valid) || 4));
     const now = new Date();
     const record: IpResearchException = {
@@ -5303,6 +5310,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') return false;
     const found = (this.state.ip_exceptions || []).find((e) => e.id === exceptionId);
     if (!found) return false;
+    if (!this.createPreOperationBackup('pre_ip_exception_revoke', owner.email, `revokeIpException(${exceptionId})`)) return false;
     found.revoked = true;
     this.recordAudit({
       actor_id: owner.id,
