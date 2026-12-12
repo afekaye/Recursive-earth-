@@ -71,6 +71,9 @@ async function prepareArchive({ native, rootPath }) {
 
 function safeResponse(socket, response) {
   if (socket.destroyed) return;
+  // pauseOnConnect is used so credentials are checked before request bytes;
+  // resume before writing a denial or response to flush the half-duplex close.
+  socket.resume();
   socket.end(JSON.stringify(response) + '\n');
 }
 
