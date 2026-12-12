@@ -15,6 +15,11 @@ runtime_dir="$test_root/runtime"
 socket_path="$runtime_dir/archive.sock"
 service_uid=""
 service_log="$(mktemp /tmp/re-archive-service-log-XXXXXX)"
+owner_public_key_file="$test_root/owner-public.pem"
+owner_private_key_file="$test_root/owner-private.pem"
+owner_token_file="$test_root/owner-capability.json"
+owner_public_key_b64=""
+service_pid=""
 # The service UID cannot traverse the runner's private home directory. Stage
 # only the broker/test helpers under the world-traversable disposable /tmp root.
 cp -a "$repo_root/tests/helpers" "$test_root/helpers"
@@ -58,6 +63,19 @@ unauthorized_created=1
 service_uid="$(id -u "$service_user")"
 client_uid="$(id -u "$client_user")"
 client_gid="$(id -g "$client_user")"
+node - "$owner_public_key_file" "$owner_private_key_file" <<'NODE'
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const [publicPath, privatePath] = process.argv.slice(2);
+const pair = crypto.generateKeyPairSync('ed25519');
+fs.writeFileSync(publicPath, pair.publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o644 });
+fs.writeFileSync(privatePath, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+NODE
+sudo chown root:root "$owner_public_key_file"
+sudo chmod 0644 "$owner_public_key_file"
+sudo chown "$client_user:$client_user" "$owner_private_key_file"
+sudo chmod 0600 "$owner_private_key_file"
+owner_public_key_b64="$(base64 -w0 "$owner_public_key_file")"
 [[ "$service_uid" != "$client_uid" && "$service_uid" != "$(id -u)" ]] || {
   echo "Service/client identity collision." >&2; exit 1;
 }
@@ -71,6 +89,7 @@ sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.n
   node "$test_root/native/native_archive_service_fixture.cjs" "$archive_dir"
 
 start_service() {
+  local crash_after_capability_durable="${1:-0}"
   sudo -u "$service_user" -- env \
     RE_ARCHIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
     RE_ARCHIVE_ACCEPTOR_ADDON=/tmp/native_archive_acceptor.node \
@@ -78,7 +97,11 @@ start_service() {
     RE_ARCHIVE_SOCKET="$socket_path" \
     RE_ARCHIVE_ALLOWED_UID="$client_uid" \
     RE_ARCHIVE_ALLOWED_GID="$client_gid" \
+    RE_ARCHIVE_ID="recursive-earth-test-archive" \
+    RE_ARCHIVE_OWNER_PUBLIC_KEY_B64="$owner_public_key_b64" \
+    RE_ARCHIVE_TEST_CRASH_AFTER_CAPABILITY_DURABLE="$crash_after_capability_durable" \
     node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
+  service_pid="$!"
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
     if [[ -S "$socket_path" ]] && grep -q 'archive_service_start_failed' "$service_log" 2>/dev/null; then
@@ -103,7 +126,7 @@ stop_service() {
   sudo rm -f -- "$socket_path" # disposable runtime socket only; simulates RuntimeDirectory cleanup
 }
 
-start_service
+start_service 0
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_client_test.cjs" authorized
 sudo -u "$unauthorized_user" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
@@ -113,9 +136,28 @@ fi
 
 stop_service
 : > "$service_log"
-start_service
+start_service 1
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  node "$test_root/native/native_archive_service_client_test.cjs" authorized
+  RE_ARCHIVE_OWNER_PRIVATE_KEY_PATH="$owner_private_key_file" \
+  RE_ARCHIVE_TEST_TOKEN_PATH="$owner_token_file" \
+  node "$test_root/native/native_archive_service_owner_capability_test.cjs" crash-consume
+set +e
+wait "$service_pid"
+crash_status=$?
+set -e
+service_pid=""
+if [[ "$crash_status" -ne 86 ]]; then
+  echo "FAIL: injected post-fsync capability crash exited with $crash_status, expected 86." >&2
+  cat "$service_log" >&2
+  exit 1
+fi
+
+: > "$service_log"
+start_service 0
+sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+  RE_ARCHIVE_OWNER_PRIVATE_KEY_PATH="$owner_private_key_file" \
+  RE_ARCHIVE_TEST_TOKEN_PATH="$owner_token_file" \
+  node "$test_root/native/native_archive_service_owner_capability_test.cjs" replay-after-restart
 stop_service
 
-echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, read-only operations, and stop/restart behavior."
+echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, Owner capability signature/scope, durable one-use replay across crash/restart, and concurrent replay fencing."
