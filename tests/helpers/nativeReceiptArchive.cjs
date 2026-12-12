@@ -84,17 +84,19 @@ async function closeQuietly(file) { if (file) { try { await file.closeAsync(); }
 async function publishBytes(directory, targetName, bytes, noReplace) {
   assertName(targetName);
   const stagedName = '.stage-' + randomUUID() + '.tmp';
-  const file = await directory.createExclusiveAsync(stagedName);
+  let file;
   try {
+    file = await directory.createExclusiveAsync(stagedName);
     await writeAll(file, bytes);
     await file.syncAsync();
-  } finally { await file.closeAsync(); }
-  try {
+    await file.closeAsync();
+    file = undefined;
     await directory.publishAsync(stagedName, targetName, noReplace);
     await directory.syncAsync();
   } catch (error) {
-    // A successful rename followed by failed directory fsync has an ambiguous durability result.
-    // Never blindly remove the target; reconcile against the authoritative manifest.
+    await closeQuietly(file);
+    // Never remove the final name after an ambiguous rename/fsync result.
+    // The staging name is safe to remove; a successful rename has consumed it.
     try { await directory.unlinkAsync(stagedName); } catch {}
     throw error;
   }
