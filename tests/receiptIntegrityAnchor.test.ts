@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -107,9 +107,13 @@ test("recovery advances the external anchor after a crash between manifest and a
   const f = await fixture();
   try {
     const committedManifest = await sealNextManifest(payload(1, "durable-before-anchor"), f.trustDir);
-    // Simulate restart: the archive has the signed next manifest, while the
-    // independent monotonic witness still records generation zero.
-    assert.deepEqual(await verifyAndAdvanceAnchor(committedManifest, f.trustDir), {
+    // Simulate durable archive-manifest publication, then a crash before the
+    // independent monotonic witness advances from generation zero.
+    await mkdir(f.archiveDir, { recursive: true });
+    const manifestPath = path.join(f.archiveDir, "manifest.json");
+    await writeFile(manifestPath, JSON.stringify(committedManifest), { flag: "wx" });
+    const recoveredManifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    assert.deepEqual(await verifyAndAdvanceAnchor(recoveredManifest, f.trustDir), {
       status: "anchor_advanced", generation: 1
     });
   } finally { await rm(f.root, { recursive: true, force: true }); }
