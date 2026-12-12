@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { createRequireOwnerMiddleware, createUnmatchedApiHandler } from './server/securityHttp.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -217,45 +218,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   });
 }
 
-function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  if (!req.authUser) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  if (req.authUser.role !== 'owner') {
-    const outcome = store.recordSecurityIncident({
-      category: 'permission_bypass_attempt',
-      severity: 'critical',
-      actor_id: req.authUser.id,
-      actor_email: req.authUser.email,
-      source_ip: getClientIp(req),
-      endpoint: req.originalUrl,
-      details: `Non-owner (${req.authUser.role}) attempted access to Owner-exclusive endpoint ${req.originalUrl}.`,
-      action_taken: 'blocked_403',
-      trackAnomaly: true,
-    });
-    if (outcome.persistenceFailed) {
-      res.status(503).json({
-        error: 'Security incident could not be committed to durable storage; the request remains denied.',
-        security_incident_persisted: false,
-      });
-      return;
-    }
-    if (outcome.anomalyTriggeredRateLimit) {
-      res.status(429).json({
-        error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
-        security_incident_persisted: !outcome.persistenceFailed,
-      });
-      return;
-    }
-    res.status(outcome.persistenceFailed ? 503 : 403).json({
-      error: 'Access denied: Verified Original Owner authority is strictly required.',
-      security_incident_persisted: !outcome.persistenceFailed,
-    });
-    return;
-  }
-  next();
-}
+const requireOwner = createRequireOwnerMiddleware(store, getClientIp);
 
 async function startServer() {
   const app = express();
@@ -3230,41 +3193,9 @@ async function startServer() {
     res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
-  // Unmatched API 404 Handler + Enumeration Detection (Runs BEFORE Vite/Static SPA fallback)
-  app.all('/api/*', (req: AuthenticatedRequest, res) => {
-    const clientIp = getClientIp(req);
-    const outcome = store.recordSecurityIncident({
-      category: 'api_enumeration',
-      severity: 'warning',
-      actor_id: req.authUser?.id || null,
-      actor_email: req.authUser?.email || 'unauthenticated',
-      source_ip: clientIp,
-      endpoint: req.originalUrl,
-      details: `Probed non-existent API route ${req.method} ${req.path}.`,
-      action_taken: 'rate_limited_429',
-      trackAnomaly: true,
-    });
-    if (outcome.persistenceFailed) {
-      res.status(503).json({
-        error: 'Security incident could not be committed to durable storage; the request remains denied.',
-        security_incident_persisted: false,
-      });
-      return;
-    }
-    if (outcome.anomalyTriggeredRateLimit) {
-      res.status(429).json({
-        error: 'Suspicious API enumeration detected; proportionate temporary throttle applied.',
-        security_incident_persisted: !outcome.persistenceFailed,
-      });
-      return;
-    }
-    res.status(outcome.persistenceFailed ? 503 : 404).json({
-      error: 'Requested API endpoint does not exist.',
-      security_incident_persisted: !outcome.persistenceFailed,
-    });
-  });
+  // Unmatched API enumeration boundary is shared with isolated HTTP tests.
+  app.all('/api/*', createUnmatchedApiHandler(store, getClientIp));
 
-  // ---------------------------------------------------------------------------
   // Vite / Static Frontend Serving
   // ---------------------------------------------------------------------------
   if (process.env.NODE_ENV !== 'production') {
