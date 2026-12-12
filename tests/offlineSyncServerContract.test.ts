@@ -149,3 +149,35 @@ test('offline reconciliation route adapter returns an empty successful acknowled
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, payload);
 });
+
+test('session revocation is acknowledged only after the primary state durably contains it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-session-revoke-'));
+  const options = { dataFile: path.join(dir, 'state.json'), backupRoot: path.join(dir, 'backups') };
+  try {
+    const store = new RecursiveEarthStore(options);
+    assert.equal(store.revokeSession('durable-session-id'), true);
+    assert.equal(store.isSessionRevoked('durable-session-id'), true);
+
+    const restarted = new RecursiveEarthStore(options);
+    assert.equal(restarted.isSessionRevoked('durable-session-id'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('blocked persistence rejects session revocation without exposing an in-memory-only logout', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-session-revoke-blocked-'));
+  const options = { dataFile: path.join(dir, 'state.json'), backupRoot: path.join(dir, 'backups') };
+  try {
+    const store = new RecursiveEarthStore(options);
+    (store as unknown as { persistenceBlockedOnCorruption: boolean }).persistenceBlockedOnCorruption = true;
+
+    assert.equal(store.revokeSession('blocked-session-id'), false);
+    assert.equal(store.isSessionRevoked('blocked-session-id'), false);
+
+    const restarted = new RecursiveEarthStore(options);
+    assert.equal(restarted.isSessionRevoked('blocked-session-id'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
