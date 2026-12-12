@@ -14,11 +14,11 @@ The test-only adapter has moved to manifest format version 2 and newline-delimit
 - The LRU cache remains bounded by both entry count and bytes.
 - Exact duplicate detection uses bounded-memory rescanning rather than a resident all-history ID map. This trades CPU time for memory: worst-case duplicate verification is quadratic in receipt count. A production design should use a qualified disk-backed index or another bounded-memory exact index.
 - RAR-23 has a synthetic transaction-envelope test only. It is not evidence that the production store commits mutation, receipt, revision, and sync-outbox intent atomically.
-- Two additional restore tests inject failure before imported-segment flush and before manifest rename.
+- Two additional restore tests inject failure before imported-segment flush and before manifest rename.\n- A filesystem writer fence now uses atomic lock-directory creation to serialize mutations across independent archive instances and OS processes. It wraps append, compaction, and restore; nested compaction stays inside the existing lock.\n- Lock ownership is token-checked on release. A held or abandoned lock times out fail-closed; automatic stale-lock reclamation is deliberately disabled because PID reuse and cross-platform process-liveness checks are not yet qualified. Recovery requires an operator to verify that no writer remains before manual lock cleanup.\n- Tests now exercise independent archive instances and spawn a separate OS process to verify lock serialization. This does not yet qualify network filesystems, Android/Windows semantics, or crash recovery of lock ownership.
 
-Latest exact-head verification: commit `a1c36cf6a6c07915c97e90322aa5b0b2de7bc587`, GitHub Actions run [#48964761243](https://github.com/afekaye/Recursive-earth-/actions/runs/48964761243): 244 tests passed, 0 failed, 0 skipped; all four CI jobs passed.
+Last verified pre-lock baseline: commit `1f529e3601535873cb1707681e7fd0436e066338`, GitHub Actions run [#48964858325](https://github.com/afekaye/Recursive-earth-/actions/runs/48964858325): 244 tests passed, 0 failed, 0 skipped; all four CI jobs passed. The writer-fencing changes are newer and remain unverified until CI runs against their exact final head.
 
-This remains a Linux-CI synthetic prototype. Cross-process writer fencing, authenticated anti-rollback anchors, full restore-boundary coverage, Windows/Android filesystem qualification, and production integration remain open.
+This remains a Linux-CI synthetic prototype. Authenticated anti-rollback anchors, full restore-boundary coverage, Windows/Android/network-filesystem qualification, robust stale-lock recovery, and production integration remain open.
 
 ## 1. Problem and invariants
 
