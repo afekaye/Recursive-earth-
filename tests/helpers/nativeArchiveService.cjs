@@ -166,7 +166,6 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           capability: request.capability,
           publicKey: ownerCapabilityPublicKey,
           expected,
-          fault: capabilityFault,
         });
         const ledger = await readCapabilityLedger(resources.capabilityJournal);
         if (ledger.status !== 'clean') throw new Error('owner_capability_journal_unresolved_after_commit');
@@ -174,6 +173,9 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       });
       const receipt = committed.receipt;
       resources.capabilityLedger = committed.ledger;
+      // The durable nonce commit and writer-lock release must both complete
+      // before the test crash hook can simulate a lost acknowledgement.
+      if (capabilityFault) await capabilityFault('capability_consumed_durable_before_response');
       safeResponse(socket, {
         ok: true,
         id: requestId,
@@ -314,7 +316,7 @@ async function main() {
     ownerCapabilityPublicKey: process.env.RE_ARCHIVE_OWNER_PUBLIC_KEY_B64
       ? Buffer.from(process.env.RE_ARCHIVE_OWNER_PUBLIC_KEY_B64, 'base64').toString('utf8') : null,
     capabilityFault: process.env.RE_ARCHIVE_TEST_CRASH_AFTER_CAPABILITY_DURABLE === '1'
-      ? async point => { if (point === 'capability_journal_directory_synced') process.exit(86); }
+      ? async point => { if (point === 'capability_consumed_durable_before_response') process.exit(86); }
       : null,
   });
   const state = await service.start();
