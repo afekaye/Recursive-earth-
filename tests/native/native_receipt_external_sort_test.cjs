@@ -68,6 +68,18 @@ async function main() {
     assert.equal(verified.segments.length, refs.length);
     const leftovers = (await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-'));
     assert.deepEqual(leftovers, [], 'private external-sort workspace is removed after successful verification');
+
+    archive.fault = async point => {
+      if (point === 'after_manifest_read') throw new Error('injected_manifest_read_failure');
+    };
+    await assert.rejects(() => archive.verify(), /manifest_missing_or_unreadable/);
+    archive.fault = async point => {
+      if (point === 'after_segment_read') throw new Error('segment_read_injected_failure');
+    };
+    await assert.rejects(() => archive.verify(), /segment_read_injected_failure/);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('.verify-work-')), [],
+      'manifest and segment read failures do not leave sort workspaces');
+    archive.fault = undefined;
     const duplicateA = {
       txId: 'cross-run-duplicate', actorId: 'owner-1', fingerprint: 'same-fingerprint',
       endpoint: '/api/offline/sync', method: 'POST', baseRevision: 7,
