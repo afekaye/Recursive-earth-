@@ -77,6 +77,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_archive_service_bootstrap_test.cjs
+      - name: Exercise isolated archive read-only bootstrap and manifest preservation adapter
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_archive_service_readonly_adapter_test.cjs
       - name: Exercise durable quarantine restoration crash, identity and collision matrix
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
