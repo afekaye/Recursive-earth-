@@ -36,6 +36,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_dirfd_receipt_writer_lock_test.cjs
+      - name: Exercise reader-writer archive fencing across OS processes
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_receipt_reader_writer_fence_test.cjs
       - name: Exercise native archive append, verification and reader-writer fencing
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
