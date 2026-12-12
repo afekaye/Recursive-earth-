@@ -16,8 +16,8 @@ The Original Owner retains final project authority. Delegated agents and connect
 ### Preservation invariants
 
 - Preserve the existing repository, canonical application, data, identities, permissions, backups, last-good state, quarantine evidence, and historical lineage.
-- Preserve canonical root `a4252bc8-47ab-423b-b391-bd22c7c06c1c`.
-- Preserve historical roots `85d5804d-64d8-456a-af45-faf925095bcf` and `719a93a6-6468-4847-a143-68086c88169c`; they remain explicitly linked as historical duplicates.
+- Preserve the canonical original root record (the oldest original root); keep its exact identifier in private operational records, not public documentation.
+- Preserve both historical duplicate root records and all existing lineage/owner links; keep their exact identifiers in private operational records, not public documentation.
 - Do not modify `re_descendants` or the three protected root records.
 - No destructive replacement, bulk merge, data reset, schema migration, RLS/Auth change, production data write, production deployment, release, commercialization, or external sharing is authorized by this consolidation record.
 - All new work must remain additive, reviewable, testable, and traceable. Preserve justified redundancy and specialist implementations; consolidate only after semantics and ownership are proven equivalent.
