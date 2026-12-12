@@ -25,7 +25,7 @@ type Receipt = {
   committedAt: string;
   outcome: string;
 };
-type FaultPoint = "afterRunFlush" | "beforeIndexRename" | "afterIndexRename";
+type FaultPoint = "duringRunWrite" | "afterRunFlush" | "afterIndexEntry" | "beforeIndexRename" | "afterIndexRename";
 type Options = {
   chunkRecords?: number;
   mergeFanIn?: number;
@@ -169,7 +169,10 @@ class BoundedReceiptIndex {
     entries.sort(compareEntries);
     const handle = await open(file, "wx", 0o600);
     try {
-      for (const entry of entries) await handle.write(encodeEntry(entry));
+      for (let i = 0; i < entries.length; i++) {
+        if (i === 0) this.options.fault?.("duringRunWrite");
+        await handle.write(encodeEntry(entries[i]));
+      }
       await handle.sync();
     } finally { await handle.close(); }
     this.options.fault?.("afterRunFlush");
@@ -305,6 +308,7 @@ class BoundedReceiptIndex {
             previousHash = Buffer.from(decoded.hash);
             await index.write(current[selected]!, 0, ENTRY_BYTES, outPosition);
             outPosition += ENTRY_BYTES;
+            this.options.fault?.("afterIndexEntry");
             positions[selected]++;
             current[selected] = await this.readEntry(readers[selected], positions[selected]);
           }
@@ -540,5 +544,31 @@ test("BRI-12: index capacity is preflighted and no partial index is published", 
     await assert.rejects(f.index.compact(), /index_capacity_exceeded/);
     await assert.rejects(f.index.lookup("index-capacity-1"));
     assert.equal((await readFile(path.join(f.dir, "receipts.jsonl"), "utf8")).split("\n").filter(Boolean).length, 2);
+  } finally { await f.close(); }
+});
+
+test("BRI-13: simulated ENOSPC during sorted-run writing cleans partial runs and preserves the journal", async () => {
+  const f = await fixture({ chunkRecords: 2, fault: point => { if (point === "duringRunWrite") throw new Error("ENOSPC_run"); } });
+  try {
+    await f.index.append(makeReceipt("disk-full-run-1", 1));
+    await f.index.append(makeReceipt("disk-full-run-2", 2));
+    const before = await readFile(path.join(f.dir, "receipts.jsonl"));
+    await assert.rejects(f.index.compact(), /ENOSPC_run/);
+    assert.deepEqual(await readFile(path.join(f.dir, "receipts.jsonl")), before);
+    assert.equal((await readdir(f.dir)).some(name => name.startsWith(".receipt-run-")), false);
+    await assert.rejects(f.index.lookup("disk-full-run-1"));
+  } finally { await f.close(); }
+});
+
+test("BRI-14: simulated ENOSPC while writing the final index never publishes a partial index", async () => {
+  const f = await fixture({ chunkRecords: 1, fault: point => { if (point === "afterIndexEntry") throw new Error("ENOSPC_index"); } });
+  try {
+    await f.index.append(makeReceipt("disk-full-index-1", 1));
+    await f.index.append(makeReceipt("disk-full-index-2", 2));
+    const before = await readFile(path.join(f.dir, "receipts.jsonl"));
+    await assert.rejects(f.index.compact(), /ENOSPC_index/);
+    assert.deepEqual(await readFile(path.join(f.dir, "receipts.jsonl")), before);
+    assert.equal((await readdir(f.dir)).some(name => name.startsWith(".receipt-index-") && name.endsWith(".tmp")), false);
+    await assert.rejects(f.index.lookup("disk-full-index-1"));
   } finally { await f.close(); }
 });
