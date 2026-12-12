@@ -128,7 +128,8 @@ async function collisionTest() {
   } finally {await closeLayout(x);fs.rmSync(rootPath,{recursive:true,force:true});}
 }
 async function main() {
-  if(process.argv[2]==='--child'){await child(process.argv[3],process.argv[4]);return;}\n  if(process.argv[2]==='--recover-child'){await childRecover(process.argv[3],process.argv[4]);return;}
+  if(process.argv[2]==='--child'){await child(process.argv[3],process.argv[4]);return;}
+  if(process.argv[2]==='--recover-child'){await childRecover(process.argv[3],process.argv[4]);return;}
   for(const point of FAULTS) {
     const rootPath=await fixture();
     try {
@@ -199,4 +200,4 @@ async function main() {
   await collisionTest();
   process.stdout.write('PASS: '+FAULTS.length+' restore-operation boundaries and '+recoveryCases.length+' recovery boundaries; hostile replacement detection, identity retention and collision rejection; reclamation disabled.\n');
 }
-main().catch(e=>{process.stderr.write(String(e.stack||e)+'\\n');process.exitCode=1;});
+main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
