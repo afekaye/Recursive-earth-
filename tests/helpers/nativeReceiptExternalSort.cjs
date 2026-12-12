@@ -43,7 +43,7 @@ async function* readRun(root, name) {
 
 async function createRun(root, rows, fault) {
   rows.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
-  const name = 'verify-run-' + randomUUID() + '.tmp';
+  const name = nameFactory();
   let file, created = false;
   try {
     file = await root.createExclusiveAsync(name);
@@ -64,7 +64,7 @@ async function createRun(root, rows, fault) {
 }
 
 async function mergeRuns(root, leftName, rightName, fault) {
-  const outputName = 'verify-run-' + randomUUID() + '.tmp';
+  const outputName = nameFactory();
   let output, leftIterator, rightIterator, created = false;
   try {
     output = await root.createExclusiveAsync(outputName);
@@ -190,4 +190,4 @@ async function verifyUniqueTransactionIds(root, iterateReceipts, identityOf, fau
     if (cleanupError && !primaryError) throw new Error('verify_workspace_cleanup_failed', { cause: cleanupError });
   }
 }
-module.exports = { verifyUniqueTransactionIds };
+module.exports = { verifyUniqueTransactionIds, createRun, mergeRuns };
