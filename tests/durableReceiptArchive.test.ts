@@ -2272,3 +2272,74 @@ test("ARCHIVE-PINNED-01: append, lookup, compaction, backup and restore remain a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("BACKUP-PIN-INTEGRATION-01: archive export and restore use independently pinned backup destination and source", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd pinned-directory prototype is required");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-backup-pin-integration-"));
+  const trustedParent = path.join(root, "trusted-parent");
+  const displacedParent = path.join(root, "trusted-parent-displaced");
+  const attackerParent = path.join(root, "attacker-parent");
+  const sourceDir = path.join(trustedParent, "archive-source");
+  const backupDir = path.join(trustedParent, "backup-destination");
+  const targetDir = path.join(trustedParent, "restore-target");
+  const attackerSource = path.join(attackerParent, "archive-source");
+  const attackerBackup = path.join(attackerParent, "backup-destination");
+  const attackerTarget = path.join(attackerParent, "restore-target");
+  await Promise.all([
+    mkdir(sourceDir, { recursive: true }),
+    mkdir(backupDir, { recursive: true }),
+    mkdir(targetDir, { recursive: true }),
+    mkdir(attackerSource, { recursive: true }),
+    mkdir(attackerBackup, { recursive: true }),
+    mkdir(attackerTarget, { recursive: true })
+  ]);
+  const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
+  for (const dir of [sourceDir, backupDir, targetDir, attackerSource, attackerBackup, attackerTarget]) {
+    await writeFile(path.join(dir, "manifest.json"), empty);
+  }
+  await writeFile(path.join(attackerBackup, "sentinel.txt"), "attacker-backup-preserved");
+  await writeFile(path.join(attackerTarget, "sentinel.txt"), "attacker-target-preserved");
+
+  const sourcePin = await openTrustedDirectoryChain(sourceDir);
+  const backupPin = await openTrustedDirectoryChain(backupDir);
+  const targetPin = await openTrustedDirectoryChain(targetDir);
+  const source = new SyntheticReceiptArchive(sourcePin.path, { maxSegmentRecords: 2 });
+  const target = new SyntheticReceiptArchive(targetPin.path, { maxSegmentRecords: 2 });
+  try {
+    await rename(trustedParent, displacedParent);
+    await symlink(attackerParent, trustedParent, "dir");
+
+    for (let i = 0; i < 5; i++) await source.append(makeReceipt("backup-pin-integration-" + i));
+    await source.compact();
+    const original = await source.verify();
+
+    // Export receives the separately pinned destination capability path.
+    await source.exportBackup(backupPin.path);
+    const exported = await new SyntheticReceiptArchive(backupPin.path).verify();
+    assert.equal(exported.generation, original.generation);
+    assert.equal(exported.segments.length, original.segments.length);
+
+    // Restore receives the separately pinned backup-source capability path.
+    await target.restoreBackup(backupPin.path);
+    const restored = await target.verify();
+    assert.equal(restored.generation, original.generation);
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(await target.lookup("backup-pin-integration-" + i), makeReceipt("backup-pin-integration-" + i));
+    }
+
+    assert.equal(await readFile(path.join(attackerBackup, "sentinel.txt"), "utf8"), "attacker-backup-preserved");
+    assert.equal(await readFile(path.join(attackerTarget, "sentinel.txt"), "utf8"), "attacker-target-preserved");
+    assert.equal(JSON.parse(await readFile(path.join(attackerBackup, "manifest.json"), "utf8")).generation, 0);
+    assert.equal(JSON.parse(await readFile(path.join(attackerTarget, "manifest.json"), "utf8")).generation, 0);
+    assert.ok(JSON.parse(await readFile(path.join(displacedParent, "backup-destination", "manifest.json"), "utf8")).generation > 0);
+    assert.ok(JSON.parse(await readFile(path.join(displacedParent, "restore-target", "manifest.json"), "utf8")).generation > 0);
+  } finally {
+    await sourcePin.close();
+    await backupPin.close();
+    await targetPin.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
