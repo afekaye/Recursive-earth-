@@ -6810,7 +6810,8 @@ export class RecursiveEarthStore {
       for (const [id, seal] of previousSeals) this.descendantSeals.set(id, seal);
       return {
         ok: false,
-        status_code: 409,
+        status_code: 503,
+        persistenceFailed: true,
         conflict_report: conflictReport,
         error: this.lastPersistError || 'Checkpoint restoration was not committed to durable storage.',
       };
