@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,7 +22,7 @@ type Receipt = {
   outcome: string;
 };
 type SegmentRef = { file: string; sha256: string };
-type Manifest = { version: 1; generation: number; segments: SegmentRef[] };
+type Manifest = { version: 2; generation: number; segments: SegmentRef[] };
 type FaultPoint = "afterSegmentPartialWrite" | "beforeSegmentFlush" | "beforeSegmentRename" | "afterSegmentRename" | "afterManifestPartialWrite" | "beforeManifestFlush" | "beforeManifestRename" | "afterManifestRename" | "beforeSegmentDirectorySync" | "afterSegmentDirectorySync" | "beforeManifestDirectorySync" | "afterManifestDirectorySync" | "diskFullDuringSegmentWrite";
 type ArchiveOptions = { cacheEntries?: number; cacheBytes?: number; fault?: (point: FaultPoint) => void };
 
@@ -62,36 +64,94 @@ class SyntheticReceiptArchive {
     let manifest: Manifest;
     try { manifest = JSON.parse(raw) as Manifest; }
     catch { throw new ArchiveIntegrityError("manifest_invalid_json"); }
-    if (manifest.version !== 1 || !Number.isSafeInteger(manifest.generation) ||
+    if (manifest.version !== 2 || !Number.isSafeInteger(manifest.generation) ||
         manifest.generation < 0 || !Array.isArray(manifest.segments)) {
       throw new ArchiveIntegrityError("manifest_invalid_shape");
     }
     return manifest;
   }
 
-  private async readSegment(ref: SegmentRef): Promise<Receipt[]> {
-    let bytes: Buffer;
-    try { bytes = await readFile(path.join(this.dir, ref.file)); }
-    catch { throw new ArchiveIntegrityError("referenced_segment_missing"); }
-    if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
-    let rows: Receipt[];
-    try { rows = JSON.parse(bytes.toString("utf8")) as Receipt[]; }
-    catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
-    if (!Array.isArray(rows)) throw new ArchiveIntegrityError("segment_invalid_shape");
-    return rows;
+  private async *iterateSegment(ref: SegmentRef): AsyncGenerator<Receipt> {
+    const input = createReadStream(path.join(this.dir, ref.file));
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    const hash = createHash("sha256");
+    try {
+      for await (const line of lines) {
+        const encoded = Buffer.from(line + "\n");
+        hash.update(encoded);
+        if (!line) throw new ArchiveIntegrityError("segment_invalid_record");
+        let row: Receipt;
+        try { row = JSON.parse(line) as Receipt; }
+        catch { throw new ArchiveIntegrityError("segment_invalid_json"); }
+        if (!row || typeof row.txId !== "string" || !row.txId ||
+            typeof row.actorId !== "string" || typeof row.fingerprint !== "string" ||
+            typeof row.endpoint !== "string" || typeof row.method !== "string" ||
+            !Number.isSafeInteger(row.baseRevision)) {
+          throw new ArchiveIntegrityError("segment_invalid_record");
+        }
+        yield row;
+      }
+    } catch (error) {
+      lines.close();
+      input.destroy();
+      if (error instanceof ArchiveIntegrityError) throw error;
+      throw new ArchiveIntegrityError("segment_unreadable");
+    }
+    if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
+  }
+
+  private async findEarlier(txId: string, priorRefs: SegmentRef[], currentRef: SegmentRef, beforeIndex: number): Promise<Receipt | undefined> {
+    for (const ref of priorRefs) {
+      for await (const row of this.iterateSegment(ref)) {
+        if (row.txId === txId) return row;
+      }
+    }
+    let index = 0;
+    for await (const row of this.iterateSegment(currentRef)) {
+      if (index >= beforeIndex) break;
+      if (row.txId === txId) return row;
+      index++;
+    }
+    return undefined;
+  }
+
+  private async digestFile(file: string): Promise<string> {
+    const hash = createHash("sha256");
+    const input = createReadStream(file);
+    for await (const chunk of input) hash.update(chunk);
+    return hash.digest("hex");
+  }
+
+  private async copySegment(sourceFile: string, destinationFile: string, expectedDigest: string): Promise<void> {
+    const hash = createHash("sha256");
+    const input = createReadStream(sourceFile);
+    const output = await open(destinationFile, "wx");
+    try {
+      for await (const chunk of input) {
+        hash.update(chunk);
+        await output.write(chunk);
+      }
+      if (hash.digest("hex") !== expectedDigest) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
+      await output.sync();
+    } finally {
+      input.destroy();
+      await output.close();
+    }
   }
 
   async verify(): Promise<Manifest> {
     const manifest = await this.loadManifest();
-    const seen = new Map<string, string>();
-    for (const ref of manifest.segments) {
+    for (let segmentIndex = 0; segmentIndex < manifest.segments.length; segmentIndex++) {
+      const ref = manifest.segments[segmentIndex];
       if (!ref.file || path.basename(ref.file) !== ref.file) throw new ArchiveIntegrityError("invalid_segment_path");
-      for (const row of await this.readSegment(ref)) {
-        const prior = seen.get(row.txId);
-        const id = identity(row);
-        if (prior && prior !== id) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
-        if (prior) throw new ArchiveIntegrityError("duplicate_id");
-        seen.set(row.txId, id);
+      let rowIndex = 0;
+      for await (const row of this.iterateSegment(ref)) {
+        const prior = await this.findEarlier(row.txId, manifest.segments.slice(0, segmentIndex), ref, rowIndex);
+        if (prior) {
+          if (identity(prior) !== identity(row)) throw new ArchiveIntegrityError("duplicate_id_identity_conflict");
+          throw new ArchiveIntegrityError("duplicate_id");
+        }
+        rowIndex++;
       }
     }
     return manifest;
@@ -125,9 +185,8 @@ class SyntheticReceiptArchive {
     }
     const manifest = await this.verify();
     for (const ref of manifest.segments) {
-      const rows = await this.readSegment(ref);
-      const found = rows.find(row => row.txId === txId);
-      if (found) {
+      for await (const found of this.iterateSegment(ref)) {
+        if (found.txId !== txId) continue;
         if (expected && identity(found) !== identity(expected)) throw new ReceiptConflict();
         this.cachePut(found);
         return found;
@@ -144,7 +203,7 @@ class SyntheticReceiptArchive {
         return "replayed";
       }
       const manifest = await this.verify();
-      const segmentBytes = Buffer.from(JSON.stringify([receipt]));
+      const segmentBytes = Buffer.from(JSON.stringify(receipt) + "\n");
       const file = `segment-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.json`;
       const temp = path.join(this.dir, `.${file}.tmp`);
       const finalPath = path.join(this.dir, file);
@@ -156,7 +215,7 @@ class SyntheticReceiptArchive {
       await this.syncDirectory();
       this.options.fault?.("afterSegmentDirectorySync");
       const next: Manifest = {
-        version: 1,
+        version: 2,
         generation: manifest.generation + 1,
         segments: [...manifest.segments, { file, sha256: digest(segmentBytes) }]
       };
@@ -170,9 +229,7 @@ class SyntheticReceiptArchive {
     const manifest = await this.verify();
     await mkdir(destination, { recursive: true });
     for (const ref of manifest.segments) {
-      const bytes = await readFile(path.join(this.dir, ref.file));
-      if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("backup_source_segment_corrupt");
-      await this.writeAndFlush(path.join(destination, ref.file), bytes, "segment");
+      await this.copySegment(path.join(this.dir, ref.file), path.join(destination, ref.file), ref.sha256);
     }
     const manifestBytes = Buffer.from(JSON.stringify(manifest));
     const temp = path.join(destination, `.manifest-${randomUUID()}.tmp`);
@@ -204,15 +261,14 @@ class SyntheticReceiptArchive {
         throw new ArchiveIntegrityError("same_generation_backup_conflict");
       }
       for (const ref of backupManifest.segments) {
-        const bytes = await readFile(path.join(source, ref.file));
-        if (digest(bytes) !== ref.sha256) throw new ArchiveIntegrityError("backup_segment_digest_mismatch");
+        const sourceFile = path.join(source, ref.file);
         const destination = path.join(this.dir, ref.file);
         try {
-          const existing = await readFile(destination);
-          if (digest(existing) !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_name_collision");
+          const existingDigest = await this.digestFile(destination);
+          if (existingDigest !== ref.sha256) throw new ArchiveIntegrityError("restore_segment_name_collision");
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          await this.writeAndFlush(destination, bytes, "segment");
+          await this.copySegment(sourceFile, destination, ref.sha256);
         }
       }
       await this.publishManifest(backupManifest);
@@ -225,12 +281,30 @@ class SyntheticReceiptArchive {
   async compact(): Promise<void> {
     await this.serial(async () => {
       const manifest = await this.verify();
-      const all: Receipt[] = [];
-      for (const ref of manifest.segments) all.push(...await this.readSegment(ref));
-      const bytes = Buffer.from(JSON.stringify(all));
-      const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.json`;
+      const file = `compact-${String(manifest.generation + 1).padStart(8, "0")}-${randomUUID()}.ndjson`;
       const temp = path.join(this.dir, `.${file}.tmp`);
-      await this.writeAndFlush(temp, bytes, "segment");
+      const output = await open(temp, "wx");
+      const hash = createHash("sha256");
+      let firstRecord = true;
+      try {
+        for (const ref of manifest.segments) {
+          for await (const row of this.iterateSegment(ref)) {
+            const bytes = Buffer.from(JSON.stringify(row) + "\n");
+            if (firstRecord && this.options.fault) {
+              this.options.fault("diskFullDuringSegmentWrite");
+              await output.write(bytes.subarray(0, Math.max(1, Math.floor(bytes.length / 2))));
+              this.options.fault("afterSegmentPartialWrite");
+              await output.truncate(0);
+              firstRecord = false;
+            }
+            await output.write(bytes);
+            hash.update(bytes);
+          }
+        }
+        this.options.fault?.("beforeSegmentFlush");
+        await output.sync();
+      } finally { await output.close(); }
+      const segmentDigest = hash.digest("hex");
       this.options.fault?.("beforeSegmentRename");
       await rename(temp, path.join(this.dir, file));
       this.options.fault?.("afterSegmentRename");
@@ -238,9 +312,9 @@ class SyntheticReceiptArchive {
       await this.syncDirectory();
       this.options.fault?.("afterSegmentDirectorySync");
       await this.publishManifest({
-        version: 1,
+        version: 2,
         generation: manifest.generation + 1,
-        segments: all.length ? [{ file, sha256: digest(bytes) }] : []
+        segments: manifest.segments.length ? [{ file, sha256: segmentDigest }] : []
       });
       // Old files intentionally retained: garbage collection is a separate safe phase.
     });
@@ -296,7 +370,7 @@ async function fixture(options: ArchiveOptions = {}) {
   await mkdir(dir, { recursive: true });
   const archive = new SyntheticReceiptArchive(dir, options);
   // Empty archive is represented by an explicit, verified generation-zero manifest.
-  await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 1, generation: 0, segments: [] }));
+  await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ version: 2, generation: 0, segments: [] }));
   return { dir, archive, close: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -428,7 +502,7 @@ test("RAR-16: duplicate IDs with conflicting identities in separate committed se
     await f.archive.append(makeReceipt("duplicate-1"));
     const original = JSON.parse(await readFile(path.join(f.dir, "manifest.json"), "utf8")) as Manifest;
     const bad = makeReceipt("duplicate-1", { fingerprint: "other" });
-    const bytes = Buffer.from(JSON.stringify([bad]));
+    const bytes = Buffer.from(JSON.stringify(bad) + "\n");
     const file = "injected-duplicate.json";
     await writeFile(path.join(f.dir, file), bytes);
     original.generation++;
