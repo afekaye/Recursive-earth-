@@ -406,7 +406,7 @@ static napi_value queue_async(napi_env env, napi_value self, async_request *r, c
     return NULL;
   }
   if (napi_queue_async_work(env, r->work) != napi_ok) {
-    napi_delete_reference(env, r->owner_ref);
+    if (r->owner_ref) napi_delete_reference(env, r->owner_ref);
     napi_delete_async_work(env, r->work);
     free(r->buffer); free(r->name1); free(r->name2); free(r);
     napi_throw_error(env, "NATIVE_ASYNC_QUEUE_FAILED", "Unable to queue asynchronous native work.");
