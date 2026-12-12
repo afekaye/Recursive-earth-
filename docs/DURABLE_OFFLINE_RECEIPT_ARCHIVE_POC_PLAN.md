@@ -185,3 +185,24 @@ Exact verification for source commit `58626250eb20c248256cb63bf9afbfd3bc4cf79b`:
 - The first run for the preceding test edit caught a missing `access` import in the new assertion; that exact compiler error was fixed before this successful run.
 
 This improves the tested restore adapter's interruption/retry behavior but does not establish production restore safety. Parent-directory substitution remains unprotected; the path-based lock and leaf-file no-follow checks do not eliminate a hostile concurrent replacement of the archive's parent directory. Platform-specific filesystem durability, network filesystems, Android/Windows behavior, stale-lock recovery, and production integration remain unqualified.
+
+## 0D. Parent-directory substitution and path-race qualification — 2026-12-12
+
+This remains a test-only threat qualification, not a production mitigation.
+
+Deterministic Linux CI tests now establish the following:
+
+- `PATH-RACE-01`: replacing the archive parent after `.receipt-writer.lock` is created redirects the lock helper's error cleanup through the replacement pathname. The test demonstrates that recursive cleanup can delete an attacker-owned lock directory and its sentinel outside the displaced archive. This is a confirmed path-based cleanup vulnerability in the synthetic lock helper; the test is intentionally an exploit demonstration, not a passing safety guarantee.
+- `PATH-RACE-02`: `O_NOFOLLOW` applies to the final path component, not every parent component. A symlinked parent can therefore resolve to an outside regular file while leaf `lstat`, `open(O_NOFOLLOW)`, and leaf `fstat` identity checks all agree.
+- `PDR-01`: a deterministic parent replacement between leaf `lstat` and `open` resolves the path to the substituted directory. Comparing the opened file's device/inode to the pre-open leaf identity detects this particular replacement when the replacement file has a different identity. A descriptor opened on the original directory continues to address the original file.
+- `PDR-02`: a path-based create with leaf `O_NOFOLLOW` is redirected into the substituted parent; resolving the child through `/proc/self/fd/<directory-fd>/` instead creates it in the directory pinned by the already-open descriptor.
+- `PDR-03`: merely retaining a directory handle is not protection if later operations continue to use the mutable pathname.
+
+The `/proc/self/fd/<fd>/<child>` experiment is Linux-specific and depends on procfs being mounted and accessible. It is not a portable Node.js `openat(2)` implementation and has not been wired into the archive or lock helper. It does not establish protection for Windows, Android, macOS, network filesystems, unusual mount namespaces, or hostile changes to the pinned directory's contents. A future adapter must pin the trusted directory once, validate every child name as a single safe component, and perform every read/create/rename/unlink/stat/directory-sync relative to that pinned directory; mixing descriptor-relative operations with mutable absolute paths reintroduces the race. Where the required primitive is unavailable, the adapter must fail closed rather than silently fall back to path-based operations.
+
+Exact-head verification for commit `8e0282ef84c4479f460e526f1e7098f45dca1e1d`, Actions run [#48970788800](https://github.com/afekaye/Recursive-earth-/actions/runs/48970788800):
+- **282 passed, 0 failed, 0 skipped**.
+- All four CI jobs passed: persistence/authorization tests, production build, server/test TypeScript validation, and canonical application/server TypeScript validation.
+- The three `PDR` experiments and two `PATH-RACE` exploit tests all passed as expected.
+
+No production lock/archive code was changed by this qualification. The demonstrated lock-cleanup issue remains open and must be fixed in the isolated prototype before any claim of parent-directory race resistance. No production integration, SQL/Supabase changes, deployment, merge, protected-root changes, or `re_descendants` changes were made.
