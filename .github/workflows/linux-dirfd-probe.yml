@@ -1,0 +1,21 @@
+name: Linux descriptor-relative syscall probe
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  dirfd-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile syscall probe (no pathname fallback)
+        run: |
+          cc -D_GNU_SOURCE -std=c11 -Wall -Wextra -Werror -O2 tests/native/pinned_dirfd_probe.c -o /tmp/pinned_dirfd_probe
+      - name: Exercise descriptor-relative operations
+        run: /tmp/pinned_dirfd_probe
