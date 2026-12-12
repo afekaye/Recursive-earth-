@@ -133,7 +133,7 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
       requestHandled = true;
       // Canonical fixed-field framing rejects duplicate JSON keys, unknown
       // fields, alternate encodings and trailing data before parsing.
-      const match = bytes.subarray(0, newline).toString("utf8").match(/^\{"version":1,"id":"([a-f0-9-]{36})","op":"(health|verify)"}\$/);
+      const match = bytes.subarray(0, newline).toString("utf8").match(/^\{"version":1,"id":"([a-f0-9-]{36})","op":"(health|verify)"\}$/);
       if (!match) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
         return;
