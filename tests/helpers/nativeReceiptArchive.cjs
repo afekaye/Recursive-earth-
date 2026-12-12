@@ -434,6 +434,28 @@ class NativeReceiptArchive {
       return report;
     });
   }
+  async cleanupStagingOrphans(options = {}) {
+    this.root.assertPrivate();
+    return withNativeWriterLock(this.root, async () => {
+      this.root.assertPrivate();
+      await this.verify();
+      const candidates = (await this.root.listAsync()).filter(name =>
+        /^\\.stage-[a-f0-9-]{36}\\.tmp$/.test(name)
+      );
+      const removed = [];
+      for (const name of candidates) {
+        // Only unlink a regular file that can be opened through the pinned
+        // capability. Private service-UID root plus the writer lock excludes
+        // untrusted-UID replacement during this scoped cleanup operation.
+        const file = await this.root.openReadAsync(name);
+        await file.closeAsync();
+        await this.root.unlinkAsync(name);
+        removed.push(name);
+      }
+      if (removed.length) await this.root.syncAsync();
+      return removed;
+    }, options);
+  }
   async close() { await this.root.closeAsync(); }
   async serial(work) { const run = this.tail.then(work, work); this.tail = run.then(() => undefined, () => undefined); return run; }
   async loadManifest() {
