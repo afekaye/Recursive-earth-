@@ -1,0 +1,364 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+
+/**
+ * Test-only database-authority model.
+ *
+ * This deliberately does not import the production store, Supabase client,
+ * SQL migrations, or route handlers. It specifies the authority boundary in
+ * memory so failures and races can be tested without external side effects.
+ */
+type BusinessMutation = {
+  id: string;
+  actor_id: string;
+  amount: number;
+  description: string;
+};
+
+type CommitRequest = {
+  transaction_id: string;
+  actor_id: string;
+  mutation: BusinessMutation;
+};
+
+type Receipt = {
+  transaction_id: string;
+  actor_id: string;
+  fingerprint: string;
+  status: 'committed';
+  sequence: number;
+  result: BusinessMutation;
+};
+
+type AuditRecord = {
+  transaction_id: string;
+  actor_id: string;
+  event: 'BUSINESS_TRANSACTION_COMMITTED';
+  sequence: number;
+};
+
+type CommitEvent = {
+  sequence: number;
+  transaction_id: string;
+  actor_id: string;
+  fingerprint: string;
+  mutation: BusinessMutation;
+  receipt: Receipt;
+  audit: AuditRecord;
+  digest: string;
+};
+
+type AuthorityState = {
+  sequence: number;
+  business: BusinessMutation[];
+  receipts: Receipt[];
+  audit: AuditRecord[];
+};
+
+type Checkpoint = {
+  sequence: number;
+  snapshot: AuthorityState;
+  digest: string;
+};
+
+class AmbiguousAcknowledgementError extends Error {
+  constructor() {
+    super('Commit may have succeeded; acknowledgement was lost.');
+    this.name = 'AmbiguousAcknowledgementError';
+  }
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stable(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function hash(value: unknown): string {
+  return createHash('sha256').update(stable(value)).digest('hex');
+}
+
+function fingerprint(request: CommitRequest): string {
+  return hash({
+    actor_id: request.actor_id,
+    mutation: request.mutation,
+  });
+}
+
+function eventDigest(event: Omit<CommitEvent, 'digest'>): string {
+  return hash(event);
+}
+
+class SyntheticDatabaseAuthority {
+  private state: AuthorityState = {
+    sequence: 0,
+    business: [],
+    receipts: [],
+    audit: [],
+  };
+  private commitLog: CommitEvent[] = [];
+  private lock: Promise<void> = Promise.resolve();
+
+  private async serialized<T>(work: () => T | Promise<T>): Promise<T> {
+    const previous = this.lock;
+    let release!: () => void;
+    this.lock = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
+  async commit(
+    request: CommitRequest,
+    options: { failAt?: 'business' | 'receipt' | 'audit' | 'publish'; loseAcknowledgement?: boolean } = {},
+  ): Promise<{ status: 'committed' | 'already_committed'; receipt: Receipt }> {
+    return this.serialized(() => {
+      const requestFingerprint = fingerprint(request);
+      const prior = this.state.receipts.find((entry) => entry.transaction_id === request.transaction_id);
+      if (prior) {
+        if (prior.actor_id !== request.actor_id || prior.fingerprint !== requestFingerprint) {
+          throw new Error('TRANSACTION_ID_CONFLICT');
+        }
+        return { status: 'already_committed', receipt: clone(prior) };
+      }
+
+      // Stage every related record in a private candidate. No public state
+      // changes until the single publish point below.
+      const candidate = clone(this.state);
+      const sequence = candidate.sequence + 1;
+      const mutation = clone(request.mutation);
+      if (options.failAt === 'business') throw new Error('INJECTED_BUSINESS_STAGE_FAILURE');
+      candidate.business.push(mutation);
+
+      const receipt: Receipt = {
+        transaction_id: request.transaction_id,
+        actor_id: request.actor_id,
+        fingerprint: requestFingerprint,
+        status: 'committed',
+        sequence,
+        result: clone(mutation),
+      };
+      if (options.failAt === 'receipt') throw new Error('INJECTED_RECEIPT_STAGE_FAILURE');
+      candidate.receipts.push(receipt);
+
+      const audit: AuditRecord = {
+        transaction_id: request.transaction_id,
+        actor_id: request.actor_id,
+        event: 'BUSINESS_TRANSACTION_COMMITTED',
+        sequence,
+      };
+      if (options.failAt === 'audit') throw new Error('INJECTED_AUDIT_STAGE_FAILURE');
+      candidate.audit.push(audit);
+      candidate.sequence = sequence;
+
+      const unsignedEvent = {
+        sequence,
+        transaction_id: request.transaction_id,
+        actor_id: request.actor_id,
+        fingerprint: requestFingerprint,
+        mutation: clone(mutation),
+        receipt: clone(receipt),
+        audit: clone(audit),
+      };
+      const event: CommitEvent = { ...unsignedEvent, digest: eventDigest(unsignedEvent) };
+      if (options.failAt === 'publish') throw new Error('INJECTED_PUBLISH_FAILURE');
+
+      // This assignment models one atomic database transaction commit.
+      this.state = candidate;
+      this.commitLog.push(event);
+
+      if (options.loseAcknowledgement) throw new AmbiguousAcknowledgementError();
+      return { status: 'committed', receipt: clone(receipt) };
+    });
+  }
+
+  snapshot(): AuthorityState {
+    return clone(this.state);
+  }
+
+  checkpoint(): Checkpoint {
+    const snapshot = this.snapshot();
+    return { sequence: snapshot.sequence, snapshot, digest: hash(snapshot) };
+  }
+
+  authoritativeEventsAfter(sequence: number): CommitEvent[] {
+    return clone(this.commitLog.filter((event) => event.sequence > sequence));
+  }
+
+  authoritativeCheckpoint(): Checkpoint {
+    return this.checkpoint();
+  }
+}
+
+function rebuildLocalArchive(checkpoint: Checkpoint, events: CommitEvent[]): AuthorityState {
+  assert.equal(hash(checkpoint.snapshot), checkpoint.digest, 'checkpoint digest must verify');
+  const rebuilt = clone(checkpoint.snapshot);
+  const ordered = [...events].sort((a, b) => a.sequence - b.sequence);
+
+  for (const event of ordered) {
+    if (event.sequence <= checkpoint.sequence) continue;
+    assert.equal(event.sequence, rebuilt.sequence + 1, 'authoritative commit sequence must be contiguous');
+    const { digest, ...unsigned } = event;
+    assert.equal(eventDigest(unsigned), digest, 'commit event digest must verify');
+    assert.equal(event.receipt.transaction_id, event.transaction_id);
+    assert.equal(event.audit.transaction_id, event.transaction_id);
+    rebuilt.business.push(clone(event.mutation));
+    rebuilt.receipts.push(clone(event.receipt));
+    rebuilt.audit.push(clone(event.audit));
+    rebuilt.sequence = event.sequence;
+  }
+  return rebuilt;
+}
+
+type OfflineReceipt = {
+  transaction_id: string;
+  actor_id: string;
+  fingerprint: string;
+  status: 'pending' | 'applied' | 'completed';
+};
+
+function visibleTransactionStatus(
+  offline: OfflineReceipt,
+  authoritative: AuthorityState,
+): 'pending_authority' | 'completed' | 'conflict_review' {
+  const receipt = authoritative.receipts.find((entry) => entry.transaction_id === offline.transaction_id);
+  if (!receipt) return 'pending_authority';
+  if (receipt.actor_id !== offline.actor_id || receipt.fingerprint !== offline.fingerprint) return 'conflict_review';
+  return 'completed';
+}
+
+function requestFor(transactionId: string, amount = 25, actorId = 'actor-A'): CommitRequest {
+  const mutation: BusinessMutation = {
+    id: `business-${transactionId}`,
+    actor_id: actorId,
+    amount,
+    description: `synthetic transaction ${transactionId}`,
+  };
+  return { transaction_id: transactionId, actor_id: actorId, mutation };
+}
+
+test('DA-001: receipt, audit, and business state publish atomically or not at all', async (t) => {
+  for (const failAt of ['business', 'receipt', 'audit', 'publish'] as const) {
+    await t.test(`failure at ${failAt} stage leaves no partial commit`, async () => {
+      const db = new SyntheticDatabaseAuthority();
+      const request = requestFor(`atomic-${failAt}`);
+      await assert.rejects(db.commit(request, { failAt }), new RegExp(`INJECTED_${failAt.toUpperCase()}_FAILURE`));
+      assert.deepEqual(db.snapshot(), { sequence: 0, business: [], receipts: [], audit: [] });
+      assert.deepEqual(db.authoritativeEventsAfter(0), []);
+    });
+  }
+
+  const db = new SyntheticDatabaseAuthority();
+  const request = requestFor('atomic-success');
+  const committed = await db.commit(request);
+  const state = db.snapshot();
+  assert.equal(committed.status, 'committed');
+  assert.equal(state.sequence, 1);
+  assert.equal(state.business.length, 1);
+  assert.equal(state.receipts.length, 1);
+  assert.equal(state.audit.length, 1);
+  assert.equal(state.receipts[0].sequence, state.audit[0].sequence);
+  assert.equal(state.receipts[0].transaction_id, state.audit[0].transaction_id);
+});
+
+test('DA-002: retry after ambiguous commit acknowledgement returns the original durable receipt', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const request = requestFor('ambiguous-ack');
+  await assert.rejects(db.commit(request, { loseAcknowledgement: true }), AmbiguousAcknowledgementError);
+  const afterLostAck = db.snapshot();
+  assert.equal(afterLostAck.sequence, 1);
+  assert.equal(afterLostAck.business.length, 1);
+  assert.equal(afterLostAck.receipts.length, 1);
+  assert.equal(afterLostAck.audit.length, 1);
+
+  const retry = await db.commit(request);
+  assert.equal(retry.status, 'already_committed');
+  assert.deepEqual(retry.receipt, afterLostAck.receipts[0]);
+  assert.deepEqual(db.snapshot(), afterLostAck, 'retry must not duplicate business, receipt, audit, or sequence');
+});
+
+test('DA-003: concurrent duplicate submissions produce one business commit and one receipt', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const request = requestFor('concurrent-duplicate');
+  const outcomes = await Promise.all(Array.from({ length: 32 }, () => db.commit(request)));
+  const state = db.snapshot();
+  assert.equal(outcomes.filter((item) => item.status === 'committed').length, 1);
+  assert.equal(outcomes.filter((item) => item.status === 'already_committed').length, 31);
+  assert.equal(state.sequence, 1);
+  assert.equal(state.business.length, 1);
+  assert.equal(state.receipts.length, 1);
+  assert.equal(state.audit.length, 1);
+
+  await assert.rejects(
+    db.commit(requestFor('concurrent-duplicate', 999)),
+    /TRANSACTION_ID_CONFLICT/,
+    'same transaction ID with changed payload must not be treated as a duplicate',
+  );
+  await assert.rejects(
+    db.commit(requestFor('concurrent-duplicate', 25, 'actor-B')),
+    /TRANSACTION_ID_CONFLICT/,
+    'a different actor must not receive or reuse another actor receipt',
+  );
+});
+
+test('DA-004: local archive rebuilds from a verified authoritative checkpoint plus later committed events', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  await db.commit(requestFor('before-checkpoint', 10));
+  const checkpoint = db.authoritativeCheckpoint();
+  await db.commit(requestFor('after-checkpoint-1', 20));
+  await db.commit(requestFor('after-checkpoint-2', 30));
+
+  const rebuilt = rebuildLocalArchive(checkpoint, db.authoritativeEventsAfter(checkpoint.sequence));
+  assert.deepEqual(rebuilt, db.snapshot(), 'rebuild must reproduce exact authoritative state');
+  assert.equal(rebuilt.business.length, 3);
+  assert.equal(rebuilt.receipts.length, 3);
+  assert.equal(rebuilt.audit.length, 3);
+
+  const corruptedCheckpoint = clone(checkpoint);
+  corruptedCheckpoint.snapshot.business[0].amount = 9999;
+  assert.throws(
+    () => rebuildLocalArchive(corruptedCheckpoint, db.authoritativeEventsAfter(checkpoint.sequence)),
+    /checkpoint digest must verify/,
+  );
+
+  const corruptedEvent = db.authoritativeEventsAfter(checkpoint.sequence);
+  corruptedEvent[0].mutation.amount = 7777;
+  assert.throws(
+    () => rebuildLocalArchive(checkpoint, corruptedEvent),
+    /commit event digest must verify/,
+  );
+});
+
+test('DA-005: offline pending or client-forged receipts never display as completed without authority evidence', async () => {
+  const db = new SyntheticDatabaseAuthority();
+  const request = requestFor('offline-uncommitted');
+  const pending: OfflineReceipt = {
+    transaction_id: request.transaction_id,
+    actor_id: request.actor_id,
+    fingerprint: fingerprint(request),
+    status: 'pending',
+  };
+  const forgedLocalReceipt: OfflineReceipt = { ...pending, status: 'completed' };
+
+  assert.equal(visibleTransactionStatus(pending, db.snapshot()), 'pending_authority');
+  assert.equal(
+    visibleTransactionStatus(forgedLocalReceipt, db.snapshot()),
+    'pending_authority',
+    'client-side status labels cannot establish database commit authority',
+  );
+
+  await db.commit(request);
+  assert.equal(visibleTransactionStatus(pending, db.snapshot()), 'completed');
+  assert.equal(visibleTransactionStatus({ ...pending, actor_id: 'actor-B' }, db.snapshot()), 'conflict_review');
+});
