@@ -61,6 +61,19 @@ async function child(rootPath,point) {
     await restoreQuarantined({...x,fault:async p=>{if(p===point)process.exit(CRASH);}});
   } finally { await closeLayout(x); }
 }
+async function childRecover(rootPath,point) {
+  const x=await openLayout(rootPath);
+  try { await recover({...x,fault:async p=>{if(p===point)process.exit(CRASH);}}); }
+  finally { await closeLayout(x); }
+}
+function spawnRecover(rootPath,point) {
+  const r=spawnSync(process.execPath,[__filename,'--recover-child',rootPath,point],{env:{...process.env,NATIVE_DIRFD_ADDON:addonPath},encoding:'utf8'});
+  if(r.error)throw r.error;return r;
+}
+async function seedRestoreState(rootPath,restorePoint) {
+  const r=spawnRestore(rootPath,restorePoint);
+  assert.equal(r.status,CRASH,'seed restore must stop at '+restorePoint+': '+r.stderr);
+}
 function spawnRestore(rootPath,point) {
   const r=spawnSync(process.execPath,[__filename,'--child',rootPath,point],{env:{...process.env,NATIVE_DIRFD_ADDON:addonPath},encoding:'utf8'});
   if(r.error)throw r.error;return r;
@@ -74,6 +87,36 @@ async function observe(rootPath) {
     return {state,source,quarantined};
   } finally {await closeLayout(x);}
 }
+async function hostileReplacementTest() {
+  const rootPath=await fixture(),x=await openLayout(rootPath);
+  try {
+    let replaced=false;
+    await assert.rejects(restoreQuarantined({...x,fault:async point=>{
+      if(point!=='before_restore_rename'||replaced)return;
+      replaced=true;
+      await x.quarantine.unlinkAsync('segment-restore-fixture');
+      await writeFile(x.quarantine,'segment-restore-fixture',Buffer.from('hostile-replacement'));
+    }}),/post_move_identity_mismatch/);
+    assert.equal(replaced,true);
+    assert.deepEqual(await readFile(x.archive,'segment-restore-fixture.ndjson'),Buffer.from('hostile-replacement'));
+    const state=await replay(x);
+    assert.equal(state.status,'restore_identity_mismatch');
+    assert.equal(state.cleanupEnabled,false);
+    assert.deepEqual(await readFile(x.archive,'segment-restore-fixture.ndjson'),Buffer.from('hostile-replacement'));
+  } finally {await closeLayout(x);fs.rmSync(rootPath,{recursive:true,force:true});}
+}
+async function quarantineReplacementTest() {
+  const rootPath=await fixture(),x=await openLayout(rootPath);
+  try {
+    await x.quarantine.unlinkAsync('segment-restore-fixture');
+    await writeFile(x.quarantine,'segment-restore-fixture',Buffer.from('replacement-in-quarantine'));
+    const state=await replay(x);
+    assert.equal(state.status,'moved_record_filesystem_mismatch');
+    assert.equal(state.cleanupEnabled,false);
+    await assert.rejects(restoreQuarantined(x),/requires_verified_moved_state/);
+    assert.deepEqual(await readFile(x.quarantine,'segment-restore-fixture'),Buffer.from('replacement-in-quarantine'));
+  } finally {await closeLayout(x);fs.rmSync(rootPath,{recursive:true,force:true});}
+}
 async function collisionTest() {
   const rootPath=await fixture(),x=await openLayout(rootPath);
   try {
@@ -85,7 +128,7 @@ async function collisionTest() {
   } finally {await closeLayout(x);fs.rmSync(rootPath,{recursive:true,force:true});}
 }
 async function main() {
-  if(process.argv[2]==='--child'){await child(process.argv[3],process.argv[4]);return;}
+  if(process.argv[2]==='--child'){await child(process.argv[3],process.argv[4]);return;}\n  if(process.argv[2]==='--recover-child'){await childRecover(process.argv[3],process.argv[4]);return;}
   for(const point of FAULTS) {
     const rootPath=await fixture();
     try {
@@ -107,7 +150,53 @@ async function main() {
       }
     } finally {fs.rmSync(rootPath,{recursive:true,force:true});}
   }
+  // Exercise every recovery-side boundary from both pre-rename and post-rename states.
+  const recoveryCases = [
+    ['restore_intent_quarantine_present','before_recovery_restore_rename'],
+    ['restore_intent_quarantine_present','recovery_restore_renamed'],
+    ['restore_intent_quarantine_present','before_recovery_restore_quarantine_directory_sync'],
+    ['restore_intent_quarantine_present','recovery_restore_quarantine_directory_synced'],
+    ['restore_intent_quarantine_present','before_recovery_restore_source_directory_sync'],
+    ['restore_intent_quarantine_present','recovery_restore_source_directory_synced'],
+    ['restore_move_uncommitted','before_recovery_restore_quarantine_directory_sync'],
+    ['restore_move_uncommitted','recovery_restore_quarantine_directory_synced'],
+    ['restore_move_uncommitted','before_recovery_restore_source_directory_sync'],
+    ['restore_move_uncommitted','recovery_restore_source_directory_synced'],
+    ['restore_move_uncommitted','restored_stage_created'],
+    ['restore_move_uncommitted','restored_record_written'],
+    ['restore_move_uncommitted','restored_record_file_synced'],
+    ['restore_move_uncommitted','restored_record_closed'],
+    ['restore_move_uncommitted','restored_record_published'],
+    ['restore_move_uncommitted','before_restored_journal_directory_sync'],
+    ['restore_move_uncommitted','restored_journal_directory_synced']
+  ];
+  for(const [seedStatus,point] of recoveryCases) {
+    const rootPath=await fixture();
+    try {
+      await seedRestoreState(rootPath,seedStatus==='restore_intent_quarantine_present'?'before_restore_rename':'restore_renamed');
+      const seeded=await observe(rootPath);
+      assert.equal(seeded.state.status,seedStatus,'recovery seed '+seedStatus);
+      const r=spawnRecover(rootPath,point);
+      assert.equal(r.status,CRASH,'recovery crash boundary '+point+': '+r.stderr);
+      const afterCrash=await observe(rootPath);
+      assert.equal(afterCrash.state.cleanupEnabled,false,point+' recovery cleanup disabled');
+      assert.ok(afterCrash.source===null||sha256(afterCrash.source)===sha256(ORIGINAL),point+' recovery source identity');
+      assert.ok(afterCrash.quarantined===null||sha256(afterCrash.quarantined)===sha256(ORIGINAL),point+' recovery quarantine identity');
+      assert.ok(afterCrash.source!==null||afterCrash.quarantined!==null,point+' recovery retains object');
+      if(afterCrash.state.status!=='incomplete_staging') {
+        const x=await openLayout(rootPath);
+        try { const completed=await recover(x); assert.equal(completed.status,'restored',point+' second restart recovery'); }
+        finally { await closeLayout(x); }
+        const done=await observe(rootPath);
+        assert.deepEqual(done.source,ORIGINAL);assert.equal(done.quarantined,null);
+      } else {
+        assert.ok(afterCrash.state.stagedNames?.length>0,'staged journal evidence retained');
+      }
+    } finally {fs.rmSync(rootPath,{recursive:true,force:true});}
+  }
+  await quarantineReplacementTest();
+  await hostileReplacementTest();
   await collisionTest();
-  process.stdout.write('PASS: '+FAULTS.length+' restoration crash boundaries, identity retention, restart replay and source collision rejection; reclamation disabled.\\n');
+  process.stdout.write('PASS: '+FAULTS.length+' restore-operation boundaries and '+recoveryCases.length+' recovery boundaries; hostile replacement detection, identity retention and collision rejection; reclamation disabled.\\n');
 }
 main().catch(e=>{process.stderr.write(String(e.stack||e)+'\\n');process.exitCode=1;});
