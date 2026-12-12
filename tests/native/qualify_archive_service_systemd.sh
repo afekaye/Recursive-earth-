@@ -197,12 +197,30 @@ read -r real_gid effective_gid saved_gid fs_gid <<<"$gid_fields"
 [[ "$real_gid" == "$effective_gid" && "$real_gid" == "$saved_gid" && "$real_gid" == "$fs_gid" ]]
 [[ "$real_gid" == "$service_gid_expected" ]]
 sudo -u "$client" -- test ! -r "$state_dir/manifest.json"
-cap_eff="$(sudo awk '/^CapEff:/ {print $2}' "/proc/$service_pid/status")"
-[[ "$cap_eff" == "0000000000000000" ]]
+# Verify every Linux capability set, not only the currently effective set.
+for capability_field in CapInh CapPrm CapEff CapBnd CapAmb; do
+  capability_value="$(sudo awk -v key="$capability_field:" '$1 == key {print $2}' "/proc/$service_pid/status")"
+  [[ "$capability_value" == "0000000000000000" ]] || {
+    echo "Unexpected $capability_field on archive service: $capability_value" >&2; exit 1;
+  }
+done
+# The dedicated service account must have no supplementary groups.
+supplementary_groups="$(sudo awk '/^Groups:/ {$1=""; sub(/^ /,""); print}' "/proc/$service_pid/status")"
+[[ -z "$supplementary_groups" ]] || {
+  echo "Unexpected supplementary groups on archive service: $supplementary_groups" >&2; exit 1;
+}
+no_new_privs="$(sudo awk '/^NoNewPrivs:/ {print $2}' "/proc/$service_pid/status")"
+[[ "$no_new_privs" == 1 ]]
 sudo grep -Fq "$unit" "/proc/$service_pid/cgroup"
 [[ "$(sudo systemctl show -p NoNewPrivileges --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p RestrictSUIDSGID --value "$service_unit")" == no ]]
 [[ "$(sudo systemctl show -p ProtectSystem --value "$service_unit")" == strict ]]
 [[ "$(sudo systemctl show -p PrivateTmp --value "$service_unit")" == yes ]]
+[[ "$(sudo systemctl show -p SystemCallArchitectures --value "$service_unit")" == native ]]
+# A successful service start requires ExecStartPre to complete. Also assert its
+# explicit openat2 marker so this qualification cannot pass on socket checks alone.
+sudo journalctl -u "$service_unit" --no-pager -o cat |
+  grep -Fq "OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS"
 
 sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" unauthorized
 
