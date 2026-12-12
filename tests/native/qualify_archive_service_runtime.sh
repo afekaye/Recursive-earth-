@@ -13,6 +13,12 @@ runtime_dir="$test_root/runtime"
 socket_path="$runtime_dir/archive.sock"
 service_uid=""
 service_log="$(mktemp /tmp/re-archive-service-log-XXXXXX)"
+# The service UID cannot traverse the runner's private home directory. Stage
+# only the broker/test helpers under the world-traversable disposable /tmp root.
+cp -a "$repo_root/tests/helpers" "$test_root/helpers"
+mkdir "$test_root/native"
+cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/native/"
+cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
 
 cleanup() {
   local pid
@@ -50,7 +56,7 @@ sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
 sudo install -d -o "$service_user" -g "$service_user" -m 0711 "$runtime_dir"
 
 sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
-  node "$repo_root/tests/native/native_archive_service_fixture.cjs" "$archive_dir"
+  node "$test_root/native/native_archive_service_fixture.cjs" "$archive_dir"
 
 start_service() {
   sudo -u "$service_user" -- env \
@@ -60,7 +66,7 @@ start_service() {
     RE_ARCHIVE_SOCKET="$socket_path" \
     RE_ARCHIVE_ALLOWED_UID="$client_uid" \
     RE_ARCHIVE_ALLOWED_GID="$client_gid" \
-    node "$repo_root/tests/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
+    node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
     if [[ -S "$socket_path" ]] && grep -q 'archive_service_start_failed' "$service_log" 2>/dev/null; then
@@ -87,7 +93,7 @@ stop_service() {
 
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  node "$repo_root/tests/native/native_archive_service_client_test.cjs" authorized
+  node "$test_root/native/native_archive_service_client_test.cjs" authorized
 RE_ARCHIVE_SOCKET="$socket_path" node "$repo_root/tests/native/native_archive_service_client_test.cjs" unauthorized
 if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; then
   echo "FAIL: IPC client UID can read service-private archive state." >&2; exit 1
