@@ -73,6 +73,7 @@ function safeResponse(socket, response) {
   if (socket.destroyed) return;
   // pauseOnConnect is used so credentials are checked before request bytes;
   // resume before writing a denial or response to flush the half-duplex close.
+  process.stderr.write('archive_ipc_response:' + (response.error || 'ok') + '\n');
   socket.resume();
   socket.end(JSON.stringify(response) + '\n');
 }
@@ -103,15 +104,18 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
       activeConnections--;
     };
     socket.once('close', release);
+    socket.once('error', error => process.stderr.write('archive_ipc_socket_error:' + String(error.message || error) + '\n'));
     socket.setTimeout(3000, () => socket.destroy());
     try {
       const credentials = peercred.peerCredentials(peerFd(socket));
+      process.stderr.write('archive_ipc_peer:uid=' + credentials.uid + ',gid=' + credentials.gid + ',pid=' + credentials.pid + ',allowed=' + allowedUid + '/' + allowedGid + '\n');
       if (credentials.uid !== allowedUid || credentials.gid !== allowedGid ||
           credentials.uid === process.getuid() || credentials.pid <= 0) {
         safeResponse(socket, { ok: false, error: 'peer_not_authorized' });
         return;
       }
-    } catch {
+    } catch (error) {
+      process.stderr.write('archive_ipc_peer_error:' + String(error.message || error) + '\n');
       safeResponse(socket, { ok: false, error: 'peer_identity_unavailable' });
       return;
     }
@@ -120,6 +124,7 @@ function createArchiveService({ native, peercred, rootPath, socketPath, allowedU
     socket.on('data', async chunk => {
       if (requestHandled) return;
       bytes = Buffer.concat([bytes, chunk]);
+      process.stderr.write('archive_ipc_request_bytes:' + bytes.length + '\n');
       if (bytes.length > MAX_REQUEST_BYTES) {
         safeResponse(socket, { ok: false, error: 'request_too_large' });
         requestHandled = true;
