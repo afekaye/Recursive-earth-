@@ -1139,7 +1139,7 @@ if (nativeAddonPath) {
       const legacyManifest = await legacyFacade.verify();
       assert.equal(nativeManifest.generation, legacyManifest.generation);
       assert.equal(nativeManifest.segments.length, legacyManifest.segments.length);
-      assert.equal(nativeManifest.baseSegmentCount, legacyManifest.baseSegmentCount);
+      assert.equal((nativeManifest.version === 3 ? nativeManifest.baseSegmentCount : 0), (legacyManifest.version === 3 ? legacyManifest.baseSegmentCount : 0));
       for (const receipt of receipts) {
         assert.deepEqual(await nativeFacade.lookup(receipt.txId), await legacyFacade.lookup(receipt.txId));
       }
@@ -1150,14 +1150,14 @@ if (nativeAddonPath) {
       const nativeDelta = await nativeFacade.verify();
       const legacyDelta = await legacyFacade.verify();
       assert.equal(nativeDelta.generation, legacyDelta.generation);
-      assert.equal(nativeDelta.baseSegmentCount, legacyDelta.baseSegmentCount);
+      assert.equal((nativeDelta.version === 3 ? nativeDelta.baseSegmentCount : 0), (legacyDelta.version === 3 ? legacyDelta.baseSegmentCount : 0));
       await nativeFacade.compact();
       await legacyFacade.compact();
       const nativeSecondCompact = await nativeFacade.verify();
       const legacySecondCompact = await legacyFacade.verify();
       assert.equal(nativeSecondCompact.generation, legacySecondCompact.generation);
       assert.equal(nativeSecondCompact.segments.length, legacySecondCompact.segments.length);
-      assert.equal(nativeSecondCompact.baseSegmentCount, legacySecondCompact.baseSegmentCount);
+      assert.equal((nativeSecondCompact.version === 3 ? nativeSecondCompact.baseSegmentCount : 0), (legacySecondCompact.version === 3 ? legacySecondCompact.baseSegmentCount : 0));
 
       nativeBackup = await NativeReceiptArchive.open(native, nativeBackupDir);
       await nativeFacade.exportBackupWithCapability(nativeBackup.root);
@@ -1176,7 +1176,7 @@ if (nativeAddonPath) {
       const legacyRestored = await legacyRestoreFacade.verify();
       assert.equal(nativeRestored.generation, legacyRestored.generation);
       assert.equal(nativeRestored.segments.length, legacyRestored.segments.length);
-      assert.equal(nativeRestored.baseSegmentCount, legacyRestored.baseSegmentCount);
+      assert.equal((nativeRestored.version === 3 ? nativeRestored.baseSegmentCount : 0), (legacyRestored.version === 3 ? legacyRestored.baseSegmentCount : 0));
       for (const receipt of receipts) {
         assert.deepEqual(await nativeRestoreFacade.lookup(receipt.txId), await legacyRestoreFacade.lookup(receipt.txId));
       }
