@@ -4,7 +4,25 @@ import path from "node:path";
 import { withReceiptWriterLock } from "./receiptWriterLock.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
-const canonical = value => JSON.stringify(value);
+function normalizeCanonicalValue(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("manifest_payload_not_canonical_json");
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(normalizeCanonicalValue);
+  if (typeof value === "object" &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
+    const normalized = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] === undefined) throw new Error("manifest_payload_not_canonical_json");
+      normalized[key] = normalizeCanonicalValue(value[key]);
+    }
+    return normalized;
+  }
+  throw new Error("manifest_payload_not_canonical_json");
+}
+const canonical = value => JSON.stringify(normalizeCanonicalValue(value));
 const anchorPath = dir => path.join(dir, "monotonic-state.json");
 const keyPath = dir => path.join(dir, "hmac-key.bin");
 
