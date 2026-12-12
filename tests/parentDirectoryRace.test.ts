@@ -42,37 +42,25 @@ test("PDR-01: parent substitution changes a path lookup; leaf O_NOFOLLOW alone d
   try {
     const checked = await lstat(originalFile);
     assert.equal(checked.isFile(), true);
-
-    // Deterministic TOCTOU: replace the checked parent path after lstat, before open.
     await rename(archive, moved);
     await symlink(attacker, archive);
     const raced = await open(originalFile, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const opened = await raced.stat();
       assert.equal(opened.isFile(), true);
-      assert.ok(
-        opened.dev !== checked.dev || opened.ino !== checked.ino,
-        "fstat identity comparison detects that the path resolved into the substituted parent"
-      );
+      assert.ok(opened.dev !== checked.dev || opened.ino !== checked.ino);
       assert.equal(await raced.readFile("utf8"), "substituted-manifest");
-    } finally {
-      await raced.close();
-    }
-
-    // The already-open directory descriptor still names the original directory.
+    } finally { await raced.close(); }
     const pinned = await open(pinnedChild(directoryHandle, "manifest.json"), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try {
-      assert.equal(await pinned.readFile("utf8"), "original-manifest");
-    } finally {
-      await pinned.close();
-    }
+    try { assert.equal(await pinned.readFile("utf8"), "original-manifest"); }
+    finally { await pinned.close(); }
   } finally {
     await directoryHandle.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("PDR-02: path-based create follows a substituted parent; /proc/self/fd-relative create stays in the pinned directory", async t => {
+test("PDR-02: path-based create follows a substituted parent; descriptor-relative create stays pinned", async t => {
   if (!(await linuxProcFdAvailable())) {
     t.skip("Linux /proc/self/fd is required for this deterministic directory-handle experiment");
     return;
@@ -86,30 +74,16 @@ test("PDR-02: path-based create follows a substituted parent; /proc/self/fd-rela
   const directoryHandle = await open(archive, "r");
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
   try {
-    const parentBefore = await lstat(archive);
-    assert.equal(parentBefore.isDirectory(), true);
-
-    // Replace the path after its validation. O_NOFOLLOW protects only the leaf,
-    // so a path-based create lands in the attacker's replacement directory.
+    assert.equal((await lstat(archive)).isDirectory(), true);
     await rename(archive, moved);
     await symlink(attacker, archive);
     const redirected = await open(path.join(archive, "redirected.bin"), flags, 0o600);
-    try {
-      await redirected.writeFile("attacker-controlled-parent");
-      await redirected.sync();
-    } finally {
-      await redirected.close();
-    }
+    try { await redirected.writeFile("attacker-controlled-parent"); await redirected.sync(); }
+    finally { await redirected.close(); }
     assert.equal(await readFile(path.join(attacker, "redirected.bin"), "utf8"), "attacker-controlled-parent");
-
-    // Resolve the child through the retained directory descriptor instead.
     const pinned = await open(pinnedChild(directoryHandle, "pinned.bin"), flags, 0o600);
-    try {
-      await pinned.writeFile("original-parent");
-      await pinned.sync();
-    } finally {
-      await pinned.close();
-    }
+    try { await pinned.writeFile("original-parent"); await pinned.sync(); }
+    finally { await pinned.close(); }
     assert.equal(await readFile(path.join(moved, "pinned.bin"), "utf8"), "original-parent");
     await assert.rejects(access(path.join(attacker, "pinned.bin")), { code: "ENOENT" });
   } finally {
@@ -118,7 +92,7 @@ test("PDR-02: path-based create follows a substituted parent; /proc/self/fd-rela
   }
 });
 
-test("PDR-03: a retained directory handle does not help if later operations keep using the mutable pathname", async () => {
+test("PDR-03: merely retaining a directory handle is insufficient if callers keep using mutable paths", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "re-parent-race-limit-"));
   const archive = path.join(root, "archive");
   const moved = path.join(root, "archive-original");
@@ -129,8 +103,6 @@ test("PDR-03: a retained directory handle does not help if later operations keep
   try {
     await rename(archive, moved);
     await symlink(attacker, archive);
-    // Merely holding a directory descriptor is not a mitigation. The caller
-    // must use descriptor-relative paths for every security-sensitive operation.
     const stillPathBased = await open(path.join(archive, "still-path-based"), "wx");
     await stillPathBased.close();
     await access(path.join(attacker, "still-path-based"));
@@ -138,6 +110,36 @@ test("PDR-03: a retained directory handle does not help if later operations keep
     assert.ok(Number.isInteger(directoryHandle.fd));
   } finally {
     await directoryHandle.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("PDR-04: pinning the final archive directory does not reject an already-symlinked ancestor", async t => {
+  if (!(await linuxProcFdAvailable())) {
+    t.skip("Linux /proc/self/fd is required for this descriptor-pinning experiment");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-parent-ancestor-limit-"));
+  const trustedLookingAlias = path.join(root, "alias");
+  const realParent = path.join(root, "real-parent");
+  const archive = path.join(realParent, "archive");
+  const aliasArchive = path.join(trustedLookingAlias, "archive");
+  try {
+    await mkdir(archive, { recursive: true });
+    await symlink(realParent, trustedLookingAlias, "dir");
+    await writeFile(path.join(archive, "marker"), "real-archive");
+    // lstat(alias/archive) and open(alias/archive, O_NOFOLLOW on the final
+    // component) both resolve through the pre-existing symlinked ancestor.
+    const before = await lstat(aliasArchive);
+    assert.equal(before.isDirectory(), true);
+    const directory = await open(aliasArchive, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const after = await directory.stat();
+      assert.equal(after.dev, before.dev);
+      assert.equal(after.ino, before.ino);
+      assert.equal(await readFile(`/proc/self/fd/${directory.fd}/marker`, "utf8"), "real-archive");
+    } finally { await directory.close(); }
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
