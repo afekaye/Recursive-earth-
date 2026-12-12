@@ -170,8 +170,8 @@ class BoundedReceiptIndex {
     const handle = await open(file, "wx", 0o600);
     try {
       for (let i = 0; i < entries.length; i++) {
-        if (i === 0) this.options.fault?.("duringRunWrite");
         await handle.write(encodeEntry(entries[i]));
+        if (i === 0) this.options.fault?.("duringRunWrite");
       }
       await handle.sync();
     } finally { await handle.close(); }
