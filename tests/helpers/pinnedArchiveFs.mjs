@@ -7,10 +7,19 @@ import { lstat, open, mkdir, rename, unlink, readdir, link } from "node:fs/promi
  * by application/production code and does not pin the directory's ancestors.
  */
 const SAFE_CHILD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
-const PINNED_DIRECTORY_CAPABILITIES = new WeakSet();
-
+const PINNED_DIRECTORY_STATES = new WeakMap();
+function directoryState(value) {
+  if (value === null || typeof value !== "object") return undefined;
+  return PINNED_DIRECTORY_STATES.get(value);
+}
+function directoryPath(value) {
+  const state = directoryState(value);
+  if (!state || state.closed) throw new Error("pinned_fs_handle_closed");
+  return `/proc/self/fd/${state.handle.fd}`;
+}
 export function isPinnedDirectoryCapability(value) {
-  return value !== null && typeof value === "object" && PINNED_DIRECTORY_CAPABILITIES.has(value) && value.isOpen();
+  const state = directoryState(value);
+  return Boolean(state && !state.closed);
 }
 
 function childName(name) {
@@ -51,17 +60,18 @@ export async function openPinnedDirectory(directoryPath) {
 }
 
 class PinnedDirectory {
-  #handle;
-  #closed = false;
   constructor(handle) {
-    this.#handle = handle;
-    this.path = `/proc/self/fd/${handle.fd}`;
-    PINNED_DIRECTORY_CAPABILITIES.add(this);
+    PINNED_DIRECTORY_STATES.set(this, { handle, closed: false });
+    Object.defineProperty(this, "path", {
+      enumerable: false,
+      configurable: false,
+      get() { return directoryPath(this); }
+    });
+    Object.freeze(this);
   }
-  isOpen() { return !this.#closed; }
+  isOpen() { return isPinnedDirectoryCapability(this); }
   #child(name) {
-    if (this.#closed) throw new Error("pinned_fs_handle_closed");
-    return `${this.path}/${childName(name)}`;
+    return `${directoryPath(this)}/${childName(name)}`;
   }
   async openRead(name) {
     const file = this.#child(name);
@@ -115,17 +125,18 @@ class PinnedDirectory {
     return unlink(this.#child(name));
   }
   async list() {
-    if (this.#closed) throw new Error("pinned_fs_handle_closed");
-    return readdir(this.path);
+    return readdir(directoryPath(this));
   }
   async sync() {
-    if (this.#closed) throw new Error("pinned_fs_handle_closed");
-    await this.#handle.sync();
+    const state = directoryState(this);
+    if (!state || state.closed) throw new Error("pinned_fs_handle_closed");
+    await state.handle.sync();
   }
   async close() {
-    if (this.#closed) return;
-    this.#closed = true;
-    await this.#handle.close();
+    const state = directoryState(this);
+    if (!state || state.closed) return;
+    state.closed = true;
+    await state.handle.close();
   }
 }
 
@@ -179,7 +190,7 @@ export async function openTrustedDirectoryChain(absolutePath, options = {}) {
       try {
         // Deterministic race hook: parent is pinned, but child is not yet opened.
         await options.beforeComponentOpen?.({ component, index, parentDev: parentStat.dev, parentIno: parentStat.ino });
-        nextHandle = await open(`${current.path}/${component}`, flags);
+        nextHandle = await open(`${directoryPath(current)}/${component}`, flags);
         const childStat = await nextHandle.stat();
         if (!childStat.isDirectory()) throw new Error("pinned_fs_component_not_directory");
         if (childStat.uid !== 0 && childStat.uid !== uid) {
