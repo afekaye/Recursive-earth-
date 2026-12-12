@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_SEGMENT_BYTES = 8 * 1024 * 1024;
@@ -191,10 +192,34 @@ async function copyVerifiedSegment(sourceRoot, destinationRoot, ref, targetName,
   } finally { await closeQuietly(source); }
 }
 
+function currentProcessIdentity(pid) {
+  const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+  let stat;
+  try { stat = readFileSync('/proc/' + pid + '/stat', 'utf8'); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('reader_process_identity_unavailable', { cause: error });
+  }
+  const close = stat.lastIndexOf(')');
+  if (close < 0) throw new Error('reader_process_identity_invalid');
+  const fields = stat.slice(close + 2).trim().split(/\\s+/);
+  const state = fields[0], startTicks = fields[19];
+  if (!/^\\d+$/.test(startTicks || '')) throw new Error('reader_process_identity_invalid');
+  return { bootId, state, startTicks };
+}
 async function ensureReaderDirectory(root) {
   try { await root.mkdirAsync('.receipt-readers'); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   return root.openChildAsync('.receipt-readers');
+}
+async function removeReaderLease(readers, leaseName) {
+  const lease = await readers.openChildAsync(leaseName);
+  try {
+    await lease.unlinkAsync('owner.json');
+    await lease.syncAsync();
+  } finally { await lease.closeAsync(); }
+  await readers.rmdirAsync(leaseName);
+  await readers.syncAsync();
 }
 async function withNativeReadLease(root, work, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
@@ -206,8 +231,21 @@ async function withNativeReadLease(root, work, options = {}) {
     try {
       await readers.mkdirAsync(leaseName);
       leaseCreated = true;
+      const lease = await readers.openChildAsync(leaseName);
+      const owner = await lease.createExclusiveAsync('owner.json');
+      const identity = currentProcessIdentity(process.pid);
+      try {
+        await writeAll(owner, Buffer.from(JSON.stringify({
+          version: 1, token: randomUUID(), pid: process.pid,
+          bootId: identity.bootId, startTicks: identity.startTicks
+        })));
+        await owner.syncAsync();
+      } finally { await owner.closeAsync(); }
+      await lease.syncAsync();
+      await lease.closeAsync();
       await readers.syncAsync();
       await root.syncAsync();
+
       let writerExists = false;
       try {
         const writer = await root.openChildAsync('.receipt-writer.lock');
@@ -217,21 +255,19 @@ async function withNativeReadLease(root, work, options = {}) {
         if (error.code !== 'ENOENT') throw error;
       }
       if (writerExists) {
-        await readers.rmdirAsync(leaseName);
-        await readers.syncAsync();
+        await removeReaderLease(readers, leaseName);
         await readers.closeAsync();
         released = true;
         if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         continue;
       }
-      // The lease is durable/visible before checking the writer marker. A
-      // writer already in progress must observe this lease; a later writer
-      // must wait for it to drain.
+      // The fully-written lease is visible before checking the writer marker.
+      // A writer starting later must wait for this lease to drain.
       return await work();
     } finally {
       if (leaseCreated && !released) {
-        try { await readers.rmdirAsync(leaseName); await readers.syncAsync(); }
+        try { await removeReaderLease(readers, leaseName); }
         finally { await readers.closeAsync(); }
         await root.syncAsync();
       } else if (!released) {
@@ -240,7 +276,6 @@ async function withNativeReadLease(root, work, options = {}) {
     }
   }
 }
-
 async function waitForReadersEmpty(root, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
   const deadline = Date.now() + timeoutMs;
@@ -248,12 +283,48 @@ async function waitForReadersEmpty(root, options = {}) {
     const readers = await ensureReaderDirectory(root);
     let names;
     try { names = await readers.listAsync(); }
-    finally { await readers.closeAsync(); }
-    if (names.length === 0) return;
+    catch (error) { await readers.closeAsync(); throw error; }
+    let active = false;
+    for (const name of names) {
+      if (!/^reader-[a-f0-9-]{36}$/.test(name)) {
+        await readers.closeAsync();
+        throw new Error('reader_lease_entry_unrecognized_fail_closed');
+      }
+      let lease;
+      try {
+        lease = await readers.openChildAsync(name);
+        const ownerFile = await lease.openReadAsync('owner.json');
+        let owner;
+        try { owner = JSON.parse((await readBounded(ownerFile, 4096, 'reader_lease_owner_invalid')).toString('utf8')); }
+        finally { await ownerFile.closeAsync(); }
+        if (!owner || owner.version !== 1 || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 ||
+            typeof owner.token !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.token) ||
+            typeof owner.bootId !== 'string' || typeof owner.startTicks !== 'string' || !/^\\d+$/.test(owner.startTicks)) {
+          throw new Error('reader_lease_owner_invalid_fail_closed');
+        }
+        const observed = currentProcessIdentity(owner.pid);
+        const stale = !observed || observed.bootId !== owner.bootId ||
+          observed.startTicks !== owner.startTicks || observed.state === 'Z' || observed.state === 'X';
+        await lease.closeAsync(); lease = undefined;
+        if (stale && options.recoverStaleReaders === true) {
+          await removeReaderLease(readers, name);
+          await root.syncAsync();
+        } else {
+          active = true;
+        }
+      } catch (error) {
+        if (lease) { try { await lease.closeAsync(); } catch {} }
+        await readers.closeAsync();
+        throw error;
+      }
+    }
+    await readers.closeAsync();
+    if (!active) return;
     if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
     await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
   }
 }
+
 async function withNativeWriterLock(root, work, options = {}) {
   const token = randomUUID(), timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
   const deadline = Date.now() + timeoutMs;
@@ -517,6 +588,39 @@ class NativeReceiptArchive {
       }
       return report;
     });
+  }
+  async recoverAbandonedVerifyWorkspaces(options = {}) {
+    this.root.assertPrivate();
+    return withNativeWriterLock(this.root, async () => {
+      this.root.assertPrivate();
+      // Verify the authoritative manifest before treating any verifier workspace as disposable.
+      await this.verifyUnlocked();
+      const candidates = (await this.root.listAsync()).filter(name =>
+        /^\\.verify-work-[a-f0-9-]{36}$/.test(name)
+      );
+      const recovered = [];
+      for (const name of candidates) {
+        const workspace = await this.root.openChildAsync(name);
+        let removed = 0;
+        try {
+          const entries = await workspace.listAsync();
+          for (const entry of entries) {
+            if (!/^verify-run-[a-f0-9-]{36}\\.tmp$/.test(entry)) {
+              throw new Error('verify_workspace_unexpected_entry_fail_closed');
+            }
+            const file = await workspace.openReadAsync(entry);
+            await file.closeAsync();
+            await workspace.unlinkAsync(entry);
+            removed++;
+          }
+          if (removed) await workspace.syncAsync();
+        } finally { await workspace.closeAsync(); }
+        await this.root.rmdirAsync(name);
+        await this.root.syncAsync();
+        recovered.push(name);
+      }
+      return recovered;
+    }, { ...options, recoverStaleReaders: true });
   }
   async cleanupStagingOrphans(options = {}) {
     this.root.assertPrivate();
