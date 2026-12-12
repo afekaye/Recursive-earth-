@@ -97,6 +97,7 @@ function verifyOwnerCapability(capability, publicKeyInput, expected, nowMs = Dat
   let publicKey;
   try { publicKey = crypto.createPublicKey(publicKeyInput); }
   catch { fail('owner_capability_verification_key_invalid'); }
+  if (publicKey.asymmetricKeyType !== 'ed25519') fail('owner_capability_verification_key_invalid');
   const signature = Buffer.from(capability.signature, 'base64');
   if (signature.toString('base64') !== capability.signature ||
       !crypto.verify(null, Buffer.from(canonicalPayload(payload)), publicKey, signature)) {
@@ -167,6 +168,7 @@ async function readCapabilityLedger(directory) {
         !Number.isSafeInteger(parsed.expectedGeneration) || parsed.expectedGeneration < 0 ||
         !HASH_RE.test(parsed.expectedManifestSha256 || '') ||
         typeof parsed.consumedAt !== 'string' || !Number.isFinite(Date.parse(parsed.consumedAt)) ||
+        new Date(Date.parse(parsed.consumedAt)).toISOString() !== parsed.consumedAt ||
         parsed.previousHash !== previousHash || !HASH_RE.test(parsed.hash || '') ||
         sha256(Buffer.from(JSON.stringify(recordPayload(parsed)))) !== parsed.hash) {
       return { status: 'invalid_record_chain', records };
