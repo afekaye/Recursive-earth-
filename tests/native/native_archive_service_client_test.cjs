@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 
 const socketPath = process.env.RE_ARCHIVE_SOCKET;
+let lastRequest = '';
 function request(raw) {
+  lastRequest = raw;
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
     let data = '';
@@ -12,7 +14,7 @@ function request(raw) {
     socket.once('error', reject);
     socket.once('connect', () => socket.end(raw + '\n'));
     socket.once('end', () => {
-      try { resolve(JSON.parse(data)); } catch { reject(new Error('invalid broker response: ' + JSON.stringify(data))); }
+      try { resolve(JSON.parse(data)); } catch { reject(new Error('invalid broker response for ' + lastRequest + ': ' + JSON.stringify(data))); }
     });
   });
 }
