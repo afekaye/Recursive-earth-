@@ -150,6 +150,8 @@ export async function openTrustedDirectoryChain(absolutePath, options = {}) {
 
       let nextHandle;
       try {
+        // Deterministic race hook: parent is pinned, but child is not yet opened.
+        await options.beforeComponentOpen?.({ component, index, parentDev: parentStat.dev, parentIno: parentStat.ino });
         nextHandle = await open(`${current.path}/${component}`, flags);
         const childStat = await nextHandle.stat();
         if (!childStat.isDirectory()) throw new Error("pinned_fs_component_not_directory");
