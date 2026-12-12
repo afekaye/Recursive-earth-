@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } 
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { withReceiptWriterLock } from "./helpers/receiptWriterLock.js";
+import { withReceiptWriterLock } from "./helpers/receiptWriterLock.mjs";
 
 /**
  * Isolated filesystem protocol model. Deliberately not imported by production.
