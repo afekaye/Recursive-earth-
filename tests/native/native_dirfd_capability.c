@@ -325,3 +325,27 @@ int re_dir_close(re_dir *dir) {
   pthread_mutex_unlock(&dir->mutex);
   return close_error;
 }
+
+int re_dir_destroy(re_dir *dir) {
+  if (!dir) return EINVAL;
+  pthread_mutex_lock(&dir->mutex);
+  int ready = dir->state == CAP_CLOSED && dir->active == 0;
+  pthread_mutex_unlock(&dir->mutex);
+  if (!ready) return EBUSY;
+  pthread_cond_destroy(&dir->changed);
+  pthread_mutex_destroy(&dir->mutex);
+  free(dir);
+  return 0;
+}
+
+int re_file_destroy(re_file *file) {
+  if (!file) return EINVAL;
+  pthread_mutex_lock(&file->mutex);
+  int ready = file->state == CAP_CLOSED && file->active == 0;
+  pthread_mutex_unlock(&file->mutex);
+  if (!ready) return EBUSY;
+  pthread_cond_destroy(&file->changed);
+  pthread_mutex_destroy(&file->mutex);
+  free(file);
+  return 0;
+}
