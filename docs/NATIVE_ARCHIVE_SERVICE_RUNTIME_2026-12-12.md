@@ -7,9 +7,7 @@ Scope: PR #199 / Issue #200; disposable synthetic archives only.
 
 The test/development broker is implemented in `tests/helpers/nativeArchiveService.cjs`. It opens a service-private archive root through `NativeReceiptArchive`, opens private `quarantine` and `journal` child capabilities, verifies the authoritative manifest, and replays the quarantine journal before creating its IPC listener. A moved-but-uncommitted journal state is completed only after the manifest generation matches the recorded generation. Corrupt, incomplete, colliding, mismatched, or otherwise unresolved journal states leave the broker in read-only-unresolved mode. Startup fails closed if the manifest cannot be verified.
 
-The current IPC allowlist contains only:
-- `health`
-- `verify`
+The current IPC allowlist contains only `health`. Archive verification is performed before the listener opens; a client-triggered `verify` operation is deliberately rejected until its concurrent service path is separately qualified.
 
 There is no IPC operation for append, backup, restore, quarantine, cleanup, path selection, arbitrary file access, or execution. The broker accepts only a canonical bounded request frame with a version, UUID request ID and allowlisted operation. Duplicate keys, extra fields, malformed frames, replayed request IDs, oversized requests, unauthorized peers, and unknown operations are rejected. The peer UID and GID are taken from Linux `SO_PEERCRED`, not from request content. Connections are capped and timed out.
 
@@ -21,7 +19,7 @@ The example systemd unit at `deploy/systemd/recursive-earth-archive.service.exam
 
 - Kernel peer-credential binding test checks PID, UID and GID returned for a connected Unix socket.
 - Service bootstrap test terminates a child immediately after the quarantine rename, starts bootstrap against the same archive, verifies that replay completes the matching moved-but-uncommitted record exactly once, then repeats startup and verifies stable state.
-- End-to-end service runtime shell test provisions distinct disposable service and client UIDs, creates a mode-0700 service-owned archive, launches the broker as the service UID, authorizes the configured client UID/GID, rejects an unrelated caller, exercises health and verify, rejects duplicate/extra fields and replayed IDs, verifies that the client cannot read the archive directly, stops and restarts the broker, and repeats the authorized calls.
+- End-to-end service runtime shell test provisions distinct disposable service and client UIDs, creates a mode-0700 service-owned archive, launches the broker as the service UID, authorizes the configured client UID/GID, rejects an unrelated caller, exercises health, rejects unqualified verify/cleanup operations and duplicate/extra fields and replayed IDs, verifies that the client cannot read the archive directly, stops and restarts the broker, and repeats the authorized calls.
 - Existing journal crash matrix, service-UID filesystem isolation, reader/writer fencing, native/legacy differential tests, full verification and sanitizers remain in the workflow.
 
 These tests run in GitHub Actions on disposable temporary directories and throwaway UIDs. They do not touch a real Recursive Earth archive.
