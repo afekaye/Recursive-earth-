@@ -46,6 +46,41 @@ async function main() {
     assert.equal(verified.segments.length, refs.length);
     const leftovers = (await archive.root.listAsync()).filter(name => name.startsWith('verify-run-'));
     assert.deepEqual(leftovers, [], 'external-sort run files are removed after successful verification');
+    const duplicateA = {
+      txId: 'cross-run-duplicate', actorId: 'owner-1', fingerprint: 'same-fingerprint',
+      endpoint: '/api/offline/sync', method: 'POST', baseRevision: 7,
+      committedAt: '2026-12-12T00:00:00.000Z', outcome: 'revision-8'
+    };
+    const duplicateB = { ...duplicateA, outcome: 'revision-9' };
+    const duplicateRefs = [];
+    for (const [index, receipt] of [duplicateA, duplicateB].entries()) {
+      const bytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+      const file = 'duplicate-' + index + '.ndjson';
+      await publishBytes(archive.root, file, bytes, true);
+      duplicateRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
+    }
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
+      version: 3, generation: refs.length + 1, segments: duplicateRefs, baseSegmentCount: 0
+    })), false);
+    await assert.rejects(() => archive.verify(), /duplicate_id/);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('verify-run-')), [],
+      'duplicate rejection removes its own completed sort runs');
+
+    const conflict = { ...duplicateA, actorId: 'different-owner' };
+    const conflictRefs = [];
+    for (const [index, receipt] of [duplicateA, conflict].entries()) {
+      const bytes = Buffer.from(JSON.stringify(receipt) + '\\n');
+      const file = 'conflict-' + index + '.ndjson';
+      await publishBytes(archive.root, file, bytes, true);
+      conflictRefs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex') });
+    }
+    await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
+      version: 3, generation: refs.length + 2, segments: conflictRefs, baseSegmentCount: 0
+    })), false);
+    await assert.rejects(() => archive.verify(), /duplicate_id_identity_conflict/);
+    assert.deepEqual((await archive.root.listAsync()).filter(name => name.startsWith('verify-run-')), [],
+      'identity-conflict rejection removes its own completed sort runs');
+
     process.stdout.write('PASS: descriptor-backed external sort verifies 250001 unique receipts above the former in-memory ceiling\n');
   } finally {
     if (archive) await archive.close();
