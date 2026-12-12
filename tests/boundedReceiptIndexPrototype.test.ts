@@ -33,10 +33,10 @@ type Options = {
   maxRecordBytes?: number;
   fault?: (point: FaultPoint) => void;
 };
-type Entry = { hash: Buffer; offset: bigint; length: number; txId: string };
+type Entry = { hash: Buffer; offset: bigint; length: number; receiptDigest: Buffer; txId: string };
 
 const HEADER_BYTES = 24;
-const ENTRY_BYTES = 44; // SHA-256(txId) + uint64 offset + uint32 JSONL byte length
+const ENTRY_BYTES = 76; // txId hash + uint64 offset + uint32 length + SHA-256(receipt bytes)
 const MAGIC = Buffer.from("REIDX001");
 const hashId = (txId: string) => createHash("sha256").update(txId, "utf8").digest();
 const encodeEntry = (entry: Entry) => {
@@ -195,7 +195,7 @@ class BoundedReceiptIndex {
         let parsed: unknown;
         try { parsed = JSON.parse(item.line.toString("utf8")); } catch { throw new Error("journal_invalid_json"); }
         if (!validReceipt(parsed)) throw new Error("journal_invalid_receipt");
-        const entry: Entry = { hash: hashId(parsed.txId), offset: item.offset, length: item.line.length, txId: parsed.txId };
+        const entry: Entry = { hash: hashId(parsed.txId), offset: item.offset, length: item.line.length, receiptDigest: createHash("sha256").update(item.line).digest(), txId: parsed.txId };
         chunk.push(entry);
         count++;
         this.metrics.maxBufferedRecords = Math.max(this.metrics.maxBufferedRecords, chunk.length);
@@ -393,11 +393,11 @@ test("BRI-04: duplicate transaction IDs are rejected during external merge", asy
 });
 
 test("BRI-05: oversized journal records are rejected by the bounded reader", async () => {
-  const f = await fixture({ readChunkBytes: 64, maxRecordBytes: 128 });
+  const f = await fixture({ readChunkBytes: 64, maxRecordBytes: 512 });
   try {
     await f.index.append(makeReceipt("small"));
     const handle = await open(path.join(f.dir, "receipts.jsonl"), "a");
-    try { await handle.write(Buffer.alloc(512, 65)); await handle.write(Buffer.from("\n")); } finally { await handle.close(); }
+    try { await handle.write(Buffer.alloc(1024, 65)); await handle.write(Buffer.from("\n")); } finally { await handle.close(); }
     await assert.rejects(f.index.compact(), /journal_record_oversized/);
   } finally { await f.close(); }
 });
