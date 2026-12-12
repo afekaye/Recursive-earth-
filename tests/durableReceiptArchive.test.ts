@@ -2297,7 +2297,7 @@ test("BACKUP-PIN-INTEGRATION-01: archive export and restore use independently pi
     mkdir(attackerTarget, { recursive: true })
   ]);
   const empty = JSON.stringify({ version: 2, generation: 0, segments: [] });
-  for (const dir of [sourceDir, backupDir, targetDir, attackerSource, attackerBackup, attackerTarget]) {
+  for (const dir of [sourceDir, targetDir, attackerSource, attackerBackup, attackerTarget]) {
     await writeFile(path.join(dir, "manifest.json"), empty);
   }
   await writeFile(path.join(attackerBackup, "sentinel.txt"), "attacker-backup-preserved");
