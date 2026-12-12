@@ -47,5 +47,4 @@ try {
   if (dir) { try { dir.close(); } catch {} }
   fs.rmSync(root, { recursive: true, force: true });
 }
-process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed
-');
+process.stdout.write('PASS: Node-API wrapper uses opaque native descriptor capabilities; traversal/symlink rejection, parent substitution, create/read/publish/unlink/fsync and closed-state checks passed\n');
