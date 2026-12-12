@@ -1362,8 +1362,8 @@ test('AT-154: failed Owner claim commit restores credentials and reports persist
       };
     };
     const beforeOwner = structuredClone(internals.state.users.find((user) => user.id === owner.id)!);
-    let beforePrimary: Buffer;
-    let beforeLastGood: Buffer;
+    let beforePrimary = Buffer.alloc(0);
+    let beforeLastGood = Buffer.alloc(0);
     assert.equal(internals.state.owner_claimed, false);
 
     const originalRename = fs.renameSync;
@@ -1398,6 +1398,8 @@ test('AT-154: failed Owner claim commit restores credentials and reports persist
     }
 
     assert.equal(injected, true, 'failure must be injected after the mandatory pre-operation backup succeeds');
+    assert.ok(beforePrimary.length > 0, 'post-backup primary baseline must be captured');
+    assert.ok(beforeLastGood.length > 0, 'post-backup last-good baseline must be captured');
     assert.equal(attempt!.ok, false);
     assert.equal(attempt!.persistenceFailed, true);
     assert.equal(internals.state.owner_claimed, false, 'failed claim must not mark Owner authority as claimed');
