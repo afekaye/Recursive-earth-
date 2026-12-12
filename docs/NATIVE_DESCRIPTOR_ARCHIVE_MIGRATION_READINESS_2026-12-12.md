@@ -2,7 +2,13 @@
 
 ## Status
 
-Architecture and test-plan checkpoint only. The native descriptor adapter is still isolated under PR #197/#199. No production archive callers are migrated by this document.
+Partial implementation checkpoint. PR #199 now contains a native-backed receipt archive slice for append/verify, but it is not yet wired into the legacy `SyntheticReceiptArchive` test model or production callers. No production archive callers are migrated.
+
+## New native-backed append/verify slice (PR #199)
+
+`tests/helpers/nativeReceiptArchive.cjs` adds `NativeReceiptArchive`, which accepts only the opaque Node-API directory capability and never accepts or exposes a filesystem path. It implements bounded manifest reads, streaming segment reads with SHA-256 verification, duplicate transaction-ID detection, lookup, and append. Append uses descriptor-relative lock-directory creation and owner-token verification, exclusive staging, a complete-write loop that rejects zero progress, file sync/close, no-replace segment publication, directory sync, atomic manifest replacement, and a final directory sync. `tests/native/native_receipt_archive_test.cjs` exercises append, replay, identity conflict, lookup, manifest generations, concurrent append through two independent capabilities, reopen/persistence, and digest-tamper rejection. The native CI workflow now invokes this acceptance test.
+
+This is an implementation slice, not a completed migration: the existing `SyntheticReceiptArchive` in `tests/durableReceiptArchive.test.ts` still uses path-based operations, and the new native helper is not yet its backend. CI has not yet reported a result for the newly added archive test. Backup/restore, compaction, cleanup, crash recovery and syscall-level failure injection at the archive protocol boundary remain outstanding.
 
 ## Current synthetic archive boundary
 
@@ -63,13 +69,14 @@ The adapter is Linux-only at present. It requires `openat2` and `renameat2`, map
 - [x] Node Worker success lifecycle tests.
 - [x] Worker termination while native async work is queued/running; the Node test terminates a Worker with multiple writes queued and verifies clean process exit.
 - [x] Native descriptor writer-lock primitive serializes two independent OS processes, verifies token ownership, and removes the lock directory through descriptor-relative operations.
-- [ ] Integrate that native lock primitive into the synthetic archive and test concurrent append/compaction/restore schedules.
+- [x] Add native descriptor writer-lock integration to the new native append slice; concurrent append through two independent capabilities is covered by the new native archive test.
+- [ ] Migrate the existing `SyntheticReceiptArchive` to the native backend and test concurrent append/compaction/restore schedules.
 - [x] Explicit mkdir-after-side-effect failure reconciliation: mkdirat ENOSPC, post-mkdir openat2 EIO/ENOSYS, and rollback of the empty directory are fault-injected.
-- [ ] Full end-to-end synthetic archive tests using only native capabilities; no `.path` delegation or path-based filesystem operation inside archive methods.
+- [ ] Full end-to-end migration of the existing synthetic archive to native capabilities; remove `.path` delegation and path-based filesystem operations from migrated archive methods.
 - [ ] Fault injection at every manifest/segment/backup/restore/compaction/cleanup durability boundary.
 - [ ] Independent review of recovery rules and ambiguous commit outcomes.
 
-Only after these gates pass should a separate draft change migrate the synthetic archive model. Production integration remains a later, separately reviewed decision.
+The new append/verify slice is a draft migration step. Backup/restore, compaction, cleanup, recovery and full parity gates remain before considering the synthetic archive migration complete. Production integration remains a later, separately reviewed decision.
 
 ## Safety boundary
 
