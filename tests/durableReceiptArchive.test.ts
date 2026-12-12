@@ -494,6 +494,7 @@ class SyntheticReceiptArchive {
   }
 
   private async validateUniqueTransactionIds(manifest: Manifest): Promise<void> {
+    const scratchDir = await mkdtemp(path.join(os.tmpdir(), "re-duplicate-validation-"));
     const scratch = new Set<string>();
     const levels: string[][] = [];
     let chunk: DuplicateEntry[] = [];
@@ -512,7 +513,7 @@ class SyntheticReceiptArchive {
       if (level >= MAX_DUPLICATE_RUN_LEVELS) throw new ArchiveIntegrityError("duplicate_run_level_limit");
       let promoted = files[0];
       if (files.length > 1) {
-        const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+        const output = path.join(scratchDir, `duplicate-run-${randomUUID()}.ndjson`);
         scratch.add(output);
         await this.mergeDuplicateRuns(files, output);
         await removeRuns(files);
@@ -528,7 +529,7 @@ class SyntheticReceiptArchive {
     };
     const flushChunk = async () => {
       if (!chunk.length) return;
-      const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+      const output = path.join(scratchDir, `duplicate-run-${randomUUID()}.ndjson`);
       scratch.add(output);
       await this.writeDuplicateRun(output, chunk);
       this.duplicateStats.runsCreated++;
@@ -559,7 +560,7 @@ class SyntheticReceiptArchive {
         for (let i = 0; i < runs.length; i += this.duplicateMergeFanIn) {
           const batch = runs.slice(i, i + this.duplicateMergeFanIn);
           if (batch.length === 1) { next.push(batch[0]); continue; }
-          const output = path.join(this.dir, `.duplicate-run-${randomUUID()}.ndjson`);
+          const output = path.join(scratchDir, `duplicate-run-${randomUUID()}.ndjson`);
           scratch.add(output);
           await this.mergeDuplicateRuns(batch, output);
           await removeRuns(batch);
@@ -579,7 +580,10 @@ class SyntheticReceiptArchive {
         }
       }
     } finally {
-      await Promise.all([...scratch].map(file => rm(file, { force: true }).catch(() => undefined)));
+      // Keep disposable sort runs outside the authoritative archive directory.
+      // A hard process kill may leave an OS-temp orphan; it can never be referenced
+      // by the archive manifest and is eligible for ordinary system temp cleanup.
+      await rm(scratchDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
