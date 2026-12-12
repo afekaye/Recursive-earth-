@@ -12,13 +12,7 @@ The native backend is injectable into the existing `SyntheticReceiptArchive` fac
 
 ## Current synthetic archive boundary
 
-The archive protocol is modeled in `tests/durableReceiptArchive.test.ts`, not imported by production code. The current capability-named backup entry points are not descriptor-backed end to end:
-
-- `exportBackupPinned(destination)` checks capability identity, then calls `exportBackup(destination.path)`.
-- `restoreBackupPinned(source)` checks capability identity, then calls `restoreBackup(source.path)`.
-- `append`, `verify`, `lookup`, `compact`, `exportBackup`, and `restoreBackup` still compose path-based `open`, `rename`, `rm`, `readdir`, `lstat`, and `path.join` operations.
-
-Therefore the pinned wrappers do not yet close the parent-directory substitution race for the archive protocol.
+The legacy `SyntheticReceiptArchive` backend remains path-based and is retained as the comparison implementation. The native-injected facade takes a separate opaque `NativeArchiveBackend`: `verify`, `lookup`, `append` and `compact` delegate to that backend, while explicit `exportBackupWithCapability` and `restoreBackupWithCapability` methods accept native directory capabilities. When native mode is active, the path-based `exportBackup(string)` and `restoreBackup(string)` methods reject instead of falling back to pathname operations. The older `.path`-based pinned wrappers remain legacy-only and are not a production security boundary. No production caller imports or constructs this native test backend.
 
 ## Native descriptor API available in the isolated branch
 
@@ -36,16 +30,16 @@ The adapter is Linux-only at present. It requires `openat2` and `renameat2`, map
 
 ## Operation-by-operation migration contract
 
-| Archive operation | Required descriptor sequence | Acceptance evidence still required |
+| Archive operation | Required descriptor sequence | Evidence passed / remaining gate |
 |---|---|---|
-| Open archive root | `openTrustedAsync` once; retain opaque capability | Ancestor substitution, symlink, ownership/mode and unsupported-syscall tests |
-| Read manifest | `openReadAsync` → repeated `readAsync` → `closeAsync`; parse only bytes from that handle | EIO/ENOSPC, short reads, close failure, bounded manifest size |
-| Read/verify segments | Open each basename relative to pinned root; stream to EOF while hashing; close | Digest mismatch, truncation, replacement races, allocation failure |
-| Append segment | `createExclusiveAsync` temp → write-all loop over `writeAsync` → `syncAsync` → `closeAsync` → `publishAsync` → parent `syncAsync` | Every interruption boundary, zero progress, ambiguous publication and directory-fsync failure |
-| Publish manifest | Same staged-file sequence; manifest publication last | Lost acknowledgement after rename; reread/reconcile via the same pinned capability |
-| Backup export | Independently pin source and destination roots; stream verified source segments to exclusive destination temps; hash, sync, close, no-replace publish, sync destination; publish manifest last | Source generation consistency, destination collision, partial copy, post-rename ambiguity and cleanup |
-| Backup restore | Independently pin source and target; verify source manifest and segments through source capability; copy into target temps; sync/close/publish/sync segments; publish target manifest last | Retry after every interruption, stale generation, collision, missing-manifest recovery and digest reconciliation |
-| Compaction | Read committed segments through one pinned root; stream into exclusive compact temps; sync/close/publish outputs; sync directory; publish manifest; sync again | Partial output cleanup, second-segment failure, manifest publication ambiguity, concurrent writers |
+| Open archive root | `openTrustedAsync` once; retain opaque capability | Ancestor substitution, symlink, traversal and unsupported-syscall primitive tests passed; broader ownership/mode matrix remains. |
+| Read manifest | `openReadAsync` → repeated `readAsync` → `closeAsync`; parse only bytes from that handle | Bounded reads and primitive EIO/EINTR tests passed; archive-level read interruption and close-failure injection remain. |
+| Read/verify segments | Open each basename relative to pinned root; stream to EOF while hashing; close | Digest tamper and malformed/truncated-record rejection covered; replacement-race and archive-level read fault injection remain. |
+| Append segment | `createExclusiveAsync` temp → write-all loop over `writeAsync` → `syncAsync` → `closeAsync` → `publishAsync` → parent `syncAsync` | Adapter-level write/sync/close/publish/directory-sync matrix and retry/replay checks passed; broader crash/power-loss schedules remain. |
+| Publish manifest | Same staged-file sequence; manifest publication last | Append, backup, restore and compaction ambiguous-manifest acknowledgements reconcile by exact manifest verification and directory sync; power-loss qualification remains. |
+| Backup export | Independently pin source and destination roots; stream verified source segments to exclusive destination temps; hash, sync, close, no-replace publish, sync destination; publish manifest last | Interrupted copy, orphan segment, and ambiguous manifest-ack recovery passed; concurrent source mutation, collision and cleanup stress remain. |
+| Backup restore | Independently pin source and target; verify source manifest and segments through source capability; copy into target temps; sync/close/publish/sync segments; publish target manifest last | Interrupted segment retry, verified existing-segment reuse, missing-manifest recovery and ambiguous manifest-ack reconciliation passed; stale-generation and collision stress remain. |
+| Compaction | Read committed segments through one pinned root; stream into exclusive compact temps; sync/close/publish outputs; sync directory; publish manifest; sync again | Interrupted output publication, compact-output directory-sync failure and ambiguous manifest-ack reconciliation passed; multi-segment stress and orphan cleanup remain. |
 | Delete/cleanup | Verify authoritative manifest first; unlink only unreferenced regular files; rmdir only known empty staging/lock directories; sync parent | ENOENT/EIO/ENOSPC, non-empty directory, symlink, concurrent mutation and retry behavior |
 | Writer fence | `mkdirAsync` lock directory relative to pinned root; write/sync owner token inside; release only after ownership verification via `rmdirAsync` | Cross-process serialization, stale/abandoned lock policy, token mismatch and crash recovery |
 | Reconciliation | Enumerate through `listAsync`; reopen candidate names through the same capability; verify identity/digest/manifest authority | Ambiguous rename/fsync/close outcomes must never be reported as committed without verified authoritative state |
@@ -70,17 +64,18 @@ The adapter is Linux-only at present. It requires `openat2` and `renameat2`, map
 - [x] Worker termination while native async work is queued/running; the Node test terminates a Worker with multiple writes queued and verifies clean process exit.
 - [x] Native descriptor writer-lock primitive serializes two independent OS processes, verifies token ownership, and removes the lock directory through descriptor-relative operations.
 - [x] Add native descriptor writer-lock integration to the new native append slice; concurrent append through two independent capabilities is covered by the new native archive test.
-- [x] Wire the native helper into the existing `SyntheticReceiptArchive` facade as an injectable opaque backend; run the existing archive suite plus native-facade integration test in native CI.
+- [x] Wire the native helper into the existing `SyntheticReceiptArchive` facade as an injectable opaque backend; native CI ran the TypeScript archive suite plus native-facade integration successfully.
+- [x] Compare append/replay/conflict/lookup/generation outcomes against an independent reference contract model and exercise the existing TypeScript facade against the native backend.
 - [ ] Remove the legacy `.path`-delegating pinned wrappers after parity tests and migration gates establish a safe replacement.
 - [x] Explicit mkdir-after-side-effect failure reconciliation: mkdirat ENOSPC, post-mkdir openat2 EIO/ENOSYS, and rollback of the empty directory are fault-injected.
 - [ ] Replace the temporary 250,000-receipt in-memory duplicate check with bounded descriptor-backed external sort runs.
-- [ ] Full end-to-end migration of the existing synthetic archive to native capabilities; remove `.path` delegation and path-based filesystem operations from migrated archive methods.
+- [ ] Complete end-to-end native migration parity for every legacy synthetic archive behavior; the native-injected facade is tested, but the legacy path implementation remains as a separate comparison backend.
 - [x] Adapter-level failure injection across append, backup, restore and compaction staging/publication/sync boundaries, with retry/reconciliation assertions.
 - [ ] Extend syscall-level native fault injection through the complete archive operation schedule and qualify crash/power-loss recovery at each commit boundary.
 - [ ] Recovery/cleanup of interrupted temporary staging files, stale-lock recovery policy, and safe orphan cleanup.
 - [ ] Independent review of recovery rules and ambiguous commit outcomes.
 
-The new append/verify slice is a draft migration step. Backup/restore, compaction, cleanup, recovery and full parity gates remain before considering the synthetic archive migration complete. Production integration remains a later, separately reviewed decision.
+The focused native append/verify, backup/restore, compaction and facade-integration tests pass. The synthetic archive migration is not complete: bounded external-sort parity, archive-level read/close syscall injection, safe orphan and staging cleanup, stale-lock policy, wider concurrency/crash recovery, and independent review remain. Production integration remains a later, separately reviewed decision.
 
 ## Safety boundary
 
