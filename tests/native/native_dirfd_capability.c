@@ -314,6 +314,30 @@ int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_r
   return rc;
 }
 
+int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_dir, const char *target, int no_replace) {
+  if (!valid_name(staged) || !valid_name(target)) return EINVAL;
+  if (!source || !target_dir) return EINVAL;
+  int rc = re_dir_assert_private(source);
+  if (rc) return rc;
+  rc = re_dir_assert_private(target_dir);
+  if (rc) return rc;
+
+  int source_fd = -1, target_fd = -1;
+  rc = dir_acquire(source, &source_fd);
+  if (rc) return rc;
+  rc = dir_acquire(target_dir, &target_fd);
+  if (rc) { dir_release(source); return rc; }
+
+  unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
+  if (syscall(SYS_renameat2, source_fd, staged, target_fd, target, flags) != 0) {
+    rc = errno;
+    if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+  }
+  dir_release(target_dir);
+  dir_release(source);
+  return rc;
+}
+
 int re_dir_unlink(re_dir *dir, const char *name) {
   if (!valid_name(name)) return EINVAL;
   int fd, rc = dir_acquire(dir, &fd);
