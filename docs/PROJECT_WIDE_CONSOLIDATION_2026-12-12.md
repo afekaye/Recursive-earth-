@@ -100,10 +100,11 @@ The repository has a large set of parallel branches and draft PRs. Their status 
 | PR | Scope | Current disposition |
 |---:|---|---|
 | #158 | Main reconciliation: persistence hardening, offline sync, UI/design changes | Draft, open, unmerged; previously passed its recorded CI run. Candidate integration base, not a release. |
-| #149 | Backup publication/recovery and persistence hardening | Draft, open, unmerged. W1 remains incomplete; its own record identifies many remaining persistence call sites and audit/transaction boundaries. |
+| #149 | Backup publication/recovery and persistence hardening | Draft, open, unmerged; latest head `3f6c85cf101dfc614f58f76142a0a10946c7494e`, two recorded CI runs successful. W1 remains incomplete; AT-152 (replay after processed-ID eviction/current-revision behavior) remains open alongside the broader persistence caller/audit matrix. |
+| #159 | Durable receipt archive, writer lock, pinned-directory and path-race prototypes | Draft, open, unmerged; latest head `3d53de7efc52c228b26b03c8972937f14f60ac19`. Run #1427 passed all four jobs; 290 tests passed, including PINNED-FS-05 after correcting its invalid dot-prefixed fixture name. |
 | #160 | Test-only bounded receipt index v2 and schema/cache hardening | Draft, open, unmerged; head `11d0f4ca57b0f56b49af34d89c9acd7419e43cc1`. Latest run #1414 passed all five jobs. |
 | #165 | Test-only streaming receipt archive compaction | Draft, open, unmerged; based on an earlier #160 commit. Its source CI passed, but its new test file was not included in the standard test script. |
-| #177 | Reconciles the #165 streaming prototype onto the latest #160 head and adds it to the standard test script | New draft PR; CI run #48978431606 was in progress at this snapshot. |
+| #177 | Reconciles the #165 streaming prototype onto the latest #160 head and adds it to the standard test script | Draft, open, unmerged; head `1cc8b67353f033474b78b69d541feee8d1e43586`. Run #1422: 287 tests, 286 passed, 0 failed, 1 skipped; BRSA-01..11 passed. The million-record benchmark was still running at the latest check. |
 | #174 | Durable security incident, audit, isolation, and expiry transaction boundaries | Draft, open, unmerged; separate hardening branch. |
 | #175 | Isolated durable receipt journal and recovery model | Draft, open, unmerged; separate test-only prototype. |
 | #176 | Synthetic database-authority contract tests | Draft, open, unmerged; separate test-only model. |
