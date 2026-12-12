@@ -85,10 +85,12 @@ test('AT-24D: verified backup read rechecks archive bytes through one pinned des
 
 test('AT-24E: archive path replacement after descriptor open cannot change the verified bytes returned', () => {
   const fixture = isolatedBackupState();
-  const archivePathHolder: { value: string | null } = { value: null };
   const originalRead = fs.readFileSync;
+  const originalOpen = fs.openSync;
   const originalRename = fs.renameSync;
   const originalWrite = fs.writeFileSync;
+  let archiveFd: number | null = null;
+  let archiveOpenCount = 0;
   let replaced = false;
   try {
     const manifest = createBackupBundle({
@@ -99,9 +101,17 @@ test('AT-24E: archive path replacement after descriptor open cannot change the v
       reason: 'pinned descriptor replacement race',
     });
     const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
-    archivePathHolder.value = archivePath;
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((filePath: fs.PathLike, ...args: unknown[]) => {
+      const fd = (originalOpen as (...inner: unknown[]) => number)(filePath, ...args);
+      if (String(filePath) === archivePath) {
+        archiveOpenCount += 1;
+        // The verifier opens the archive first; pin the second open used by recovery.
+        if (archiveOpenCount === 2) archiveFd = fd;
+      }
+      return fd;
+    }) as typeof fs.openSync;
     (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = ((pathOrFd: number | fs.PathLike, ...args: unknown[]) => {
-      if (typeof pathOrFd === 'number' && !replaced) {
+      if (typeof pathOrFd === 'number' && pathOrFd === archiveFd && !replaced) {
         replaced = true;
         const displacedPath = archivePath + '.displaced';
         originalRename(archivePath, displacedPath);
@@ -115,11 +125,12 @@ test('AT-24E: archive path replacement after descriptor open cannot change the v
       fixture.backupDir,
       (value): value is unknown => value !== null && typeof value === 'object'
     );
-    assert.equal(replaced, true, 'the replacement must occur after the archive descriptor is opened');
+    assert.equal(replaced, true, 'the replacement must occur while reading the recovery descriptor');
     assert.ok(loaded, 'the already-open descriptor must continue reading the verified original file');
     assert.deepEqual(loaded.state, fixture.state);
   } finally {
     (fs as unknown as { readFileSync: typeof fs.readFileSync }).readFileSync = originalRead;
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     (fs as unknown as { writeFileSync: typeof fs.writeFileSync }).writeFileSync = originalWrite;
     fs.rmSync(fixture.root, { recursive: true, force: true });
