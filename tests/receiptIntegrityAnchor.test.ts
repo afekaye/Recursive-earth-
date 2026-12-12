@@ -37,6 +37,35 @@ test("external monotonic anchor accepts a signed next generation and survives ve
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
+test("manifest authentication is stable across object key ordering", async () => {
+  const f = await fixture();
+  try {
+    const left = await sealNextManifest({
+      generation: 1,
+      entries: [{ transactionId: "tx-1", metadata: { z: 9, a: 1 } }]
+    }, f.trustDir);
+    const right = await sealNextManifest({
+      entries: [{ metadata: { a: 1, z: 9 }, transactionId: "tx-1" }],
+      generation: 1
+    }, f.trustDir);
+    assert.deepEqual(left.integrity, right.integrity);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("non-JSON values cannot be sealed into an authenticated manifest", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(
+      sealNextManifest({ generation: 1, invalid: Number.NaN }, f.trustDir),
+      /manifest_payload_not_canonical_json/
+    );
+    await assert.rejects(
+      sealNextManifest({ generation: 1, invalid: undefined }, f.trustDir),
+      /manifest_payload_not_canonical_json/
+    );
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
 test("restoring an older correctly signed archive generation is rejected", async () => {
   const f = await fixture();
   try {
