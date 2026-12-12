@@ -168,6 +168,12 @@ class BoundedReceiptIndex {
   private indexPath() { return path.join(this.dir, "receipt-index.bin"); }
   stats() { return { ...this.metrics, chunkRecords: this.chunkRecords, mergeFanIn: this.mergeFanIn, readChunkBytes: this.readChunkBytes }; }
 
+  private hashTransactionId(txId: string): Buffer {
+    const digest = this.hashTransactionId(txId);
+    if (!Buffer.isBuffer(digest) || digest.length !== 32) throw new Error("transaction_id_hash_invalid");
+    return digest;
+  }
+
   async append(receipt: Receipt) {
     return this.withLock(async () => {
       if (!validReceipt(receipt)) throw new Error("invalid_receipt");
@@ -269,7 +275,7 @@ class BoundedReceiptIndex {
     if (!createHash("sha256").update(bytes).digest().equals(entry.receiptDigest)) throw new Error("journal_receipt_digest_mismatch");
     let parsed: unknown;
     try { parsed = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("journal_record_invalid_json"); }
-    if (!validReceipt(parsed) || parsed.txId !== entry.txId || !this.idHash(parsed.txId).equals(entry.hash)) throw new Error("index_journal_mismatch");
+    if (!validReceipt(parsed) || parsed.txId !== entry.txId || !this.hashTransactionId(parsed.txId).equals(entry.hash)) throw new Error("index_journal_mismatch");
     return parsed;
   }
 
@@ -289,7 +295,7 @@ class BoundedReceiptIndex {
         let parsed: unknown;
         try { parsed = JSON.parse(item.line.toString("utf8")); } catch { throw new Error("journal_invalid_json"); }
         if (!validReceipt(parsed)) throw new Error("journal_invalid_receipt");
-        const entry: Entry = { hash: this.idHash(parsed.txId), offset: item.offset, length: item.line.length, receiptDigest: createHash("sha256").update(item.line).digest(), txId: parsed.txId };
+        const entry: Entry = { hash: this.hashTransactionId(parsed.txId), offset: item.offset, length: item.line.length, receiptDigest: createHash("sha256").update(item.line).digest(), txId: parsed.txId };
         chunk.push(entry);
         count++;
         if (HEADER_BYTES + count * ENTRY_BYTES > this.maxIndexBytes) throw new Error("index_capacity_exceeded");
@@ -356,7 +362,7 @@ class BoundedReceiptIndex {
               if (selected < 0 || Buffer.compare(current[i]!, current[selected]!) < 0) selected = i;
             }
             if (selected < 0) break;
-            const decoded = decodeEntry(current[selected]!, this.idHash);
+            const decoded = decodeEntry(current[selected]!, this.hashTransactionId.bind(this));
             const receipt = await this.readReceiptAt(journal, decoded);
             if (previousHash?.equals(decoded.hash) && previous?.txId === receipt.txId) {
               throw new Error("duplicate_receipt_id");
@@ -416,7 +422,7 @@ class BoundedReceiptIndex {
       if (BigInt(journalStat.size) !== indexedJournalSize) throw new Error("index_stale");
       const expectedIndexSize = HEADER_BYTES + count * ENTRY_BYTES;
       if ((await index.stat()).size !== expectedIndexSize) throw new Error("index_size_invalid");
-      const target = this.idHash(txId);
+      const target = this.hashTransactionId(txId);
       let indexReads = 0;
       let low = 0, high = count;
       // Lower-bound binary search over fixed-width disk records.
@@ -436,7 +442,7 @@ class BoundedReceiptIndex {
         indexReads++;
         if (read.bytesRead !== ENTRY_BYTES) throw new Error("index_truncated");
         if (!raw.subarray(0, 32).equals(target)) break;
-        const receipt = await this.readReceiptAt(journal, decodeEntry(raw, this.idHash));
+        const receipt = await this.readReceiptAt(journal, decodeEntry(raw, this.hashTransactionId.bind(this)));
         if (receipt.txId === txId) { this.metrics.lastLookupIndexReads = indexReads; return receipt; }
       }
       this.metrics.lastLookupIndexReads = indexReads;
