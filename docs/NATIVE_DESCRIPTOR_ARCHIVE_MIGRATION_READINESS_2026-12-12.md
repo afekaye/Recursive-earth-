@@ -24,7 +24,7 @@ The Node-API layer now exposes asynchronous operations for:
 - file read/write/sync/close;
 - publish, unlink, rmdir, list, directory sync/close.
 
-Async requests retain a strong reference to their owning JS capability wrapper until completion. Worker tests cover successful asynchronous operations; queued-work cancellation and environment teardown under load remain an additional acceptance gate.
+Async requests retain a strong reference to their owning JS capability wrapper until completion. Worker tests cover successful asynchronous operations and forced Worker termination while multiple native async writes are queued/running. This verifies clean Worker teardown for the exercised scenario; broader environment teardown and stress qualification remain part of archive acceptance.
 
 The adapter is Linux-only at present. It requires `openat2` and `renameat2`, maps blocked/unsupported primitives to fail-closed errors, and intentionally has no pathname fallback.
 
@@ -57,7 +57,7 @@ The adapter is Linux-only at present. It requires `openat2` and `renameat2`, map
 
 ## Gates before archive migration
 
-- [x] Deterministic syscall fault suite for read/write/fsync/rename/unlink/enumeration and partial capability initialization.
+- [x] Deterministic syscall fault suite for read/write/fsync/rename/unlink/enumeration and partial capability initialization, including file and directory fsync EINTR retry plus EIO/ENOSPC propagation.
 - [x] Concurrent enumeration/mutation stress and close-vs-active-operation lifecycle test.
 - [x] Async Node binding for all archive-facing file and directory operations.
 - [x] Node Worker success lifecycle tests.
