@@ -19,7 +19,7 @@ static const char *errno_name(int e) {
     case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
     case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR";
     case ENOTSUP: return "ENOTSUP"; case EPERM: return "EPERM";
-    case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY";
+    case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY"; case ESTALE: return "ESTALE";
     default: return "NATIVE_FS_ERROR";
   }
 }
