@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "native_dirfd_capability.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
@@ -133,6 +134,7 @@ int main(void) {
   rc_is(re_file_close(file), 0, "close payload");
   rc_is(re_file_destroy(file), 0, "destroy payload capability");
 
+  struct stat st;
   /* Read failures, EINTR retry, and fail-closed unsupported openat2. */
   rc_is(re_dir_open_read(dir, "payload.tmp", &file), 0, "open payload for read tests");
   unsigned char readbuf[8]; size_t got = 0;
@@ -180,7 +182,6 @@ int main(void) {
   snprintf(staged, sizeof(staged), "%s/rename.tmp", root);
   snprintf(target, sizeof(target), "%s/published.dat", root);
   snprintf(ambiguous, sizeof(ambiguous), "%s/ambiguous-close.tmp", root);
-  struct stat st;
   ok(stat(staged, &st) == 0, "failed rename preserves staged source");
   errno = 0; ok(stat(target, &st) != 0 && errno == ENOENT, "failed rename leaves target absent");
 
