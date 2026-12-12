@@ -21,5 +21,8 @@ int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_r
 int re_dir_unlink(re_dir *dir, const char *name);
 int re_dir_sync(re_dir *dir);
 int re_dir_close(re_dir *dir);
+/* Destroy only after close and after all callers have stopped using the object. */
+int re_dir_destroy(re_dir *dir);
+int re_file_destroy(re_file *file);
 
 #endif
