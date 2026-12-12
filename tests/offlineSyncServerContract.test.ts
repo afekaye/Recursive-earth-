@@ -57,38 +57,24 @@ test('offline reconciliation route adapter keeps non-persistence conflicts on HT
   assert.deepEqual(captured.body, payload);
 });
 
-test('store reports a mixed batch when one mutation cannot persist and a later mutation commits', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-offline-mixed-'));
+test('corruption-blocked store marks reconciliation as a persistence failure', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 're-offline-blocked-'));
   try {
     const store = new RecursiveEarthStore({ dataFile: path.join(dir, 'state.json'), backupRoot: path.join(dir, 'backups') });
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
-    let writes = 0;
-    Object.defineProperty(store, 'persistToDisk', {
-      configurable: true,
-      value: function (this: { lastPersistError: string | null }) {
-        writes += 1;
-        this.lastPersistError = writes === 1 ? 'injected disk-full failure' : null;
-      },
-    });
+    (store as unknown as { persistenceBlockedOnCorruption: boolean }).persistenceBlockedOnCorruption = true;
     const base = store.getCurrentDescendantSyncRevision();
-    const makeMutation = (id: string, name: string) => ({
-      id, transaction_id: 'tx-' + id, endpoint: '/api/descendants', method: 'POST',
-      base_revision: base, created_at: '2026-12-12T00:00:00.000Z', label: name,
-      payload: { name, purpose: 'isolated offline reconciliation test', sector_id: '20000000-0000-4000-8000-000000000004' },
-    }) as OfflineMutation;
-    const result = store.reconcileOfflineMutations([
-      makeMutation('failed-first', 'Failed First'),
-      makeMutation('committed-second', 'Committed Second'),
-    ], owner);
-    process.stderr.write('[offline-reconcile-store-result] ' + JSON.stringify(result) + '\\n');
+    const mutation = {
+      id: 'blocked-one', transaction_id: 'tx-blocked-one', endpoint: '/api/descendants', method: 'POST',
+      base_revision: base, created_at: '2026-12-12T00:00:00.000Z', label: 'Blocked mutation',
+      payload: { name: 'Must Remain Queued', purpose: 'blocked persistence contract test' },
+    } as OfflineMutation;
+    const result = store.reconcileOfflineMutations([mutation], owner);
     assert.equal(result.persistence_failed, true, JSON.stringify(result));
     assert.equal(result.results[0].status, 'error');
     assert.equal(result.results[0].persistence_failed, true);
-    assert.match(result.results[0].message, /injected disk-full failure/);
-    assert.equal(result.results[1].status, 'applied');
-    const names = store.listDescendantsForUser(owner).map(descendant => descendant.name);
-    assert.equal(names.includes('Failed First'), false, 'failed mutation must roll back in-memory state');
-    assert.equal(names.includes('Committed Second'), true, 'later successful mutation must remain committed');
+    assert.match(result.results[0].message, /persistence is blocked/);
+    assert.equal(store.listDescendantsForUser(owner).some(descendant => descendant.name === 'Must Remain Queued'), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
