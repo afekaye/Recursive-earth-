@@ -33,36 +33,43 @@ export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
  * Conservative preflight for the persisted JSON state shape.
  *
  * JSON.stringify has no output-size limit and can allocate a very large string
- * before callers can inspect its size. This walk rejects unsupported values
- * and computes an upper bound before serialization. The bound deliberately
- * overestimates UTF-8 output (six bytes per UTF-16 code unit), including the
- * two-space pretty-print indentation. A false rejection is safer than an
- * allocation beyond the configured plaintext budget.
+ * before callers can inspect its size. This walk computes a conservative
+ * upper bound before serialization. Six bytes per UTF-16 code unit safely
+ * bounds JSON string escaping and UTF-8 encoding, including pretty-printing.
  *
- * Contract: plain objects (Object.prototype or null prototype), arrays,
- * strings, finite numbers, booleans and null only. Accessors, toJSON hooks,
- * unsupported primitive values, cycles and excessive nesting are rejected.
- * Repeated non-cyclic references are allowed because JSON.stringify emits
- * them independently at each occurrence.
+ * JSON-compatible omission rules are preserved: undefined/function/symbol
+ * object properties are omitted; those array slots and sparse slots become
+ * null; non-finite numbers become null. Accessors, toJSON hooks, custom
+ * prototypes, cycles, BigInt and excessive nesting are rejected so the
+ * preflight never invokes application-defined serialization code.
  */
 export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACKUP_PLAINTEXT_BYTES): number {
   let estimatedBytes = 0;
+  let visitedNodes = 0;
   const ancestors = new WeakSet<object>();
   const maxDepth = 128;
+  const maxNodes = 2_000_000;
 
   const add = (bytes: number): void => {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || estimatedBytes > maxBytes - bytes) {
-      throw new Error(\`Backup JSON exceeds configured plaintext budget before serialization (limit=\${maxBytes} bytes).\`);
+      throw new Error('Backup JSON exceeds configured plaintext budget before serialization (limit=' + maxBytes + ' bytes).');
     }
     estimatedBytes += bytes;
   };
 
-  const indent = (depth: number): void => add(depth * 2);
+  const countNode = (): void => {
+    visitedNodes += 1;
+    if (visitedNodes > maxNodes) {
+      throw new Error('Backup JSON exceeds supported node-count limit (' + maxNodes + ').');
+    }
+  };
+
   const stringBytesUpperBound = (text: string): number => text.length * 6 + 2;
 
   const visit = (current: unknown, depth: number): void => {
+    countNode();
     if (depth > maxDepth) {
-      throw new Error(\`Backup JSON nesting exceeds supported maximum depth (\${maxDepth}).\`);
+      throw new Error('Backup JSON nesting exceeds supported maximum depth (' + maxDepth + ').');
     }
 
     if (current === null) {
@@ -78,15 +85,11 @@ export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACK
       return;
     }
     if (typeof current === 'number') {
-      if (!Number.isFinite(current)) {
-        throw new Error('Backup state contains a non-finite number; normalize it before backup.');
-      }
-      // All finite ECMAScript number string representations fit within 32 bytes.
-      add(32);
+      add(Number.isFinite(current) ? 32 : 4);
       return;
     }
     if (typeof current !== 'object') {
-      throw new Error(\`Backup state contains unsupported JSON value type: \${typeof current}.\`);
+      throw new Error('Backup state contains unsupported JSON value type: ' + typeof current + '.');
     }
 
     const objectValue = current as object;
@@ -108,48 +111,56 @@ export function estimateBackupJsonUpperBound(value: unknown, maxBytes = MAX_BACK
       if (isArray) {
         const arrayValue = objectValue as unknown[];
         const length = arrayValue.length;
-        add(2); // brackets
+        if (length > maxNodes) {
+          throw new Error('Backup JSON array exceeds supported item-count limit (' + maxNodes + ').');
+        }
+        add(2);
         if (length === 0) return;
 
-        // Even a sparse slot serializes as "null"; reject huge arrays before
-        // iterating every index or asking JSON.stringify to allocate output.
-        add(1 + (depth + 1) * 2); // first newline + indentation
+        add(1 + (depth + 1) * 2);
         for (let index = 0; index < length; index += 1) {
-          if (index > 0) add(2 + (depth + 1) * 2); // comma, newline, indentation
+          if (index > 0) add(2 + (depth + 1) * 2);
           const descriptor = Object.getOwnPropertyDescriptor(arrayValue, String(index));
           if (!descriptor) {
-            add(4); // sparse array slot becomes null
+            add(4);
           } else {
-            if (!descriptor.enumerable || !('value' in descriptor)) {
-              throw new Error('Backup state contains a non-enumerable or accessor array element.');
+            if (!('value' in descriptor)) {
+              throw new Error('Backup state contains an accessor array element.');
             }
-            visit(descriptor.value, depth + 1);
+            const item = descriptor.value;
+            if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
+              add(4);
+            } else {
+              visit(item, depth + 1);
+            }
           }
         }
-        add(1 + depth * 2); // closing newline + indentation
+        add(1 + depth * 2);
         return;
       }
 
-      add(1); // opening brace
+      add(1);
       let propertyCount = 0;
       for (const key in objectValue as Record<string, unknown>) {
         if (!Object.prototype.hasOwnProperty.call(objectValue, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(objectValue, key);
         if (!descriptor || !descriptor.enumerable) continue;
         if (!('value' in descriptor)) {
-          throw new Error(\`Backup state property "\${key}" is an accessor; normalize it to data before backup.\`);
+          throw new Error('Backup state property "' + key + '" is an accessor; normalize it to data before backup.');
         }
-        if (descriptor.value === undefined) {
-          throw new Error(\`Backup state property "\${key}" is undefined; normalize it before backup.\`);
+        const propertyValue = descriptor.value;
+        if (propertyValue === undefined || typeof propertyValue === 'function' || typeof propertyValue === 'symbol') {
+          continue;
         }
-        if (propertyCount > 0) add(2 + (depth + 1) * 2); // comma, newline, indentation
-        else add(1 + (depth + 1) * 2); // first newline + indentation
-        add(stringBytesUpperBound(key) + 2); // quoted key + colon and space
-        visit(descriptor.value, depth + 1);
+        countNode();
+        if (propertyCount > 0) add(2 + (depth + 1) * 2);
+        else add(1 + (depth + 1) * 2);
+        add(stringBytesUpperBound(key) + 2);
+        visit(propertyValue, depth + 1);
         propertyCount += 1;
       }
-      if (propertyCount > 0) add(1 + depth * 2); // closing newline + indentation
-      add(1); // closing brace
+      if (propertyCount > 0) add(1 + depth * 2);
+      add(1);
     } finally {
       ancestors.delete(objectValue);
     }
