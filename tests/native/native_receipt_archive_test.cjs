@@ -142,7 +142,7 @@ async function main() {
     const expectedFourth = reference.append(fourth);
     const results = await Promise.all([archive.append(third), secondHandle.append(fourth)]);
     assert.deepEqual(results.sort(), [expectedThird, expectedFourth].sort());
-    assert.equal((await archive.verify()).segments.length, 4);
+    assert.equal((await archive.verify()).segments.length, 5);
     await secondHandle.close();
 
     // Re-open from a fresh trusted root capability and verify persisted bytes.
@@ -157,8 +157,8 @@ async function main() {
 
     backup = await NativeReceiptArchive.open(native, backupPath);
     const exported = await archive.exportBackup(backup.root);
-    assert.equal(exported.generation, 4);
-    assert.equal((await backup.verify()).segments.length, 4);
+    assert.equal(exported.generation, 5);
+    assert.equal((await backup.verify()).segments.length, 5);
     await assert.rejects(() => archive.exportBackup(backup.root), /backup_destination_already_published/);
 
     // Backup copy failures before manifest publication leave no authoritative backup.
@@ -202,8 +202,8 @@ async function main() {
     restored = await NativeReceiptArchive.open(native, restorePath);
     await publishBytes(restored.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 2, generation: 0, segments: [] })), true);
     const restoredManifest = await restored.restoreBackup(backup.root);
-    assert.equal(restoredManifest.generation, 4);
-    assert.equal((await restored.verify()).segments.length, 4);
+    assert.equal(restoredManifest.generation, 5);
+    assert.equal((await restored.verify()).segments.length, 5);
     assert.equal((await restored.lookup('native-tx-4')).outcome, 'revision-11');
 
     // Restore can resume from already-published verified segments after an interrupted directory sync.
@@ -219,8 +219,8 @@ async function main() {
     assert.equal((await restoreFault.verify()).generation, 0);
     restoreFault.fault = undefined;
     const recoveredRestore = await restoreFault.restoreBackup(backup.root);
-    assert.equal(recoveredRestore.generation, 4);
-    assert.equal((await restoreFault.verify()).segments.length, 4);
+    assert.equal(recoveredRestore.generation, 5);
+    assert.equal((await restoreFault.verify()).segments.length, 5);
 
     // Missing manifest recovery and ambiguous manifest acknowledgement use the pinned target.
     await restoreFault.root.unlinkAsync('manifest.json');
@@ -232,14 +232,14 @@ async function main() {
       }
     };
     const reconciledRestore = await restoreFault.restoreBackup(backup.root);
-    assert.equal(reconciledRestore.generation, 4);
-    assert.equal((await restoreFault.verify()).generation, 4);
+    assert.equal(reconciledRestore.generation, 5);
+    assert.equal((await restoreFault.verify()).generation, 5);
     restoreFault.fault = undefined;
 
     // A backup older than the target is rejected; equal-generation divergent manifests conflict.
-    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 5, segments: [], baseSegmentCount: 0 })), false);
+    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 6, segments: [], baseSegmentCount: 0 })), false);
     await assert.rejects(() => restoreFault.restoreBackup(backup.root), /stale_backup_restore_rejected/);
-    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 4, segments: [], baseSegmentCount: 0 })), false);
+    await publishBytes(restoreFault.root, 'manifest.json', Buffer.from(JSON.stringify({ version: 3, generation: 5, segments: [], baseSegmentCount: 0 })), false);
     await assert.rejects(() => restoreFault.restoreBackup(backup.root), /same_generation_backup_conflict/);
 
     // A pre-existing segment basename with different bytes is never overwritten by restore.
@@ -286,7 +286,7 @@ async function main() {
       }
     };
     await assert.rejects(() => archive.compact(), /injected_compact_segment_publish/);
-    assert.equal((await archive.verify()).generation, 4);
+    assert.equal((await archive.verify()).generation, 5);
 
     let failCompactSegmentsSync = true;
     archive.fault = point => {
@@ -295,7 +295,7 @@ async function main() {
       }
     };
     await assert.rejects(() => archive.compact(), /injected_compact_segments_sync/);
-    assert.equal((await archive.verify()).generation, 4);
+    assert.equal((await archive.verify()).generation, 5);
 
     let failCompactManifestAck = true;
     archive.fault = point => {
@@ -305,7 +305,7 @@ async function main() {
     };
     const compacted = await archive.compact();
     archive.fault = undefined;
-    assert.equal(compacted.generation, 5);
+    assert.equal(compacted.generation, 6);
     assert.equal(compacted.baseSegmentCount, compacted.segments.length);
     assert.equal((await archive.verify()).segments.length, 1);
     assert.equal((await archive.lookup('native-tx-1')).outcome, 'revision-8');
