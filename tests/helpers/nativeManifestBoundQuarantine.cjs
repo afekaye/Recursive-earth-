@@ -3,7 +3,7 @@
 // Test-only manifest-bound quarantine adapter. This is deliberately not wired
 // into production callers and never deletes a quarantined object.
 const { withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
-const { quarantineCandidate, replay } = require('./nativeArchiveQuarantineJournal.cjs');
+const { quarantineCandidate, restoreQuarantined, replay } = require('./nativeArchiveQuarantineJournal.cjs');
 
 const SEGMENT_NAME = /^segment-[A-Za-z0-9._-]{1,160}$/;
 const COMPACTION_NAME = /^compact-[A-Za-z0-9._-]{1,160}$/;
@@ -81,4 +81,42 @@ async function quarantineManifestUnreferenced({ archive, quarantine, journal, so
   });
 }
 
-module.exports = { quarantineManifestUnreferenced, assertCandidateName };
+
+/**
+ * Restore a quarantined object only while its original manifest generation
+ * remains authoritative. The operation is collision-safe and journaled.
+ * No deletion/reclamation is performed.
+ */
+async function restoreManifestQuarantined({ archive, quarantine, journal, fault }) {
+  await assertPrivateCapability(archive && archive.root, 'archive');
+  await assertPrivateCapability(quarantine, 'quarantine');
+  await assertPrivateCapability(journal, 'journal');
+  if (!archive || typeof archive.verifyUnlocked !== 'function' || typeof archive.loadManifest !== 'function') {
+    throw new Error('manifest_restore_archive_required');
+  }
+  return withNativeWriterLock(archive.root, async () => {
+    await archive.verifyUnlocked();
+    const manifest = await archive.loadManifest();
+    const state = await replay({ archive: archive.root, quarantine, journal });
+    if (state.status !== 'moved' || !state.records?.[0]) {
+      throw new Error('manifest_restore_requires_verified_moved_state');
+    }
+    if (manifest.generation !== state.records[0].manifestGeneration) {
+      throw new Error('manifest_restore_generation_changed');
+    }
+    const sourceName = state.records[0].sourceName;
+    if (manifest.segments.some(ref => ref && ref.file === sourceName)) {
+      throw new Error('manifest_restore_target_now_referenced');
+    }
+    const result = await restoreQuarantined({
+      archive: archive.root, quarantine, journal, fault
+    });
+    const after = await archive.loadManifest();
+    if (JSON.stringify(after) !== JSON.stringify(manifest)) {
+      return { status: 'manifest_changed_after_restore', cleanupEnabled: false };
+    }
+    return { status: result.status, generation: manifest.generation, cleanupEnabled: false };
+  });
+}
+
+module.exports = { quarantineManifestUnreferenced, restoreManifestQuarantined, assertCandidateName };
