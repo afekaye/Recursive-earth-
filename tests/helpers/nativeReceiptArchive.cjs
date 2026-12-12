@@ -471,7 +471,8 @@ class NativeReceiptArchive {
       async function* () {
         for (const ref of manifest.segments) yield* this.iterateSegment(ref);
       }.bind(this),
-      identity
+      identity,
+      this.fault
     );
     return manifest;
   }
