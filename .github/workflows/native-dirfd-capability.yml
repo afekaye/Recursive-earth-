@@ -34,6 +34,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_dirfd_receipt_writer_lock_test.cjs
+      - name: Exercise native descriptor receipt archive append and verification
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_receipt_archive_test.cjs
       - name: Compile C lifecycle harness with sanitizers
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
       - name: Exercise lifecycle harness under sanitizers
