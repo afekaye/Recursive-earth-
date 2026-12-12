@@ -202,9 +202,9 @@ function currentProcessIdentity(pid) {
   }
   const close = stat.lastIndexOf(')');
   if (close < 0) throw new Error('reader_process_identity_invalid');
-  const fields = stat.slice(close + 2).trim().split(/\\s+/);
+  const fields = stat.slice(close + 2).trim().split(/\s+/);
   const state = fields[0], startTicks = fields[19];
-  if (!/^\\d+$/.test(startTicks || '')) throw new Error('reader_process_identity_invalid');
+  if (!/^\d+$/.test(startTicks || '')) throw new Error('reader_process_identity_invalid');
   return { bootId, state, startTicks };
 }
 async function ensureReaderDirectory(root) {
@@ -299,7 +299,7 @@ async function waitForReadersEmpty(root, options = {}) {
         finally { await ownerFile.closeAsync(); }
         if (!owner || owner.version !== 1 || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 ||
             typeof owner.token !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.token) ||
-            typeof owner.bootId !== 'string' || typeof owner.startTicks !== 'string' || !/^\\d+$/.test(owner.startTicks)) {
+            typeof owner.bootId !== 'string' || typeof owner.startTicks !== 'string' || !/^\d+$/.test(owner.startTicks)) {
           throw new Error('reader_lease_owner_invalid_fail_closed');
         }
         const observed = currentProcessIdentity(owner.pid);
@@ -596,7 +596,7 @@ class NativeReceiptArchive {
       // Verify the authoritative manifest before treating any verifier workspace as disposable.
       await this.verifyUnlocked();
       const candidates = (await this.root.listAsync()).filter(name =>
-        /^\\.verify-work-[a-f0-9-]{36}$/.test(name)
+        /^\.verify-work-[a-f0-9-]{36}$/.test(name)
       );
       const recovered = [];
       for (const name of candidates) {
@@ -605,7 +605,7 @@ class NativeReceiptArchive {
         try {
           const entries = await workspace.listAsync();
           for (const entry of entries) {
-            if (!/^verify-run-[a-f0-9-]{36}\\.tmp$/.test(entry)) {
+            if (!/^verify-run-[a-f0-9-]{36}\.tmp$/.test(entry)) {
               throw new Error('verify_workspace_unexpected_entry_fail_closed');
             }
             const file = await workspace.openReadAsync(entry);
