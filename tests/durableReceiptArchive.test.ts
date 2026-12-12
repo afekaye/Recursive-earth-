@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
-import { lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdtemp, mkdir, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -59,6 +59,15 @@ async function writeAll(handle: PositionedWriter, bytes: Buffer, position: numbe
       throw new ArchiveIntegrityError("filesystem_write_no_progress");
     }
     offset += result.bytesWritten;
+  }
+}
+type ReadableFileHandle = Awaited<ReturnType<typeof open>>;
+async function* readHandleChunks(handle: ReadableFileHandle, chunkBytes = 64 * 1024): AsyncGenerator<Buffer> {
+  const buffer = Buffer.alloc(chunkBytes);
+  while (true) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (bytesRead === 0) return;
+    yield Buffer.from(buffer.subarray(0, bytesRead));
   }
 }
 async function openRegularFileNoFollow(file: string) {
@@ -163,7 +172,6 @@ class SyntheticReceiptArchive {
       }
       throw error;
     }
-    const input = createReadStream(file, { fd: handle.fd, autoClose: false });
     const hash = createHash("sha256");
     let pending = Buffer.alloc(0);
     const parseRecord = (bytes: Buffer): Receipt => {
@@ -191,7 +199,7 @@ class SyntheticReceiptArchive {
       return row;
     };
     try {
-      for await (const chunk of input) {
+      for await (const chunk of readHandleChunks(handle)) {
         const bytes = chunk as Buffer;
         hash.update(bytes);
         const data = pending.length ? Buffer.concat([pending, bytes]) : bytes;
@@ -216,7 +224,6 @@ class SyntheticReceiptArchive {
       }
       throw new ArchiveIntegrityError("segment_unreadable");
     } finally {
-      input.destroy();
       await handle.close();
     }
     if (hash.digest("hex") !== ref.sha256) throw new ArchiveIntegrityError("segment_digest_mismatch");
@@ -239,13 +246,11 @@ class SyntheticReceiptArchive {
 
   private async digestFile(file: string): Promise<string> {
     const handle = await openRegularFileNoFollow(file);
-    const input = createReadStream(file, { fd: handle.fd, autoClose: false });
     const hash = createHash("sha256");
     try {
-      for await (const chunk of input) hash.update(chunk);
+      for await (const chunk of readHandleChunks(handle)) hash.update(chunk);
       return hash.digest("hex");
     } finally {
-      input.destroy();
       await handle.close();
     }
   }
@@ -254,13 +259,11 @@ class SyntheticReceiptArchive {
     const hash = createHash("sha256");
     const output = await open(destinationFile, "wx");
     let sourceHandle: Awaited<ReturnType<typeof open>> | undefined;
-    let input: ReturnType<typeof createReadStream> | undefined;
     try {
       sourceHandle = await openRegularFileNoFollow(sourceFile);
-      input = createReadStream(sourceFile, { fd: sourceHandle.fd, autoClose: false });
       let firstChunk = true;
       let writePosition = 0;
-      for await (const chunk of input) {
+      for await (const chunk of readHandleChunks(sourceHandle)) {
         hash.update(chunk);
         if (firstChunk && this.options.fault) {
           this.options.fault("diskFullDuringSegmentWrite");
@@ -278,7 +281,6 @@ class SyntheticReceiptArchive {
       this.options.fault?.("beforeSegmentFlush");
       await output.sync();
     } finally {
-      input?.destroy();
       await sourceHandle?.close();
       await output.close();
     }
