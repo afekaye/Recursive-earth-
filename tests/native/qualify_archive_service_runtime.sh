@@ -66,7 +66,7 @@ sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.n
   node "$test_root/native/native_archive_service_fixture.cjs" "$archive_dir"
 
 start_service() {
-  sudo -u "$service_user" -- env \
+  sudo -u "$service_user" -G "$client_user" -- env \
     RE_ARCHIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
     RE_ARCHIVE_PEERCRED_ADDON=/tmp/native_archive_peercred.node \
     RE_ARCHIVE_ROOT="$archive_dir" \
