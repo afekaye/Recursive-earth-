@@ -25,7 +25,7 @@ type Receipt = {
   committedAt: string;
   outcome: string;
 };
-type FaultPoint = "duringRunWrite" | "afterRunFlush" | "afterIndexEntry" | "beforeIndexRename" | "afterIndexRename";
+type FaultPoint = "duringRunWrite" | "afterRunFlush" | "afterIndexEntry" | "beforeIndexRename" | "afterIndexRename" | "beforeDirectorySync" | "afterDirectorySync";
 type Options = {
   chunkRecords?: number;
   mergeFanIn?: number;
@@ -35,12 +35,18 @@ type Options = {
   maxIndexBytes?: number;
   maxTemporaryBytes?: number;
   fault?: (point: FaultPoint) => void;
+  onDirectorySync?: () => void;
 };
 type Entry = { hash: Buffer; offset: bigint; length: number; receiptDigest: Buffer; txId: string };
 
 const HEADER_BYTES = 24;
 const ENTRY_BYTES = 76; // txId hash + uint64 offset + uint32 length + SHA-256(receipt bytes)
 const MAGIC = Buffer.from("REIDX001");
+
+async function syncDirectory(directory: string) {
+  const handle = await open(directory, constants.O_RDONLY);
+  try { await handle.sync(); } finally { await handle.close(); }
+}
 const hashId = (txId: string) => createHash("sha256").update(txId, "utf8").digest();
 const encodeEntry = (entry: Entry) => {
   const out = Buffer.alloc(ENTRY_BYTES);
@@ -334,6 +340,10 @@ class BoundedReceiptIndex {
       this.options.fault?.("beforeIndexRename");
       await rename(indexTmp, this.indexPath());
       this.options.fault?.("afterIndexRename");
+      this.options.fault?.("beforeDirectorySync");
+      await syncDirectory(this.dir);
+      this.options.onDirectorySync?.();
+      this.options.fault?.("afterDirectorySync");
       this.metrics.recordsIndexed = count;
     } finally {
       // Stream directory entries: cleanup memory does not scale with run count.
@@ -483,6 +493,27 @@ test("BRI-06: an injected post-publication interruption still leaves a complete 
     await assert.rejects(f.index.compact(), /response_lost_after_publish/);
     const restarted = new BoundedReceiptIndex(f.dir);
     assert.equal((await restarted.lookup("published"))?.txId, "published");
+  } finally { await f.close(); }
+});
+
+test("BRI-06A: index rename is followed by a real directory sync before compaction reports success", async () => {
+  let directorySyncs = 0;
+  const f = await fixture({ onDirectorySync: () => { directorySyncs++; } });
+  try {
+    await f.index.append(makeReceipt("directory-sync"));
+    await f.index.compact();
+    assert.equal(directorySyncs, 1);
+    assert.equal((await f.index.lookup("directory-sync"))?.txId, "directory-sync");
+  } finally { await f.close(); }
+});
+
+test("BRI-06B: directory-sync failure after rename reports failure but leaves a complete, verifiable index", async () => {
+  const f = await fixture({ fault: point => { if (point === "beforeDirectorySync") throw new Error("injected_directory_sync_failure"); } });
+  try {
+    await f.index.append(makeReceipt("directory-sync-failure"));
+    await assert.rejects(f.index.compact(), /injected_directory_sync_failure/);
+    const restarted = new BoundedReceiptIndex(f.dir);
+    assert.equal((await restarted.lookup("directory-sync-failure"))?.txId, "directory-sync-failure");
   } finally { await f.close(); }
 });
 
