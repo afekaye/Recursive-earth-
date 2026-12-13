@@ -600,3 +600,56 @@ The repository references an AI Studio app ID, and the application has a Google 
 6. Recover and verify the AI Studio export/session through an available owner-authorized path; no false sync status.
 
 No production deployment, database/schema/Auth/RLS/grant change, protected-root/descendant mutation, or RECOIN financial operation was performed in this checkpoint.
+
+
+## 12. Agent 2 — exact-head stack and live RECOIN bridge reconciliation — 13 December 2026
+
+### Exact-head CI recheck
+
+The current PR heads were re-read and their pull-request workflow runs checked against those exact SHAs:
+
+| PR | Exact head | Recorded workflow result |
+|---|---|---|
+| #158 | `20cfe775081f5cb80da7beb2705c0d6b03fc2d2e` | PASS — runs `48852671152`, `48852671197` |
+| #193 | `b640b50aa1d1fc3c5d81d7b13bd33e42b0495ce8` | PASS — run `48996311889` |
+| #194 | `cfd41602552d293310ca30bb526453b1742d4e88` | PASS — run `48996931804` |
+| #204 | `7a67920bf8a2ea76b74c08ec61522ab533105136` | PASS — runs `49035514047`, `49035514032` |
+| #205 | `657bf89b64e185191e56ea70cbe88e44b279b913` | PASS — runs `49037540607`, `49037540604` |
+| #206 | `3b5a3a1fcfa866f671c0eeb68e52e2b730c52cbb` | PASS — runs `49044872419`, `49044872441` |
+| #207 | `a69b66e27a49bdea95e917fb4b269b141ad7c949` | PASS — runs `49045420324`, `49045420328` |
+| #208 | `78911c6d697d592f5d0d958cb9a1ec378b6cbcfe` | PASS — runs `49047495555`, `49047495585` |
+| #209 | `e2f0769f623841408a3d71730f026f6757c79968` | PASS — runs `49051156749`, `49051156735`, `49051156739` |
+| #178 | `c983c1b3d789f66701f0d06fb2b4261d4cfdb7f8` | PASS — runs `49052733592`, `49052733519` |
+
+These results qualify only the listed exact heads and CI environments. All listed PRs remain open/draft unless their live GitHub state is separately changed; no merge is performed by this record.
+
+### Stack disposition
+
+- #158 is the application integration candidate against `main`; it includes backup durability, offline sync and main UI reconciliation. Its documented offline receipt archive/compaction limitation remains open.
+- #193 is a focused canonical Auth UUID/session-to-internal-identity correction stacked on #158. It explicitly fails closed while the live identity resolver RPC is absent.
+- #194 combines #192 directory-fsync correction and #193 identity/session correction on the same #158 integration base. It is the broader combined review candidate; do not separately bulk-merge #192/#193 into a conflicting stack.
+- #204–#209 are a separate test/development archive qualification sequence. #209 depends on the previous archive broker stack; it is not production application integration.
+- #205 is design-only and describes the production signer boundary. The application-side Owner signer, key custody and real session-to-capability binding remain unimplemented/unqualified.
+
+### Live RECOIN Edge Function — source and identity boundary
+
+Read-only Supabase inspection found one active Edge Function, `recoin-private-bridge`, version 2, with JWT verification enabled. Its deployed source was inspected without printing or retrieving secrets.
+
+Observed flow:
+- The function validates the bearer token with `auth.getUser(accessToken)`.
+- It calls `is_recursive_earth_owner` using the user-scoped client before any service-role operation.
+- It then uses the service-role client to call `read_recursive_earth_recoin_snapshot` or `commit_recursive_earth_recoin_snapshot`.
+- The read and commit RPCs are granted to `service_role`, not `authenticated`; the commit RPC is not SECURITY DEFINER. The Owner predicate is SECURITY DEFINER, has an empty search path, and is granted to `authenticated`, not `anon`.
+- The Edge Function currently passes Supabase Auth `user.id` as `p_actor_local_id`. The database column is named/documented `actor_local_id`, while PR #193's intended canonical model resolves Auth UUID to a distinct internal identity ID through `resolve_recursive_earth_sync_identity(uuid)`.
+- Direct read-only catalog check confirms that `public.resolve_recursive_earth_sync_identity(uuid)` does not currently exist in the live project. The seven live migrations do not include that resolver.
+- The deployed Edge Function source was not found as a tracked file in the inspected repository main tree. The deployment therefore has a source-of-truth/reproducibility gap until its exact source is committed and compared against the deployed digest.
+
+### Required RECOIN remediation before any live integration
+
+1. Add the exact deployed Edge Function source to the existing repository under its canonical Supabase function path; record deployed version/digest and test the source against the live behavior. Do not redeploy merely to make repository and deployment match.
+2. Resolve the Auth UUID to the canonical internal identity through the separately reviewed resolver contract, or explicitly rename/document the audit field as an Auth UUID if that is the intended immutable actor key. Do not silently store Auth UUIDs under a field whose contract says local identity ID.
+3. Add tests for non-Owner rejection, invalid/expired JWT rejection, identity mapping missing/ambiguous/inactive, read-only service-role boundary, revision mismatch, duplicate mutation ID, idempotent replay and actor attribution.
+4. Confirm exact CORS/origin policy and request-size policy against the app's real origin and deployment topology. The current wildcard origin is not itself an authentication bypass, but it is broader than a single-origin policy.
+5. Keep all migration, Edge Function deployment, Auth/RLS/grant, and RECOIN snapshot mutation changes separately approval-gated.
+
+No live Edge Function, SQL, migration, Auth setting, grant, policy, data, deployment, or RECOIN balance was modified. The identity/source reconciliation is now an explicit open remediation, not a claimed fix.
