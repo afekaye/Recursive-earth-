@@ -42,3 +42,19 @@ test('RECOIN bridge keeps read and commit RPC calls explicit and request bounds 
   assert.match(edgeSource, /raw\.length > 10_000_000/);
   assert.match(edgeSource, /cache-control": "no-store"/);
 });
+
+
+test('resolver migration preflights exact UUID/text schema and a valid single-column unique mapping index', () => {
+  assert.match(migration, /column_name = 'id' AND data_type = 'uuid' AND is_nullable = 'NO'/);
+  assert.match(migration, /column_name = 'external_auth_id' AND data_type = 'uuid'/);
+  assert.match(migration, /column_name = 'status' AND data_type = 'text' AND is_nullable = 'NO'/);
+  assert.match(migration, /ix\.indisunique[\s\S]*?ix\.indisvalid[\s\S]*?ix\.indpred IS NULL[\s\S]*?ix\.indnkeyatts = 1[\s\S]*?ix\.indnatts = 1[\s\S]*?attr\.attname = 'external_auth_id'/);
+  assert.doesNotMatch(migration, /pg_indexes[\s\S]*?indexdef ILIKE/);
+});
+
+test('resolver migration exposes no direct identity-table grants and grants execution only to service_role', () => {
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.resolve_recursive_earth_sync_identity\(uuid\)[\s\S]*?FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.resolve_recursive_earth_sync_identity\(uuid\)[\s\S]*?TO service_role/);
+  assert.match(migration, /SET search_path = ''/);
+  assert.doesNotMatch(migration, /GRANT\s+SELECT\s+ON\s+(?:TABLE\s+)?public\.identities/i);
+});
