@@ -35,7 +35,7 @@ test("rollback recovery failure retains journal and retry completes safely",asyn
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
   await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:2},{fault:(p: string)=>{if(p==="afterJournal")throw Error("injected_before_primary")}}),/injected_before_primary/);
-  await assert.rejects(recoverSyntheticState(f.root,{fault:p=>{if(p==="beforeRecoveryRollback")throw Error("injected_rollback_failure")}}),/injected_rollback_failure/);
+  await assert.rejects(recoverSyntheticState(f.root,{fault:(p: string)=>{if(p==="beforeRecoveryRollback")throw Error("injected_rollback_failure")}}),/injected_rollback_failure/);
   const blocked=await inspectSyntheticPair(f.root);assert.equal(blocked.journalPresent,true);assert.equal(blocked.primary.digest,f.initial.digest);
   const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.digest,f.initial.digest);
   const final=await inspectSyntheticPair(f.root);assert.equal(final.journalPresent,false);assert.equal(final.primary.digest,final.lastGood.digest);
@@ -64,7 +64,7 @@ test("live owner and ambiguous recovery marker fail closed",async t=>{
 test("restart verifies and completes after last-good replacement but before journal removal",async t=>{
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
-  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:4},{fault:p=>{if(p==="afterLastGoodReplace")throw Error("injected_after_last_good")}}),/injected_after_last_good/);
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:4},{fault:(p: string)=>{if(p==="afterLastGoodReplace")throw Error("injected_after_last_good")}}),/injected_after_last_good/);
   const interrupted=await inspectSyntheticPair(f.root);assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);assert.equal(interrupted.journalPresent,true);
   const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.generation,1);assert.equal(recovered.state.count,4);
   const final=await inspectSyntheticPair(f.root);assert.equal(final.journalPresent,false);assert.equal(final.primary.digest,final.lastGood.digest);
