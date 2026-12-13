@@ -265,6 +265,35 @@ int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_rea
   return rc;
 }
 
+int re_file_read_at(re_file *file, off_t offset, void *buffer, size_t capacity, size_t *bytes_read) {
+  if (offset < 0 || (!buffer && capacity) || !bytes_read) return EINVAL;
+  *bytes_read = 0;
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  ssize_t n;
+  do { n = pread(fd, buffer, capacity, offset); } while (n < 0 && errno == EINTR);
+  if (n < 0) rc = errno; else *bytes_read = (size_t)n;
+  file_release(file);
+  return rc;
+}
+
+int re_dir_assert_file_identity(re_dir *dir, const char *name, re_file *identity_file) {
+  if (!valid_name(name) || !identity_file) return EINVAL;
+  int dirfd, filefd;
+  int rc = dir_acquire(dir, &dirfd);
+  if (rc) return rc;
+  rc = file_acquire(identity_file, &filefd);
+  if (rc) { dir_release(dir); return rc; }
+  struct stat pinned, named;
+  if (fstat(filefd, &pinned) != 0) rc = errno;
+  else if (!S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (fstatat(dirfd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+  else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+  file_release(identity_file);
+  dir_release(dir);
+  return rc;
+}
+
 int re_file_write(re_file *file, const void *buffer, size_t length, size_t *bytes_written) {
   if ((!buffer && length) || !bytes_written) return EINVAL;
   *bytes_written = 0;

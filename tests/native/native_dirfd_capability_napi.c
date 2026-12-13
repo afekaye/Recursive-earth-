@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <sys/types.h>
 
 typedef struct { napi_ref dir_constructor; napi_ref file_constructor; } addon_state;
 
@@ -163,6 +165,20 @@ static napi_value dir_open_read(napi_env env, napi_callback_info info) {
   if (rc) return throw_errno(env, rc, "openRead");
   re_file *file = NULL; rc = re_dir_open_read(dir, name, &file); free(name);
   return rc ? throw_errno(env, rc, "openRead") : wrap_file(env, file);
+}
+
+static napi_value dir_assert_entry_identity(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; re_file *file = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "assertEntryIdentity requires a name and pinned file capability."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "assert entry identity");
+  napi_unwrap(env, argv[1], (void **)&file);
+  if (!file) { free(name); napi_throw_type_error(env, "ERR_NATIVE_HANDLE", "Invalid pinned file capability."); return NULL; }
+  rc = re_dir_assert_file_identity(dir, name, file); free(name);
+  if (rc) return throw_errno(env, rc, "assert entry identity");
+  napi_value result; napi_get_undefined(env, &result); return result;
 }
 
 static napi_value dir_publish(napi_env env, napi_callback_info info) {
@@ -328,7 +344,7 @@ static napi_value file_close(napi_env env, napi_callback_info info) {
 }
 
 
-typedef enum { ASYNC_WRITE, ASYNC_READ, ASYNC_FILE_SYNC, ASYNC_DIR_SYNC, ASYNC_FILE_CLOSE, ASYNC_DIR_CLOSE, ASYNC_DIR_OPEN_CHILD, ASYNC_DIR_MKDIR, ASYNC_DIR_CREATE, ASYNC_DIR_OPEN_READ, ASYNC_DIR_PUBLISH, ASYNC_DIR_UNLINK, ASYNC_DIR_RMDIR, ASYNC_DIR_LIST, ASYNC_OPEN_TRUSTED } async_kind;
+typedef enum { ASYNC_WRITE, ASYNC_READ, ASYNC_READ_AT, ASYNC_FILE_SYNC, ASYNC_DIR_SYNC, ASYNC_FILE_CLOSE, ASYNC_DIR_CLOSE, ASYNC_DIR_OPEN_CHILD, ASYNC_DIR_MKDIR, ASYNC_DIR_CREATE, ASYNC_DIR_OPEN_READ, ASYNC_DIR_PUBLISH, ASYNC_DIR_UNLINK, ASYNC_DIR_RMDIR, ASYNC_DIR_LIST, ASYNC_OPEN_TRUSTED } async_kind;
 typedef struct {
   async_kind kind;
   re_file *file;
@@ -336,6 +352,7 @@ typedef struct {
   unsigned char *buffer;
   size_t length;
   size_t transferred;
+  off_t offset;
   char *name1;
   char *name2;
   mode_t mode;
@@ -359,6 +376,9 @@ static void async_execute(napi_env env, void *data) {
       break;
     case ASYNC_READ:
       r->rc = re_file_read(r->file, r->buffer, r->length, &r->transferred);
+      break;
+    case ASYNC_READ_AT:
+      r->rc = re_file_read_at(r->file, r->offset, r->buffer, r->length, &r->transferred);
       break;
     case ASYNC_FILE_SYNC:
       r->rc = re_file_sync(r->file);
@@ -540,6 +560,28 @@ static napi_value file_read_async(napi_env env, napi_callback_info info) {
   return queue_async(env, self, r, "native file read");
 }
 
+static napi_value file_read_at_async(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  double offset_number = -1; uint32_t capacity = 0;
+  if (!file || argc != 2 || napi_get_value_double(env, argv[0], &offset_number) != napi_ok ||
+      !isfinite(offset_number) || offset_number < 0 || offset_number > 9007199254740991.0 ||
+      floor(offset_number) != offset_number ||
+      napi_get_value_uint32(env, argv[1], &capacity) != napi_ok || capacity > 16 * 1024 * 1024) {
+    napi_throw_range_error(env, "ERR_READ_LIMIT", "readAtAsync requires a safe non-negative integer offset and a maximum between 0 and 16 MiB.");
+    return NULL;
+  }
+  off_t offset = (off_t)offset_number;
+  if ((double)offset != offset_number) { napi_throw_range_error(env, "ERR_READ_OFFSET", "readAtAsync offset is outside the platform range."); return NULL; }
+  async_request *r = calloc(1, sizeof(*r));
+  if (!r) return throw_errno(env, ENOMEM, "readAtAsync");
+  r->buffer = malloc(capacity ? capacity : 1);
+  if (!r->buffer) { free(r); return throw_errno(env, ENOMEM, "readAtAsync"); }
+  r->kind = ASYNC_READ_AT; r->file = file; r->length = capacity; r->offset = offset;
+  return queue_async(env, self, r, "native file positional read");
+}
+
 static napi_value file_sync_async(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
@@ -676,6 +718,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"createExclusiveAsync", 0, dir_create_async, 0, 0, 0, napi_default, 0},
     {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
     {"openReadAsync", 0, dir_open_read_async, 0, 0, 0, napi_default, 0},
+    {"assertEntryIdentity", 0, dir_assert_entry_identity, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
     {"publishBetween", 0, dir_publish_between, 0, 0, 0, napi_default, 0},
     {"publishFileBetween", 0, dir_publish_file_between, 0, 0, 0, napi_default, 0},
@@ -696,6 +739,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"writeAsync", 0, file_write_async, 0, 0, 0, napi_default, 0},
     {"read", 0, file_read, 0, 0, 0, napi_default, 0},
     {"readAsync", 0, file_read_async, 0, 0, 0, napi_default, 0},
+    {"readAtAsync", 0, file_read_at_async, 0, 0, 0, napi_default, 0},
     {"sync", 0, file_sync, 0, 0, 0, napi_default, 0},
     {"syncAsync", 0, file_sync_async, 0, 0, 0, napi_default, 0},
     {"close", 0, file_close, 0, 0, 0, napi_default, 0},
