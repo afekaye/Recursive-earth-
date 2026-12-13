@@ -258,7 +258,7 @@ async function withNativeReadLease(root, work, options = {}) {
         await removeReaderLease(readers, leaseName);
         await readers.closeAsync();
         released = true;
-        if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed:' + JSON.stringify(activeDetails));
+        if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         continue;
       }
@@ -324,7 +324,7 @@ async function waitForReadersEmpty(root, options = {}) {
     }
     await readers.closeAsync();
     if (!active) return;
-    if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
+    if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed:' + JSON.stringify(activeDetails));
     await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
   }
 }
