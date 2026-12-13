@@ -5,7 +5,7 @@
 // referenced segment by native file capability while holding a reader lease.
 const { createHash, randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
-const { NativeReceiptArchive, withNativeReadLease, readBounded, validateManifest, validateReceipt } =
+const { NativeReceiptArchive, withNativeReadLease, validateManifest, validateReceipt } =
   require('./nativeReceiptArchive.cjs');
 const { verifyUniqueTransactionIds } = require('./nativeReceiptExternalSort.cjs');
 
@@ -21,7 +21,7 @@ function parseJsonStrict(source, code) {
   let value;
   try { value = JSON.parse(source); } catch { throw new Error(code); }
   let offset = 0;
-  const whitespace = () => { while (offset < source.length && /[\\u0009\\u000a\\u000d\\u0020]/.test(source[offset])) offset++; };
+  const whitespace = () => { while (offset < source.length && /[\u0009\u000a\u000d\u0020]/.test(source[offset])) offset++; };
   const parseString = () => {
     const start = offset;
     if (source[offset] !== '"') throw new Error(code);
@@ -29,7 +29,7 @@ function parseJsonStrict(source, code) {
     while (offset < source.length) {
       const ch = source[offset++];
       if (ch === '"') return JSON.parse(source.slice(start, offset));
-      if (ch === '\\\\') offset++;
+      if (ch === '\\') offset++;
     }
     throw new Error(code);
   };
@@ -62,7 +62,7 @@ function parseJsonStrict(source, code) {
       throw new Error(code);
     }
     if (ch === '"') { parseString(); return; }
-    while (offset < source.length && !/[\\u0009\\u000a\\u000d\\u0020,\\]}]/.test(source[offset])) offset++;
+    while (offset < source.length && !/[\u0009\u000a\u000d\u0020,\\]}]/.test(source[offset])) offset++;
     if (offset === 0) throw new Error(code);
   };
   parseValue(0); whitespace();
