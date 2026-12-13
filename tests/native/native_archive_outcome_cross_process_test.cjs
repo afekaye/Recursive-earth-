@@ -21,7 +21,7 @@ async function worker(rootPath, outcomeName, consumed) {
       directory, lockRoot: root, nonceLedger, consumed, outcome: 'verified',
       verificationReceiptSha256: hash('verification:' + consumed.authorizationId)
     });
-    process.stdout.write(JSON.stringify(receipt) + '\\n');
+    process.stdout.write(JSON.stringify(receipt) + '\n');
   } finally {
     try { await directory?.closeAsync(); } catch {}
     await root.closeAsync();
@@ -80,6 +80,6 @@ async function main() {
       } finally { await directory.closeAsync(); }
     } finally { await readRoot.closeAsync(); }
   } finally { fs.rmSync(rootPath, { recursive: true, force: true }); }
-  process.stdout.write('PASS: eight independent processes serialize outcome appends under native writer fencing; contiguous hash chain, unique authorizations, no staging artifacts.\\n');
+  process.stdout.write('PASS: eight independent processes serialize outcome appends under native writer fencing; contiguous hash chain, unique authorizations, no staging artifacts.\n');
 }
-main().catch(error => { process.stderr.write(String(error.stack || error) + '\\n'); process.exitCode = 1; });
+main().catch(error => { process.stderr.write(String(error.stack || error) + '\n'); process.exitCode = 1; });
