@@ -1,0 +1,32 @@
+name: Store generation harness (isolated)
+
+on:
+  pull_request:
+    paths:
+      - 'tests/store-generation-harness.test.mjs'
+      - 'tests/STORE_GENERATION_HARNESS.md'
+      - '.github/workflows/store-generation-harness.yml'
+  push:
+    branches:
+      - 'agent2/store-generation-harness-2026-12-13'
+    paths:
+      - 'tests/store-generation-harness.test.mjs'
+      - 'tests/STORE_GENERATION_HARNESS.md'
+      - '.github/workflows/store-generation-harness.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-generation-harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify flock is available
+        run: command -v flock
+      - name: Run isolated child-process and recovery tests
+        run: node --test tests/store-generation-harness.test.mjs
