@@ -69,6 +69,13 @@ async function closeFixture(f) {
   try { await f.archive.close(); } catch {}
 }
 
+async function reopenFixture(rootPath) {
+  const archive = await NativeReceiptArchive.open(native, rootPath);
+  const quarantine = await archive.root.openChildAsync('quarantine');
+  const journal = await archive.root.openChildAsync('journal');
+  return { rootPath, archive, quarantine, journal };
+}
+
 async function run() {
   // A manifest-referenced segment is never eligible, even with a valid name.
   {
@@ -174,6 +181,62 @@ async function run() {
       assert.ok((await f.journal.listAsync()).includes('qj-000000000001.rec'));
     } finally { await closeFixture(f); fs.rmSync(f.rootPath, { recursive: true, force: true }); }
   }
+
+  // Restart recovery after the namespace move but before the MOVED journal
+  // record is durable. Reopen every descriptor to model a fresh process.
+  {
+    let f = await fixture();
+    const bytes = Buffer.from('restart-recovery-quarantine-move-fixture');
+    try {
+      await writeFile(f.archive.root, 'segment-restart-orphan-0001.ndjson', bytes);
+      await assert.rejects(
+        quarantineManifestUnreferenced({
+          archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+          sourceName: 'segment-restart-orphan-0001.ndjson',
+          quarantineName: 'segment-restart-orphan-0001',
+          fault: async point => { if (point === 'quarantine_renamed') throw new Error('injected_after_quarantine_rename'); }
+        }),
+        /injected_after_quarantine_rename/
+      );
+      await closeFixture(f);
+      f = await reopenFixture(f.rootPath);
+      const beforeRecovery = await require('../helpers/nativeArchiveQuarantineJournal.cjs').replay({
+        archive: f.archive.root, quarantine: f.quarantine, journal: f.journal
+      });
+      assert.equal(beforeRecovery.status, 'moved_uncommitted');
+      const recovered = await require('../helpers/nativeArchiveQuarantineJournal.cjs').recover({
+        archive: f.archive.root, quarantine: f.quarantine, journal: f.journal
+      });
+      assert.equal(recovered.status, 'moved');
+      assert.deepEqual(await readFile(f.quarantine, 'segment-restart-orphan-0001'), bytes);
+
+      // Restart again after the restore rename but before RESTORED publication.
+      await assert.rejects(
+        restoreManifestQuarantined({
+          archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+          fault: async point => { if (point === 'restore_renamed') throw new Error('injected_after_restore_rename'); }
+        }),
+        /injected_after_restore_rename/
+      );
+      await closeFixture(f);
+      f = await reopenFixture(f.rootPath);
+      const restorePending = await require('../helpers/nativeArchiveQuarantineJournal.cjs').replay({
+        archive: f.archive.root, quarantine: f.quarantine, journal: f.journal
+      });
+      assert.equal(restorePending.status, 'restore_move_uncommitted');
+      const restoreRecovered = await require('../helpers/nativeArchiveQuarantineJournal.cjs').recover({
+        archive: f.archive.root, quarantine: f.quarantine, journal: f.journal
+      });
+      assert.equal(restoreRecovered.status, 'restored');
+      assert.deepEqual(await readFile(f.archive.root, 'segment-restart-orphan-0001.ndjson'), bytes);
+      assert.ok(!(await f.quarantine.listAsync()).includes('segment-restart-orphan-0001'));
+      assert.equal(restoreRecovered.cleanupEnabled, false);
+    } finally {
+      await closeFixture(f);
+      fs.rmSync(f.rootPath, { recursive: true, force: true });
+    }
+  }
+
 }
 
 run().catch(error => { process.stderr.write(String(error.stack || error) + '\\n'); process.exitCode = 1; });
