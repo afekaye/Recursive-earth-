@@ -122,7 +122,7 @@ test("invalid receipt identity and missing acknowledgement fail closed", () => {
     () => acknowledgeReceiptOutboxEntry({}, "tx-1", {
       txId: "tx-1", actorId: "owner-1", fingerprint, endpoint: "/api/descendants",
       method: "POST", baseRevision: 7, committedAt, outcome: "applied"
-    }, "c".repeat(64)),
+    }),
     /receipt_outbox_entry_missing/
   );
 });
