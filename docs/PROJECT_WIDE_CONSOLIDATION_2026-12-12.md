@@ -976,3 +976,58 @@ The existing `/api/owner/project-archive` endpoint is a source-code ZIP export u
 ### Safety
 
 No live Supabase migration/RPC, Edge Function deployment, production deployment, production backup/restore, permission/Auth/RLS/grant change, protected-root/descendant mutation or RECOIN financial transaction occurred. Accepted programme cycles remain 162/500 (32.4%); no cycle is credited for this integration commit, tests or CI.
+
+## 21. Agent 2 — cross-ledger append guard and production receipt integration plan — 13 December 2026
+
+### Latest archive branch and exact-head qualification
+
+PR #209 latest head: `57debc5b286114e700a4c2e1ef646563eb315ac4`.
+
+Exact-head CI PASS 4/4:
+- Recursive Earth verification #49058272432 — PASS.
+- Archive outcome reconciliation v2 #49058272405 — PASS.
+- RECOIN resolver migration qualification #49058272411 — PASS in disposable PostgreSQL 16.
+- Native Linux descriptor capability core #49058272564 — PASS, including native-dirfd and real systemd-isolation jobs.
+
+The application test suite, canonical lint, server/test typecheck and production build passed. Native evidence includes the eight-process shared nonce-ledger outcome append, contiguous hash chain, no staging artifacts, native descriptor fault tests, archive broker restart/replay, and systemd DynamicUser/socket activation/peer-credential/restart qualification.
+
+### Outcome-ledger cross-ledger consistency hardening
+
+Added an append-time guard in `tests/helpers/nativeArchiveOutcomeV2.cjs`: before appending a new terminal outcome, every existing hash-chain record must map to exactly one authoritative consumed nonce record and all binding fields must match. A drifted, missing or duplicated prior nonce binding now fails closed with `outcome_cross_ledger_binding_mismatch`; the helper will not extend an internally hash-valid but externally inconsistent outcome chain.
+
+Added a regression test that mutates a previously consumed record after a terminal outcome exists, then attempts another append. The new append must be rejected before publication.
+
+Updated the cross-process fixture so every independent broker process sees the same complete consumed-nonce ledger. The previous fixture supplied each worker only its own record, which no longer modeled the production ledger contract once append-time reconciliation was enforced. The test now waits for every worker to exit before cleanup, preventing a failing child from racing temporary-directory removal. The latest exact-head native workflow passed this matrix.
+
+### Production receipt caller — authoritative finding
+
+The current production idempotency receipt path is `RecursiveEarthStore.reconcileOfflineMutations()` in `server/store.ts`:
+- `offline_tx_receipts` is stored in the same durable JSON state as the mutation; each receipt records `actor_id`, `request_fingerprint`, `base_revision`, `endpoint`, `method`, and `committed_at`.
+- The fingerprint is computed from the actor, endpoint, method, base revision and canonicalized payload.
+- The state mutation and receipt are committed through the existing `persistToDisk()` transaction/rollback boundary.
+- `processed_tx_ids` is a bounded legacy window (2000 IDs); the durable `offline_tx_receipts` dictionary is explicitly not truncated.
+- The separate RECOIN display ledger `recoin_ledger` is capped at 300 entries and is not the same structure as the offline request-idempotency receipt store.
+
+The native receipt schema (`txId`, `actorId`, `fingerprint`, `endpoint`, `method`, `baseRevision`, `committedAt`, `outcome`) maps closely to this production receipt contract. However, the native archive implementation and broker currently reside under `tests/helpers` and `tests/native`; no production `server/` caller or runtime adapter uses them. The existing `/api/owner/project-archive` route remains a separate project-source ZIP export and must not be confused with transaction-receipt archiving.
+
+### Required production integration design — not yet implemented
+
+Do not add an uncoordinated second write after `persistToDisk()`: a crash between the JSON commit and native archive append would create a missing archive receipt, while a crash after append but before acknowledgement could create ambiguous completion.
+
+The safe integration sequence is:
+1. Extract and independently review the native archive API as a production server module, with an explicit Linux capability/addon build and service lifecycle. Do not import test fixtures into production.
+2. Add a bounded durable receipt-outbox record to the same atomic store commit as the mutation and its current `offline_tx_receipts` receipt. The outbox entry carries the canonical receipt identity and a versioned state.
+3. After the store commit, append the receipt to the native archive under its cross-process writer lock. Append must remain idempotent by transaction ID and reject actor/fingerprint conflicts.
+4. Read back and verify the archived receipt against the outbox binding before acknowledging the outbox entry as archived.
+5. On every startup, replay pending outbox entries. Repeated replay must either confirm the identical existing receipt or append it once; conflicting receipt identity fails closed and is retained for Owner review.
+6. Keep `offline_tx_receipts` as the authoritative compatibility record during the initial integration. Do not truncate, delete or migrate existing receipts until a complete backfill, exact count/hash reconciliation, backup/restore qualification and separate Owner approval.
+
+Required acceptance matrix: interruption after atomic store commit but before archive append; after archive append but before outbox acknowledgement; staged segment write/fsync; segment publication; manifest publication/directory sync; process restart at each boundary; same transaction ID/same fingerprint replay; same ID/different fingerprint conflict; actor mismatch; concurrent processes; archive unavailable; corrupted outbox; backup/restore and backfill reconciliation. Demonstrate no lost receipt, no duplicate mutation, exact bytes/hash preservation, bounded resource use and fail-closed recovery.
+
+This is the next production integration workstream, not a claim of implementation. The current native service remains test/development-only until this gate is complete.
+
+### Safety and progress
+
+No live Supabase migration/RPC, Edge Function deployment, production deployment, production archive caller, production backup/restore, permission/Auth/RLS/grant, protected-root/descendant or RECOIN financial change occurred. The resolver migration remains absent from live Supabase.
+
+Accepted programme cycles remain **162/500 (32.4%)**. No cycle is credited for test code, CI, docs or integration commits. Hard-power-loss remains OPEN / NOT QUALIFIED pending host-observed disposable-VM hard reset evidence and independent reproduction.
