@@ -162,3 +162,40 @@ This section supersedes only the older in-progress workflow statements above; th
 
 - Accepted independent cycles remain **162/500 (32.4%)**. These CI results and documentation corrections are not counted as new cycles.
 - No merge, live Supabase migration, production deployment, permission change, protected-root/descendant mutation, or RECOIN transaction has occurred in this recheck.
+
+
+## 10. Post-merge authoritative correction — 13 December 2026
+
+This section supersedes conflicting current-status statements in sections 2, 7, 8 and 9 above. Older statements are retained as historical snapshots, not as the current status.
+
+### PR #178 consolidation merged
+
+- PR #178 was changed from draft to ready for review only after its six-file patch, mergeability, exact-head checks and review-thread state were inspected.
+- Exact PR head merged: `08800dd8205cd8304bffe4d084527c83b1fcdbc4`.
+- Merge commit on canonical `main`: `873056455002ebfb509c0e1784d95b3d61625724`.
+- GitHub confirms PR #178 is **CLOSED / MERGED**.
+- Scope: README standardization, project-wide consolidation and provider reconciliation documents, source recovery ledger update, and a reference-only capture of the live Supabase Edge Function. The captured function remains outside the deployable `supabase/functions/` path.
+- No production database, migration, Auth/RLS/grant, secret, Netlify deployment, protected-root/descendant, or RECOIN transaction was changed.
+
+### Main-branch verification after merge
+
+- The merge commit triggered canonical verification runs #49059206165 and #49059206155.
+- At the time of this correction, run #49059206165 was **QUEUED** and run #49059206155 was **IN PROGRESS**. The merged commit is therefore integrated, but post-merge main CI is not yet fully qualified. Recheck both exact merge-commit runs before treating main as green.
+
+### PR #209 — archive durability
+
+- Current PR head remains `57debc5b286114e700a4c2e1ef646563eb315ac4`.
+- All four exact-head workflows are **PASS**: archive outcome reconciliation v2 #49058272405; RECOIN resolver migration qualification #49058272411 (disposable environment only); Recursive Earth verification #49058272432; Native Linux descriptor capability core #49058272564.
+- PR #209 remains draft/open/unmerged.
+- Disposable-VM hard-power-loss qualification remains **OPEN / NOT QUALIFIED**. Production Owner-session validation, signer custody/rotation/revocation, production caller integration and deployment also remain unqualified. No process-crash result substitutes for host-observed power-loss evidence.
+
+### Provider and source integration gates
+
+- Netlify remains an unconfigured shell; recent Agent Runner attempts were interrupted without a preview or PR. GitHub remains the active engineering path; do not configure a public production deploy as a workaround.
+- Supabase remains unchanged. Cloud-sync bridge objects are absent; keep `CLOUD_SYNC_ENABLED=false` until a separately reviewed additive migration and authorization design are approved.
+- AI Studio source ownership/handoff remains unresolved. The four domain/progress modules are not yet recovered into GitHub. The clinician credential-expiry defect remains unpatched and unqualified; clinical operations must not depend on that module.
+
+### Progress accounting
+
+- Accepted independent cycles remain **162/500 (32.4%)**. The PR #178 documentation merge and CI runs do not count as new independent cycles.
+- Overall project completion remains unquantified pending a reconciled requirements denominator and evidence ledger.
