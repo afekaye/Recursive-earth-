@@ -199,3 +199,60 @@ This section supersedes conflicting current-status statements in sections 2, 7, 
 
 - Accepted independent cycles remain **162/500 (32.4%)**. The PR #178 documentation merge and CI runs do not count as new independent cycles.
 - Overall project completion remains unquantified pending a reconciled requirements denominator and evidence ledger.
+
+
+## 11. Dependency-stack and exact-head reconciliation — 13 December 2026, 03:10 UTC
+
+This is the latest current-status section. Sections 1–10 are retained as historical snapshots; this section supersedes their current status where values differ.
+
+### Canonical main
+- Current main merge commit from the latest integration: `d8b5c48ddea34a5ad1ff32096484ba60fc4c48f3`.
+- Post-merge canonical verification runs #49059490245 and #49059490285: **PASS**.
+- PR #178 and PR #210 are both CLOSED / MERGED. Their merged scope is documentation/continuity standardization only.
+
+### PR #209 — archive result reconciliation
+- Exact head: `57debc5b286114e700a4c2e1ef646563eb315ac4`.
+- Exact-head CI: all four workflows **PASS**:
+  - Archive outcome reconciliation v2 #49058272405.
+  - RECOIN resolver migration qualification #49058272411 (disposable PostgreSQL only).
+  - Recursive Earth verification #49058272432.
+  - Native Linux descriptor capability core #49058272564.
+- PR remains draft/open/unmerged and is stacked on PR #208. The PR description contains an older exact-head value `e2f0769...`; the authoritative current head is the GitHub PR metadata SHA above, with the four current run IDs listed here.
+- VM hard-power-loss remains **OPEN / NOT QUALIFIED**. The dedicated plan requires hard-resetting a disposable VM/filesystem image at controlled persistence boundaries, host-side evidence and independent reproduction. No qualifying run has been performed. The recovery-marker crash case also remains fail-closed for manual recovery.
+
+### Archive dependency chain — PRs #203–#209
+The archive work is a dependent stack, not a set of independent changes to merge out of order:
+- PR #203: application backup manifest/restore compatibility tests; head `d83281e039533d713e48a898fea223daa3aad613`.
+- PR #204: capability signature and durable replay tests; head `7a67920bf8a2ea76b74c08ec61522ab533105136`.
+- PR #205: Owner capability signing-boundary design; head `657bf89b64e185191e56ea70cbe88e44b279b913`.
+- PR #206: descriptor-backed v2 snapshot tests; head `3b5a3a1fcfa866f671c0eeb68e52e2b730c52cbb`.
+- PR #207: v2 Owner capability and nonce journal; head `a69b66e27a49bdea95e917fb4b269b141ad7c949`.
+- PR #208: v2 broker IPC integration; head `78911c6d697d592f5d0d958cb9a1ec378b6cbcfe`.
+- PR #209: durable result reconciliation; head `57debc5b286114e700a4c2e1ef646563eb315ac4`.
+
+Exact-head CI currently rechecked:
+- PR #206: native + Recursive Earth verification **2/2 PASS** (runs #49044872419, #49044872441).
+- PR #207: native + Recursive Earth verification **2/2 PASS** (runs #49045420328, #49045420324).
+- PR #208: native + Recursive Earth verification **2/2 PASS** (runs #49047495585, #49047495555).
+- PR #209: four workflows **4/4 PASS** as above.
+
+PRs #203–#209 remain open/draft in a stacked ancestry. PR #206's base branch is a prerequisite branch, and the chain must be reconciled to canonical main in dependency order. Green CI on each child does not prove that the whole stack is mergeable against current main or production-ready. PR #205 is design-only. Production Owner-session authentication, signing-key custody/rotation/revocation, production caller integration, deployment and target-filesystem durability remain separate gates.
+
+### Main integration stack — PRs #158 and #194
+- PR #158 remains open/draft and GitHub reports `mergeable=false`.
+- Comparing current main (`d8b5c48...`) with PR #158 head branch `agent2/main-reconciliation-2026-12-11` reports **diverged**, 304 commits ahead and 66 behind, with merge base `a58535c85d0888ca79ce941eb4922bb3d4f6c868`.
+- The 15-file change set includes large edits to `server.ts`, `server/store.ts`, `server/backupManager.ts`, offline sync, and persistence/authorization tests. There are no submitted PR reviews or inline review threads in the current query.
+- Because the branch is 66 commits behind and has substantial canonical persistence/auth changes, do not force merge or blindly rebase. The next safe route is a fresh integration branch from current main, porting the reviewed changes in dependency-sized slices with file-level diffs and exact-head tests. Preserve PR #158 as historical evidence until each slice is reconciled.
+- PR #194 remains draft/open and is based on PR #158's branch, not main. Current head metadata: `38c4b870a3d94e7befc37e3238ba5c1da49e2363`; exact-head Recursive Earth verification #49055391288 and disposable PostgreSQL resolver qualification #49055391287: **2/2 PASS**. Its body includes earlier head references; use current PR metadata and current workflow runs as authority.
+- PR #194's SQL resolver migration remains unapplied to live Supabase. Live catalog still lacks the resolver; cloud sync remains disabled.
+
+### Provider and source gates
+- Netlify `recursive-earth-app` remains an unconfigured shell. Recent Agent Runner attempts did not yield a preview or PR; GitHub remains active engineering route.
+- Supabase project `nekhagvhliunivnqyeje` remains unchanged. No migration, RPC, Edge Function, Auth/RLS/grant, secret or production data mutation.
+- AI Studio app `1761c73c-83ae-4c41-a14a-bd651035ef07` is still shown as developed by another user. A read-only TinyFish inspection retrieved `server/architectureDomain.ts` only; it was not imported. No remix, copy, export, edit or sharing action occurred. Owner-authorized source handoff is required for the medical, pharma and progress modules.
+- The clinician expiry guard defect remains confirmed but unpatched and unqualified. Do not use the source for real clinical operations.
+
+### Progress accounting and next actions
+- Accepted independent cycles remain **162/500 = 32.4%**. No new cycle is credited for PR metadata review, documentation, or CI-only results.
+- Overall application completion remains unquantified until the full requirements denominator and evidence register are reconciled.
+- Next actions: (1) reconcile PR #158's 66-commit divergence by file-level porting onto a fresh current-main branch; (2) maintain archive PR dependency order and arrange a real disposable-VM hard-power-loss run; (3) obtain owner-authorized AI Studio source handoff and fix the clinician validation defect in an isolated review branch; (4) keep Supabase and Netlify production gates closed until their separate preconditions are satisfied.
