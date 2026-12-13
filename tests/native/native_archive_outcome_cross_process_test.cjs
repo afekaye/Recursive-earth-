@@ -102,6 +102,10 @@ async function main() {
         assert.equal(ledger.records.length, consumed.length);
         assert.equal(ledger.records.every(record => record.outcome === 'verified'), true);
         assert.deepEqual(ledger.records.map(record => record.sequence), [1,2,3,4,5,6,7,8]);
+        assert.equal(ledger.records[0].previousHash, '0'.repeat(64));
+        for (let index = 1; index < ledger.records.length; index++) {
+          assert.equal(ledger.records[index].previousHash, ledger.records[index - 1].hash);
+        }
         assert.deepEqual(new Set(ledger.records.map(record => record.authorizationId)),
           new Set(consumed.map(record => record.authorizationId)));
         assert.equal((await directory.listAsync()).length, consumed.length);
