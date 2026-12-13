@@ -1,0 +1,88 @@
+'use strict';
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const {signStatusAuthorizationV2,readOutcomeLedgerV2,appendOutcomeV2,resolveStatusV2}=require('../helpers/nativeArchiveOutcomeV2.cjs');
+
+class MemoryDirectory {
+  constructor(){this.files=new Map();}
+  async syncAsync(){}
+  async listAsync(){return [...this.files.keys()];}
+  async createExclusiveAsync(name){
+    if(this.files.has(name)){const e=new Error('exists');e.code='EEXIST';throw e;}
+    let bytes=Buffer.alloc(0),closed=false;
+    const file={
+      writeAsync:async chunk=>{if(closed)throw new Error('closed');bytes=Buffer.concat([bytes,Buffer.from(chunk)]);return chunk.length;},
+      syncAsync:async()=>{},
+      closeAsync:async()=>{closed=true;this.files.set(name,Buffer.from(bytes));}
+    };
+    return file;
+  }
+  async openReadAsync(name){
+    const bytes=this.files.get(name);if(!bytes){const e=new Error('missing');e.code='ENOENT';throw e;}
+    let offset=0;
+    return {readAsync:async n=>{const b=bytes.subarray(offset,offset+n);offset+=b.length;return Buffer.from(b);},closeAsync:async()=>{}};
+  }
+  async publishAsync(from,to,noReplace){
+    if(!this.files.has(from))throw new Error('stage_missing');
+    if(noReplace&&this.files.has(to))throw new Error('target_exists');
+    this.files.set(to,this.files.get(from));this.files.delete(from);
+  }
+}
+const uuid=()=>crypto.randomUUID();
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+const keyPair=crypto.generateKeyPairSync('ed25519');
+const consumed={
+  authorizationId:uuid(),nonce:uuid(),capabilitySha256:hash('capability'),
+  ownerSubject:'test-owner',sessionBindingSha256:hash('session'),
+  keyId:'capability-key',archiveId:'test-archive',snapshotId:uuid(),
+  expectedGeneration:7,expectedManifestSha256:hash('manifest')
+};
+const expected={issuer:'test-issuer',audience:'test-broker',ownerSubject:'test-owner',archiveId:'test-archive'};
+const publicKeys={'status-key':keyPair.publicKey.export({type:'spki',format:'pem'})};
+const privateKey=keyPair.privateKey;
+const nonceLedger={status:'clean',records:[{...consumed}] ,async readLedger(){return this;}};
+function authorization(overrides={}) {
+  const now=Date.now();
+  return signStatusAuthorizationV2({
+    version:2,keyId:'status-key',issuer:expected.issuer,audience:expected.audience,
+    authorizationId:consumed.authorizationId,capabilitySha256:consumed.capabilitySha256,
+    ownerSubject:consumed.ownerSubject,sessionBindingSha256:consumed.sessionBindingSha256,
+    nonce:uuid(),issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+20000).toISOString(),
+    operation:'archive.status',archiveId:expected.archiveId,...overrides
+  },privateKey);
+}
+async function main(){
+  const dir=new MemoryDirectory();
+  const pending=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  assert.equal(pending.status,'pending');
+  const receipt=await appendOutcomeV2({directory:dir,consumed,outcome:'verified',verificationReceiptSha256:hash('verification receipt')});
+  assert.equal(receipt.outcome,'verified');
+  const verified=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  assert.equal(verified.status,'verified');
+  assert.equal(verified.receiptHash,receipt.receiptHash);
+  assert.equal((await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir})).receiptHash,receipt.receiptHash);
+  await assert.rejects(()=>appendOutcomeV2({directory:dir,consumed,outcome:'verified',verificationReceiptSha256:hash('second')}),/outcome_already_terminal/);
+
+  const interrupted=new MemoryDirectory();
+  await assert.rejects(()=>appendOutcomeV2({directory:interrupted,consumed:{...consumed,authorizationId:uuid(),nonce:uuid()},outcome:'verified',verificationReceiptSha256:hash('x'),fault:stage=>{if(stage==='outcome_record_written')throw new Error('injected_crash');}}),/injected_crash/);
+  assert.equal((await readOutcomeLedgerV2(interrupted)).status,'incomplete_staging');
+
+  const tampered=new MemoryDirectory();
+  await appendOutcomeV2({directory:tampered,consumed,outcome:'verified',verificationReceiptSha256:hash('receipt')});
+  const file=[...tampered.files.keys()][0];const bytes=Buffer.from(tampered.files.get(file));bytes[10]^=1;tampered.files.set(file,bytes);
+  assert.equal((await readOutcomeLedgerV2(tampered)).status,'outcome_invalid_json');
+
+  const failedDir=new MemoryDirectory(), failedConsumed={...consumed,authorizationId:uuid(),nonce:uuid()};
+  await appendOutcomeV2({directory:failedDir,consumed:failedConsumed,outcome:'failed',failureCode:'snapshot_digest_mismatch',failureEvidenceSha256:hash('evidence')});
+  const failedLedger={status:'clean',records:[failedConsumed],async readLedger(){return this;}};
+  const failedAuth=authorization({authorizationId:failedConsumed.authorizationId,capabilitySha256:failedConsumed.capabilitySha256});
+  const failed=await resolveStatusV2({authorization:failedAuth,publicKeys,expected,nonceLedger:failedLedger,outcomeDirectory:failedDir});
+  assert.equal(failed.status,'failed');
+
+  const wrong=authorization({ownerSubject:'not-owner'});
+  assert.throws(()=>require('../helpers/nativeArchiveOutcomeV2.cjs').verifyStatusAuthorizationV2(wrong,publicKeys,expected),/status_authorization_scope_invalid/);
+  const badSig={...authorization(),signature:Buffer.alloc(64).toString('base64')};
+  assert.throws(()=>require('../helpers/nativeArchiveOutcomeV2.cjs').verifyStatusAuthorizationV2(badSig,publicKeys,expected),/status_authorization_invalid_signature/);
+  process.stdout.write('PASS: outcome ledger pending/verified/failed, repeat status, duplicate terminal, staging crash, tamper and status authorization.\\n');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});
