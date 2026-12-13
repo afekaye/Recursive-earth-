@@ -65,12 +65,27 @@ Deno.serve(async (req: Request) => {
         !body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
       return json({ error: "invalid_commit_request" }, 400);
     }
+    // Resolve the verified Auth UUID to the canonical Recursive Earth identity.
+    // The live identities table deliberately has no direct service-role SELECT grant;
+    // this narrowly scoped RPC returns only the active internal identity UUID.
+    const { data: actorIdentityId, error: identityError } = await serviceClient.rpc(
+      "resolve_recursive_earth_sync_identity",
+      { p_external_auth_id: user.id },
+    );
+    if (
+      identityError ||
+      typeof actorIdentityId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actorIdentityId)
+    ) {
+      return json({ error: "canonical_identity_mapping_unavailable" }, 503);
+    }
+
     const action = body.expectedRevision === 0 ? "owner_bootstrap" : "sync_commit";
     const { data, error } = await serviceClient.rpc("commit_recursive_earth_recoin_snapshot", {
       p_expected_revision: body.expectedRevision,
       p_mutation_id: body.mutationId,
       p_snapshot: body.snapshot,
-      p_actor_local_id: user.id,
+      p_actor_local_id: actorIdentityId,
       p_actor_email: user.email ?? `user:${user.id}`,
       p_action: action,
     });
