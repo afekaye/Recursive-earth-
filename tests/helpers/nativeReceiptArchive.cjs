@@ -339,7 +339,7 @@ async function recoverStaleWriterLock(root) {
     if (!owner || owner.version !== 1 || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 ||
         typeof owner.token !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.token) ||
         typeof owner.bootId !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.bootId) ||
-        typeof owner.startTicks !== 'string' || !/^\\d+$/.test(owner.startTicks) ||
+        typeof owner.startTicks !== 'string' || !/^\d+$/.test(owner.startTicks) ||
         typeof owner.acquiredAt !== 'string' || !Number.isFinite(Date.parse(owner.acquiredAt))) {
       throw new Error('writer_lock_owner_invalid_fail_closed');
     }
