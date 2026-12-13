@@ -849,3 +849,42 @@ PR #178 remains at `5cd674654d4cae5d915d5e57cc6176b1cfa8dfe2` with exact-head CI
 All three PRs remain draft/open/unmerged. No bulk merges, production migration, Edge Function deployment, permission changes, protected-root or descendant changes, or RECOIN financial transactions were performed.
 
 Accepted verification cycles remain 162/500 (32.4%). No cycle is credited for documentation, commits, test additions or CI runs.
+
+
+## 18. Agent 2 — live resolver-boundary review and RLS-aware qualification — 13 December 2026
+
+Latest PR #194 head: `38c4b870a3d94e7befc37e3238ba5c1da49e2363`.
+
+### Read-only live catalog evidence
+
+A read-only catalog query against the existing Supabase project confirmed:
+- Migration connection role: `postgres`.
+- Canonical `public.identities` table owner: `postgres`.
+- RLS enabled; FORCE ROW LEVEL SECURITY disabled.
+- The migration connection role has `BYPASSRLS` and table SELECT.
+- Existing `identities_owner_access` policy is Owner-scoped for authenticated users.
+- `resolve_recursive_earth_sync_identity(uuid)` remains absent.
+
+No DDL or migration was run. This evidence supports the intended SECURITY DEFINER owner boundary but does not substitute for the required production backup and Owner authorization.
+
+### Disposable PostgreSQL 16 test enhancement
+
+The resolver migration harness now enables RLS on the fixture `public.identities` table and verifies:
+- The resolver owner is not `service_role`.
+- The resolver owner can SELECT the canonical identity table.
+- The function pins an empty `search_path`.
+- The fixture actually has RLS enabled.
+- The function owner either has BYPASSRLS or owns a table without FORCE ROW LEVEL SECURITY.
+- Existing caller ACL, active/inactive/missing mapping, partial-index rejection and repeatability tests continue to pass.
+
+Exact-head CI:
+- Recursive Earth verification #49055391288: PASS.
+- RECOIN resolver migration qualification #49055391287: PASS.
+
+### CORS boundary
+
+Repository configuration does not establish the authoritative deployed application origins or the full supported-client origin set. Wildcard CORS remains a review item and was not narrowed based on inferred origins. Before deployment, confirm all supported origins and test allowed and denied preflight/request behavior.
+
+### Safety
+
+The live resolver remains absent. No production migration, RPC invocation, Edge Function deployment, secrets, Auth/RLS/grants, RECOIN state or wallet changes occurred. Production migration remains gated by independent review, verified backup/rollback and separate explicit Owner approval. Edge Function deployment is a separate approval gate. Accepted cycles remain 162/500; no cycle is credited for this review, code/test update or CI.
