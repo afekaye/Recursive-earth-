@@ -61,6 +61,9 @@ async function recoverJournal(root,fault){
  const oldPrimaryValue=decode(oldP),oldLastValue=decode(oldL),nextValue=decode(next);
  if(j.oldHash!==j.oldLastHash||oldPrimaryValue.digest!==oldLastValue.digest||oldPrimaryValue.generation!==oldLastValue.generation||nextValue.generation!==oldPrimaryValue.generation+1)throw Error("synthetic_journal_generation_or_pair_inconsistent_fail_closed");
  let current;try{current=await readFile(path.join(root,names.primary))}catch{current=Buffer.alloc(0)}
+ let currentLast;try{currentLast=await readFile(path.join(root,names.last))}catch{currentLast=Buffer.alloc(0)}
+ const currentLastHash=hash(currentLast);
+ if(currentLastHash!==j.oldLastHash&&currentLastHash!==j.nextHash)throw Error("synthetic_recovery_last_good_ambiguous_fail_closed");
  if(hash(current)===j.nextHash){await fault?.("beforeRecoveryLastGood");await replace(root,names.last,next)}
  else if(hash(current)===j.oldHash){await fault?.("beforeRecoveryRollback");await replace(root,names.primary,oldP);await replace(root,names.last,oldL)}
  else throw Error("synthetic_recovery_ambiguous_fail_closed");
