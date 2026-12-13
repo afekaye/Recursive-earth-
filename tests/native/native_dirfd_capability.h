@@ -19,6 +19,8 @@ int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
 int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
 int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
 int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_read);
+int re_file_read_at(re_file *file, off_t offset, void *buffer, size_t capacity, size_t *bytes_read);
+int re_dir_assert_file_identity(re_dir *dir, const char *name, re_file *identity_file);
 int re_file_write(re_file *file, const void *buffer, size_t length, size_t *bytes_written);
 int re_file_sync(re_file *file);
 int re_file_close(re_file *file);

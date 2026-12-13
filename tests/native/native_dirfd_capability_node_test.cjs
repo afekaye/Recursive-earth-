@@ -78,6 +78,22 @@ try {
   const asyncChildRead = await asyncChild.openReadAsync('published.dat');
   assert.equal((await asyncChildRead.readAsync(128)).toString(), asyncStageBytes.toString());
   await asyncChildRead.closeAsync();
+  // Positional reads are repeatable and stay bound to the opened inode.
+  const pinnedRead = await asyncChild.openReadAsync('published.dat');
+  await asyncChild.assertEntryIdentity('published.dat', pinnedRead);
+  assert.deepEqual(await pinnedRead.readAtAsync(0, 128), asyncStageBytes);
+  assert.deepEqual(await pinnedRead.readAtAsync(0, 128), asyncStageBytes);
+  const publishedPath = path.join(displaced, 'async-child', 'published.dat');
+  const displacedPath = path.join(displaced, 'async-child', 'published-original.dat');
+  fs.renameSync(publishedPath, displacedPath);
+  fs.writeFileSync(publishedPath, 'replacement inode');
+  assert.throws(() => asyncChild.assertEntryIdentity('published.dat', pinnedRead), { code: 'ESTALE' });
+  assert.deepEqual(await pinnedRead.readAtAsync(0, 128), asyncStageBytes,
+    'pinned descriptor still reads original bytes after pathname replacement');
+  fs.unlinkSync(publishedPath);
+  fs.renameSync(displacedPath, publishedPath);
+  await asyncChild.assertEntryIdentity('published.dat', pinnedRead);
+  await pinnedRead.closeAsync();
   await assert.rejects(asyncChildRead.readAsync(1), { code: 'EBADF' });
   await asyncChild.unlinkAsync('published.dat');
   await asyncChild.syncAsync();

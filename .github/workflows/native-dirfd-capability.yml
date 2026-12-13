@@ -81,6 +81,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_archive_service_readonly_adapter_test.cjs
+      - name: Exercise descriptor-backed v2 archive snapshot and verification contract
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_archive_snapshot_v2_test.cjs
       - name: Exercise durable quarantine restoration crash, identity and collision matrix
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
