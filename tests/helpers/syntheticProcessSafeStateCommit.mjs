@@ -11,7 +11,8 @@ async function identity(pid){
  const bootId=(await readFile("/proc/sys/kernel/random/boot_id","utf8")).trim();
  const line=await readFile("/proc/"+pid+"/stat","utf8"), close=line.lastIndexOf(")");
  if(close<0) throw Error("synthetic_process_identity_invalid");
- const fields=line.slice(close+2).trim().split(/\s+/);\n const state=fields[0],startTicks=fields[19];
+ const fields=line.slice(close+2).trim().split(/\s+/);
+ const state=fields[0],startTicks=fields[19];
  if(!/^\d+$/.test(startTicks||"")) throw Error("synthetic_process_identity_invalid");
  return {pid,bootId,startTicks,state};
 }
