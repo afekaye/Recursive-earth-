@@ -426,6 +426,7 @@ static const char *async_kind_label(async_kind kind) {
   switch (kind) {
     case ASYNC_WRITE: return "write";
     case ASYNC_READ: return "read";
+    case ASYNC_READ_AT: return "read-at";
     case ASYNC_FILE_SYNC: return "file-sync";
     case ASYNC_DIR_SYNC: return "directory-sync";
     case ASYNC_FILE_CLOSE: return "file-close";
