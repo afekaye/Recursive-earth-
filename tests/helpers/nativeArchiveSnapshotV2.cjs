@@ -122,13 +122,14 @@ async function* iteratePinnedSegment(root, name, file, expectedDigest) {
 }
 
 function acquireHeldReadLease(root) {
-  let enteredResolve, releaseResolve;
-  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  let enteredResolve, enteredReject, releaseResolve;
+  const entered = new Promise((resolve, reject) => { enteredResolve = resolve; enteredReject = reject; });
   const released = new Promise(resolve => { releaseResolve = resolve; });
   const task = withNativeReadLease(root, async () => {
     enteredResolve();
     await released;
   });
+  task.catch(error => { enteredReject(error); });
   return entered.then(() => ({
     release: async () => { releaseResolve(); await task; }
   }));
