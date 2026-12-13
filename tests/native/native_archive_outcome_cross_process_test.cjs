@@ -90,6 +90,9 @@ async function main() {
     assert.equal(results.length, consumed.length);
     const readRoot = await native.openTrustedAsync(rootPath);
     try {
+      const rootEntries = await readRoot.listAsync();
+      assert.equal(rootEntries.includes('.receipt-writer.lock'), false);
+      assert.equal(rootEntries.includes('.receipt-writer.recovery.lock'), false);
       const directory = await readRoot.openChildAsync('outcomes');
       try {
         const ledger = await readOutcomeLedgerV2(directory);
