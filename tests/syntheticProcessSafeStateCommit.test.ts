@@ -59,3 +59,13 @@ test("live owner and ambiguous recovery marker fail closed",async t=>{
   await assert.rejects(withSyntheticCommitLock(f.root,async()=>undefined,{timeoutMs:30,pollMs:5}),/synthetic_lock_ambiguous_owner_fail_closed/);
  }finally{await f.close()}
 });
+
+test("restart verifies and completes after last-good replacement but before journal removal",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:4},{fault:p=>{if(p==="afterLastGoodReplace")throw Error("injected_after_last_good")}}),/injected_after_last_good/);
+  const interrupted=await inspectSyntheticPair(f.root);assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);assert.equal(interrupted.journalPresent,true);
+  const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.generation,1);assert.equal(recovered.state.count,4);
+  const final=await inspectSyntheticPair(f.root);assert.equal(final.journalPresent,false);assert.equal(final.primary.digest,final.lastGood.digest);
+ }finally{await f.close()}
+});
