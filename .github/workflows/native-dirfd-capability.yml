@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Compile isolated process-safe state lock prototype
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_test.c -o /tmp/native_state_commit_lock_test
+      - name: Exercise stable-inode lock, fencing, contention and process-death recovery
+        run: /tmp/native_state_commit_lock_test
       - name: Install Node-API headers
         run: sudo apt-get update && sudo apt-get install -y libnode-dev
       - name: Compile native C lifecycle harness
