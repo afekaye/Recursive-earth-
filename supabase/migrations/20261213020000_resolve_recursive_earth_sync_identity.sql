@@ -13,23 +13,40 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'identities' AND column_name = 'id'
+    WHERE table_schema = 'public' AND table_name = 'identities'
+      AND column_name = 'id' AND data_type = 'uuid' AND is_nullable = 'NO'
   ) OR NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'identities' AND column_name = 'external_auth_id'
+    WHERE table_schema = 'public' AND table_name = 'identities'
+      AND column_name = 'external_auth_id' AND data_type = 'uuid'
   ) OR NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'identities' AND column_name = 'status'
+    WHERE table_schema = 'public' AND table_name = 'identities'
+      AND column_name = 'status' AND data_type = 'text' AND is_nullable = 'NO'
   ) THEN
     RAISE EXCEPTION 'Canonical identities table does not match resolver contract';
   END IF;
+
+  -- Require a valid, non-partial, single-column unique index on the exact
+  -- mapping column. Avoid parsing pg_indexes.indexdef, which is display text.
   IF NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_indexes
-    WHERE schemaname = 'public'
-      AND tablename = 'identities'
-      AND indexdef ILIKE 'CREATE UNIQUE INDEX% (external_auth_id)%'
+    SELECT 1
+    FROM pg_catalog.pg_index AS ix
+    JOIN pg_catalog.pg_class AS tbl ON tbl.oid = ix.indrelid
+    JOIN pg_catalog.pg_namespace AS ns ON ns.oid = tbl.relnamespace
+    JOIN pg_catalog.pg_attribute AS attr
+      ON attr.attrelid = tbl.oid
+      AND attr.attnum = ix.indkey[0]
+    WHERE ns.nspname = 'public'
+      AND tbl.relname = 'identities'
+      AND ix.indisunique
+      AND ix.indisvalid
+      AND ix.indpred IS NULL
+      AND ix.indnkeyatts = 1
+      AND ix.indnatts = 1
+      AND attr.attname = 'external_auth_id'
   ) THEN
-    RAISE EXCEPTION 'Unique identities.external_auth_id index is required';
+    RAISE EXCEPTION 'A valid single-column unique identities.external_auth_id index is required';
   END IF;
 END
 $preflight$;
