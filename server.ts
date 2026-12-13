@@ -11,6 +11,7 @@ import {
   isSupabaseConfigured,
   signSessionToken,
   verifySessionToken,
+  getSupabaseSessionRevocationId,
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import {
@@ -55,6 +56,7 @@ import type {
   ReverseEngineeringType,
   SocialMessage,
   SponsorshipRecord,
+  UcreCreationDna,
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
 
@@ -167,6 +169,16 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   // Fallback: Verify Supabase Auth Access JWT server-side
   const sbIdentity = await verifySupabaseAccessToken(token);
   if (sbIdentity) {
+    const supabaseSessionId = getSupabaseSessionRevocationId(token);
+    // Honor legacy account-wide revocations while using token-specific IDs for
+    // all new Supabase sessions so logging out does not revoke future logins.
+    if (
+      store.isSessionRevoked(supabaseSessionId) ||
+      store.isSessionRevoked(`sb_${sbIdentity.authUserId}`)
+    ) {
+      res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
+      return;
+    }
     const user = store.getUserByEmail(sbIdentity.email);
     if (!user || user.role === 'suspended') {
       res.status(403).json({ error: 'Account not authorized or suspended in Recursive Earth.' });
@@ -183,12 +195,12 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       }
     }
     req.authUser = user;
-    req.sessionId = `sb_${sbIdentity.authUserId}`;
+    req.sessionId = supabaseSessionId;
     next();
     return;
   }
 
-  store.recordSecurityIncident({
+  const incident = store.recordSecurityIncident({
     category: 'permission_bypass_attempt',
     severity: 'warning',
     actor_id: null,
@@ -199,7 +211,10 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     action_taken: 'blocked_403',
     trackAnomaly: true,
   });
-  res.status(401).json({ error: 'Session expired or invalid token. Please sign in again.' });
+  res.status(incident.persistenceFailed ? 503 : 401).json({
+    error: 'Session expired or invalid token. Please sign in again.',
+    security_incident_persisted: !incident.persistenceFailed,
+  });
 }
 
 function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -222,11 +237,13 @@ function requireOwner(req: AuthenticatedRequest, res: Response, next: NextFuncti
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
-    res.status(403).json({
+    res.status(outcome.persistenceFailed ? 503 : 403).json({
       error: 'Access denied: Verified Original Owner authority is strictly required.',
+      security_incident_persisted: !outcome.persistenceFailed,
     });
     return;
   }
@@ -348,7 +365,7 @@ async function startServer() {
       decodedPath.endsWith('.map');
 
     if (isForbiddenSourcePath) {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'source_extraction_attempt',
         severity: 'critical',
         actor_id: null,
@@ -359,7 +376,10 @@ async function startServer() {
         action_taken: 'blocked_403',
         trackAnomaly: true,
       });
-      res.status(403).json({ error: 'Access denied: protected internal artifact.' });
+      res.status(incident.persistenceFailed ? 503 : 403).json({
+        error: 'Access denied: protected internal artifact.',
+        security_incident_persisted: !incident.persistenceFailed,
+      });
       return;
     }
 
@@ -442,6 +462,12 @@ async function startServer() {
         action_taken: 'logged',
         trackAnomaly: true,
       });
+      if (failedClaim.persistenceFailed) {
+        res.status(409).json({
+          error: 'Owner claim was rejected, but its security incident could not be committed to durable storage.',
+        });
+        return;
+      }
       if (failedClaim.anomalyTriggeredRateLimit || failedClaim.temporaryIsolationApplied) {
         res.status(429).json({ error: 'Too many failed Owner claim attempts. Try again later.' });
         return;
@@ -468,6 +494,10 @@ async function startServer() {
       return;
     }
     const result = store.authenticateUser(email, password);
+    if (!result.ok && result.error?.includes('audit could not be committed to durable storage')) {
+      res.status(409).json({ error: result.error });
+      return;
+    }
     if (result.ok && result.user) {
       const sid = crypto.randomUUID();
       const token = signSessionToken({
@@ -515,8 +545,7 @@ async function startServer() {
             role: profile.role,
             sid,
           });
-          const login_coin = store.awardLoginCoin(profile, sid);
-          store.recordAudit({
+          const loginAudit = store.recordAuditDurably({
             actor_id: profile.id,
             actor_email: profile.email,
             event_type: 'SUPABASE_AUTH_SIGNED_IN',
@@ -526,6 +555,13 @@ async function startServer() {
             outcome: 'allowed',
             details: `Authenticated via existing Supabase Auth (${profile.role}).`,
           });
+          if (!loginAudit.persisted) {
+            res.status(409).json({
+              error: 'Authentication was blocked because its security audit could not be committed to durable storage.',
+            });
+            return;
+          }
+          const login_coin = store.awardLoginCoin(profile, sid);
           if (profile.role === 'owner') {
             setArchiveSessionCookie(req, res, token);
           } else {
@@ -548,6 +584,16 @@ async function startServer() {
       action_taken: 'logged',
       trackAnomaly: true,
     });
+    if (failedSignIn.persistenceFailed || result.persistenceFailed) {
+      res.status(409).json({
+        error: result.persistenceFailed
+          ? 'Sign-in was rejected, but its authentication audit could not be committed to durable storage.'
+          : 'Sign-in was rejected, but its security incident could not be committed to durable storage.',
+        security_incident_persisted: !failedSignIn.persistenceFailed,
+        authentication_audit_persisted: !result.persistenceFailed,
+      });
+      return;
+    }
     if (failedSignIn.anomalyTriggeredRateLimit || failedSignIn.temporaryIsolationApplied) {
       res.status(429).json({ error: 'Too many failed sign-in attempts. Try again later.' });
       return;
@@ -556,8 +602,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.sessionId) {
-      store.revokeSession(req.sessionId);
+    if (!req.sessionId || !store.revokeSession(req.sessionId)) {
+      res.status(409).json({
+        error: 'Logout could not be committed to durable session-revocation storage. The session remains active; please retry.',
+      });
+      return;
     }
     clearArchiveSessionCookie(res);
     res.json({ ok: true });
@@ -616,8 +665,14 @@ async function startServer() {
 
   app.patch('/api/desktop/preferences', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const updated = store.updateDesktopPreferences(user.id, req.body ?? {});
-    res.json({ desktop_preferences: updated });
+    try {
+      const updated = store.updateDesktopPreferences(user.id, req.body ?? {});
+      res.json({ desktop_preferences: updated });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Desktop preferences were not committed to durable storage.',
+      });
+    }
   });
 
   app.get('/api/system/telemetry', requireAuth, requireOwner, (_req: AuthenticatedRequest, res) => {
@@ -684,7 +739,7 @@ async function startServer() {
     );
 
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
       return;
     }
     res.status(201).json({ descendant: result.descendant });
@@ -708,7 +763,7 @@ async function startServer() {
       user
     );
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : 403).json({ error: result.error });
       return;
     }
     res.json({ descendant: result.descendant });
@@ -719,7 +774,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.attemptDescendantExport(id, user);
     if (!result.ok) {
-      res.status(403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.payload);
@@ -731,7 +786,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.launchDescendantContained(id, user);
     if (!result.ok) {
-      res.status(result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
       return;
     }
     res.json(result.launch);
@@ -742,7 +797,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const result = store.updateDescendantPolicy(id, req.body ?? {}, user);
     if (!result.ok) {
-      res.status(result.error?.includes('not found') ? 404 : 403).json({ error: result.error });
+      res.status(result.persistenceFailed ? 409 : result.error?.includes('not found') ? 404 : 403).json(result);
       return;
     }
     res.json({ descendant: result.descendant });
@@ -761,8 +816,9 @@ async function startServer() {
       return;
     }
     const integrity = store.verifyDescendantIntegrity(id);
+    let securityIncidentPersisted: boolean | null = null;
     if (integrity.tampered) {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: req.authUser?.id || null,
@@ -772,8 +828,9 @@ async function startServer() {
         details: integrity.message,
         action_taken: 'quarantined_manifest',
       });
+      securityIncidentPersisted = !incident.persistenceFailed;
     }
-    res.json({ integrity });
+    res.json({ integrity, security_incident_persisted: securityIncidentPersisted });
   });
 
   app.post('/api/descendants/:id/bridge-call', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -787,7 +844,7 @@ async function startServer() {
       return;
     }
     const out = store.executeInterDescendantBridgeCall(sourceId, targetId, requestedAction, user);
-    res.status(out.ok ? 200 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
   });
 
   // Server-Side Native Language (RENL) Safe Execution & Telemetry Boundaries
@@ -808,7 +865,7 @@ async function startServer() {
     const source = typeof req.body?.source === 'string' ? req.body.source : '';
     const screening = inspectForIpExtractionAttempt(source);
     if (screening.suspicious && user.role !== 'owner') {
-      store.recordSecurityIncident({
+      const incident = store.recordSecurityIncident({
         category: 'source_extraction_attempt',
         severity: 'critical',
         actor_id: user.id,
@@ -819,7 +876,10 @@ async function startServer() {
         action_taken: 'blocked_403',
         trackAnomaly: true,
       });
-      res.status(403).json({ error: screening.reason || 'Unsafe native runtime pattern blocked.' });
+      res.status(incident.persistenceFailed ? 503 : 403).json({
+        error: screening.reason || 'Unsafe native runtime pattern blocked.',
+        security_incident_persisted: !incident.persistenceFailed,
+      });
       return;
     }
     const result = executeNativeRuntimeValidation(source);
@@ -844,6 +904,13 @@ async function startServer() {
       action_taken: 'logged',
       trackAnomaly: false,
     });
+    if (recorded.persistenceFailed) {
+      res.status(409).json({
+        recorded: false,
+        error: 'Security telemetry could not be committed to durable storage.',
+      });
+      return;
+    }
     res.status(201).json({ recorded: true, incident_id: recorded.incident.id });
   });
 
@@ -883,7 +950,7 @@ async function startServer() {
       },
       user
     );
-    res.json({ evaluation });
+    res.status(evaluation.persistenceFailed ? 409 : 200).json({ evaluation });
   });
 
   app.post('/api/governance/connections', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -942,7 +1009,7 @@ async function startServer() {
       },
       user
     );
-    res.status(out.ok ? 201 : 403).json(out);
+    res.status(out.persistenceFailed ? 409 : out.ok ? 201 : 403).json(out);
   });
 
   app.patch('/api/governance/connections/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -982,7 +1049,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.error === 'Connection channel not found.' ? 404 : 409).json(out);
       return;
     }
     res.json({ channel: out.channel });
@@ -993,7 +1060,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const action = req.body?.action === 'write' ? 'write' : 'read';
     const out = store.invokeGovernedChannelProbe(id, action, user);
-    res.status(out.ok ? 200 : 403).json(out);
+    res.status(out.ok ? 200 : out.persistenceFailed ? 409 : 403).json(out);
   });
 
   // Contained Descendant Compute Bridge — strictly mediated by Connection Governance Gateway
@@ -1002,7 +1069,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const launchOut = store.launchDescendantContained(id, user);
     if (!launchOut.ok || !launchOut.launch) {
-      res.status(403).json({ error: launchOut.error || 'Descendant launch denied.' });
+      res.status(launchOut.persistenceFailed ? 409 : 403).json({ error: launchOut.error || 'Descendant launch denied.' });
       return;
     }
 
@@ -1030,7 +1097,7 @@ async function startServer() {
     );
 
     if (!gwEval.allowed) {
-      res.status(403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
+      res.status(gwEval.persistenceFailed ? 409 : 403).json({ error: gwEval.reasons.join(' '), evaluation: gwEval });
       return;
     }
 
@@ -1065,7 +1132,10 @@ async function startServer() {
       created_at: new Date().toISOString(),
     };
 
-    store.addQuantumExperiment(record);
+    if (!store.addQuantumExperiment(record)) {
+      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      return;
+    }
     res.status(201).json({ experiment: record, gateway_evaluation: gwEval });
   });
 
@@ -1099,7 +1169,7 @@ async function startServer() {
         !policies.allow_quantum_hardware_connectors ||
         user.permissions.can_connect_quantum_hardware !== true
       ) {
-        store.recordAudit({
+        const audit = store.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'QUANTUM_HARDWARE_BLOCKED',
@@ -1112,11 +1182,12 @@ async function startServer() {
         res.status(403).json({
           error:
             'Physical Quantum Hardware connectors are currently blocked by Owner policy. Use Quantum Simulation (Qiskit Aer), Hybrid Loop, or Classical Computation.',
+          audit_persisted: audit.persisted,
         });
         return;
       }
       if (!hasProviderSecret) {
-        store.recordAudit({
+        const audit = store.recordAuditDurably({
           actor_id: user.id,
           actor_email: user.email,
           event_type: 'QUANTUM_HARDWARE_NO_PROVIDER_CREDS',
@@ -1129,6 +1200,7 @@ async function startServer() {
         res.status(403).json({
           error:
             'Physical QPU execution requires an Owner-authorized provider credential (IBM Quantum / Braket / IonQ) in server secrets. Simulation is never disguised as physical QPU output.',
+          audit_persisted: audit.persisted,
         });
         return;
       }
@@ -1188,8 +1260,11 @@ async function startServer() {
       created_at: new Date().toISOString(),
     };
 
-    store.addQuantumExperiment(record);
-    store.recordAudit({
+    if (!store.addQuantumExperiment(record)) {
+      res.status(409).json({ error: 'Quantum experiment was not committed to durable local storage.' });
+      return;
+    }
+    const audit = store.recordAuditDurably({
       actor_id: user.id,
       actor_email: user.email,
       event_type: 'QUANTUM_EXPERIMENT_EXECUTED',
@@ -1200,7 +1275,7 @@ async function startServer() {
       details: `Executed ${paradigm} (${nQubits} qubits, ${shots} shots, mitigation=${errorMitigation}, hash=${record.reproducibility_hash}).`,
     });
 
-    res.status(201).json({ experiment: record });
+    res.status(201).json({ experiment: record, audit_persisted: audit.persisted });
   });
 
   app.get('/api/quantum/adapters', requireAuth, (_req, res) => {
@@ -1249,7 +1324,7 @@ async function startServer() {
       user.role !== 'owner' &&
       (user.role === 'restricted' || user.role === 'suspended' || user.permissions.can_use_reverse_engineering !== true)
     ) {
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'UNAUTHORIZED_RE_ATTEMPT',
@@ -1259,7 +1334,10 @@ async function startServer() {
         outcome: 'denied',
         details: 'User without Reverse Engineering clearance attempted analysis.',
       });
-      res.status(403).json({ error: 'Reverse Engineering clearance has not been granted to your account.' });
+      res.status(403).json({
+        error: 'Reverse Engineering clearance has not been granted to your account.',
+        audit_persisted: audit.persisted,
+      });
       return;
     }
 
@@ -1304,7 +1382,7 @@ async function startServer() {
     ) {
       const screening = inspectForIpExtractionAttempt(`${title}\n${inputText}`);
       if (screening.suspicious) {
-        store.recordSecurityIncident({
+        const incident = store.recordSecurityIncident({
           category: 'ai_ip_extraction_attempt',
           severity: 'critical',
           actor_id: user.id,
@@ -1315,8 +1393,9 @@ async function startServer() {
           action_taken: 'blocked_403',
           trackAnomaly: true,
         });
-        res.status(403).json({
+        res.status(incident.persistenceFailed ? 503 : 403).json({
           error: screening.reason || 'Blocked by Recursive Earth Anti-IP-Extraction policy.',
+          security_incident_persisted: !incident.persistenceFailed,
         });
         return;
       }
@@ -1348,7 +1427,7 @@ async function startServer() {
           reverseEngineeringNotPermitted ||
           ownerApprovalPermissionMissing
         ) {
-          store.recordSecurityIncident({
+          const incident = store.recordSecurityIncident({
             category: 'source_extraction_attempt',
             severity: 'critical',
             actor_id: user.id,
@@ -1359,8 +1438,9 @@ async function startServer() {
             action_taken: 'blocked_403',
             trackAnomaly: true,
           });
-          res.status(403).json({
+          res.status(incident.persistenceFailed ? 503 : 403).json({
             error: 'Reverse Engineering access denied: the target descendant is not visible, not self-owned for this scope, or has not permitted this operation.',
+            security_incident_persisted: !incident.persistenceFailed,
           });
           return;
         }
@@ -1397,8 +1477,11 @@ async function startServer() {
         created_at: new Date().toISOString(),
       };
 
-      store.addReverseEngineeringCase(reCase);
-      store.recordAudit({
+      if (!store.addReverseEngineeringCase(reCase)) {
+        res.status(409).json({ error: 'Reverse-engineering case was not committed to durable local storage.' });
+        return;
+      }
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'RE_CASE_COMPLETED',
@@ -1409,7 +1492,7 @@ async function startServer() {
         details: `Completed authorized ${analysisType} RE case "${title}" (ref=${authorizationReference}).`,
       });
 
-      res.status(201).json({ case: reCase });
+      res.status(201).json({ case: reCase, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
@@ -1427,7 +1510,18 @@ async function startServer() {
     }
 
     const out = store.reconcileOfflineMutations(mutations, user);
-    res.json(out);
+    // A batch may contain successfully applied and rejected entries. Surface a
+    // durable-commit failure at HTTP level while preserving every per-item result
+    // so clients can retain and retry only the affected offline queue entries.
+    const persistenceFailed = out.results.some((result) => result.persistence_failed === true);
+    const auditWarning = out.audit_persisted === false
+      ? 'Offline mutations were committed, but the reconciliation summary audit could not be persisted. Do not replay already acknowledged mutations; review the audit warning.'
+      : undefined;
+    res.status(persistenceFailed ? 409 : 200).json({
+      ...out,
+      persistence_failed: persistenceFailed,
+      audit_warning: auditWarning,
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -1482,7 +1576,7 @@ async function startServer() {
       actor,
     });
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ user: out.user });
@@ -1493,7 +1587,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.updateUserGovernance(id, req.body ?? {}, actor);
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ user: out.user });
@@ -1523,8 +1617,14 @@ async function startServer() {
     if (typeof body.architecture_release_channel === 'string' && body.architecture_release_channel.trim()) {
       allowedPatch.architecture_release_channel = body.architecture_release_channel.trim();
     }
-    const updated = store.updatePolicies(allowedPatch, actor);
-    res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
+    try {
+      const updated = store.updatePolicies(allowedPatch, actor);
+      res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Global policy update was blocked.',
+      });
+    }
   });
 
   app.post('/api/owner/sectors', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -1534,30 +1634,42 @@ async function startServer() {
       res.status(400).json({ error: 'Sector code and name are required.' });
       return;
     }
-    const sector = store.createSector(
-      {
-        code,
-        name,
-        description: typeof description === 'string' ? description : '',
-        access_policy: ['owner_only', 'authorized_loves', 'public_read'].includes(access_policy)
-          ? access_policy
-          : 'authorized_loves',
-        governance_notes: typeof governance_notes === 'string' ? governance_notes : '',
-      },
-      actor
-    );
-    res.status(201).json({ sector });
+    try {
+      const sector = store.createSector(
+        {
+          code,
+          name,
+          description: typeof description === 'string' ? description : '',
+          access_policy: ['owner_only', 'authorized_loves', 'public_read'].includes(access_policy)
+            ? access_policy
+            : 'authorized_loves',
+          governance_notes: typeof governance_notes === 'string' ? governance_notes : '',
+        },
+        actor
+      );
+      res.status(201).json({ sector });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Sector creation was not committed to durable storage.',
+      });
+    }
   });
 
   app.patch('/api/owner/sectors/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const updated = store.updateSector(id, req.body ?? {}, actor);
-    if (!updated) {
-      res.status(404).json({ error: 'Sector not found.' });
-      return;
+    try {
+      const updated = store.updateSector(id, req.body ?? {}, actor);
+      if (!updated) {
+        res.status(404).json({ error: 'Sector not found.' });
+        return;
+      }
+      res.json({ sector: updated });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Sector update was blocked.',
+      });
     }
-    res.json({ sector: updated });
   });
 
   app.get('/api/owner/supabase-status', requireAuth, requireOwner, async (_req, res) => {
@@ -1568,7 +1680,15 @@ async function startServer() {
   app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
-    store.recordAudit({
+    if (out.backupFailed || out.persistenceFailed) {
+      res.status(409).json({
+        error: out.error || 'Supabase hydration was blocked by backup or local persistence verification.',
+        backup_failed: out.backupFailed === true,
+        persistence_failed: out.persistenceFailed === true,
+      });
+      return;
+    }
+    const audit = store.recordAuditDurably({
       actor_id: actor.id,
       actor_email: actor.email,
       event_type: 'SUPABASE_SYNC_EXECUTED',
@@ -1580,7 +1700,7 @@ async function startServer() {
         ? 'Completed non-destructive bi-directional Supabase synchronization.'
         : `Supabase sync checked (configured=${out.status.configured}, connected=${out.status.connected}).`,
     });
-    res.json(out);
+    res.json({ ...out, audit_persisted: audit.persisted });
   });
 
   app.post('/api/owner/supabase-verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
@@ -1621,6 +1741,7 @@ async function startServer() {
     }
     res.status(201).json({
       backup: out.backup,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1636,6 +1757,7 @@ async function startServer() {
     res.json({
       ok: out.ok,
       report: out.report,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1654,6 +1776,7 @@ async function startServer() {
     res.json({
       filename: out.filename,
       bundle: out.bundle,
+      audit_persisted: out.audit_persisted === true,
       status: store.getBackupStatusSnapshot(),
     });
   });
@@ -1689,6 +1812,7 @@ async function startServer() {
         res.status(out.busy ? 429 : 400).json({
           error: out.error || 'Encrypted backup decryption or validation failed.',
           verification: out.verification || null,
+          audit_persisted: out.audit_persisted === true,
           status: store.getBackupStatusSnapshot(),
         });
         return;
@@ -1696,6 +1820,7 @@ async function startServer() {
       res.json({
         ok: true,
         preview: out.preview,
+        audit_persisted: out.audit_persisted === true,
         status: store.getBackupStatusSnapshot(),
       });
     }
@@ -1715,7 +1840,7 @@ async function startServer() {
       owner,
     });
     if (!out.ok || !out.result) {
-      res.status(400).json({
+      res.status(out.persistenceFailed ? 409 : 400).json({
         error: out.error || 'Encrypted backup restoration failed.',
         status: store.getBackupStatusSnapshot(),
       });
@@ -1798,8 +1923,12 @@ async function startServer() {
       } else if (!payload) {
         const sbIdentity = await verifySupabaseAccessToken(token);
         if (sbIdentity) {
+          const supabaseSessionId = getSupabaseSessionRevocationId(token);
+          const isRevoked =
+            store.isSessionRevoked(supabaseSessionId) ||
+            store.isSessionRevoked(`sb_${sbIdentity.authUserId}`);
           const candidate = store.getUserByEmail(sbIdentity.email);
-          if (candidate && candidate.role !== 'suspended') {
+          if (!isRevoked && candidate && candidate.role !== 'suspended') {
             resolvedUser = candidate;
           }
         }
@@ -1814,8 +1943,9 @@ async function startServer() {
         res.redirect(302, '/download-project');
         return;
       }
+      let securityIncidentPersisted: boolean | null = null;
       if (bearerToken) {
-        store.recordSecurityIncident({
+        const incident = store.recordSecurityIncident({
           category: 'permission_bypass_attempt',
           severity: 'warning',
           actor_id: null,
@@ -1826,8 +1956,12 @@ async function startServer() {
           action_taken: 'blocked_403',
           trackAnomaly: true,
         });
+        securityIncidentPersisted = !incident.persistenceFailed;
       }
-      res.status(401).json({ error: 'Authentication required. Sign in to Recursive Earth.' });
+      res.status(securityIncidentPersisted === false ? 503 : 401).json({
+        error: 'Authentication required. Sign in to Recursive Earth.',
+        security_incident_persisted: securityIncidentPersisted,
+      });
       return;
     }
 
@@ -1846,18 +1980,20 @@ async function startServer() {
       if (outcome.anomalyTriggeredRateLimit) {
         res.status(429).json({
           error: 'Proportionate security rate limit triggered due to repeated unauthorized privileged probes.',
+          security_incident_persisted: !outcome.persistenceFailed,
         });
         return;
       }
-      res.status(403).json({
+      res.status(outcome.persistenceFailed ? 503 : 403).json({
         error: 'Access denied: Verified Original Owner authority is strictly required.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
 
     try {
       const archive = buildRecursiveEarthProjectZip();
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: resolvedUser.id,
         actor_email: resolvedUser.email,
         event_type: 'PROJECT_ARCHIVE_DOWNLOADED',
@@ -1870,6 +2006,7 @@ async function startServer() {
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${archive.filename}"`);
       res.setHeader('X-Archive-File-Count', String(archive.fileCount));
+      res.setHeader('X-Audit-Persisted', String(audit.persisted));
       res.setHeader('X-Archive-Sha256', archive.sha256);
       res.setHeader('Content-Length', String(archive.buffer.length));
       res.status(200).send(archive.buffer);
@@ -1930,8 +2067,11 @@ async function startServer() {
         structured_analysis: analysis,
         created_at: new Date().toISOString(),
       };
-      store.addAfekayeSession(session);
-      store.recordAudit({
+      if (!store.addAfekayeSession(session)) {
+        res.status(409).json({ error: 'AFEKAYE session was not committed to durable local storage.' });
+        return;
+      }
+      const audit = store.recordAuditDurably({
         actor_id: owner.id,
         actor_email: owner.email,
         event_type: 'AFEKAYE_INVESTIGATION',
@@ -1941,7 +2081,7 @@ async function startServer() {
         outcome: 'allowed',
         details: `Owner ran AFEKAYE investigation (${session.sector_focus}, collective=${collectiveAuthorized}, lang=${voiceLang}).`,
       });
-      res.status(201).json({ session });
+      res.status(201).json({ session, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
@@ -1956,15 +2096,19 @@ async function startServer() {
 
   app.patch('/api/owner/ip-protection/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const updated = store.updateAntiRePolicy(req.body ?? {}, owner);
-    res.json({ policy: updated });
+    const out = store.updateAntiRePolicy(req.body ?? {}, owner);
+    if (!out.ok || !out.policy) {
+      res.status(409).json({ error: out.error || 'Anti-RE policy update was not committed.' });
+      return;
+    }
+    res.json({ policy: out.policy });
   });
 
   app.post('/api/owner/ip-protection/isolations/:key/clear', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const key = Array.isArray(req.params.key) ? req.params.key[0] : req.params.key;
-    const ok = store.clearActorIsolation(decodeURIComponent(key), owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.clearActorIsolation(decodeURIComponent(key), owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   app.post('/api/owner/ip-protection/exceptions', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -1983,14 +2127,14 @@ async function startServer() {
       },
       owner
     );
-    res.status(out.ok ? 201 : 400).json(out);
+    res.status(out.ok ? 201 : out.persistenceFailed ? 409 : 400).json(out);
   });
 
   app.delete('/api/owner/ip-protection/exceptions/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const ok = store.revokeIpException(id, owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.revokeIpException(id, owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   app.post('/api/owner/ip-protection/run-tests', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2159,16 +2303,24 @@ async function startServer() {
     const scope: BalanceEvaluationScope = validScopes.includes(body.evaluation_scope)
       ? body.evaluation_scope
       : 'ecosystem';
-    const report = store.createBalanceComparison(
-      {
-        title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
-        topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
-        evaluation_scope: scope,
-        target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
-      },
-      user
-    );
-    res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    try {
+      const report = store.createBalanceComparison(
+        {
+          title: typeof body.title === 'string' ? body.title : 'Dual-Ecosystem Comparison',
+          topic: typeof body.topic === 'string' ? body.topic : 'Constructive vs. Adversarial Outcomes',
+          evaluation_scope: scope,
+          target_ref: typeof body.target_ref === 'string' ? body.target_ref : undefined,
+        },
+        user
+      );
+      res.status(201).json({ report, recoin_state: store.getRecoinState() });
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({
+        error: failure.message || 'BALANCE evaluation could not be completed.',
+        committed: false,
+      });
+    }
   });
 
   app.patch('/api/owner/ecosystems/:face', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
@@ -2180,7 +2332,7 @@ async function startServer() {
     }
     const out = store.updateEcosystemConfig(rawFace, req.body ?? {}, owner);
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ config: out.config });
@@ -2200,7 +2352,7 @@ async function startServer() {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
       const out = store.createEcosystemCheckpoint(rawFace, label, owner);
       if (!out.ok) {
-        res.status(400).json({ error: out.error });
+        res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
         return;
       }
       res.status(201).json({ checkpoint: out.checkpoint });
@@ -2222,8 +2374,9 @@ async function startServer() {
         confirm_phrase: confirmPhrase,
       });
       if (!out.ok) {
-        res.status(out.status_code || 409).json({
+        res.status(out.persistenceFailed ? 409 : out.status_code || 409).json({
           error: out.error,
+          persistence_failed: out.persistenceFailed === true,
           conflict_report: out.conflict_report || null,
         });
         return;
@@ -2255,7 +2408,7 @@ async function startServer() {
     }
     const out = store.updateCreationLifecycle(sourceId, action, owner);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true, entries: store.listCreationRegistry(owner) });
@@ -2275,8 +2428,14 @@ async function startServer() {
 
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
-    const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
-    res.json({ policy, recoin_state: store.getRecoinState() });
+    try {
+      const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+      res.json({ policy, recoin_state: store.getRecoinState() });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'RECOIN policy update was blocked.',
+      });
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -2297,7 +2456,7 @@ async function startServer() {
   app.post('/api/will/ask', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
     if (!store.hasWillAccess(user)) {
-      store.recordAudit({
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'WILL_ACCESS_DENIED',
@@ -2310,6 +2469,7 @@ async function startServer() {
       res.status(403).json({
         error:
           'WILL Intelligence access denied: explicit Owner authorization is required. Standard love role never auto-elevates privileges.',
+        audit_persisted: audit.persisted,
       });
       return;
     }
@@ -2348,8 +2508,11 @@ async function startServer() {
         safety_boundaries_applied: result.safety_boundaries_applied,
         created_at: new Date().toISOString(),
       };
-      store.addWillSession(session);
-      store.recordAudit({
+      if (!store.addWillSession(session)) {
+        res.status(409).json({ error: 'WILL session was not committed to durable local storage.' });
+        return;
+      }
+      const audit = store.recordAuditDurably({
         actor_id: user.id,
         actor_email: user.email,
         event_type: 'WILL_QUERY_EXECUTED',
@@ -2359,7 +2522,7 @@ async function startServer() {
         outcome: 'allowed',
         details: `WILL answered bounded guidance request (${contextScope}) without elevating privileges.`,
       });
-      res.status(201).json({ session });
+      res.status(201).json({ session, audit_persisted: audit.persisted });
     } catch (err) {
       res.status(502).json({ error: getSafeErrorMessage(err) });
     }
@@ -2405,7 +2568,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ module: out.module });
@@ -2421,7 +2584,7 @@ async function startServer() {
       : 'completed';
     const out = store.recordGamePlay(id, score, turns, outcome, user);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ session: out.session, module: out.module });
@@ -2438,7 +2601,7 @@ async function startServer() {
       : undefined;
     const out = store.updateGameModuleGovernance(id, { status, access_policy }, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'Game module not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ module: out.module });
@@ -2487,7 +2650,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ profile: out.profile });
@@ -2501,7 +2664,7 @@ async function startServer() {
       : 'revoked';
     const out = store.updateOsProfileStatus(id, status, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'OS profile not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ profile: out.profile });
@@ -2538,7 +2701,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ community: out.community });
@@ -2555,7 +2718,7 @@ async function startServer() {
       body.scope === 'governed_external_notice' ? 'governed_external_notice' : 'internal_network';
     const out = store.postSocialMessage(body.community_id, body.content, scope, user);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ message: out.message });
@@ -2567,7 +2730,7 @@ async function startServer() {
     const moderated = req.body?.moderated === true;
     const out = store.moderateSocialMessage(id, moderated, owner);
     if (!out.ok) {
-      res.status(404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error === 'Message not found.' ? 404 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true });
@@ -2602,7 +2765,7 @@ async function startServer() {
     const notes = typeof req.body?.notes === 'string' ? req.body.notes : '';
     const out = store.declareLaunchStatus(nextStatus, notes, owner);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.json(out);
@@ -2633,7 +2796,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
@@ -2653,7 +2816,7 @@ async function startServer() {
     const status = validStatuses.includes(req.body?.status) ? req.body.status : 'paused_by_sunset';
     const out = store.updateSponsorshipStatus(id, status, owner);
     if (!out.ok) {
-      res.status(out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : out.error?.includes('Sunset') ? 403 : 404).json({ error: out.error });
       return;
     }
     res.json({ record: out.record });
@@ -2693,7 +2856,9 @@ async function startServer() {
     const stage: CreationLifecycleStage = validStages.includes(body.lifecycle_stage)
       ? body.lifecycle_stage
       : 'concept';
-    const record = store.createUcreRecord(
+    let record: UcreCreationDna;
+    try {
+      record = store.createUcreRecord(
       {
         creation_title: body.creation_title,
         creation_type: typeof body.creation_type === 'string' ? body.creation_type : 'ecosystem_blueprint',
@@ -2720,7 +2885,12 @@ async function startServer() {
         physical_validation_required: body.physical_validation_required === true,
       },
       user
-    );
+      );
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      return;
+    }
     res.status(201).json({ record });
   });
 
@@ -2747,7 +2917,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ challenge: out.challenge, economy: store.getEconomyOverview(user) });
@@ -2796,7 +2966,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ ...out, economy: store.getEconomyOverview(user) });
@@ -2823,7 +2993,9 @@ async function startServer() {
     const assetKind: UniversalValueRegistryItem['asset_kind'] = validKinds.includes(body.asset_kind)
       ? body.asset_kind
       : 'creation';
-    const item = store.registerValueAsset(
+    let item: UniversalValueRegistryItem;
+    try {
+      item = store.registerValueAsset(
       {
         title: body.title,
         asset_kind: assetKind,
@@ -2836,7 +3008,12 @@ async function startServer() {
         ucre_id: typeof body.ucre_id === 'string' ? body.ucre_id : null,
       },
       user
-    );
+      );
+    } catch (error) {
+      const failure = error as Error & { persistenceFailed?: boolean };
+      res.status(failure.persistenceFailed ? 409 : 500).json({ error: failure.message });
+      return;
+    }
     res.status(201).json({ item, economy: store.getEconomyOverview(user) });
   });
 
@@ -2860,7 +3037,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.json({ ok: true, economy: store.getEconomyOverview(user) });
@@ -2935,6 +3112,10 @@ async function startServer() {
       },
       user
     );
+    if (!out.ok) {
+      res.status(out.persistenceFailed ? 409 : 403).json({ error: out.error });
+      return;
+    }
     res.status(201).json(out);
   });
 
@@ -2959,7 +3140,7 @@ async function startServer() {
     const out = store.advanceAtomicLifecycle(id, nextStage, user);
     if (!out.ok) {
       res
-        .status(out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
+        .status(out.persistenceFailed ? 409 : out.error?.includes('Owner') ? 403 : out.error?.includes('not found') ? 404 : 400)
         .json({ error: out.error });
       return;
     }
@@ -2984,7 +3165,7 @@ async function startServer() {
       user
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ record: out.record });
@@ -3008,7 +3189,7 @@ async function startServer() {
       owner
     );
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.persistenceFailed ? 409 : 400).json({ error: out.error });
       return;
     }
     res.status(201).json({ passkey: out.passkey });
@@ -3017,8 +3198,8 @@ async function startServer() {
   app.delete('/api/owner/passkeys/:id', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const ok = store.removeOwnerPasskeyMeta(id, owner);
-    res.status(ok ? 200 : 404).json({ ok });
+    const out = store.removeOwnerPasskeyMeta(id, owner);
+    res.status(out.ok ? 200 : out.notFound ? 404 : 409).json(out);
   });
 
   // Unmatched API 404 Handler + Enumeration Detection (Runs BEFORE Vite/Static SPA fallback)
@@ -3038,10 +3219,14 @@ async function startServer() {
     if (outcome.anomalyTriggeredRateLimit) {
       res.status(429).json({
         error: 'Suspicious API enumeration detected; proportionate temporary throttle applied.',
+        security_incident_persisted: !outcome.persistenceFailed,
       });
       return;
     }
-    res.status(404).json({ error: 'Requested API endpoint does not exist.' });
+    res.status(outcome.persistenceFailed ? 503 : 404).json({
+      error: 'Requested API endpoint does not exist.',
+      security_incident_persisted: !outcome.persistenceFailed,
+    });
   });
 
   // ---------------------------------------------------------------------------

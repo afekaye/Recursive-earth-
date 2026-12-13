@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
+import { getSupabaseSessionRevocationId } from './server/security.ts';
 
 // Isolate module-level singleton store completely inside os.tmpdir() BEFORE importing store.ts
 const singletonSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-ws12-singleton-'));
@@ -36,38 +38,59 @@ test('WS-1: protected specifications are never placed in public static serving',
   assert.equal(fs.existsSync(publicSpecsDir), false, 'public/assets/aistudio must not exist');
 });
 
+function assertGitDoesNotTrack(relativePath: string): void {
+  assert.throws(
+    () => execFileSync('git', ['ls-files', '--error-unmatch', '--', relativePath], {
+      cwd: PROJECT_ROOT,
+      stdio: 'ignore',
+    }),
+    `Sensitive local asset must not be tracked by Git: ${relativePath}`
+  );
+}
+
 const protectedSpecsDir = path.join(PROJECT_ROOT, 'backups', 'protected-specs', 'aistudio');
-test(
-  'WS-1: protected specifications remain intact in the local protected backup',
-  { skip: !fs.existsSync(protectedSpecsDir) ? 'Local protected specification backups are intentionally not stored in GitHub CI.' : false },
-  () => {
-    const spec1 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_4_47PM_604b5e9f');
-    const spec2 = path.join(protectedSpecsDir, 'Paste_November_30__2026_-_5_14PM_0d6579b3');
-    assert.equal(fs.existsSync(spec1), true);
-    assert.equal(fs.existsSync(spec2), true);
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec1)),
-      '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b'
-    );
-    assert.equal(
-      sha256Hex(fs.readFileSync(spec2)),
-      '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc'
-    );
+test('WS-1: protected specification backups retain their integrity without entering Git', () => {
+  const specNames = [
+    'Paste_November_30__2026_-_4_47PM_604b5e9f',
+    'Paste_November_30__2026_-_5_14PM_0d6579b3',
+  ];
+  const expectedHashes = [
+    '604b5e9f92b2882578ece5af3caa51279edcafd4e0d25bd30cbadbcc691eea5b',
+    '0d6579b3708496430153d824ee5dd59ff598999681f443cf632b53e4752310bc',
+  ];
+
+  for (let i = 0; i < specNames.length; i++) {
+    const relativePath = path.posix.join('backups', 'protected-specs', 'aistudio', specNames[i]);
+    const absolutePath = path.join(PROJECT_ROOT, ...relativePath.split('/'));
+    if (fs.existsSync(absolutePath)) {
+      assert.equal(
+        sha256Hex(fs.readFileSync(absolutePath)),
+        expectedHashes[i],
+        `Local protected specification has changed unexpectedly: ${relativePath}`
+      );
+    } else {
+      // CI intentionally has no copy of the private local backup. Verify that the
+      // expected asset is not tracked rather than silently skipping the test.
+      assertGitDoesNotTrack(relativePath);
+    }
   }
-);
+});
 
 const protectedKeystorePath = path.join(PROJECT_ROOT, 'debug.keystore');
-test(
-  'WS-1: local debug.keystore remains protected in place',
-  { skip: !fs.existsSync(protectedKeystorePath) ? 'Local signing keystore is intentionally not stored in GitHub CI.' : false },
-  () => {
-    assert.equal(fs.existsSync(protectedKeystorePath), true);
+test('WS-1: local debug.keystore retains its expected hash and is never tracked', () => {
+  const relativePath = 'debug.keystore';
+  if (fs.existsSync(protectedKeystorePath)) {
     assert.equal(
       sha256Hex(fs.readFileSync(protectedKeystorePath)),
-      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e'
+      'c2c304e9459def3617fe5303bbef168a3a695745cbae655c771e71292102061e',
+      'Local signing keystore must remain byte-for-byte intact'
     );
+  } else {
+    // The signing key is intentionally supplied only to the owner's local
+    // environment; CI verifies that no copy is committed to the repository.
+    assertGitDoesNotTrack(relativePath);
   }
-);
+});
 
 test('WS-1: project ZIP archive excludes keystores, specs, state, backups, and secret env files', () => {
   const archive = buildRecursiveEarthProjectZip(PROJECT_ROOT);
@@ -386,6 +409,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1',
+          actor_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -406,11 +430,12 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1-replay',
+          actor_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay',
         },
@@ -419,29 +444,61 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     );
     assert.equal(replay.results[0].status, 'already_applied_idempotent');
 
+    const alteredPayloadReplay = store.reconcileOfflineMutations(
+      [{
+        id: 'mut-1-altered', actor_id: owner.id, transaction_id: txId,
+        base_revision: startRev, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Different payload under reused transaction ID' },
+        created_at: new Date().toISOString(), label: 'Altered replay',
+      }],
+      owner
+    );
+    assert.equal(alteredPayloadReplay.results[0].status, 'conflict_review', 'reused transaction ID with a different payload must not be treated as an idempotent replay');
+
+    const internals = store as unknown as {
+      state: { processed_tx_ids: string[]; offline_tx_receipts: Record<string, { request_fingerprint: string }> };
+      persistToDisk: () => boolean;
+    };
+    internals.state.processed_tx_ids = Array.from({ length: 2000 }, (_, index) => `legacy-window-${index}`);
+    assert.ok(internals.state.offline_tx_receipts[txId]?.request_fingerprint);
+    assert.equal(internals.persistToDisk(), true, 'evicted hot-window state and durable receipt must persist');
+
     const reloadedStore = new RecursiveEarthStore({ dataFile, backupRoot });
     const replayAfterRestart = reloadedStore.reconcileOfflineMutations(
       [
         {
           id: 'mut-1-restart',
+          actor_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
           method: 'POST',
-          payload: { name: 'Offline Resilient Node' },
+          payload: { name: 'Offline Resilient Node', purpose: 'Test offline sync', ecosystem_face: 'positive' },
           created_at: new Date().toISOString(),
           label: 'Replay after restart',
         },
       ],
       owner
     );
-    assert.equal(replayAfterRestart.results[0].status, 'already_applied_idempotent');
+    assert.equal(replayAfterRestart.results[0].status, 'already_applied_idempotent', 'durable receipt must survive restart and legacy-window eviction');
+
+    const alteredAfterRestart = reloadedStore.reconcileOfflineMutations(
+      [{
+        id: 'mut-1-altered-restart', actor_id: owner.id, transaction_id: txId,
+        base_revision: startRev, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Altered after restart' },
+        created_at: new Date().toISOString(), label: 'Altered after restart',
+      }],
+      owner
+    );
+    assert.equal(alteredAfterRestart.results[0].status, 'conflict_review', 'durable receipt must reject a changed request after restart');
 
     // Stale base_revision returns conflict_review
     const conflictOut = reloadedStore.reconcileOfflineMutations(
       [
         {
           id: 'mut-stale',
+          actor_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -462,6 +519,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-blocked',
+          actor_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: reloadedStore.getCurrentDescendantSyncRevision(),
           endpoint: '/api/descendants',
@@ -475,6 +533,89 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     );
     assert.equal(blockedOut.results[0].status, 'error');
     assert.equal(reloadedStore.listDescendantsForUser(owner).length, countBeforeError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.3: duplicate transaction IDs in one batch are rejected before any colliding mutation applies', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-tx-collision-');
+  try {
+    const startRevision = store.getCurrentDescendantSyncRevision();
+    const beforeCount = store.listDescendantsForUser(owner).length;
+    const transactionId = `tx-collision-${crypto.randomUUID()}`;
+    const results = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-collision-a', actor_id: owner.id, transaction_id: transactionId,
+          base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+          payload: { name: 'Collision Candidate A', purpose: 'Must not be applied.' },
+          created_at: new Date().toISOString(), label: 'Collision A',
+        },
+        {
+          id: 'mut-collision-b', actor_id: owner.id, transaction_id: transactionId,
+          base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+          payload: { name: 'Collision Candidate B', purpose: 'Must not be applied.' },
+          created_at: new Date().toISOString(), label: 'Collision B',
+        },
+      ],
+      owner
+    );
+
+    assert.equal(results.results.length, 2);
+    assert.deepEqual(results.results.map((item) => item.status), ['conflict_review', 'conflict_review']);
+    assert.ok(results.results.every((item) => item.message.includes('Duplicate transaction_id')));
+    assert.equal(store.listDescendantsForUser(owner).length, beforeCount, 'neither colliding payload may create a descendant');
+    assert.equal(store.getCurrentDescendantSyncRevision(), startRevision, 'collision rejection must not advance the sync revision');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WS-2.3: final reconciliation audit failure is surfaced without undoing committed mutations', () => {
+  const { dir, dataFile, backupRoot, store, owner } = createIsolatedStore('re-ws2-offline-audit-');
+  try {
+    const startRevision = store.getCurrentDescendantSyncRevision();
+    const transactionId = `tx-audit-warning-${crypto.randomUUID()}`;
+    const internals = store as unknown as {
+      state: { audit_logs: Array<{ event_type: string }> };
+      persistToDisk: () => boolean;
+    };
+    const originalPersist = internals.persistToDisk.bind(store);
+    internals.persistToDisk = (() => {
+      if (internals.state.audit_logs[0]?.event_type === 'OFFLINE_SYNC_RECONCILED') return false;
+      return originalPersist();
+    }) as typeof internals.persistToDisk;
+
+    const output = store.reconcileOfflineMutations(
+      [{
+        id: 'mut-audit-warning', actor_id: owner.id, transaction_id: transactionId,
+        base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Committed Despite Summary Audit Failure', purpose: 'Verify audit warning semantics.' },
+        created_at: new Date().toISOString(), label: 'Audit warning test',
+      }],
+      owner
+    );
+
+    assert.equal(output.results[0].status, 'applied', 'the independently committed mutation remains applied');
+    assert.equal(output.results[0].persistence_failed, undefined, 'the mutation commit itself succeeded');
+    assert.equal(output.audit_persisted, false, 'the final batch audit failure is reported separately');
+
+    const reloaded = new RecursiveEarthStore({ dataFile, backupRoot });
+    assert.ok(
+      reloaded.listDescendantsForUser(owner).some((item) => item.name === 'Committed Despite Summary Audit Failure'),
+      'the committed descendant must survive reload despite the final summary audit failure'
+    );
+    const replay = reloaded.reconcileOfflineMutations(
+      [{
+        id: 'mut-audit-warning-replay', actor_id: owner.id, transaction_id: transactionId,
+        base_revision: startRevision, endpoint: '/api/descendants', method: 'POST',
+        payload: { name: 'Committed Despite Summary Audit Failure', purpose: 'Verify audit warning semantics.' },
+        created_at: new Date().toISOString(), label: 'Exact replay',
+      }],
+      owner
+    );
+    assert.equal(replay.results[0].status, 'already_applied_idempotent', 'the durable receipt prevents unsafe replay');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -512,6 +653,7 @@ test('WS-2.3: offline queued descendant evolution is replayed through the server
       [
         {
           id: 'mut-offline-evolve',
+          actor_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: baseRevision,
           endpoint: `/api/descendants/${created.descendant!.id}/evolve`,
@@ -565,6 +707,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
       [
         {
           id: 'mut-offline-batch-1',
+          actor_id: owner.id,
           transaction_id: 'tx-offline-batch-1',
           base_revision: baseRevision,
           endpoint,
@@ -575,6 +718,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
         },
         {
           id: 'mut-offline-batch-2',
+          actor_id: owner.id,
           transaction_id: 'tx-offline-batch-2',
           base_revision: baseRevision,
           endpoint,
@@ -735,7 +879,9 @@ test('Stage 1A-2: encrypted restore rollback restores exact original files and v
   assert.match(restore, /if \(rollbackVerified\)[\s\S]*?this\.persistenceBlockedOnCorruption = previousBlockedFlag/);
   assert.doesNotMatch(restore, /persistToDisk\(previousState/);
   assert.match(restore, /BACKUP_RESTORE_APPROVED/);
-  assert.match(restore, /previousState\.audit_logs = JSON\.parse/);
+  assert.match(restore, /restoreAuditHistory = JSON\.parse/);
+  assert.match(restore, /const persistenceDiagnostics = \(this\.state\.audit_logs \|\| \[\]\)\.filter/);
+  assert.doesNotMatch(restore, /syncAuditLogToSupabase\(failAudit\)/);
 });
 
 
@@ -779,16 +925,23 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
     type PersistHook = (
       targetState?: unknown,
       options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
-    ) => void;
-    const internalStore = store as unknown as { persistToDisk: PersistHook };
+    ) => boolean;
+    const internalStore = store as unknown as {
+      persistToDisk: PersistHook;
+      createPreOperationBackup: (...args: unknown[]) => unknown;
+    };
+    // Isolate the primary-write/last-good rollback phase from mandatory pre-operation
+    // backup creation and its audit commit, which have separate failure-injection coverage.
+    internalStore.createPreOperationBackup = () => ({ id: 'at-restore-rollback-pre-backup' });
     const originalPersistToDisk = internalStore.persistToDisk;
     let injectedFailure = false;
     internalStore.persistToDisk = function (targetState, options) {
-      originalPersistToDisk.call(store, targetState, options);
+      const persisted = originalPersistToDisk.call(store, targetState, options);
       if (options?.skipLastGood && !injectedFailure) {
         injectedFailure = true;
         throw new Error('Injected failure after primary write and before .last-good promotion.');
       }
+      return persisted;
     };
 
     const restored = store.confirmEncryptedBackupRestore({
@@ -800,6 +953,7 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
 
     assert.equal(injectedFailure, true, 'failure must be injected after the primary candidate is written');
     assert.equal(restored.ok, false, 'restore must report failure when the post-primary commit phase fails');
+    assert.equal(restored.persistenceFailed, true, 'restore must distinguish durable-write conflicts from invalid input');
     assert.equal(fs.readFileSync(dataFile, 'utf8'), originalPrimary, 'primary bytes must be restored exactly');
     assert.equal(fs.readFileSync(lastGoodFile, 'utf8'), originalLastGood, '.last-good bytes must be restored exactly');
     assert.ok(
@@ -814,4 +968,16 @@ test('Stage 1A-2: injected last-good promotion failure restores exact pre-restor
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('WS-3: Supabase session revocation identifiers are stable, token-specific, and non-reversible', () => {
+  const firstToken = 'verified-supabase-access-token-A';
+  const sameToken = 'verified-supabase-access-token-A';
+  const nextToken = 'verified-supabase-access-token-B';
+  const firstId = getSupabaseSessionRevocationId(firstToken);
+
+  assert.equal(firstId, getSupabaseSessionRevocationId(sameToken));
+  assert.notEqual(firstId, getSupabaseSessionRevocationId(nextToken));
+  assert.match(firstId, /^sb_token_[a-f0-9]{64}$/);
+  assert.equal(firstId.includes(firstToken), false, 'revocation identifier must not expose bearer token material');
 });

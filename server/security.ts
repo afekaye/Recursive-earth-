@@ -29,6 +29,14 @@ export function verifySecret(plain: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, originalBuf);
 }
 
+/**
+ * Stable, token-specific local revocation key for verified Supabase access JWTs.
+ * Store only the digest-derived identifier; never persist the bearer token itself.
+ */
+export function getSupabaseSessionRevocationId(accessToken: string): string {
+  return `sb_token_${crypto.createHash('sha256').update(accessToken).digest('hex')}`;
+}
+
 export interface SessionTokenPayload {
   uid: string;
   email: string;

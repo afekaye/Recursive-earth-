@@ -377,6 +377,8 @@ export type SyncStatusState =
 
 export interface OfflineMutation {
   id: string;
+  /** Authenticated account that originally authored this queued mutation. */
+  actor_id: string;
   transaction_id?: string;
   base_revision?: number;
   retry_count?: number;
@@ -488,10 +490,12 @@ export interface ConnectionEvaluationResult {
     | 'blocked_by_user_permission'
     | 'blocked_by_ssrf_guard'
     | 'blocked_by_channel_revocation'
-    | 'blocked_by_expiration_or_quota';
+    | 'blocked_by_expiration_or_quota'
+    | 'blocked_by_persistence';
   reasons: string[];
   enforced_controls: string[];
   evaluated_at: string;
+  persistenceFailed?: boolean;
 }
 
 export interface DescendantRuntimeLaunch {

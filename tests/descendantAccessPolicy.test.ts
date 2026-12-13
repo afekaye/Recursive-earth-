@@ -1,4 +1,5 @@
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -204,6 +205,324 @@ test('non-Owner descendant creation requires visibility of the target sector', (
 });
 
 
+
+test('non-Owner descendant creation requires visibility of the parent before forking', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-parent-visibility-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[]; policies: { allow_new_descendants: boolean } };
+    };
+    assert.ok(internal.state.sectors.length >= 2, 'two seeded sectors are required for isolated parent and target scopes');
+    const hiddenSector = internal.state.sectors[0];
+    const targetSector = internal.state.sectors[1];
+    hiddenSector.status = 'active';
+    hiddenSector.access_policy = 'authorized_loves';
+    hiddenSector.allowed_user_ids = [owner.id];
+    targetSector.status = 'active';
+    targetSector.access_policy = 'authorized_loves';
+    targetSector.allowed_user_ids = [owner.id, steward.id];
+    internal.state.policies.allow_new_descendants = true;
+
+    const parent: DescendantApp = {
+      id: 'hidden-parent-fork-regression',
+      slug: 'hidden-parent-fork-regression',
+      name: 'Hidden Parent Fork Regression',
+      purpose: 'Regression fixture for direct-ID parent visibility enforcement.',
+      owner_id: owner.id,
+      owner_name: owner.display_name,
+      sector_id: hiddenSector.id,
+      parent_descendant_id: null,
+      lineage_path: ['Recursive Earth', 'Hidden Parent'],
+      generation_number: 1,
+      version: '1.0.0',
+      version_history: [],
+      access_policy: 'sector_scoped',
+      permissions: {
+        allow_fork: true,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      export_locked: true,
+      blueprint_spec: { runtime: 'isolated-test', modules: [], security_invariants: [] },
+      created_at: new Date(0).toISOString(),
+      updated_at: new Date(0).toISOString(),
+    };
+    internal.state.descendants.push(parent);
+
+    const params = {
+      name: 'Parent Visibility Child',
+      purpose: 'Verify parent visibility is enforced before lineage derivation.',
+      sector_id: targetSector.id,
+      parent_descendant_id: parent.id,
+      access_policy: 'authorized_loves' as const,
+      permissions: {
+        allow_fork: false,
+        allow_export: false,
+        allow_reverse_engineering: false,
+        allow_commercialization: false,
+        allow_external_share: false,
+      },
+      protected_resources: [],
+      runtime: 'isolated-test',
+      modules: ['ParentVisibilityTest'],
+    };
+
+    const hiddenParentDenied = store.createDescendant(params, steward);
+    assert.equal(hiddenParentDenied.ok, false, 'a direct parent ID must not bypass hidden sector-scoped parent visibility');
+    assert.match(hiddenParentDenied.error || '', /do not have access.*parent/i);
+
+    hiddenSector.allowed_user_ids = [owner.id, steward.id];
+    parent.permissions.allow_fork = false;
+    const forkDisabledDenied = store.createDescendant(params, steward);
+    assert.equal(forkDisabledDenied.ok, false, 'a visible parent must still enforce its explicit fork permission');
+    assert.match(forkDisabledDenied.error || '', /does not permit.*forking/i);
+
+    parent.permissions.allow_fork = true;
+    const visibleForkAllowed = store.createDescendant(params, steward);
+    assert.equal(visibleForkAllowed.ok, true, 'a visible parent that permits forking may be used by an authorized Steward');
+
+    const creatorOwnedOwnerOnlyParent = {
+      ...parent,
+      id: 'creator-owned-owner-only-parent',
+      slug: 'creator-owned-owner-only-parent',
+      name: 'Creator-Owned Owner-Only Parent',
+      owner_id: steward.id,
+      owner_name: steward.display_name,
+      sector_id: targetSector.id,
+      access_policy: 'owner_only' as const,
+      permissions: { ...parent.permissions, allow_fork: true },
+    };
+    internal.state.descendants.push(creatorOwnedOwnerOnlyParent);
+    const ownerOnlyCreatorForkDenied = store.createDescendant(
+      { ...params, parent_descendant_id: creatorOwnedOwnerOnlyParent.id },
+      steward
+    );
+    assert.equal(
+      ownerOnlyCreatorForkDenied.ok,
+      false,
+      'a creator must not fork its own Owner-only parent by supplying its direct ID'
+    );
+    assert.match(ownerOnlyCreatorForkDenied.error || '', /do not have access.*parent/i);
+
+    hiddenSector.allowed_user_ids = [owner.id];
+    parent.permissions.allow_fork = false;
+    const ownerAuthorityPreserved = store.createDescendant(params, owner);
+    assert.equal(ownerAuthorityPreserved.ok, true, 'Owner authority to derive from a hidden parent must remain intact');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('owner-only descendants remain inaccessible to their non-Owner creator', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-only-creator-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible host sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const ownerOnly = makePersistenceIsolationDescendant(
+      'owner-only-creator-isolation-regression',
+      steward,
+      sector.id
+    );
+    ownerOnly.access_policy = 'owner_only';
+    internal.state.descendants.push(ownerOnly);
+
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === ownerOnly.id),
+      false,
+      'the self-owned shortcut must not expose an Owner-only descendant to its creator'
+    );
+    assert.equal(
+      store.launchDescendantContained(ownerOnly.id, steward).ok,
+      false,
+      'a non-Owner creator must not launch an Owner-only descendant by direct ID'
+    );
+    assert.equal(
+      store.listDescendantsForUser(owner).some((item) => item.id === ownerOnly.id),
+      true,
+      'the Original Owner must retain visibility of the Owner-only descendant'
+    );
+    assert.equal(
+      store.launchDescendantContained(ownerOnly.id, owner).ok,
+      true,
+      'the Original Owner must retain contained-launch authority'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sector-scoped descendant creators lose direct-ID mutation access when sector visibility is revoked', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-sector-scoped-mutation-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const descendant = makePersistenceIsolationDescendant(
+      'sector-scoped-creator-mutation-isolation',
+      steward,
+      sector.id
+    );
+    descendant.access_policy = 'sector_scoped';
+    internal.state.descendants.push(descendant);
+
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      true,
+      'the creator may mutate the descendant while its sector remains visible'
+    );
+
+    sector.allowed_user_ids = [owner.id];
+    assert.equal(
+      store.listDescendantsForUser(steward).some((item) => item.id === descendant.id),
+      false,
+      'revoking sector visibility must remove the descendant from the creator’s visible set'
+    );
+
+    const deniedEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Attempt after sector access revocation.' },
+      steward
+    );
+    assert.equal(deniedEvolution.ok, false, 'direct-ID evolution must not bypass revoked sector visibility');
+    assert.equal(descendant.version, '1.0.0', 'denied evolution must leave the version unchanged');
+
+    const deniedPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      steward
+    );
+    assert.equal(deniedPolicyChange.ok, false, 'direct-ID policy edits must not bypass revoked sector visibility');
+    assert.equal(descendant.access_policy, 'sector_scoped', 'denied policy edit must preserve the sector-scoped policy');
+
+    const ownerEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Original Owner authority remains intact.' },
+      owner
+    );
+    assert.equal(ownerEvolution.ok, true, 'Original Owner must retain evolution authority over hidden descendants');
+    const ownerPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      owner
+    );
+    assert.equal(ownerPolicyChange.ok, true, 'Original Owner must retain policy authority over hidden descendants');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('owner-only descendants cannot be evolved or have policy changed by their non-Owner creator', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-owner-only-mutations-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const sector = internal.state.sectors.find((item) =>
+      item.status !== 'archived' && item.access_policy !== 'owner_only'
+    );
+    assert.ok(sector, 'a non-Owner-visible host sector must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id, steward.id];
+
+    const descendant = makePersistenceIsolationDescendant(
+      'owner-only-mutation-isolation-regression',
+      steward,
+      sector.id
+    );
+    descendant.access_policy = 'owner_only';
+    internal.state.descendants.push(descendant);
+
+    const deniedEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Unauthorized owner-only mutation attempt.' },
+      steward
+    );
+    assert.equal(deniedEvolution.ok, false, 'creator must not evolve an Owner-only descendant by direct ID');
+    assert.equal(descendant.version, '1.0.0', 'denied evolution must not change the version');
+
+    const deniedPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      steward
+    );
+    assert.equal(deniedPolicyChange.ok, false, 'creator must not lift Owner-only policy by direct ID');
+    assert.equal(descendant.access_policy, 'owner_only', 'denied policy update must preserve Owner-only restriction');
+
+    const ownerEvolution = store.evolveDescendantVersion(
+      descendant.id,
+      { new_version: '2.0.0', changelog: 'Owner-authorized version release.' },
+      owner
+    );
+    assert.equal(ownerEvolution.ok, true, 'Original Owner must retain version-evolution authority');
+
+    const ownerPolicyChange = store.updateDescendantPolicy(
+      descendant.id,
+      { access_policy: 'authorized_loves' },
+      owner
+    );
+    assert.equal(ownerPolicyChange.ok, true, 'Original Owner must retain policy-management authority');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('governed connection probes enforce user, sector, descendant, and action allowlists', () => {
   const root = mkdtempSync(join(tmpdir(), 'recursive-earth-channel-scope-'));
   try {
@@ -360,6 +679,360 @@ test('governed connection probes enforce user, sector, descendant, and action al
     assert.equal(externalDenied.ok, false);
     assert.equal(externalDenied.channel, undefined);
     assert.ok(externalDenied.evaluation.reasons.some((reason) => reason.includes('External sharing')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+function withPrimaryRenameFailure<T>(
+  dataFile: string,
+  action: () => T
+): { result: T; injected: boolean } {
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath) === dataFile) {
+        injected = true;
+        const error = new Error('Injected descendant persistence failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    return { result: action(), injected };
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+  }
+}
+
+function makePersistenceIsolationDescendant(
+  id: string,
+  owner: { id: string; display_name: string },
+  sectorId: string
+): DescendantApp {
+  return {
+    id,
+    slug: id,
+    name: id,
+    purpose: 'Synthetic descendant persistence-isolation fixture.',
+    owner_id: owner.id,
+    owner_name: owner.display_name,
+    sector_id: sectorId,
+    parent_descendant_id: null,
+    lineage_path: ['Recursive Earth', 'Persistence Isolation'],
+    generation_number: 1,
+    version: '1.0.0',
+    version_history: [],
+    access_policy: 'sector_scoped',
+    permissions: {
+      allow_fork: false,
+      allow_export: false,
+      allow_reverse_engineering: false,
+      allow_commercialization: false,
+      allow_external_share: false,
+    },
+    protected_resources: [],
+    export_locked: true,
+    blueprint_spec: { runtime: 'test', modules: [], security_invariants: [] },
+    created_at: new Date(0).toISOString(),
+    updated_at: new Date(0).toISOString(),
+  };
+}
+
+test('connection gateway denies a hidden descendant used as the target endpoint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-target-'));
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: join(root, 'state.json'),
+      backupRoot: join(root, 'backups'),
+    });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: { sectors: EcosystemSector[]; descendants: DescendantApp[] };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    const visibleSector = internal.state.sectors.find((sector) =>
+      sector.access_policy !== 'owner_only' && sector.status !== 'archived'
+    );
+    assert.ok(ownerOnlySector && visibleSector, 'seeded hidden and visible sector fixtures must exist');
+
+    const hiddenTarget = makePersistenceIsolationDescendant(
+      'hidden-target-gateway-regression',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hiddenTarget);
+
+    const attempt = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: visibleSector.id,
+      target_kind: 'descendant_app',
+      target_id: hiddenTarget.id,
+    }, steward);
+
+    assert.equal(attempt.allowed, false, 'a hidden descendant must not be reachable as a gateway target');
+    assert.equal(attempt.decision, 'blocked_by_descendant_isolation');
+    assert.ok(
+      attempt.reasons.some((reason) => reason.includes('not visible')),
+      'the denial must identify the target descendant visibility boundary'
+    );
+
+    const ownerAttempt = store.evaluateConnectionRequest({
+      direction: 'internal_to_internal',
+      source_kind: 'core_sector',
+      source_id: visibleSector.id,
+      target_kind: 'descendant_app',
+      target_id: hiddenTarget.id,
+    }, owner);
+    assert.equal(ownerAttempt.allowed, true, 'the Original Owner must retain access to an Owner-only descendant target');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('hidden descendant launch stays denied and reports audit persistence failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-launch-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+        security_incidents: unknown[];
+      };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id];
+    const hidden = makePersistenceIsolationDescendant('hidden-launch-persistence', owner, sector.id);
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const beforeIncidents = structuredClone(internal.state.security_incidents);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.launchDescendantContained(hidden.id, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.equal(attempt.result.ok, false, 'hidden descendant launch must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'launch denial must report failed durable audit');
+    assert.match(attempt.result.error || '', /not available to your account/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(internal.state.security_incidents, beforeIncidents);
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary durable state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good durable state must remain byte-for-byte unchanged');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('hidden descendant bridge stays denied and rolls back incident state when persistence fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-bridge-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+        security_incidents: unknown[];
+      };
+    };
+    const sector = internal.state.sectors[0];
+    assert.ok(sector, 'seeded sector fixture must exist');
+    sector.status = 'active';
+    sector.access_policy = 'authorized_loves';
+    sector.allowed_user_ids = [owner.id];
+    const source = makePersistenceIsolationDescendant('hidden-bridge-source-persistence', owner, sector.id);
+    const target = makePersistenceIsolationDescendant('hidden-bridge-target-persistence', owner, sector.id);
+    internal.state.descendants.push(source, target);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const beforeIncidents = structuredClone(internal.state.security_incidents);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.executeInterDescendantBridgeCall(
+        source.id,
+        target.id,
+        'read_public_status',
+        steward
+      )
+    );
+
+    assert.equal(attempt.injected, true, 'the primary persistence failure must be injected');
+    assert.equal(attempt.result.ok, false, 'bridge invocation involving hidden descendants must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'bridge denial must report failed incident persistence');
+    assert.match(attempt.result.error || '', /not available to your account/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed incident audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(internal.state.security_incidents, beforeIncidents, 'failed security incident must be rolled back from memory');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary durable state must remain byte-for-byte unchanged');
+    assert.deepEqual(fs.readFileSync(`${dataFile}.last-good`), beforeLastGood, 'last-good durable state must remain byte-for-byte unchanged');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-136: unauthorized descendant policy edit stays denied and reports audit persistence failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-policy-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string; resource_id: string | null }>;
+      };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    assert.ok(ownerOnlySector, 'seeded Owner-only sector fixture must exist');
+    const hidden = makePersistenceIsolationDescendant(
+      'hidden-policy-edit-persistence',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.updateDescendantPolicy(hidden.id, { access_policy: 'authorized_loves' }, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'unauthorized edit denial must attempt its durable audit');
+    assert.equal(attempt.result.ok, false, 'hidden descendant policy edit must remain denied');
+    assert.equal(attempt.result.persistenceFailed, true, 'store must expose failed denial-audit persistence');
+    assert.match(attempt.result.error || '', /only the original owner or creator/i);
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must not remain as an uncommitted event'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.equal(hidden.access_policy, 'sector_scoped', 'denied request must not change descendant policy');
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-137: hidden descendant gateway denial reports failed durable audit persistence', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recursive-earth-hidden-gateway-persistence-'));
+  const dataFile = join(root, 'state.json');
+  try {
+    const store = new RecursiveEarthStore({ dataFile, backupRoot: join(root, 'backups') });
+    const users = store.listUsersForOwner();
+    const owner = users.find((user) => user.role === 'owner')!;
+    const steward = users.find((user) => user.role === 'steward')!;
+    assert.ok(owner && steward, 'seeded Owner and Steward fixtures must exist');
+
+    const internal = store as unknown as {
+      state: {
+        sectors: EcosystemSector[];
+        descendants: DescendantApp[];
+        audit_logs: Array<{ event_type: string }>;
+      };
+    };
+    const ownerOnlySector = internal.state.sectors.find((sector) => sector.access_policy === 'owner_only');
+    const visibleSector = internal.state.sectors.find((sector) =>
+      sector.access_policy !== 'owner_only' && sector.status !== 'archived'
+    );
+    assert.ok(ownerOnlySector && visibleSector, 'seeded visible and Owner-only sectors must exist');
+    visibleSector.allowed_user_ids = [...new Set([...visibleSector.allowed_user_ids, steward.id])];
+    const hidden = makePersistenceIsolationDescendant(
+      'hidden-gateway-audit-persistence',
+      owner,
+      ownerOnlySector.id
+    );
+    internal.state.descendants.push(hidden);
+
+    const beforePrimary = fs.readFileSync(dataFile);
+    const beforeLastGood = fs.readFileSync(`${dataFile}.last-good`);
+    const beforeAudit = structuredClone(internal.state.audit_logs);
+    const attempt = withPrimaryRenameFailure(dataFile, () =>
+      store.evaluateConnectionRequest({
+        direction: 'internal_to_internal',
+        source_kind: 'core_sector',
+        source_id: visibleSector.id,
+        target_kind: 'descendant_app',
+        target_id: hidden.id,
+      }, steward)
+    );
+
+    assert.equal(attempt.injected, true, 'hidden-target denial must attempt a durable audit');
+    assert.equal(attempt.result.allowed, false, 'hidden descendant must remain inaccessible');
+    assert.equal(attempt.result.decision, 'blocked_by_descendant_isolation');
+    assert.equal(attempt.result.persistenceFailed, true, 'connection evaluation must expose failed denial-audit persistence');
+    assert.deepEqual(
+      internal.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
+      beforeAudit,
+      'failed denial audit must be rolled back from memory'
+    );
+    assert.ok(
+      internal.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
+      'persistence failure diagnostic must remain visible in memory'
+    );
+    assert.deepEqual(fs.readFileSync(dataFile), beforePrimary, 'primary state must remain byte-for-byte unchanged');
+    assert.deepEqual(
+      fs.readFileSync(`${dataFile}.last-good`),
+      beforeLastGood,
+      'last-good state must remain byte-for-byte unchanged'
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
