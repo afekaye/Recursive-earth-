@@ -783,3 +783,26 @@ PR #194 exact-head workflow `49053696644` on `bbdd24a1b396812004df1bf1906fa991e4
 - Production build.
 
 This remains source/CI qualification, not a deployed-function runtime test. No production Edge Function redeployment occurred. Wildcard CORS remains open pending confirmation of actual app origins and supported clients.
+
+
+## 16. Agent 2 — disposable PostgreSQL migration execution — 13 December 2026
+
+Added a dedicated GitHub Actions workflow `.github/workflows/recoin-resolver-migration.yml` and isolated harness `tests/sql/recoin-resolver-migration.test.sh`. The workflow provisions only an ephemeral PostgreSQL 16 service container inside GitHub Actions; it does not connect to the Recursive Earth Supabase project.
+
+The harness:
+- Creates a minimal disposable `public.identities` table and the exact unique mapping index.
+- Executes the actual resolver migration file.
+- Verifies SECURITY DEFINER and the intended function execution ACL: service_role allowed; anon and authenticated denied.
+- Verifies service_role has no direct SELECT grant on `public.identities`.
+- Executes the resolver as service_role and confirms active mapping returns the canonical internal UUID; inactive and missing mappings return NULL.
+- Replaces the exact unique index with a partial unique index and confirms migration preflight rejects it.
+- Restores the exact required index and confirms the migration is repeatable.
+
+The first harness attempt exposed two test-script defects (a missing shell command-substitution terminator and then a damaged dollar-quote delimiter). Both were corrected; no migration change was made to suppress the failure.
+
+Final exact-head PR #194 commit: `4826d4b9049b36d1c841467f1d75975a89ee6096`.
+- Dedicated PostgreSQL migration workflow `49053960496`: PASS.
+- Main Recursive Earth verification workflow `49053960495`: PASS.
+- The disposable harness emitted: `PASS: resolver migration, ACL boundary, active/inactive/missing mappings, and partial-index rejection`.
+
+This materially qualifies SQL execution, ACLs, resolver behavior and fail-closed mapping semantics on PostgreSQL 16. It is not a clone of the live Supabase project and does not prove the live migration can be applied without a separate preflight/backup/Owner approval. Production resolver remains absent; no live migration or Edge Function deployment occurred.
