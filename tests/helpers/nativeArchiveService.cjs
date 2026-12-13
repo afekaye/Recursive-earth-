@@ -18,22 +18,24 @@ const fs = require('node:fs');
 const MAX_REQUEST_BYTES = 4096;
 const MAX_CONNECTIONS = 32;
 
-async function prepareArchive({ native, rootPath }) {
+async function prepareArchive({ native, rootPath, enableOwnerV2 = false }) {
   const archive = await NativeReceiptArchive.open(native, rootPath);
   let quarantine, journal, capabilityJournal;
   try {
     const rootNames = await archive.root.listAsync();
-    for (const name of ['quarantine', 'journal', 'capability-journal-v2']) {
+    const requiredDirectories = ['quarantine', 'journal'];
+    if (enableOwnerV2) requiredDirectories.push('capability-journal-v2');
+    for (const name of requiredDirectories) {
       if (!rootNames.includes(name)) await archive.root.mkdirAsync(name, 0o700);
     }
     await archive.root.syncAsync();
     quarantine = await archive.root.openChildAsync('quarantine');
     journal = await archive.root.openChildAsync('journal');
-    capabilityJournal = await archive.root.openChildAsync('capability-journal-v2');
+    if (enableOwnerV2) capabilityJournal = await archive.root.openChildAsync('capability-journal-v2');
     await archive.root.assertPrivate();
     await quarantine.assertPrivate();
     await journal.assertPrivate();
-    await capabilityJournal.assertPrivate();
+    if (capabilityJournal) await capabilityJournal.assertPrivate();
     const layout = { archive: archive.root, quarantine, journal };
 
     // Validate the authoritative archive before taking the writer marker.
@@ -183,7 +185,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
   return {
     async start() {
       if (process.getuid() === 0 || process.geteuid() === 0) throw new Error('archive_service_must_not_run_as_root');
-      resources = await prepareArchive({ native, rootPath });
+      resources = await prepareArchive({ native, rootPath, enableOwnerV2: Boolean(ownerV2) });
       if (ownerV2 && !resources.readOnly) {
         const snapshotManager = createArchiveSnapshotV2({ native, rootPath, archiveId: ownerV2.archiveId });
         ownerCapability = createArchiveOwnerCapabilityV2({
