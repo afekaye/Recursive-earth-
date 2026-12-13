@@ -254,7 +254,9 @@ function createArchiveSnapshotV2({ native, rootPath, archiveId, ttlMs = 30000, c
           request.expectedManifestSha256 !== handle.manifestSha256) {
         throw new Error('archive_verify_scope_mismatch');
       }
-      const result = await verifyPinnedSnapshot(handle);
+      let result;
+      try { result = await verifyPinnedSnapshot(handle); }
+      catch (error) { await closeHandle(handle); throw error; }
       return {
         version: 2, operation: 'archive.verify', result: 'verified',
         archiveId: result.archiveId, generation: result.generation,

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { NativeReceiptArchive, publishBytes, withNativeWriterLock } = require('../helpers/nativeReceiptArchive.cjs');
-const { createArchiveSnapshotV2 } = require('../helpers/nativeArchiveSnapshotV2.cjs');
+const { createArchiveSnapshotV2, parseJsonStrict } = require('../helpers/nativeArchiveSnapshotV2.cjs');
 
 const nativePath = process.env.NATIVE_DIRFD_ADDON;
 if (!nativePath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled native capability addon');
@@ -34,6 +34,8 @@ function manager(rootPath, options = {}) {
 }
 
 async function main() {
+  assert.throws(() => parseJsonStrict('{\"version\":2,\"version\":2}', 'invalid_json'), /archive_duplicate_json_key/);
+  assert.throws(() => parseJsonStrict('{\"nested\":{\"x\":1,\"x\":2}}', 'invalid_json'), /archive_duplicate_json_key/);
   // Successful describe/verify reuses the same open manifest and segment descriptors.
   const rootPath = await fixture();
   let service = manager(rootPath);
