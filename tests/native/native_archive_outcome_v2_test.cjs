@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {signStatusAuthorizationV2,readOutcomeLedgerV2,appendOutcomeV2,resolveStatusV2}=require('../helpers/nativeArchiveOutcomeV2.cjs');
+const {signStatusAuthorizationV2,verifyStatusAuthorizationV2,readOutcomeLedgerV2,appendOutcomeV2,resolveStatusV2}=require('../helpers/nativeArchiveOutcomeV2.cjs');
 
 class MemoryDirectory {
   constructor(){this.files=new Map();}
@@ -53,14 +53,36 @@ function authorization(overrides={}) {
 }
 async function main(){
   const dir=new MemoryDirectory();
-  const pending=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  const replayAuthorization=authorization();
+  const nonceLedgerBefore=JSON.stringify(nonceLedger.records);
+  const pending=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  const pendingReplay=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger,outcomeDirectory:dir});
   assert.equal(pending.status,'pending');
+  assert.deepEqual(pendingReplay,pending,'the same signed status authorization is replayable while valid');
+  assert.equal(JSON.stringify(nonceLedger.records),nonceLedgerBefore,'status reads do not consume or mutate nonce records');
+
   const receipt=await appendOutcomeV2({withLock:work=>work(),directory:dir,nonceLedger,consumed,outcome:'verified',verificationReceiptSha256:hash('verification receipt')});
   assert.equal(receipt.outcome,'verified');
-  const verified=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  const verified=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger,outcomeDirectory:dir});
+  const verifiedReplay=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger,outcomeDirectory:dir});
   assert.equal(verified.status,'verified');
   assert.equal(verified.receiptHash,receipt.receiptHash);
-  assert.equal((await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir})).receiptHash,receipt.receiptHash);
+  assert.deepEqual(verifiedReplay,verified,'replayed status reads return the same durable terminal receipt');
+  assert.equal(JSON.stringify(nonceLedger.records),nonceLedgerBefore,'terminal status reads remain read-only');
+
+  const mismatchedLedger={status:'clean',records:[{...consumed,expectedGeneration:consumed.expectedGeneration+1}],async readLedger(){return this;}};
+  const crossLedger=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger:mismatchedLedger,outcomeDirectory:dir});
+  assert.deepEqual(crossLedger,{status:'unresolved',reason:'cross_ledger_binding_mismatch'});
+
+  const expired=signStatusAuthorizationV2({
+    version:2,keyId:'status-key',issuer:expected.issuer,audience:expected.audience,
+    authorizationId:consumed.authorizationId,capabilitySha256:consumed.capabilitySha256,
+    ownerSubject:consumed.ownerSubject,sessionBindingSha256:consumed.sessionBindingSha256,
+    nonce:uuid(),issuedAt:new Date(Date.now()-40000).toISOString(),
+    expiresAt:new Date(Date.now()-10000).toISOString(),operation:'archive.status',archiveId:expected.archiveId
+  },privateKey);
+  assert.throws(()=>verifyStatusAuthorizationV2(expired,publicKeys,expected),/status_authorization_expired_or_invalid_time/);
+
   await assert.rejects(()=>appendOutcomeV2({withLock:work=>work(),directory:dir,nonceLedger,consumed,outcome:'verified',verificationReceiptSha256:hash('second')}),/outcome_already_terminal/);
 
   const interrupted=new MemoryDirectory();
@@ -85,6 +107,6 @@ async function main(){
   assert.throws(()=>require('../helpers/nativeArchiveOutcomeV2.cjs').verifyStatusAuthorizationV2(wrong,publicKeys,expected),/status_authorization_scope_invalid/);
   const badSig={...authorization(),signature:Buffer.alloc(64).toString('base64')};
   assert.throws(()=>require('../helpers/nativeArchiveOutcomeV2.cjs').verifyStatusAuthorizationV2(badSig,publicKeys,expected),/status_authorization_invalid_signature/);
-  process.stdout.write('PASS: outcome ledger pending/verified/failed, repeat status, duplicate terminal, staging crash, tamper and status authorization.\\n');
+  process.stdout.write('PASS: outcome ledger pending/verified/failed, bounded status replay, cross-ledger mismatch, expiry, duplicate terminal, staging crash, tamper and status authorization.\\n');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
