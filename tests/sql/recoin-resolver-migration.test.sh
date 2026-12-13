@@ -28,6 +28,8 @@ DO $$
 DECLARE
   function_oid oid := 'public.resolve_recursive_earth_sync_identity(uuid)'::regprocedure;
   function_is_definer boolean;
+  function_owner oid;
+  function_config text[];
 BEGIN
   IF NOT has_function_privilege('service_role', function_oid, 'EXECUTE') THEN
     RAISE EXCEPTION 'service_role must be able to execute resolver';
@@ -39,9 +41,20 @@ BEGIN
   IF has_table_privilege('service_role', 'public.identities', 'SELECT') THEN
     RAISE EXCEPTION 'service_role must not receive direct identities SELECT';
   END IF;
-  SELECT prosecdef INTO function_is_definer FROM pg_catalog.pg_proc WHERE oid = function_oid;
+  SELECT prosecdef, proowner, proconfig
+    INTO function_is_definer, function_owner, function_config
+    FROM pg_catalog.pg_proc WHERE oid = function_oid;
   IF function_is_definer IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'resolver must be SECURITY DEFINER';
+  END IF;
+  IF function_owner = 'service_role'::regrole THEN
+    RAISE EXCEPTION 'resolver owner must not be the service_role caller';
+  END IF;
+  IF NOT has_table_privilege(function_owner, 'public.identities', 'SELECT') THEN
+    RAISE EXCEPTION 'resolver function owner must be able to read canonical identities';
+  END IF;
+  IF function_config IS NULL OR NOT ('search_path=""' = ANY(function_config)) THEN
+    RAISE EXCEPTION 'resolver must pin an empty search_path';
   END IF;
 END
 $$;
