@@ -330,3 +330,23 @@ Latest verification run **47335347022** on commit **006a96c40e640d9a2d78d3f6ef07
 - Full TypeScript validation and Vite production build: blocked only by the missing original `src/components/desktop/DesktopEnvironment.tsx` import in `src/App.tsx`.
 
 No placeholder was added. The original desktop source recovery blocker remains. The audit branch remains unmerged; no production deploy or Supabase/database mutation was performed.
+
+
+## Current source inventory recheck — 13 December 2026
+
+The previous December 4 entries accurately record the source-recovery state at that time. A new read of the canonical GitHub `main` tree at `a58535c85d0888ca79ce941eb4922bb3d4f6c868` confirms that the four desktop modules are now present:
+
+| File | Current Git blob SHA | Bytes |
+|---|---|---:|
+| `src/components/desktop/DesktopEnvironment.tsx` | `f499883ee8755c40cd608a318b80f74680ae262a` | 74,836 |
+| `src/components/desktop/EcosystemHubApps.tsx` | `8f770e463974d95426ea43d146edb44494a996d0` | 43,328 |
+| `src/components/desktop/DualEcosystemApps.tsx` | `894c5b1ac1915dace9df6687f8a08a8b8c15e413` | 40,104 |
+| `src/components/desktop/SystemApps.tsx` | `e25337addfc722591ef784af9b945224162ca476` | 33,515 |
+
+Exact-head GitHub Actions for main commit `a58535c85d0888ca79ce941eb4922bb3d4f6c868` completed successfully in runs `48782475636` and `48782475674`, including canonical application/server TypeScript validation and the production build. The old missing-`DesktopEnvironment` blocker is therefore historical, not current.
+
+A separate cross-provider source gap remains: the Google AI Studio app lists `server/medicalDomain.ts`, `server/pharmaDomain.ts`, `server/architectureDomain.ts`, and `server/progressRegister.ts`, plus additional medical/pharma types, tests and proposed DDL. These files were not found in GitHub main. The AI Studio editor exposed only partial source excerpts; its ZIP export action was triggered, but the resulting archive bytes/path were not made available to this working environment. Do not mark those files recovered or port partial excerpts.
+
+The AI Studio medical-domain excerpt exposed a likely inverted credential-expiry comparison in `validateClinicianForClinicalOps`; confirm against the complete source and add a regression test before integration. Preserve the explicit simulation-versus-live-care, clinician credential, consent, regulatory, evidence-grading and prescribing boundaries.
+
+This addendum supersedes only the current-status interpretation of the older missing desktop module entries. It does not erase their historical provenance, certify AI Studio-only code, or authorize database changes, clinical operation, deployment, or merge.
