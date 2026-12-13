@@ -144,6 +144,7 @@ async function readCapabilityLedgerV2(directory) {
     catch { return { status: 'invalid_record_json', records }; }
     if (bytes.toString('utf8') !== JSON.stringify(record) + '\n' ||
         !record || typeof record !== 'object' || Array.isArray(record) ||
+        JSON.stringify(orderedObject(record, RECORD_KEYS)) !== JSON.stringify(record) ||
         Object.keys(record).length !== RECORD_KEYS.length ||
         RECORD_KEYS.some(key => !Object.hasOwn(record, key)) ||
         record.version !== 2 || record.sequence !== i + 1 ||
