@@ -85,6 +85,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_archive_snapshot_v2_test.cjs
+      - name: Exercise v2 Owner capability and durable snapshot-bound nonce journal
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: node tests/native/native_archive_owner_capability_v2_test.cjs
       - name: Exercise durable quarantine restoration crash, identity and collision matrix
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
