@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { readSyntheticLinuxProcessIdentity } from "./helpers/syntheticProcessSafeStateCommit.mjs";
 import { commitSyntheticState, inspectSyntheticPair, loadSyntheticState, recoverSyntheticState, seedSyntheticState, withSyntheticCommitLock } from "./helpers/syntheticProcessSafeStateCommit.mjs";
 const helperPath=path.resolve("tests/helpers/syntheticProcessSafeStateCommit.mjs");
 async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),"re-synthetic-state-"));const initial=await seedSyntheticState(root,{count:0});return{root,initial,close:()=>rm(root,{recursive:true,force:true})}}
@@ -90,4 +91,15 @@ test("divergent primary and last-good pair blocks a new commit",async t=>{
   await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:6}),/synthetic_state_invalid_fail_closed/);
   assert.equal((await loadSyntheticState(f.root)).digest,f.initial.digest);
  }finally{await f.close()}
+});
+
+test("boot identity read failure is not misclassified as a dead process",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype identity reader requires Linux");return}
+ const root=await mkdtemp(path.join(os.tmpdir(),"re-proc-fixture-"));
+ try{
+  await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),/ENOENT/);
+  await mkdir(path.join(root,"sys/kernel/random"),{recursive:true});
+  await writeFile(path.join(root,"sys/kernel/random/boot_id"),"12345678-1234-1234-1234-123456789abc");
+  await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),e=>e.code==="ESYNTHETIC_PROCESS_NOT_FOUND");
+ }finally{await rm(root,{recursive:true,force:true})}
 });
