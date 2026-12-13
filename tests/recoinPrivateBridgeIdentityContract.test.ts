@@ -39,8 +39,13 @@ test('canonical identity resolver is service-role-only and fail-closed for inact
 test('RECOIN bridge keeps read and commit RPC calls explicit and request bounds present', () => {
   assert.match(edgeSource, /read_recursive_earth_recoin_snapshot/);
   assert.match(edgeSource, /commit_recursive_earth_recoin_snapshot/);
-  assert.match(edgeSource, /raw\.length > 10_000_000/);
   assert.match(edgeSource, /cache-control": "no-store"/);
+  assert.match(edgeSource, /readBoundedRequestBody\(req, 10_000_000\)/);
+  assert.match(edgeSource, /content-length/);
+  assert.match(edgeSource, /value\.byteLength/);
+  assert.match(edgeSource, /new TextDecoder\("utf-8", \{ fatal: true \}\)/);
+  assert.doesNotMatch(edgeSource, /await req\.text\(\)/);
+  assert.doesNotMatch(edgeSource, /raw\.length > 10_000_000/);
 });
 
 
@@ -57,4 +62,16 @@ test('resolver migration exposes no direct identity-table grants and grants exec
   assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.resolve_recursive_earth_sync_identity\(uuid\)[\s\S]*?TO service_role/);
   assert.match(migration, /SET search_path = ''/);
   assert.doesNotMatch(migration, /GRANT\s+SELECT\s+ON\s+(?:TABLE\s+)?public\.identities/i);
+});
+
+
+test('RECOIN bridge enforces the request limit while streaming bytes before JSON parsing', () => {
+  assert.match(edgeSource, /class RequestTooLargeError/);
+  assert.match(edgeSource, /async function readBoundedRequestBody\(req: Request, maxBytes: number\)/);
+  assert.match(edgeSource, /Number\(declaredLength\) > maxBytes/);
+  assert.match(edgeSource, /const reader = req\.body\.getReader\(\)/);
+  assert.match(edgeSource, /totalBytes \+= value\.byteLength/);
+  assert.match(edgeSource, /if \(totalBytes > maxBytes\)/);
+  assert.match(edgeSource, /await reader\.cancel\(\)/);
+  assert.match(edgeSource, /error instanceof RequestTooLargeError/);
 });
