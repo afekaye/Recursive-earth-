@@ -1178,3 +1178,43 @@ test('AT-137: full receipt outbox backpressures reconciliation without mutating 
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-138: malformed persisted receipt outbox fails closed without resetting or applying mutations', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        receipt_outbox: Record<string, unknown>;
+        offline_tx_receipts: Record<string, unknown>;
+        descendants: Array<{ id: string; name: string }>;
+      };
+    };
+    internals.state.receipt_outbox = null as unknown as Record<string, unknown>;
+    const beforeDescendants = internals.state.descendants.length;
+    const beforeReceipts = Object.keys(internals.state.offline_tx_receipts).length;
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation = {
+      id: 'at-138-invalid-outbox',
+      actor_id: owner.id,
+      transaction_id: 'at-138-invalid-outbox',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: baseRevision,
+      payload: { name: 'AT-138 must not apply', purpose: 'Corrupt outbox state must not be silently reset.' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-138',
+    };
+
+    const result = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(result.results[0].status, 'error');
+    assert.match(result.results[0].message, /outbox state is invalid/i);
+    assert.equal(internals.state.receipt_outbox, null, 'malformed state must remain visible for integrity review');
+    assert.equal(internals.state.descendants.length, beforeDescendants);
+    assert.equal(Object.keys(internals.state.offline_tx_receipts).length, beforeReceipts);
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), baseRevision);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
