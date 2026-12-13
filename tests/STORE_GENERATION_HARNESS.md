@@ -1,48 +1,54 @@
-# Isolated store lock and generation-recovery harness
+# Isolated store lock, generation, receipt-CAS and restore harness
 
-**Status: test-only qualification harness. Not production code.**
+**Status: test-only protocol qualification. Not production code.**
 
-This proposal is independent of RecursiveEarthStore, PR #220 and PR #221. It
-does not import the application store, alter application persistence, or
-activate a production caller.
+This branch is independent of RecursiveEarthStore, PR #220 and PR #221. It does
+not import the application store, alter application persistence, or activate a
+production caller.
 
 ## Run
 
-On Linux or macOS with Node.js and the flock utility installed:
+On Linux with Node.js 22 and the `flock` utility:
 
-    node --test tests/store-generation-harness.test.mjs
+    node --test tests/store-generation-harness.test.mjs tests/store-generation-receipt-restore.test.mjs
 
-The lock test uses the operating system flock utility to prove that two
-independent processes cannot simultaneously own the same lock file, and that
-kernel ownership is released when the owner process is killed. Unsupported
-platforms or missing flock are reported as skipped, not passed.
+The lock tests use independent processes and the kernel flock utility. The
+generation tests use real temporary directories, fsync, atomic rename and
+child-process termination at the commit-marker boundaries.
 
-The epoch test demonstrates rejection of a stale writer token before it can
-publish a generation. This is a protocol-level fencing test; it is not a claim
-that the application has implemented durable writer epochs.
+## Covered protocol behaviours
 
-The three injected crash boundaries are:
-1. Generation durable, before a commit marker is published.
-2. Commit-marker temporary file flushed, before atomic rename/publication.
-3. Commit marker published and directory-flushed, before compatibility mirrors
-   are refreshed.
-
-Recovery selects only the contiguous, digest-verified commit-marker chain.
-Uncommitted generation files and temporary marker files do not become the tip.
+- Exclusive lock ownership, lock release after owner termination and stale
+  writer-epoch rejection (first harness).
+- Crash before marker publication, marker temp fsync before rename, and after
+  durable marker publication before compatibility mirrors.
+- Receipt compare-and-swap against the exact authoritative receipt and outbox
+  entry; changed receipt/outbox conflict without acknowledgement.
+- Exact duplicate acknowledgement is idempotent only when the durable receipt
+  and outbox digests match.
+- Two independent acknowledgers contend for the same OS lock; at most one
+  writes a generation, and the retry is recognized from exact durable evidence.
+- Restore interruption before the marker retains the prior generation;
+  interruption after the marker recovers the restored generation.
+- Pending outbox receipts remain distinct from acknowledged receipt evidence.
+- Corrupt markers, missing committed generations and digest mismatches fail
+  closed; orphan generations and incomplete temporary markers do not become
+  committed state.
 
 ## Qualification limits
 
-- The harness uses flock; Windows support and native cross-platform lock
-  semantics are not qualified.
-- It exercises real temporary directories and child processes, but process
-  termination is not equivalent to physical power loss or storage-controller
-  cache-loss testing.
-- Directory fsync behaviour is exercised on the runner filesystem only.
-- The writer epoch is a test fixture, not a production lease or fencing service.
-- Receipt ledger/outbox compare-and-swap and restore-specific tests are
-  deliberately deferred until this first gate passes.
+- The native lock workflow is Linux-only; Windows and macOS lock semantics are
+  not qualified by this CI job.
+- Process termination is not equivalent to physical power loss or
+  storage-controller cache-loss testing.
+- The receipt CAS and restore scenarios are isolated protocol fixtures. They
+  do not invoke RecursiveEarthStore, its actual receipt ledger, backup manager,
+  production callers, or a production cross-process lease.
+- Directory fsync behaviour is exercised only on the GitHub Actions runner
+  filesystem.
+- The writer epoch is a fixture, not a production fencing service.
 - No changes are made to the application store, backup manager, server startup,
   production callers, Supabase, deployments, permissions, or RECOIN state.
 
-A passing run is evidence only for these harness behaviours on the exact CI
-runner and commit. It does not qualify production integration.
+Passing CI qualifies only these test-harness behaviours on the exact tested
+commit. It does not qualify production integration or power-loss durability.
