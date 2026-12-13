@@ -100,6 +100,6 @@ test("boot identity read failure is not misclassified as a dead process",async t
   await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),/ENOENT/);
   await mkdir(path.join(root,"sys/kernel/random"),{recursive:true});
   await writeFile(path.join(root,"sys/kernel/random/boot_id"),"12345678-1234-1234-1234-123456789abc");
-  await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),e=>e.code==="ESYNTHETIC_PROCESS_NOT_FOUND");
+  await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),(e: unknown)=>e instanceof Error&&(e as NodeJS.ErrnoException).code==="ESYNTHETIC_PROCESS_NOT_FOUND");
  }finally{await rm(root,{recursive:true,force:true})}
 });
