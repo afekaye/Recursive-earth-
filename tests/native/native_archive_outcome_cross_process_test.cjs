@@ -6,9 +6,16 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { appendOutcomeV2, readOutcomeLedgerV2 } = require('../helpers/nativeArchiveOutcomeV2.cjs');
+const { withNativeWriterLock } = require('../helpers/nativeReceiptArchive.cjs');
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const uuid = () => crypto.randomUUID();
+
+async function crashWhileHoldingWriterLock(rootPath) {
+  const native = require(process.env.NATIVE_DIRFD_ADDON);
+  const root = await native.openTrustedAsync(rootPath);
+  await withNativeWriterLock(root, async () => process.kill(process.pid, 'SIGKILL'));
+}
 
 async function worker(rootPath, outcomeName, consumed) {
   const native = require(process.env.NATIVE_DIRFD_ADDON);
@@ -57,6 +64,20 @@ async function main() {
   try { await root.mkdirAsync('outcomes'); await root.syncAsync(); }
   finally { await root.closeAsync(); }
 
+  // Simulate a broker dying while it owns the writer marker. The next
+  // independent process must reclaim only after /proc boot ID + start ticks
+  // prove the recorded lock owner is no longer that process.
+  await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [__filename, 'crash-lock', rootPath], {
+      env: process.env, stdio: ['ignore', 'ignore', 'pipe']
+    });
+    let stderr = ''; child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code, signal) => signal === 'SIGKILL' ? resolve() :
+      reject(new Error('writer_lock_crash_not_observed: ' + code + ' ' + signal + ' ' + stderr)));
+  });
+
   const consumed = Array.from({ length: 8 }, (_, index) => ({
     authorizationId: uuid(), nonce: uuid(), capabilitySha256: hash('capability:' + index),
     ownerSubject: 'cross-process-test-owner', sessionBindingSha256: hash('session:' + index),
@@ -80,6 +101,6 @@ async function main() {
       } finally { await directory.closeAsync(); }
     } finally { await readRoot.closeAsync(); }
   } finally { fs.rmSync(rootPath, { recursive: true, force: true }); }
-  process.stdout.write('PASS: eight independent processes serialize outcome appends under native writer fencing; contiguous hash chain, unique authorizations, no staging artifacts.\n');
+  process.stdout.write('PASS: abandoned writer lock reclaimed only after process-identity proof; eight independent processes serialize outcome appends with contiguous hash chain, unique authorizations and no staging artifacts.\n');
 }
 main().catch(error => { process.stderr.write(String(error.stack || error) + '\n'); process.exitCode = 1; });
