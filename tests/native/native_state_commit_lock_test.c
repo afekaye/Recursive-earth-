@@ -123,8 +123,9 @@ int main(void) {
   test_corrupt_generation_fails_closed(root);
   test_lock_inode_substitution_fails_closed(root);
   test_independent_process_serialization_and_kernel_release(root);
-  char command[512]; snprintf(command,sizeof(command),"rm -rf -- '%s'",root);
-  (void)system(command);
+  int cleanup_dir=open_root(root); assert(cleanup_dir>=0);
+  assert(unlinkat(cleanup_dir,LOCK_NAME,0)==0); close(cleanup_dir);
+  assert(rmdir(root)==0);
   puts("PASS: isolated stable-inode lock, fencing generation, contention, symlink rejection, inode substitution, process serialization and kernel crash release");
   return 0;
 }
