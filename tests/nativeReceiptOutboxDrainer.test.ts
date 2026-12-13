@@ -174,12 +174,28 @@ test("same drainer serializes overlapping drain calls and acknowledges once", as
   assert.equal(archive.appendCalls, 1);
 });
 
-test("drainer rechecks authoritative receipt state before archive append", async () => {
+
+test("independent drainers converge through archive replay and atomic acknowledgement CAS", async () => {
   const archive = new FakeArchive();
   const persistence = new FakePersistence(outbox());
-  persistence.snapshot.offline_tx_receipts["tx-1"] = {
-    ...identity,
-    request_fingerprint: "b".repeat(64)
+  const firstDrainer = new NativeReceiptOutboxDrainer(archive, persistence);
+  const secondDrainer = new NativeReceiptOutboxDrainer(archive, persistence);
+
+  const results = await Promise.all([firstDrainer.drain(), secondDrainer.drain()]);
+  assert.equal(results.reduce((sum, result) => sum + result.acknowledged, 0), 2);
+  assert.equal(persistence.commits.length, 2);
+  assert.equal(persistence.acknowledgements.size, 1);
+  assert.deepEqual(persistence.snapshot.receipt_outbox, {});
+});
+\ntest("drainer rechecks authoritative receipt state before archive append", async () => {
+  const archive = new FakeArchive();
+  const persistence = new FakePersistence(outbox());
+  persistence.snapshot = {
+    ...persistence.snapshot,
+    offline_tx_receipts: {
+      ...persistence.snapshot.offline_tx_receipts,
+      "tx-1": { ...identity, request_fingerprint: "b".repeat(64) }
+    }
   };
 
   await assert.rejects(
