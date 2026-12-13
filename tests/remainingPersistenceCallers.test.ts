@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { enqueueReceiptOutboxEntry } from '../server/receiptArchive/receiptOutbox.ts';
 import { requiresOfflineMutationReview, validateOfflineMutationAcknowledgements } from '../src/lib/offlineSync.ts';
 import type {
   OfflineMutation,
@@ -720,6 +721,7 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
         descendants: Array<{ id: string; name: string }>;
         ucre_records: Array<{ creation_id: string }>;
         processed_tx_ids: string[];
+        receipt_outbox: Record<string, unknown>;
         sync_revisions: { descendants: number };
       };
     };
@@ -776,6 +778,8 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
     assert.equal(internals.state.ucre_records.some((item) => item.creation_id === committed.id), true);
     assert.equal(internals.state.processed_tx_ids.includes('at-131-first'), false, 'failed transaction must remain retryable');
     assert.equal(internals.state.processed_tx_ids.includes('at-131-second'), true, 'committed transaction must be idempotently recorded');
+    assert.equal(internals.state.receipt_outbox['at-131-first'], undefined, 'failed primary commit must roll back the pending outbox entry');
+    assert.ok(internals.state.receipt_outbox['at-131-second'], 'successful independent commit must persist its outbox entry');
     assert.equal(out.current_revision, baseRevision + 1, 'only the committed mutation may advance the revision');
     assert.ok(fs.existsSync(f.dataFile), 'the successful later mutation must leave a durable primary file');
   } finally {
@@ -1052,6 +1056,164 @@ test('AT-135: failed Owner connection-channel update reports persistence failure
       beforeLastGood,
       'last-good file must remain byte-for-byte unchanged'
     );
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-136: authoritative offline receipt and bounded archive outbox commit atomically and survive restart', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        offline_tx_receipts: Record<string, {
+          actor_id: string;
+          request_fingerprint: string;
+          base_revision: number;
+          endpoint: string;
+          method: string;
+          committed_at: string;
+        }>;
+        receipt_outbox: Record<string, {
+          tx_id: string;
+          actor_id: string;
+          request_fingerprint: string;
+          base_revision: number;
+          endpoint: string;
+          method: string;
+          committed_at: string;
+          outcome: 'applied';
+        }>;
+      };
+    };
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation = {
+      id: 'at-136-outbox-atomic',
+      actor_id: owner.id,
+      transaction_id: 'at-136-outbox-atomic',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: baseRevision,
+      payload: { name: 'AT-136 outbox atomic commit', purpose: 'Receipt and pending archive work must share one durable commit.' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-136',
+    };
+
+    const result = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(result.results[0].status, 'applied');
+    const authoritative = internals.state.offline_tx_receipts['at-136-outbox-atomic'];
+    const pending = internals.state.receipt_outbox['at-136-outbox-atomic'];
+    assert.ok(authoritative, 'authoritative receipt remains present');
+    assert.ok(pending, 'matching archive outbox entry is enqueued');
+    assert.equal(pending.tx_id, 'at-136-outbox-atomic');
+    assert.equal(pending.actor_id, authoritative.actor_id);
+    assert.equal(pending.request_fingerprint, authoritative.request_fingerprint);
+    assert.equal(pending.base_revision, authoritative.base_revision);
+    assert.equal(pending.endpoint, authoritative.endpoint);
+    assert.equal(pending.method, authoritative.method);
+    assert.equal(pending.committed_at, authoritative.committed_at);
+
+    const restarted = new RecursiveEarthStore({
+      dataFile: f.dataFile,
+      backupRoot: path.join(f.root, 'backups'),
+    }) as unknown as { state: { offline_tx_receipts: Record<string, unknown>; receipt_outbox: Record<string, unknown> } };
+    assert.deepEqual(restarted.state.offline_tx_receipts['at-136-outbox-atomic'], authoritative);
+    assert.deepEqual(restarted.state.receipt_outbox['at-136-outbox-atomic'], pending);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-137: full receipt outbox backpressures reconciliation without mutating authoritative state', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        receipt_outbox: Record<string, unknown>;
+        offline_tx_receipts: Record<string, unknown>;
+        processed_tx_ids: string[];
+        descendants: Array<{ id: string; name: string }>;
+      };
+    };
+    let full: Record<string, never> = {};
+    for (let index = 0; index < 512; index += 1) {
+      const txId = `at-137-pending-${index}`;
+      const committedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString();
+      full = enqueueReceiptOutboxEntry(full, txId, {
+        actor_id: owner.id,
+        request_fingerprint: index.toString(16).padStart(64, '0'),
+        base_revision: 1,
+        endpoint: '/api/descendants',
+        method: 'POST',
+        committed_at: committedAt,
+      }) as Record<string, never>;
+    }
+    internals.state.receipt_outbox = full;
+    const beforeDescendants = internals.state.descendants.length;
+    const beforeRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation = {
+      id: 'at-137-capacity-backpressure',
+      actor_id: owner.id,
+      transaction_id: 'at-137-capacity-backpressure',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: beforeRevision,
+      payload: { name: 'AT-137 must remain queued', purpose: 'Outbox capacity must not lose authoritative receipts.' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-137',
+    };
+
+    const result = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(result.results[0].status, 'error');
+    assert.match(result.results[0].message, /bounded capacity/i);
+    assert.equal(internals.state.descendants.length, beforeDescendants);
+    assert.equal(internals.state.offline_tx_receipts['at-137-capacity-backpressure'], undefined);
+    assert.equal(internals.state.processed_tx_ids.includes('at-137-capacity-backpressure'), false);
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), beforeRevision);
+    assert.equal(Object.keys(internals.state.receipt_outbox).length, 512);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-138: malformed persisted receipt outbox fails closed without resetting or applying mutations', () => {
+  const f = fixture();
+  try {
+    const owner = f.store.listUsersForOwner().find((user) => user.role === 'owner')!;
+    const internals = f.store as unknown as {
+      state: {
+        receipt_outbox: Record<string, unknown>;
+        offline_tx_receipts: Record<string, unknown>;
+        descendants: Array<{ id: string; name: string }>;
+      };
+    };
+    internals.state.receipt_outbox = null as unknown as Record<string, unknown>;
+    const beforeDescendants = internals.state.descendants.length;
+    const beforeReceipts = Object.keys(internals.state.offline_tx_receipts).length;
+    const baseRevision = f.store.getCurrentDescendantSyncRevision();
+    const mutation = {
+      id: 'at-138-invalid-outbox',
+      actor_id: owner.id,
+      transaction_id: 'at-138-invalid-outbox',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      base_revision: baseRevision,
+      payload: { name: 'AT-138 must not apply', purpose: 'Corrupt outbox state must not be silently reset.' },
+      created_at: new Date(0).toISOString(),
+      label: 'AT-138',
+    };
+
+    const result = f.store.reconcileOfflineMutations([mutation] as never, owner);
+    assert.equal(result.results[0].status, 'error');
+    assert.match(result.results[0].message, /outbox state is invalid/i);
+    assert.equal(internals.state.receipt_outbox, null, 'malformed state must remain visible for integrity review');
+    assert.equal(internals.state.descendants.length, beforeDescendants);
+    assert.equal(Object.keys(internals.state.offline_tx_receipts).length, beforeReceipts);
+    assert.equal(f.store.getCurrentDescendantSyncRevision(), baseRevision);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
