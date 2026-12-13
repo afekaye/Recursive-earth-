@@ -5,13 +5,13 @@ import {
   type OfflineReceiptIdentity,
   type ReceiptArchiveReceipt,
   type ReceiptOutboxState
-} from "./receiptOutbox.ts";
+} from "../server/receiptArchive/receiptOutbox.ts";
 import {
   NativeReceiptOutboxDrainer,
   type ReceiptOutboxAcknowledgementCommit,
   type ReceiptOutboxDrainPersistence,
   type ReceiptOutboxDrainSnapshot
-} from "./nativeReceiptOutboxDrainer.ts";
+} from "../server/receiptArchive/nativeReceiptOutboxDrainer.ts";
 
 const identity: OfflineReceiptIdentity = {
   actor_id: "owner-1",
