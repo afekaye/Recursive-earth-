@@ -285,6 +285,7 @@ async function waitForReadersEmpty(root, options = {}) {
     try { names = await readers.listAsync(); }
     catch (error) { await readers.closeAsync(); throw error; }
     let active = false;
+    const activeDetails = [];
     for (const name of names) {
       if (!/^reader-[a-f0-9-]{36}$/.test(name)) {
         await readers.closeAsync();
@@ -311,6 +312,9 @@ async function waitForReadersEmpty(root, options = {}) {
           await root.syncAsync();
         } else {
           active = true;
+          activeDetails.push({ name, pid: owner.pid, state: observed?.state || 'missing',
+            bootIdMatches: observed?.bootId === owner.bootId,
+            startTicksMatch: observed?.startTicks === owner.startTicks, stale });
         }
       } catch (error) {
         if (lease) { try { await lease.closeAsync(); } catch {} }
@@ -320,13 +324,76 @@ async function waitForReadersEmpty(root, options = {}) {
     }
     await readers.closeAsync();
     if (!active) return;
-    if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
+    if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed:' + JSON.stringify(activeDetails));
     await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
   }
 }
 
+async function recoverStaleWriterLock(root) {
+  // A separate atomic recovery marker serializes competing reapers. It is
+  // deliberately never auto-reclaimed: if a reaper itself dies, fail closed
+  // for manual review rather than risk removing a successor's writer lock.
+  let recoveryLock;
+  try { await root.mkdirAsync('.receipt-writer.recovery.lock'); }
+  catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+  try {
+    recoveryLock = await root.openChildAsync('.receipt-writer.recovery.lock');
+    let lock;
+    try { lock = await root.openChildAsync('.receipt-writer.lock'); }
+    catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+    try {
+      let ownerFile;
+      try { ownerFile = await lock.openReadAsync('owner.json'); }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+      let owner;
+      try {
+        const ownerBytes = await readBounded(ownerFile, 4096, 'writer_lock_owner_too_large');
+        try { owner = JSON.parse(ownerBytes.toString('utf8')); }
+        catch { return false; } // Owner file may still be in its atomic acquisition write.
+      } finally { await ownerFile.closeAsync(); }
+      if (!owner || owner.version !== 1 || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 ||
+          typeof owner.token !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.token) ||
+          typeof owner.bootId !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.bootId) ||
+          typeof owner.startTicks !== 'string' || !/^\d+$/.test(owner.startTicks) ||
+          typeof owner.acquiredAt !== 'string' || !Number.isFinite(Date.parse(owner.acquiredAt))) {
+        throw new Error('writer_lock_owner_invalid_fail_closed');
+      }
+      const observed = currentProcessIdentity(owner.pid);
+      const stale = !observed || observed.bootId !== owner.bootId ||
+        observed.startTicks !== owner.startTicks || observed.state === 'Z' || observed.state === 'X';
+      if (!stale) return false;
+
+      // The recovery marker guarantees only one process can unlink/rmdir this
+      // stale writer directory. The pinned lock handle and exact owner token
+      // are re-read before mutation; no pathname-only cleanup is performed.
+      const checkFile = await lock.openReadAsync('owner.json');
+      let check;
+      try { check = JSON.parse((await readBounded(checkFile, 4096, 'writer_lock_owner_too_large')).toString('utf8')); }
+      finally { await checkFile.closeAsync(); }
+      if (check.token !== owner.token || check.pid !== owner.pid ||
+          check.bootId !== owner.bootId || check.startTicks !== owner.startTicks) {
+        throw new Error('writer_lock_owner_changed_fail_closed');
+      }
+      await lock.unlinkAsync('owner.json');
+      await lock.syncAsync();
+      await lock.closeAsync(); lock = undefined;
+      await root.rmdirAsync('.receipt-writer.lock');
+      await root.syncAsync();
+      return true;
+    } finally { if (lock) await closeQuietly(lock); }
+  } finally {
+    if (recoveryLock) {
+      await recoveryLock.closeAsync();
+      await root.rmdirAsync('.receipt-writer.recovery.lock');
+      await root.syncAsync();
+    } else {
+      try { await root.rmdirAsync('.receipt-writer.recovery.lock'); await root.syncAsync(); } catch {}
+    }
+  }
+}
 async function withNativeWriterLock(root, work, options = {}) {
   const token = randomUUID(), timeoutMs = options.timeoutMs ?? 5000, pollMs = options.pollMs ?? 20;
+  const identity = currentProcessIdentity(process.pid);
   const deadline = Date.now() + timeoutMs;
   let acquired = false, lock;
   try {
@@ -336,7 +403,8 @@ async function withNativeWriterLock(root, work, options = {}) {
         acquired = true;
         lock = await root.openChildAsync('.receipt-writer.lock');
         const owner = await lock.createExclusiveAsync('owner.json');
-        const bytes = Buffer.from(JSON.stringify({ token, pid: process.pid, acquiredAt: new Date().toISOString() }));
+        const bytes = Buffer.from(JSON.stringify({ version: 1, token, pid: process.pid,
+          bootId: identity.bootId, startTicks: identity.startTicks, acquiredAt: new Date().toISOString() }));
         try { await writeAll(owner, bytes); await owner.syncAsync(); } finally { await owner.closeAsync(); }
         await lock.syncAsync(); await root.syncAsync();
       } catch (error) {
@@ -347,12 +415,17 @@ async function withNativeWriterLock(root, work, options = {}) {
           throw error;
         }
         if (error.code !== 'EEXIST') throw error;
+        if (options.recoverStaleWriter !== false) {
+          try { if (await recoverStaleWriterLock(root)) continue; }
+          catch (recoveryError) {
+            if (recoveryError.code === 'ENOENT') continue;
+            throw recoveryError;
+          }
+        }
         if (Date.now() >= deadline) throw new Error('writer_lock_timeout_fail_closed');
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
       }
     }
-    // Once the writer marker exists, new readers cannot pass their second
-    // check. Existing leases must drain before any mutation can begin.
     await waitForReadersEmpty(root, options);
     return await work();
   } finally {
@@ -362,7 +435,10 @@ async function withNativeWriterLock(root, work, options = {}) {
         let owner;
         try { owner = JSON.parse((await readBounded(ownerFile, 4096, 'writer_lock_owner_too_large')).toString('utf8')); }
         finally { await ownerFile.closeAsync(); }
-        if (owner.token !== token) throw new Error('writer_lock_ownership_changed_fail_closed');
+        if (owner.version !== 1 || owner.token !== token || owner.pid !== process.pid ||
+            owner.bootId !== identity.bootId || owner.startTicks !== identity.startTicks) {
+          throw new Error('writer_lock_ownership_changed_fail_closed');
+        }
         await lock.unlinkAsync('owner.json'); await lock.syncAsync(); await lock.closeAsync(); lock = undefined;
         await root.rmdirAsync('.receipt-writer.lock'); await root.syncAsync();
       } catch (error) { if (lock) await closeQuietly(lock); throw error; }

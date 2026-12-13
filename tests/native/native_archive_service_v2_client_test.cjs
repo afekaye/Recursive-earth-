@@ -4,6 +4,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { signOwnerCapabilityV2 } = require('../helpers/nativeArchiveOwnerCapabilityV2.cjs');
+const { signStatusAuthorizationV2 } = require('../helpers/nativeArchiveOutcomeV2.cjs');
 
 const socketPath = process.env.RE_ARCHIVE_SOCKET;
 const archiveId = process.env.RE_ARCHIVE_ID || 'test-archive-v2';
@@ -30,6 +31,20 @@ function request(raw) {
   });
 }
 function frame(value) { return JSON.stringify(value); }
+function statusRequestFor(capability) {
+  const now = Date.now();
+  const capabilitySha256 = crypto.createHash('sha256').update(JSON.stringify(capability)).digest('hex');
+  const authorization = signStatusAuthorizationV2({
+    version: 2, keyId: process.env.RE_ARCHIVE_OWNER_KEY_ID || 'test-owner-v2',
+    issuer, audience, authorizationId: capability.payload.authorizationId,
+    capabilitySha256, ownerSubject,
+    sessionBindingSha256: capability.payload.sessionBindingSha256,
+    nonce: id(), issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 20000).toISOString(),
+    operation: 'archive.status', archiveId
+  }, fs.readFileSync(privateKeyPath));
+  return { version: 2, id: id(), op: 'status', authorization };
+}
 function id() { return crypto.randomUUID(); }
 function payloadFor(description, mode) {
   const now = Date.now();
@@ -55,10 +70,13 @@ async function main() {
   if (!privateKeyPath) throw new Error('RE_ARCHIVE_OWNER_PRIVATE_KEY required');
   if (mode === 'replay') {
     const saved = JSON.parse(fs.readFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, 'utf8'));
-    const result = await request(frame(saved));
+    const result = await request(frame(saved.verifyRequest));
     assert.equal(result?.ok, false);
     assert.equal(result?.error, 'owner_capability_v2_replayed');
-    process.stdout.write('PASS: durable v2 nonce replay rejected after broker restart.\\n');
+    const status = await request(frame(saved.statusRequest));
+    assert.equal(status?.ok, true, JSON.stringify(status));
+    assert.equal(status.result.status, process.env.RE_ARCHIVE_EXPECTED_STATUS || 'pending', JSON.stringify(status));
+    process.stdout.write('PASS: durable nonce replay rejected and authenticated status remains pending after restart.\\n');
     return;
   }
   const described = await request(frame({ version: 2, id: id(), op: 'describe' }));
@@ -69,8 +87,15 @@ async function main() {
     version: 2, id: id(), op: 'verify',
     snapshotId: described.result.snapshotId, capability
   };
+  if (mode === 'outcome-fault') {
+    fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify({ verifyRequest, statusRequest: statusRequestFor(capability) }), { mode: 0o600, flag: 'wx' });
+    const response = await request(frame(verifyRequest));
+    assert.equal(response, null, 'outcome publication fault must drop the broker response');
+    process.stdout.write('PASS: broker lost response during outcome publication fault injection.\\n');
+    return;
+  }
   if (mode === 'fault') {
-    fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify(verifyRequest), { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify({ verifyRequest, statusRequest: statusRequestFor(capability) }), { mode: 0o600, flag: 'wx' });
     const response = await request(frame(verifyRequest));
     assert.equal(response, null, 'fault injection must drop the response after durable nonce consume');
     process.stdout.write('PASS: broker lost response after durable capability consumption.\\n');
@@ -80,6 +105,10 @@ async function main() {
   assert.equal(verified?.ok, true, JSON.stringify(verified));
   assert.equal(verified.result.result, 'verified');
   assert.ok(verified.result.capabilityReceipt?.receiptHash);
+  assert.ok(verified.result.outcomeReceipt?.receiptHash);
+  const status = await request(frame(statusRequestFor(capability)));
+  assert.equal(status?.ok, true, JSON.stringify(status));
+  assert.equal(status.result.status, 'verified', JSON.stringify(status));
   const replayed = await request(frame({ ...verifyRequest, id: id() }));
   assert.equal(replayed?.ok, false);
   assert.equal(replayed?.error, 'owner_capability_v2_replayed');

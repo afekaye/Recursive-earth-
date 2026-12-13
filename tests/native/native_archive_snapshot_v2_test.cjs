@@ -36,7 +36,7 @@ function manager(rootPath, options = {}) {
 async function main() {
   assert.throws(() => parseJsonStrict('{\"version\":2,\"version\":2}', 'invalid_json'), /archive_duplicate_json_key/);
   assert.throws(() => parseJsonStrict('{\"nested\":{\"x\":1,\"x\":2}}', 'invalid_json'), /archive_duplicate_json_key/);
-  // Successful describe/verify reuses the same open manifest and segment descriptors.
+  // Successful describe/verify consumes the single-use snapshot and releases its reader lease.
   const rootPath = await fixture();
   let service = manager(rootPath);
   try {
@@ -55,14 +55,22 @@ async function main() {
     await assert.rejects(() => service.verify({
       version: 2, operation: 'archive.verify', snapshotId: described.snapshotId,
       expectedGeneration: 1, expectedManifestSha256: '0'.repeat(64)
-    }), /archive_verify_scope_mismatch/);
+    }), /snapshot_handle_expired_or_unknown/);
     await assert.rejects(() => service.verify({ version: 1, operation: 'verify', snapshotId: described.snapshotId,
       expectedGeneration: 1, expectedManifestSha256: described.manifestSha256 }), /archive_verify_v2_request_invalid/);
 
-    // A held snapshot reader lease fences a writer and does not reclaim it.
+    // A separately described, still-pinned snapshot fences a writer. Once
+    // its single-use verification completes, the lease is released and the
+    // writer can proceed.
+    const held = await service.describe();
     const other = await native.openTrustedAsync(rootPath);
     await assert.rejects(() => withNativeWriterLock(other, async () => {}, { timeoutMs: 40, pollMs: 5 }),
       /reader_lease_timeout_fail_closed/);
+    await service.verify({
+      version: 2, operation: 'archive.verify', snapshotId: held.snapshotId,
+      expectedGeneration: held.generation, expectedManifestSha256: held.manifestSha256
+    });
+    await withNativeWriterLock(other, async () => 'writer admitted');
     await other.closeAsync();
   } finally { await service.stop(); }
 

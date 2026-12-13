@@ -340,7 +340,8 @@ async function main() {
     assert.equal((await archive.verify()).segments.length, 1);
     assert.equal((await archive.lookup('native-tx-1')).outcome, 'revision-8');
 
-    // An abandoned-looking lock is never reclaimed automatically; timeout fails closed.
+    // An owner record without verifiable boot/process identity is preserved
+    // and fails closed immediately; it is never treated as proof of staleness.
     await archive.root.mkdirAsync('.receipt-writer.lock');
     const staleLock = await archive.root.openChildAsync('.receipt-writer.lock');
     const staleOwner = await staleLock.createExclusiveAsync('owner.json');
@@ -354,7 +355,7 @@ async function main() {
     await archive.root.syncAsync();
     await assert.rejects(
       () => withNativeWriterLock(archive.root, async () => 'must_not_run', { timeoutMs: 25, pollMs: 5 }),
-      /writer_lock_timeout_fail_closed/
+      /writer_lock_owner_invalid_fail_closed/
     );
     assert.ok((await archive.root.listAsync()).includes('.receipt-writer.lock'), 'stale-looking lock is preserved');
     const manualLock = await archive.root.openChildAsync('.receipt-writer.lock');

@@ -271,6 +271,10 @@ function createArchiveSnapshotV2({ native, rootPath, archiveId, ttlMs = 30000, c
       let result;
       try { result = await verifyPinnedSnapshot(handle); }
       catch (error) { await closeHandle(handle); throw error; }
+      // A v2 snapshot is single-use: the capability nonce is consumed for
+      // this verification. Release pinned descriptors and its read lease now,
+      // before the broker appends the terminal outcome under the writer fence.
+      await closeHandle(handle);
       return {
         version: 2, operation: 'archive.verify', result: 'verified',
         archiveId: result.archiveId, generation: result.generation,

@@ -22,6 +22,7 @@ mkdir "$test_root/native"
 cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$test_root/native/"
+cp "$repo_root/tests/native/native_archive_outcome_cross_process_test.cjs" "$test_root/native/"
 client_dir="$test_root/client"
 mkdir -m 0755 "$client_dir"
 mkdir -m 0700 "$client_dir/secret"
@@ -55,6 +56,11 @@ fi
 [[ -f /tmp/native_dirfd_capability.node && -f /tmp/native_archive_acceptor.node ]] || {
   echo "Native archive and peer credential addons must be compiled first." >&2; exit 2;
 }
+
+# Prove independent OS processes serialize outcome appends through the native
+# archive writer marker, rather than relying on a per-process JS mutex.
+NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+  node "$test_root/native/native_archive_outcome_cross_process_test.cjs"
 
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service_user"
 service_created=1
@@ -96,6 +102,8 @@ start_service() {
     RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject \
     RE_ARCHIVE_FAULT_MARKER="$archive_dir/fault-consumed" \
     RE_ARCHIVE_FAULT_AUTHORIZATION_ID=f0f0f0f0-0000-4000-8000-000000000001 \
+    RE_ARCHIVE_OUTCOME_FAULT_STAGE="${outcome_fault_stage:-}" \
+    RE_ARCHIVE_OUTCOME_FAULT_MARKER="${outcome_fault_marker:-}" \
     node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
@@ -150,4 +158,44 @@ sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" replay
 stop_service
 
-echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, read-only operations, and stop/restart behavior."
+# Exercise every outcome publication boundary against the real native
+# descriptor-backed directory adapter. Pre-publication crashes must leave a
+# staging marker that blocks readiness; post-publication crashes must recover
+# only the fully validated terminal record.
+for outcome_fault_stage in outcome_stage_created outcome_record_written outcome_file_synced outcome_published outcome_directory_synced; do
+  archive_dir="$test_root/archive-$outcome_fault_stage"
+  replay_file="$client_dir/replay-$outcome_fault_stage.json"
+  outcome_fault_marker="$archive_dir/outcome-fault-marker"
+  sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
+  sudo -u "$service_user" -- env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+    node "$test_root/native/native_archive_service_fixture.cjs" "$archive_dir"
+  : > "$service_log"
+  start_service
+  sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+    RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/secret/owner-private.pem" \
+    RE_ARCHIVE_REPLAY_FILE="$replay_file" \
+    node "$test_root/native/native_archive_service_v2_client_test.cjs" outcome-fault
+  for _ in $(seq 1 100); do
+    if ! sudo pgrep -u "$service_uid" -f "[n]ode .*nativeArchiveService.cjs" >/dev/null 2>&1; then break; fi
+    sleep 0.05
+  done
+  sudo test -f "$outcome_fault_marker"
+  sudo rm -f -- "$socket_path"
+  : > "$service_log"
+  if [[ "$outcome_fault_stage" == outcome_stage_created || "$outcome_fault_stage" == outcome_record_written || "$outcome_fault_stage" == outcome_file_synced ]]; then
+    if start_service; then
+      echo "FAIL: broker became ready with incomplete outcome staging at $outcome_fault_stage." >&2
+      exit 1
+    fi
+    grep -q 'archive_service_start_failed: outcome_journal_incomplete_staging' "$service_log"
+  else
+    start_service
+    sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+      RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/secret/owner-private.pem" \
+      RE_ARCHIVE_REPLAY_FILE="$replay_file" RE_ARCHIVE_EXPECTED_STATUS=verified \
+      node "$test_root/native/native_archive_service_v2_client_test.cjs" replay
+    stop_service
+  fi
+done
+
+echo "PASS: native descriptor-backed outcome publication crash matrix, authenticated status recovery, peer credential isolation, and broker restart."
