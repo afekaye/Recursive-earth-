@@ -1,8 +1,9 @@
 'use strict';
 
 /*
- * Linux-only, test/development archive broker. Health-only IPC. Archive
- * verification and durable journal replay finish before the listener accepts.
+ * Linux-only, test/development archive broker. Health and v2 describe/verify
+ * IPC are enabled only after archive recovery and the durable v2 nonce ledger
+ * have been validated. This is not a production caller or Owner-session adapter.
  * The socket is either created by the native acceptor for CI or inherited
  * from a systemd .socket unit (LISTEN_PID/LISTEN_FDS); no Node-private fields.
  */
@@ -10,24 +11,31 @@ const net = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
 const { replay, recover } = require('./nativeArchiveQuarantineJournal.cjs');
+const { createArchiveSnapshotV2, parseJsonStrict } = require('./nativeArchiveSnapshotV2.cjs');
+const { createArchiveOwnerCapabilityV2 } = require('./nativeArchiveOwnerCapabilityV2.cjs');
+const fs = require('node:fs');
 
 const MAX_REQUEST_BYTES = 4096;
 const MAX_CONNECTIONS = 32;
 
-async function prepareArchive({ native, rootPath }) {
+async function prepareArchive({ native, rootPath, enableOwnerV2 = false }) {
   const archive = await NativeReceiptArchive.open(native, rootPath);
-  let quarantine, journal;
+  let quarantine, journal, capabilityJournal;
   try {
     const rootNames = await archive.root.listAsync();
-    for (const name of ['quarantine', 'journal']) {
+    const requiredDirectories = ['quarantine', 'journal'];
+    if (enableOwnerV2) requiredDirectories.push('capability-journal-v2');
+    for (const name of requiredDirectories) {
       if (!rootNames.includes(name)) await archive.root.mkdirAsync(name, 0o700);
     }
     await archive.root.syncAsync();
     quarantine = await archive.root.openChildAsync('quarantine');
     journal = await archive.root.openChildAsync('journal');
+    if (enableOwnerV2) capabilityJournal = await archive.root.openChildAsync('capability-journal-v2');
     await archive.root.assertPrivate();
     await quarantine.assertPrivate();
     await journal.assertPrivate();
+    if (capabilityJournal) await capabilityJournal.assertPrivate();
     const layout = { archive: archive.root, quarantine, journal };
 
     // Validate the authoritative archive before taking the writer marker.
@@ -52,10 +60,11 @@ async function prepareArchive({ native, rootPath }) {
         return { status: observed.status, manifestGeneration: verified.generation, cleanupEnabled: false };
       }
       return { status: observed.status, cleanupEnabled: false };
-    });
-    return { archive, quarantine, journal, state,
+    }, { recoverStaleReaders: true });
+    return { archive, quarantine, journal, capabilityJournal, state,
       readOnly: state.status !== 'empty' && state.status !== 'moved' };
   } catch (error) {
+    try { await capabilityJournal?.closeAsync(); } catch {}
     try { await journal?.closeAsync(); } catch {}
     try { await quarantine?.closeAsync(); } catch {}
     try { await archive.root.closeAsync(); } catch {}
@@ -68,7 +77,7 @@ function safeResponse(socket, response) {
   if (!socket.destroyed) socket.end(JSON.stringify(response) + '\n');
 }
 
-function createArchiveService({ native, acceptor, rootPath, socketPath, allowedUid, allowedGid }) {
+function createArchiveService({ native, acceptor, rootPath, socketPath, allowedUid, allowedGid, ownerV2 }) {
   if (process.platform !== 'linux') throw new Error('archive_service_linux_only');
   if (!Number.isSafeInteger(allowedUid) || allowedUid < 1 || allowedUid === process.getuid()) {
     throw new Error('archive_service_client_uid_must_be_distinct_nonroot');
@@ -78,6 +87,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
   if (socketPath && !socketPath.startsWith('/')) throw new Error('archive_service_absolute_socket_required');
 
   let resources;
+  let ownerCapability;
   let listenerFd = -1;
   let acceptTask;
   let stopping = false;
@@ -90,7 +100,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       return;
     }
     activeConnections++;
-    const socket = new net.Socket({ fd: accepted.fd, readable: true, writable: true });
+    const socket = new net.Socket({ fd: accepted.fd, readable: true, writable: true, allowHalfOpen: true });
     let requestHandled = false;
     socket.once('close', () => { activeConnections--; });
     socket.once('error', () => {});
@@ -120,27 +130,43 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         safeResponse(socket, { ok: false, error: 'trailing_request_data' });
         return;
       }
-      const match = bytes.subarray(0, newline).toString('utf8')
-        .match(/^\{"version":1,"id":"([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})","op":"(health)"\}$/);
-      if (!match) {
-        safeResponse(socket, { ok: false, error: 'invalid_request_shape' });
-        return;
+      const raw = bytes.subarray(0, newline).toString('utf8');
+      let request;
+      try { request = parseJsonStrict(raw, 'invalid_request_shape'); }
+      catch { safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return; }
+      if (!request || typeof request !== 'object' || Array.isArray(request) || JSON.stringify(request) !== raw) {
+        safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return;
       }
-      const requestId = match[1];
+      const requestId = request.id;
+      const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+      const v1Health = Object.keys(request).join(',') === 'version,id,op' && request.version === 1 && uuid.test(requestId || '') && request.op === 'health';
+      const v2Describe = Object.keys(request).join(',') === 'version,id,op' && request.version === 2 && uuid.test(requestId || '') && request.op === 'describe';
+      const v2Verify = Object.keys(request).join(',') === 'version,id,op,snapshotId,capability' && request.version === 2 && uuid.test(requestId || '') && request.op === 'verify' && uuid.test(request.snapshotId || '') && request.capability && typeof request.capability === 'object' && !Array.isArray(request.capability);
+      if (!v1Health && !v2Describe && !v2Verify) {
+        safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return;
+      }
       if (seenRequestIds.has(requestId)) {
-        safeResponse(socket, { ok: false, error: 'replayed_request_id' });
-        return;
+        safeResponse(socket, { ok: false, error: 'replayed_request_id' }); return;
       }
       if (seenRequestIds.size >= 8192) {
-        safeResponse(socket, { ok: false, error: 'request_id_window_full' });
-        return;
+        safeResponse(socket, { ok: false, error: 'request_id_window_full' }); return;
       }
       seenRequestIds.add(requestId);
-      safeResponse(socket, {
-        ok: true, id: requestId, ready: true,
-        mode: resources.readOnly ? 'read_only_unresolved' : 'read_only',
-        recovery: resources.state.status, cleanupEnabled: false
-      });
+      if (v1Health) {
+        safeResponse(socket, { ok: true, id: requestId, ready: true,
+          mode: resources.readOnly ? 'read_only_unresolved' : 'read_only',
+          recovery: resources.state.status, cleanupEnabled: false });
+        return;
+      }
+      if (resources.readOnly || !ownerCapability) {
+        safeResponse(socket, { ok: false, id: requestId, error: resources.readOnly ? 'archive_service_read_only' : 'owner_v2_not_configured' });
+        return;
+      }
+      Promise.resolve().then(async () => {
+        if (v2Describe) return ownerCapability.describe();
+        return ownerCapability.verify({ version: 2, operation: 'archive.verify', snapshotId: request.snapshotId, capability: request.capability });
+      }).then(result => safeResponse(socket, { ok: true, id: requestId, result }))
+        .catch(error => safeResponse(socket, { ok: false, id: requestId, error: String(error.code || error.message || 'archive_operation_failed') }));
     });
   }
 
@@ -159,7 +185,22 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
   return {
     async start() {
       if (process.getuid() === 0 || process.geteuid() === 0) throw new Error('archive_service_must_not_run_as_root');
-      resources = await prepareArchive({ native, rootPath });
+      resources = await prepareArchive({ native, rootPath, enableOwnerV2: Boolean(ownerV2) });
+      if (ownerV2 && !resources.readOnly) {
+        const snapshotManager = createArchiveSnapshotV2({ native, rootPath, archiveId: ownerV2.archiveId });
+        ownerCapability = createArchiveOwnerCapabilityV2({
+          snapshotManager, journalDirectory: resources.capabilityJournal,
+          publicKeys: ownerV2.publicKeys, archiveId: ownerV2.archiveId,
+          issuer: ownerV2.issuer, audience: ownerV2.audience, ownerSubject: ownerV2.ownerSubject,
+          fault: async (stage, context) => {
+            if (stage === 'v2_capability_consumed_durable_before_verify' && ownerV2.faultMarker && ownerV2.faultAuthorizationId && context?.payload?.authorizationId === ownerV2.faultAuthorizationId) {
+              try { fs.writeFileSync(ownerV2.faultMarker, 'consumed\\n', { flag: 'wx', mode: 0o600 }); process.kill(process.pid, 'SIGKILL'); }
+              catch (error) { if (error.code !== 'EEXIST') throw error; }
+            }
+          }
+        });
+        await ownerCapability.start();
+      }
       if (process.env.LISTEN_FDS !== undefined || process.env.LISTEN_PID !== undefined) {
         if (Number(process.env.LISTEN_PID) !== process.pid || Number(process.env.LISTEN_FDS) !== 1) {
           throw new Error('systemd_socket_activation_environment_invalid');
@@ -187,7 +228,8 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         acceptor.close(listenerFd);
         listenerFd = -1;
       }
-      for (const key of ['journal', 'quarantine']) {
+      try { await ownerCapability?.stop(); } catch {}
+      for (const key of ['capabilityJournal', 'journal', 'quarantine']) {
         try { await resources?.[key].closeAsync(); } catch {}
       }
       try { await resources?.archive.root.closeAsync(); } catch {}
@@ -202,11 +244,22 @@ async function main() {
   const socketPath = process.env.RE_ARCHIVE_SOCKET;
   const allowedUid = Number(process.env.RE_ARCHIVE_ALLOWED_UID);
   const allowedGid = Number(process.env.RE_ARCHIVE_ALLOWED_GID);
+  let ownerV2;
+  if (process.env.RE_ARCHIVE_OWNER_V2_ENABLED === '1') {
+    const keyId = process.env.RE_ARCHIVE_OWNER_KEY_ID;
+    const publicKeyPath = process.env.RE_ARCHIVE_OWNER_PUBLIC_KEY;
+    if (!keyId || !publicKeyPath) throw new Error('archive_owner_v2_key_configuration_missing');
+    ownerV2 = { publicKeys: { [keyId]: fs.readFileSync(publicKeyPath, 'utf8') },
+      archiveId: process.env.RE_ARCHIVE_ID, issuer: process.env.RE_ARCHIVE_OWNER_ISSUER,
+      audience: process.env.RE_ARCHIVE_OWNER_AUDIENCE, ownerSubject: process.env.RE_ARCHIVE_OWNER_SUBJECT,
+      faultMarker: process.env.RE_ARCHIVE_FAULT_MARKER || null,
+      faultAuthorizationId: process.env.RE_ARCHIVE_FAULT_AUTHORIZATION_ID || null };
+  }
   if (!addonPath || !acceptorPath || !rootPath) throw new Error('archive_service_configuration_missing');
   const service = createArchiveService({
     native: require(addonPath),
     acceptor: require(acceptorPath),
-    rootPath, socketPath, allowedUid, allowedGid
+    rootPath, socketPath, allowedUid, allowedGid, ownerV2
   });
   const state = await service.start();
   process.stdout.write(JSON.stringify({ event: 'archive_service_ready', recovery: state.status, cleanupEnabled: false }) + '\n');

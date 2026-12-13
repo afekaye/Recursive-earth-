@@ -274,7 +274,7 @@ function createArchiveOwnerCapabilityV2({ snapshotManager, journalDirectory, pub
           snapshotId: request.snapshotId
         });
       });
-      if (fault) await fault('v2_capability_consumed_durable_before_verify');
+      if (fault) await fault('v2_capability_consumed_durable_before_verify', { payload, request });
       const verified = await snapshotManager.verify({
         version: 2, operation: 'archive.verify', snapshotId: request.snapshotId,
         expectedGeneration: payload.expectedGeneration,
