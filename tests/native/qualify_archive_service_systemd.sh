@@ -30,7 +30,7 @@ cleanup() {
   sudo systemctl stop "$socket_unit" "$service_unit" >/dev/null 2>&1 || true
   sudo rm -f "$socket_file" "$service_file"
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
-  sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir"
+  sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir" "/var/tmp/$state_name-owner"
   if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
   if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
@@ -83,6 +83,16 @@ sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptExternalSort.cjs" "$
 sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptOrphanRecovery.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_fixture.cjs" "$install_dir/native/"
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test.cjs" "$install_dir/native/"
+sudo install -m 0644 "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$install_dir/native/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveSnapshotV2.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveOwnerCapabilityV2.cjs" "$install_dir/helpers/"
+owner_key_dir="/var/tmp/$state_name-owner"
+sudo install -d -o "$client" -g "$group" -m 0700 "$owner_key_dir"
+sudo -u "$client" -- openssl genpkey -algorithm ED25519 -out "$owner_key_dir/private.pem" >/dev/null 2>&1
+sudo openssl pkey -in "$owner_key_dir/private.pem" -pubout -out "$install_dir/native/owner-public.pem" >/dev/null 2>&1
+sudo chmod 0644 "$install_dir/native/owner-public.pem"
+sudo chmod 0400 "$owner_key_dir/private.pem"
+replay_file="$owner_key_dir/replay.json"
 
 # /tmp is mounted no-exec in the disposable systemd container. Load the addon
 # from the executable, root-owned qualification directory after copying it.
@@ -143,6 +153,14 @@ Environment=RE_ARCHIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.n
 Environment=RE_ARCHIVE_ACCEPTOR_ADDON=$install_dir/native/native_archive_acceptor.node
 Environment=RE_ARCHIVE_ALLOWED_UID=$client_uid
 Environment=RE_ARCHIVE_ALLOWED_GID=$client_gid
+Environment=RE_ARCHIVE_OWNER_V2_ENABLED=1
+Environment=RE_ARCHIVE_OWNER_PUBLIC_KEY=$install_dir/native/owner-public.pem
+Environment=RE_ARCHIVE_OWNER_KEY_ID=test-owner-v2
+Environment=RE_ARCHIVE_ID=test-archive-v2
+Environment=RE_ARCHIVE_OWNER_ISSUER=recursive-earth-test-owner
+Environment=RE_ARCHIVE_OWNER_AUDIENCE=recursive-earth-archive-broker
+Environment=RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject
+Environment=RE_ARCHIVE_FAULT_MARKER=$state_dir/fault-consumed
 Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
 ExecStartPre=/usr/bin/node -e 'const a=require(process.env.NATIVE_DIRFD_ADDON); a.openTrustedAsync(process.argv[1]).then(async d=>{await d.closeAsync(); console.log("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS")}).catch(e=>{console.error("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=FAIL",e.code||"",e.message||e);process.exit(1)})' /var/lib/$state_name
 ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
@@ -178,6 +196,7 @@ gid="$(stat -c '%g' "$socket_path")"
 }
 
 sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" authorized
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$owner_key_dir/private.pem" RE_ARCHIVE_REPLAY_FILE="$replay_file" node "$install_dir/native/native_archive_service_v2_client_test.cjs" authorized
 for _ in $(seq 1 100); do
   active="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
   [[ "$active" == active ]] && break
@@ -234,7 +253,14 @@ sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/nati
 # Keep the socket unit active. A new authorized connection must reactivate
 # the stopped service and pass startup verification/replay before health.
 sudo systemctl stop "$service_unit"
-sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/native/native_archive_service_client_test.cjs" authorized
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$owner_key_dir/private.pem" RE_ARCHIVE_REPLAY_FILE="$replay_file" node "$install_dir/native/native_archive_service_v2_client_test.cjs" fault
+for _ in $(seq 1 100); do
+  state="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
+  [[ "$state" != active ]] && break
+  sleep 0.05
+done
+sudo systemctl reset-failed "$service_unit" >/dev/null 2>&1 || true
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$owner_key_dir/private.pem" RE_ARCHIVE_REPLAY_FILE="$replay_file" node "$install_dir/native/native_archive_service_v2_client_test.cjs" replay
 for _ in $(seq 1 100); do
   active="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
   [[ "$active" == active ]] && break
