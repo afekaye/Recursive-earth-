@@ -75,7 +75,7 @@ async function main() {
     assert.equal(result?.error, 'owner_capability_v2_replayed');
     const status = await request(frame(saved.statusRequest));
     assert.equal(status?.ok, true, JSON.stringify(status));
-    assert.equal(status.result.status, 'pending', JSON.stringify(status));
+    assert.equal(status.result.status, process.env.RE_ARCHIVE_EXPECTED_STATUS || 'pending', JSON.stringify(status));
     process.stdout.write('PASS: durable nonce replay rejected and authenticated status remains pending after restart.\\n');
     return;
   }
@@ -87,6 +87,13 @@ async function main() {
     version: 2, id: id(), op: 'verify',
     snapshotId: described.result.snapshotId, capability
   };
+  if (mode === 'outcome-fault') {
+    fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify({ verifyRequest, statusRequest: statusRequestFor(capability) }), { mode: 0o600, flag: 'wx' });
+    const response = await request(frame(verifyRequest));
+    assert.equal(response, null, 'outcome publication fault must drop the broker response');
+    process.stdout.write('PASS: broker lost response during outcome publication fault injection.\\n');
+    return;
+  }
   if (mode === 'fault') {
     fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify({ verifyRequest, statusRequest: statusRequestFor(capability) }), { mode: 0o600, flag: 'wx' });
     const response = await request(frame(verifyRequest));
