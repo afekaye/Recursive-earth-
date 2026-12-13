@@ -122,7 +122,16 @@ function waitForText(child, expected) {
   });
 }
 function spawnLockHolder(lockPath) {
-  return spawn(FLOCK, ['-n', lockPath, process.execPath, SELF, '--hold-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // -F keeps flock in the exec'd process so killing the child also releases the lock.
+  return spawn(FLOCK, ['-F', '-n', lockPath, process.execPath, SELF, '--hold-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+}
+function waitForExit(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', resolve);
+    if (child.exitCode !== null || child.signalCode !== null) resolve();
+  });
 }
 async function runCrashChild(root, failpoint, state) {
   const child = spawn(process.execPath, [SELF, '--crash-commit', root, failpoint, JSON.stringify(state)], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -160,7 +169,7 @@ if (process.argv[2] === '--hold-lock') {
     const contender = spawnSync(FLOCK, ['-n', lockPath, process.execPath, '-e', 'process.exit(0)'], { encoding: 'utf8' });
     assert.equal(contender.status, 1, 'second process unexpectedly acquired lock: ' + contender.stderr);
     owner.kill('SIGKILL');
-    await new Promise((resolve) => owner.once('exit', resolve));
+    await waitForExit(owner);
     const successor = spawnSync(FLOCK, ['-n', lockPath, process.execPath, '-e', 'process.exit(0)'], { encoding: 'utf8' });
     assert.equal(successor.status, 0, 'lock was not released after owner death: ' + successor.stderr);
   });
