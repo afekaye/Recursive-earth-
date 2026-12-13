@@ -23,8 +23,9 @@ cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/nati
 cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$test_root/native/"
 client_dir="$test_root/client"
-mkdir -m 0700 "$client_dir"
-openssl genpkey -algorithm ED25519 -out "$client_dir/owner-private.pem" >/dev/null 2>&1
+mkdir -m 0755 "$client_dir"
+mkdir -m 0700 "$client_dir/secret"
+openssl genpkey -algorithm ED25519 -out "$client_dir/secret/owner-private.pem" >/dev/null 2>&1
 openssl pkey -in "$client_dir/owner-private.pem" -pubout -out "$test_root/owner-public.pem" >/dev/null 2>&1
 chmod 0400 "$client_dir/owner-private.pem"
 chmod 0644 "$test_root/owner-public.pem"
@@ -94,6 +95,7 @@ start_service() {
     RE_ARCHIVE_OWNER_AUDIENCE=recursive-earth-archive-broker \
     RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject \
     RE_ARCHIVE_FAULT_MARKER="$archive_dir/fault-consumed" \
+    RE_ARCHIVE_FAULT_TRIGGER="$client_dir/fault-trigger" \
     node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
@@ -133,7 +135,7 @@ fi
 
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
-  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
+  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" RE_ARCHIVE_FAULT_TRIGGER="$client_dir/fault-trigger" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" fault
 for _ in $(seq 1 100); do
   if ! sudo pgrep -u "$service_uid" -f "[n]ode .*nativeArchiveService.cjs" >/dev/null 2>&1; then break; fi
