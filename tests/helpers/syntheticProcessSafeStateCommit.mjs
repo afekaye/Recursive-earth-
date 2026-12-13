@@ -6,16 +6,20 @@ import { setTimeout as delay } from "node:timers/promises";
 const hash = b => createHash("sha256").update(b).digest("hex");
 const names = { primary:"state.json", last:"state.json.last-good", journal:".state-commit.journal", lock:".state-commit.lock", recovery:".state-commit.recovery" };
 function linux(){ if(process.platform!=="linux") throw Error("synthetic_commit_platform_unsupported_fail_closed"); }
-async function identity(pid){
+export async function readSyntheticLinuxProcessIdentity(pid,procRoot="/proc"){
  linux();
- const bootId=(await readFile("/proc/sys/kernel/random/boot_id","utf8")).trim();
- const line=await readFile("/proc/"+pid+"/stat","utf8"), close=line.lastIndexOf(")");
+ const bootId=(await readFile(path.join(procRoot,"sys/kernel/random/boot_id"),"utf8")).trim();
+ if(!/^[0-9a-f-]{36}$/i.test(bootId)) throw Error("synthetic_boot_identity_invalid_fail_closed");
+ let line;
+ try{line=await readFile(path.join(procRoot,String(pid),"stat"),"utf8")}catch(e){if(e.code==="ENOENT"){const absent=Error("synthetic_process_absent");absent.code="ESYNTHETIC_PROCESS_NOT_FOUND";throw absent}throw e}
+ const close=line.lastIndexOf(")");
  if(close<0) throw Error("synthetic_process_identity_invalid");
- const fields=line.slice(close+2).trim().split(/\s+/);
+ const fields=line.slice(close+2).trim().split(/\\s+/);
  const state=fields[0],startTicks=fields[19];
- if(!/^\d+$/.test(startTicks||"")) throw Error("synthetic_process_identity_invalid");
+ if(!/^\\d+$/.test(startTicks||"")) throw Error("synthetic_process_identity_invalid");
  return {pid,bootId,startTicks,state};
 }
+async function identity(pid){return readSyntheticLinuxProcessIdentity(pid)}
 async function exists(p){try{await stat(p);return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
 async function syncDir(root){const h=await open(root,constants.O_RDONLY|(constants.O_DIRECTORY??0));try{await h.sync()}finally{await h.close()}}
 async function writeNew(p,b){const h=await open(p,"wx",0o600);try{await h.writeFile(b);await h.sync()}finally{await h.close()}}
@@ -32,7 +36,7 @@ async function recoverAbandoned(root){
  try{
   const again=await readOwner(dir);
   if(again.token!==owner.token||again.pid!==owner.pid||again.bootId!==owner.bootId||again.startTicks!==owner.startTicks)throw Error("synthetic_lock_owner_changed_fail_closed");
-  let live=false;try{const seen=await identity(owner.pid);live=seen.bootId===owner.bootId&&seen.startTicks===owner.startTicks&&seen.state!=="Z"&&seen.state!=="X"}catch(e){if(e.code!=="ENOENT"&&!String(e.message).includes("ENOENT"))throw e}
+  let live=false;try{const seen=await identity(owner.pid);live=seen.bootId===owner.bootId&&seen.startTicks===owner.startTicks&&seen.state!=="Z"&&seen.state!=="X"}catch(e){if(e.code!=="ESYNTHETIC_PROCESS_NOT_FOUND")throw e}
   if(live)throw Error("synthetic_lock_owner_still_live_fail_closed");
   await rm(dir,{recursive:true});await syncDir(root);
  }finally{await rm(marker,{recursive:true,force:true});await syncDir(root)}
