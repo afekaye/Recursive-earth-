@@ -13,6 +13,13 @@ import {
   verifySessionToken,
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
+import { getSupabaseAdmin } from './server/security.ts';
+import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
+import {
+  authorizeOwnerArchiveSession,
+  type OwnerArchiveScope,
+  type TrustedOwnerSessionContext,
+} from './server/receiptArchive/ownerSessionAdapter.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -59,6 +66,8 @@ import type {
   UniversalValueRegistryItem,
 } from './src/types/recursiveEarth.ts';
 
+const OWNER_SESSION_CONTEXT = Symbol('recursive-earth:trusted-owner-session-context');
+
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
   sessionId?: string;
@@ -66,6 +75,44 @@ interface AuthenticatedRequest extends Request {
   authProvider?: 'local_hmac_session' | 'supabase_verified_session';
   /** Verified Supabase Auth UUID returned by verifySupabaseAccessToken; absent for local sessions. */
   verifiedAuthUserId?: string;
+  /** Non-serializable symbol slot; populated only by requireAuth after verification. */
+  [OWNER_SESSION_CONTEXT]?: TrustedOwnerSessionContext;
+}
+
+function attachTrustedOwnerSessionContext(
+  req: AuthenticatedRequest,
+  provider: TrustedOwnerSessionContext['provider'],
+  internalUserId: string,
+  sessionId: string,
+  verifiedAuthUserId?: string
+): void {
+  const context: TrustedOwnerSessionContext = provider === 'supabase_verified_session'
+    ? { provider, internalUserId, sessionId, verifiedAuthUserId }
+    : { provider, internalUserId, sessionId };
+  req[OWNER_SESSION_CONTEXT] = Object.freeze(context);
+}
+
+/**
+ * Application-side adapter entry point for privileged receipt-archive routes.
+ * It consumes only the symbol-bound context created by requireAuth; no HTTP
+ * body, header, cookie, query, or IPC field can supply this principal.
+ */
+async function authorizeOwnerArchiveRequest(
+  req: AuthenticatedRequest,
+  scope: OwnerArchiveScope
+) {
+  const context = req[OWNER_SESSION_CONTEXT];
+  if (!context) return { ok: false as const, reason: 'invalid_context' as const };
+
+  return authorizeOwnerArchiveSession(context, scope, {
+    getCurrentUser: (internalUserId) => store.getUserById(internalUserId),
+    isSessionRevoked: (sessionId) => store.isSessionRevoked(sessionId),
+    resolveSupabaseIdentity: async (verifiedAuthUserId) => {
+      const sb = getSupabaseAdmin();
+      if (!sb) return null;
+      return resolveInternalIdentityId(sb as never, verifiedAuthUserId);
+    },
+  });
 }
 
 function getClientIp(req: Request): string {
@@ -166,6 +213,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     req.authUser = user;
     req.sessionId = payload.sid;
     req.authProvider = 'local_hmac_session';
+    attachTrustedOwnerSessionContext(req, 'local_hmac_session', user.id, payload.sid);
     next();
     return;
   }
@@ -196,6 +244,13 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     req.sessionId = sbIdentity.sessionId;
     req.authProvider = 'supabase_verified_session';
     req.verifiedAuthUserId = sbIdentity.authUserId;
+    attachTrustedOwnerSessionContext(
+      req,
+      'supabase_verified_session',
+      user.id,
+      sbIdentity.sessionId,
+      sbIdentity.authUserId
+    );
     next();
     return;
   }
