@@ -888,3 +888,53 @@ Repository configuration does not establish the authoritative deployed applicati
 ### Safety
 
 The live resolver remains absent. No production migration, RPC invocation, Edge Function deployment, secrets, Auth/RLS/grants, RECOIN state or wallet changes occurred. Production migration remains gated by independent review, verified backup/rollback and separate explicit Owner approval. Edge Function deployment is a separate approval gate. Accepted cycles remain 162/500; no cycle is credited for this review, code/test update or CI.
+
+## 19. Agent 2 — inception-to-current integration re-read — 13 December 2026
+
+This addendum supersedes older “latest head” statements above where the same PR has advanced. Earlier evidence remains historical and is not silently rewritten.
+
+### Exact review-branch checkpoints
+
+| Workstream | Current head at this checkpoint | Evidence | Disposition |
+|---|---|---|---|
+| Project-wide consolidation, PR #178 | `0e852f3ef7983f34ed08fd02c2a4c84422a97e8a` | Recursive Earth verification #49055485352 and #49055485351 — PASS (2/2) | Open, draft, unmerged |
+| Backup/auth integration, PR #194 | `38c4b870a3d94e7befc37e3238ba5c1da49e2363` | Recursive Earth verification #49055391288 and disposable PostgreSQL 16 resolver qualification #49055391287 — PASS (2/2) | Open, draft, unmerged; live resolver migration NOT APPLIED |
+| Native archive/outcome work, PR #209 | `394b836698c7c8eb6ce9cc108cb9cd935f3486c7` | Archive outcome reconciliation #49057371718 — PASS; Recursive Earth verification #49057371694 — PASS; Native Linux descriptor capability #49057371704 — IN PROGRESS at this checkpoint | Open, draft, unmerged; do not claim exact-head 3/3 yet |
+
+PR #209's latest test/design update adds coverage for bounded reuse of the same signed status authorization, read-only behavior (no nonce-ledger mutation), stable terminal receipt on replay, cross-ledger generation mismatch failing as `unresolved`, and expired status authorization rejection. The design now states the current bounded read-only replay policy (maximum 30 seconds) and explicitly retains independent security review as a production gate.
+
+### Branch reconciliation finding — preserve the newer identity boundary
+
+PR #194 and PR #209 are parallel review branches, not one integrated branch. A source comparison found a material difference in `server.ts`:
+
+- PR #194's Supabase-authenticated archive path checks `sbIdentity.sessionId` and resolves the canonical internal user with `store.getUserById(sbIdentity.internalUserId)`.
+- PR #209's archive branch still contains the older token-derived revocation identifier and email-based lookup (`getSupabaseSessionRevocationId(token)`, legacy `sb_<authUserId>` check, and `store.getUserByEmail(sbIdentity.email)`).
+
+This is a branch-integration dependency, not proof that the canonical deployed application has regressed. Any future combined branch must preserve PR #194's verified session-ID and canonical internal-identity behavior in every direct authentication path, including the project-archive route. Do not merge or cherry-pick either branch blindly; reconcile the exact diff and rerun the complete application/security suite on the combined head.
+
+### Production archive boundary — still not integrated
+
+The native outcome/quarantine broker work in PR #209 remains under test/native helpers and qualification scripts. The existing application still uses the separate `server/projectArchive.ts` ZIP path and path-based backup/store operations in `server/backupManager.ts` and `server/store.ts`. No production caller has been connected to the native outcome ledger or native archive service.
+
+Therefore:
+- PR #209 CI verifies the tested native/test adapter paths, not production archive integration.
+- The production archive/backup integration requires a separate design and acceptance review after the test-only archive contract is complete.
+- No live backup, production caller, protected root, descendant, deployment, or database was changed.
+- Cleanup/reclamation remains disabled where specified.
+- Hard-power-loss qualification remains OPEN / NOT QUALIFIED until disposable-VM hard-reset evidence is host-observed and independently reproduced.
+
+### Provider reconciliation
+
+- **GitHub:** remains the code, PR, CI and evidence-ledger authority. Exact branch heads above are not merged into the canonical baseline.
+- **Supabase:** live project remains read-only for this work. The proposed resolver migration is still absent/unapplied; no migration, RPC invocation, permission, Auth/RLS, secret, or RECOIN change occurred.
+- **Netlify:** existing project `recursive-earth-app` (`539b7356-3083-46fc-aae7-3b4dfac42310`) was located. The current project record did not expose a published deploy ID. Recent Agent Runner history includes interrupted tasks; no new billable run was started in this checkpoint. Any new Agent Runner task must be a bounded review-branch task with no production deployment, and its credit use requires a separate explicit confirmation before starting.
+- **Google AI Studio:** the repository's prior register references app `1761c73c-83ae-4c41-a14a-bd651035ef07`. No dedicated Google AI Studio connector is available in this workspace, and live source sync/export status has not been verified. Treat the app ID as a reference only; do not claim synchronization or import unverified generated output.
+
+### Current completion and next gates
+
+- Accepted programme cycles remain **162/500 (32.4%)**. No cycle is credited for commits, tests, CI, documentation, or agent activity.
+- First: finish and inspect all exact-head PR #209 workflows for `394b836...`; fix any failure against the exact failing job.
+- Second: complete the adversarial outcome-ledger matrix and independent review of status replay semantics.
+- Third: reconcile PR #194 identity/session changes into the eventual combined integration candidate without altering protected history.
+- Fourth: keep production archive caller integration, VM hard-power-loss qualification, live Supabase migration, Edge Function deployment, and Netlify production deployment as separately gated work.
+- Continue independent repository work while any external approval or infrastructure gate is blocked. Never convert a proposal, preview, CI result, or test-only prototype into a production-completion claim.
