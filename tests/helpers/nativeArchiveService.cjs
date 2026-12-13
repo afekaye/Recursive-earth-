@@ -193,15 +193,17 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           return { ...result, outcomeReceipt: terminal };
         } catch (error) {
           const payload = request.capability?.payload;
-          if (payload && typeof payload.authorizationId === 'string') {
+          const failureCode = String(error.code || error.message || '');
+          const deterministicVerificationFailure = /^(snapshot_(entry_identity_changed|manifest_changed|segment_set_changed)|segment_(digest_mismatch|invalid_json|incomplete_trailing_record|record_invalid|record_too_large|size_exceeded)|duplicate_transaction_id)$/.test(failureCode);
+          if (deterministicVerificationFailure && payload && typeof payload.authorizationId === 'string') {
             const consumedState = await ownerCapability.readLedger();
             const consumed = consumedState.status === 'clean' && consumedState.records.find(r => r.authorizationId === payload.authorizationId);
             if (consumed) {
               const crypto = require('node:crypto');
-              const evidence = crypto.createHash('sha256').update(String(error.code || error.message || 'verification_failed')).digest('hex');
+              const evidence = crypto.createHash('sha256').update(failureCode).digest('hex');
               await appendOutcomeV2({ directory: resources.outcomeDirectory,
                 nonceLedger: ownerCapability, consumed, outcome: 'failed',
-                failureCode: String(error.code || 'verification_failed').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0,96) || 'verification_failed',
+                failureCode: failureCode.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0,96) || 'verification_failed',
                 failureEvidenceSha256: evidence });
             }
           }
