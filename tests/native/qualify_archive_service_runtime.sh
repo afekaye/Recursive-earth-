@@ -95,7 +95,7 @@ start_service() {
     RE_ARCHIVE_OWNER_AUDIENCE=recursive-earth-archive-broker \
     RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject \
     RE_ARCHIVE_FAULT_MARKER="$archive_dir/fault-consumed" \
-    RE_ARCHIVE_FAULT_TRIGGER="$client_dir/fault-trigger" \
+    RE_ARCHIVE_FAULT_AUTHORIZATION_ID=f0f0f0f0-0000-4000-8000-000000000001 \
     node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
@@ -135,7 +135,7 @@ fi
 
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
-  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" RE_ARCHIVE_FAULT_TRIGGER="$client_dir/fault-trigger" \
+  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" fault
 for _ in $(seq 1 100); do
   if ! sudo pgrep -u "$service_uid" -f "[n]ode .*nativeArchiveService.cjs" >/dev/null 2>&1; then break; fi
