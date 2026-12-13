@@ -31,12 +31,12 @@ function request(raw) {
 }
 function frame(value) { return JSON.stringify(value); }
 function id() { return crypto.randomUUID(); }
-function payloadFor(description) {
+function payloadFor(description, mode) {
   const now = Date.now();
   return {
     version: 2,
     keyId: process.env.RE_ARCHIVE_OWNER_KEY_ID || 'test-owner-v2',
-    issuer, audience, authorizationId: id(), ownerSubject,
+    issuer, audience, authorizationId: mode === 'fault' ? 'f0f0f0f0-0000-4000-8000-000000000001' : id(), ownerSubject,
     sessionBindingSha256: crypto.createHash('sha256').update('test-session-binding').digest('hex'),
     nonce: id(), issuedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 20000).toISOString(),
@@ -64,14 +64,13 @@ async function main() {
   const described = await request(frame({ version: 2, id: id(), op: 'describe' }));
   assert.equal(described?.ok, true, JSON.stringify(described));
   assert.equal(described.result.operation, 'archive.describe');
-  const capability = signOwnerCapabilityV2(payloadFor(described.result), fs.readFileSync(privateKeyPath));
+  const capability = signOwnerCapabilityV2(payloadFor(described.result, mode), fs.readFileSync(privateKeyPath));
   const verifyRequest = {
     version: 2, id: id(), op: 'verify',
     snapshotId: described.result.snapshotId, capability
   };
   if (mode === 'fault') {
     fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify(verifyRequest), { mode: 0o600, flag: 'wx' });
-    fs.writeFileSync(process.env.RE_ARCHIVE_FAULT_TRIGGER, 'inject\\n', { mode: 0o644, flag: 'wx' });
     const response = await request(frame(verifyRequest));
     assert.equal(response, null, 'fault injection must drop the response after durable nonce consume');
     process.stdout.write('PASS: broker lost response after durable capability consumption.\\n');
