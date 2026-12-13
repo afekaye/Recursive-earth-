@@ -54,6 +54,7 @@ async function main() {
   if (process.argv[2] === 'worker') {
     return worker(process.argv[3], process.argv[4], JSON.parse(process.argv[5]));
   }
+  if (process.argv[2] === 'crash-lock') return crashWhileHoldingWriterLock(process.argv[3]);
   if (process.platform !== 'linux' || !process.env.NATIVE_DIRFD_ADDON) {
     throw new Error('native_linux_dirfd_addon_required');
   }
