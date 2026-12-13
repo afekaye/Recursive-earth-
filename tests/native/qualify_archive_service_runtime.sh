@@ -22,6 +22,7 @@ mkdir "$test_root/native"
 cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$test_root/native/"
+cp "$repo_root/tests/native/native_archive_outcome_cross_process_test.cjs" "$test_root/native/"
 client_dir="$test_root/client"
 mkdir -m 0755 "$client_dir"
 mkdir -m 0700 "$client_dir/secret"
@@ -55,6 +56,11 @@ fi
 [[ -f /tmp/native_dirfd_capability.node && -f /tmp/native_archive_acceptor.node ]] || {
   echo "Native archive and peer credential addons must be compiled first." >&2; exit 2;
 }
+
+# Prove independent OS processes serialize outcome appends through the native
+# archive writer marker, rather than relying on a per-process JS mutex.
+NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+  node "$test_root/native/native_archive_outcome_cross_process_test.cjs"
 
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service_user"
 service_created=1
