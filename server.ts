@@ -62,6 +62,10 @@ import type {
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
   sessionId?: string;
+  /** Set only by requireAuth after server-side verification; never from client input. */
+  authProvider?: 'local_hmac_session' | 'supabase_verified_session';
+  /** Verified Supabase Auth UUID returned by verifySupabaseAccessToken; absent for local sessions. */
+  verifiedAuthUserId?: string;
 }
 
 function getClientIp(req: Request): string {
@@ -161,6 +165,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     }
     req.authUser = user;
     req.sessionId = payload.sid;
+    req.authProvider = 'local_hmac_session';
     next();
     return;
   }
@@ -189,6 +194,8 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
     }
     req.authUser = user;
     req.sessionId = sbIdentity.sessionId;
+    req.authProvider = 'supabase_verified_session';
+    req.verifiedAuthUserId = sbIdentity.authUserId;
     next();
     return;
   }

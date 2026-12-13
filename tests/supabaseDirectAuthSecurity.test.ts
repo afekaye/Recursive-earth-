@@ -107,6 +107,14 @@ test('both direct Supabase authentication paths enforce token revocation and can
   assert.match(auth, /store\.getUserById\(sbIdentity\.internalUserId\)/);
   assert.doesNotMatch(auth, /getUserByEmail\(sbIdentity\.email\)/);
   assert.match(auth, /req\.sessionId = sbIdentity\.sessionId/);
+  assert.match(auth, /req\.authProvider = 'local_hmac_session'/);
+  assert.match(auth, /req\.authProvider = 'supabase_verified_session'/);
+  assert.match(auth, /req\.verifiedAuthUserId = sbIdentity\.authUserId/);
+  const localAuth = auth.slice(auth.indexOf('if (payload)'), auth.indexOf('// Fallback: Verify Supabase Auth Access JWT server-side'));
+  assert.doesNotMatch(localAuth, /verifiedAuthUserId/);
+  const supabaseAuth = auth.slice(auth.indexOf('// Fallback: Verify Supabase Auth Access JWT server-side'), auth.indexOf('const incident'));
+  assert.match(supabaseAuth, /req\.verifiedAuthUserId = sbIdentity\.authUserId/);
+  assert.doesNotMatch(supabaseAuth, /req\.(?:body|headers|query).*verifiedAuthUserId/);
 
   const archiveStart = source.indexOf("app.get('/api/owner/project-archive'");
   const archiveEnd = source.indexOf('// ---------------------------------------------------------------------------', archiveStart);
