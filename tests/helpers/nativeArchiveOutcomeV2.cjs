@@ -165,7 +165,18 @@ async function appendOutcomeUnlocked({directory,consumed,outcome,verificationRec
   } finally { if(open) try { await file.closeAsync(); } catch {} }
   return {version:2,sequence:seq,authorizationId:b.authorizationId,outcome,receiptHash:record.hash};
 }
-const directoryTails = new WeakMap();\nasync function appendOutcomeV2(args) {\n  const directory=args.directory;\n  let release;\n  const previous=directoryTails.get(directory)||Promise.resolve();\n  const current=new Promise(resolve=>{release=resolve;});\n  directoryTails.set(directory,current);\n  await previous;\n  try { return await appendOutcomeUnlocked(args); }\n  finally { release(); if(directoryTails.get(directory)===current) directoryTails.delete(directory); }\n}\nasync function resolveStatusV2({authorization,publicKeys,expected,nonceLedger,outcomeDirectory,now}) {
+const directoryTails = new WeakMap();
+async function appendOutcomeV2(args) {
+  const directory=args.directory;
+  let release;
+  const previous=directoryTails.get(directory)||Promise.resolve();
+  const current=new Promise(resolve=>{release=resolve;});
+  directoryTails.set(directory,current);
+  await previous;
+  try { return await appendOutcomeUnlocked(args); }
+  finally { release(); if(directoryTails.get(directory)===current) directoryTails.delete(directory); }
+}
+async function resolveStatusV2({authorization,publicKeys,expected,nonceLedger,outcomeDirectory,now}) {
   const p=verifyStatusAuthorizationV2(authorization,publicKeys,expected,now);
   const nonce=await nonceLedger.readLedger();
   const outcomes=await readOutcomeLedgerV2(outcomeDirectory);
@@ -174,7 +185,11 @@ const directoryTails = new WeakMap();\nasync function appendOutcomeV2(args) {\n 
   if(!consumed) return {status:'unresolved',reason:'authorization_not_found'};
   if(consumed.capabilitySha256!==p.capabilitySha256 || consumed.ownerSubject!==p.ownerSubject ||
     consumed.sessionBindingSha256!==p.sessionBindingSha256 || consumed.archiveId!==p.archiveId) return {status:'unresolved',reason:'authorization_binding_mismatch'};
-  for (const record of outcomes.records) {\n    const source=nonce.records.find(r=>r.authorizationId===record.authorizationId);\n    if (!source || ['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'].some(k=>source[k]!==record[k])) return {status:'unresolved',reason:'cross_ledger_binding_mismatch'};\n  }\n  const terminal=outcomes.byAuthorizationId.get(p.authorizationId);
+  for (const record of outcomes.records) {
+    const source=nonce.records.find(r=>r.authorizationId===record.authorizationId);
+    if (!source || ['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'].some(k=>source[k]!==record[k])) return {status:'unresolved',reason:'cross_ledger_binding_mismatch'};
+  }
+  const terminal=outcomes.byAuthorizationId.get(p.authorizationId);
   if(!terminal) return {status:'pending',authorizationId:p.authorizationId,capabilitySha256:p.capabilitySha256};
   const keys=['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'];
   if(keys.some(k=>terminal[k]!==consumed[k])) return {status:'unresolved',reason:'cross_ledger_binding_mismatch'};
