@@ -77,7 +77,8 @@ function fixture() {
 }
 function spawnCli(args, command = process.execPath, prefix = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, [...prefix, process.execPath, SELF, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const commandArgs = command === process.execPath ? [SELF, ...args] : [...prefix, process.execPath, SELF, ...args];
+    const child = spawn(command, commandArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = ''; child.stdout.on('data', x => stdout += x); child.stderr.on('data', x => stderr += x);
     child.once('error', reject); child.once('exit', code => resolve({ code, stdout: stdout.trim(), stderr }));
   });
