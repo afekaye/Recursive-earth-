@@ -133,10 +133,18 @@ async function appendOutcomeUnlocked({directory,nonceLedger,consumed,outcome,ver
   if (!nonceLedger || typeof nonceLedger.readLedger !== 'function') fail('outcome_nonce_ledger_required');
   const nonceState=await nonceLedger.readLedger();
   if (nonceState.status!=='clean') fail('outcome_nonce_ledger_'+nonceState.status);
+  const bindingKeys=['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'];
+  // Never extend a hash-valid outcome chain whose earlier entries no longer
+  // reconcile to exactly one authoritative consumed nonce record.
+  for (const priorRecord of prior.records) {
+    const sources=nonceState.records.filter(r=>r.authorizationId===priorRecord.authorizationId);
+    if (sources.length!==1 || bindingKeys.some(k=>sources[0][k]!==priorRecord[k])) {
+      fail('outcome_cross_ledger_binding_mismatch');
+    }
+  }
   const consumedMatches=nonceState.records.filter(r=>r.authorizationId===consumed?.authorizationId);
   if (consumedMatches.length!==1) fail('outcome_authorization_not_consumed');
   const authoritative=consumedMatches[0];
-  const bindingKeys=['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'];
   if (bindingKeys.some(k=>authoritative[k]!==consumed[k])) fail('outcome_consumed_binding_mismatch');
   const b=bindConsumedRecord(consumed);
   if(!b || !UUID.test(b.authorizationId||'') || !UUID.test(b.nonce||'') ||
