@@ -14,9 +14,9 @@ export async function readSyntheticLinuxProcessIdentity(pid,procRoot="/proc"){
  try{line=await readFile(path.join(procRoot,String(pid),"stat"),"utf8")}catch(e){if(e.code==="ENOENT"){const absent=Error("synthetic_process_absent");absent.code="ESYNTHETIC_PROCESS_NOT_FOUND";throw absent}throw e}
  const close=line.lastIndexOf(")");
  if(close<0) throw Error("synthetic_process_identity_invalid");
- const fields=line.slice(close+2).trim().split(/\\s+/);
+ const fields=line.slice(close+2).trim().split(/\s+/);
  const state=fields[0],startTicks=fields[19];
- if(!/^\\d+$/.test(startTicks||"")) throw Error("synthetic_process_identity_invalid");
+ if(!/^\d+$/.test(startTicks||"")) throw Error("synthetic_process_identity_invalid");
  return {pid,bootId,startTicks,state};
 }
 async function identity(pid){return readSyntheticLinuxProcessIdentity(pid)}
