@@ -721,6 +721,7 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
         descendants: Array<{ id: string; name: string }>;
         ucre_records: Array<{ creation_id: string }>;
         processed_tx_ids: string[];
+        receipt_outbox: Record<string, unknown>;
         sync_revisions: { descendants: number };
       };
     };
@@ -777,6 +778,8 @@ test('AT-131: offline reconciliation preserves per-item outcomes when one mutati
     assert.equal(internals.state.ucre_records.some((item) => item.creation_id === committed.id), true);
     assert.equal(internals.state.processed_tx_ids.includes('at-131-first'), false, 'failed transaction must remain retryable');
     assert.equal(internals.state.processed_tx_ids.includes('at-131-second'), true, 'committed transaction must be idempotently recorded');
+    assert.equal(internals.state.receipt_outbox['at-131-first'], undefined, 'failed primary commit must roll back the pending outbox entry');
+    assert.ok(internals.state.receipt_outbox['at-131-second'], 'successful independent commit must persist its outbox entry');
     assert.equal(out.current_revision, baseRevision + 1, 'only the committed mutation may advance the revision');
     assert.ok(fs.existsSync(f.dataFile), 'the successful later mutation must leave a durable primary file');
   } finally {
