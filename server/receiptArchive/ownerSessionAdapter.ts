@@ -61,6 +61,7 @@ export type OwnerSessionAuthorizationResult =
       | 'user_unavailable'
       | 'not_owner'
       | 'session_revoked'
+      | 'session_state_unavailable'
       | 'identity_mismatch'
       | 'identity_unavailable' };
 
@@ -106,14 +107,23 @@ export async function authorizeOwnerArchiveSession(
 
   // Re-fetch current role and revocation state at authorization time. Neither
   // the role claim nor the initial middleware decision is treated as current.
-  const user = await dependencies.getCurrentUser(context.internalUserId);
+  let user: CurrentOwnerUser | null;
+  try {
+    user = await dependencies.getCurrentUser(context.internalUserId);
+  } catch {
+    return { ok: false, reason: 'user_unavailable' };
+  }
   if (!user || user.id !== context.internalUserId) {
     return { ok: false, reason: 'user_unavailable' };
   }
   if (user.role !== 'owner') return { ok: false, reason: 'not_owner' };
-  if (await dependencies.isSessionRevoked(context.sessionId)) {
-    return { ok: false, reason: 'session_revoked' };
+  let revoked: boolean;
+  try {
+    revoked = await dependencies.isSessionRevoked(context.sessionId);
+  } catch {
+    return { ok: false, reason: 'session_state_unavailable' };
   }
+  if (revoked) return { ok: false, reason: 'session_revoked' };
 
   if (context.provider === 'supabase_verified_session') {
     if (
