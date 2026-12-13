@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import { listOfflineMutations, loadOfflineSnapshot, requiresOfflineMutationReview, saveOfflineSnapshot, sortOfflineMutations, validateOfflineMutationAcknowledgements } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
