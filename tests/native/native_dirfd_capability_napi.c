@@ -460,7 +460,7 @@ static void async_complete(napi_env env, napi_status status, void *data) {
     napi_value result;
     if (r->kind == ASYNC_WRITE) {
       napi_create_double(env, (double)r->transferred, &result);
-    } else if (r->kind == ASYNC_READ) {
+    } else if (r->kind == ASYNC_READ || r->kind == ASYNC_READ_AT) {
       napi_create_buffer_copy(env, r->transferred, r->buffer, NULL, &result);
     } else if (r->kind == ASYNC_DIR_OPEN_CHILD || r->kind == ASYNC_OPEN_TRUSTED) {
       result = wrap_dir(env, r->new_dir);
