@@ -21,6 +21,13 @@ cp -a "$repo_root/tests/helpers" "$test_root/helpers"
 mkdir "$test_root/native"
 cp "$repo_root/tests/native/native_archive_service_fixture.cjs" "$test_root/native/"
 cp "$repo_root/tests/native/native_archive_service_client_test.cjs" "$test_root/native/"
+cp "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$test_root/native/"
+client_dir="$test_root/client"
+mkdir -m 0700 "$client_dir"
+openssl genpkey -algorithm ED25519 -out "$client_dir/owner-private.pem" >/dev/null 2>&1
+openssl pkey -in "$client_dir/owner-private.pem" -pubout -out "$test_root/owner-public.pem" >/dev/null 2>&1
+chmod 0400 "$client_dir/owner-private.pem"
+chmod 0644 "$test_root/owner-public.pem"
 
 cleanup() {
   local pid
@@ -53,6 +60,7 @@ service_created=1
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$client_user"
 client_created=1
 sudo usermod -a -G "$client_user" "$service_user"
+sudo chown -R "$client_user:$client_user" "$client_dir"
 sudo useradd --system --no-create-home --groups "$client_user" --shell /usr/sbin/nologin "$unauthorized_user"
 unauthorized_created=1
 service_uid="$(id -u "$service_user")"
@@ -78,6 +86,14 @@ start_service() {
     RE_ARCHIVE_SOCKET="$socket_path" \
     RE_ARCHIVE_ALLOWED_UID="$client_uid" \
     RE_ARCHIVE_ALLOWED_GID="$client_gid" \
+    RE_ARCHIVE_OWNER_V2_ENABLED=1 \
+    RE_ARCHIVE_OWNER_PUBLIC_KEY="$test_root/owner-public.pem" \
+    RE_ARCHIVE_OWNER_KEY_ID=test-owner-v2 \
+    RE_ARCHIVE_ID=test-archive-v2 \
+    RE_ARCHIVE_OWNER_ISSUER=recursive-earth-test-owner \
+    RE_ARCHIVE_OWNER_AUDIENCE=recursive-earth-archive-broker \
+    RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject \
+    RE_ARCHIVE_FAULT_MARKER="$archive_dir/fault-consumed" \
     node "$test_root/helpers/nativeArchiveService.cjs" >>"$service_log" 2>&1 &
   for _ in $(seq 1 100); do
     if grep -q '"event":"archive_service_ready"' "$service_log" 2>/dev/null; then return 0; fi
@@ -106,16 +122,30 @@ stop_service() {
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_client_test.cjs" authorized
+sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
+  node "$test_root/native/native_archive_service_v2_client_test.cjs" authorized
 sudo -u "$unauthorized_user" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
 if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; then
   echo "FAIL: IPC client UID can read service-private archive state." >&2; exit 1
 fi
 
-stop_service
+sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
+  node "$test_root/native/native_archive_service_v2_client_test.cjs" fault
+for _ in $(seq 1 100); do
+  if ! sudo pgrep -u "$service_uid" -f "[n]ode .*nativeArchiveService.cjs" >/dev/null 2>&1; then break; fi
+  sleep 0.05
+done
+sudo rm -f -- "$socket_path"
 : > "$service_log"
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  node "$test_root/native/native_archive_service_client_test.cjs" authorized
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
+  node "$test_root/native/native_archive_service_v2_client_test.cjs" replay
 stop_service
 
 echo "PASS: isolated archive broker UID, SO_PEERCRED allowlist, strict IPC, read-only operations, and stop/restart behavior."
