@@ -548,3 +548,55 @@ A read-only review examined the root/child directory trust checks. The low-level
 The AI Studio page displayed a notice that the app is from another developer. The existing app ID and read-only Code view are accessible, but the account's ownership/edit authority is not independently established. The private ZIP export action was triggered, yet no archive bytes or working-environment path were returned. Do not edit, replace, or connect that workspace until the Owner's write authority is confirmed and the exact archive is available for review.
 
 **Next engineering priority:** begin the staged production-caller migration only after the native adapter contract is independently reviewed: first a read-only application adapter, then backup verification/export, then staged restore/recovery, followed by audit/checkpoint/quarantine. Keep each storage domain's format and validation semantics distinct. Do not merge PR #201 or deploy the service as a shortcut.
+
+
+---
+
+## 11. Agent 2 provider and qualification checkpoint — 13 December 2026
+
+This section supersedes older provider/run status where the evidence below is newer. It is an additive update; it does not change the preservation or approval boundaries above.
+
+### GitHub archive qualification
+
+- PR #209 remains draft/open/unmerged at exact head `e2f0769f623841408a3d71730f026f6757c79968`.
+- Exact-head workflows remain recorded as PASS: native descriptor/systemd `49051156739`, outcome reconciliation `49051156735`, and full application verification `49051156749`.
+- The power-loss procedure is committed at `docs/ARCHIVE_OUTCOME_POWER_LOSS_QUALIFICATION_PLAN_2026-12-13.md`. No VM hard-reset has been executed; power-loss durability remains NOT QUALIFIED.
+- PRs #206–#209 remain review candidates, not merged production functionality. No merge or deployment is authorized by this checkpoint.
+- The default branch remains `main`; its tree at this inspection corresponds to `a58535c85d0888ca79ce941eb4922bb3d4f6c868`. The project-wide consolidation itself remains a separate draft PR #178.
+
+### Current Supabase read-only verification
+
+Project `nekhagvhliunivnqyeje` is still `ACTIVE_HEALTHY`. The live migration listing contains seven entries, ending at `20261206131355`. The current advisor snapshot reports:
+- Leaked-password protection disabled.
+- Four authenticated-executable `SECURITY DEFINER` functions.
+- Two RLS-enabled private RECOIN sync tables with no policies.
+- 51 unindexed foreign-key findings and 13 unused-index findings.
+
+A direct live definition/ACL review refined these warnings:
+- The four functions have an empty `search_path`; none grants EXECUTE to `anon`.
+- `create_child_app(...)` checks canonical-root membership, active parent, owner-level ownership or the separate explicit delegated-access path, active identity, and configured generation/child ceilings.
+- `is_recursive_earth_owner()` and `is_recursive_network_owner(uuid)` check the active identity; `is_recursive_network_loan_owner(uuid)` delegates to the network-owner helper.
+- Therefore the authenticated EXECUTE findings require caller/RLS dependency review, not blanket revocation or an assumption of exploitability.
+- The `recursive_earth_private` schema grants USAGE to `service_role`, not `anon` or `authenticated`; both private RECOIN tables grant table access to `service_role` and the database owner only. Their no-policy state is consistent with a private server-side boundary. Verify server/Edge Function callers and keep the schema inaccessible to client roles.
+- No Supabase SQL, migration, grant, policy, Auth setting, table, row, or index was changed.
+
+### Netlify provider state and credit fallback
+
+- The existing site `recursive-earth-app` exists, but the completed read-only Agent Runner inspection `6b1beb1f536523411dab4267` identified it as an unconfigured shell: no GitHub repository link, build settings, deploy history, published deployment, or project/team environment variables.
+- Two previous coding runs, `6b1d82128e71b6c3d28174b4` and `6b1a9495588302a8665fa22a`, ended in `interrupted` with `credit_reserve`; neither produced a code change, PR, or deploy preview.
+- Netlify Agent Runner cannot be treated as an available execution path until its project is correctly linked and the plan credit reserve permits a run. No workaround or new project was created. Per the Owner's provider-substitution instruction, development continues through GitHub and other available connected tools.
+
+### Google AI Studio
+
+The repository references an AI Studio app ID, and the application has a Google GenAI code integration. A live AI Studio project/session/export sync was not available through the connected tools in this checkpoint. Do not claim the private AI Studio project has been reread or synchronized. Continue only after a verifiable export or supported authenticated project access is available.
+
+### Next ordered engineering work
+
+1. Continue GitHub-side consolidation of the open PR dependency stack. Keep PR #158/#194 application integration distinct from #206–#209 native archive qualification; do not bulk-merge.
+2. Preserve PR #209's VM hard-power-loss gate until disposable VM/controller evidence and independent reproduction exist.
+3. Reconcile the live Supabase Edge Function source and all seven live migration definitions with repository-controlled artifacts before proposing source or grant changes. Production SQL/Auth/RLS remains approval-gated.
+4. Review the private RECOIN bridge caller and service-role boundary; do not add client policies to the private schema.
+5. Keep the Netlify site as a provider shell until its existing-project GitHub link and configuration can be safely established; no new site or production deploy.
+6. Recover and verify the AI Studio export/session through an available owner-authorized path; no false sync status.
+
+No production deployment, database/schema/Auth/RLS/grant change, protected-root/descendant mutation, or RECOIN financial operation was performed in this checkpoint.
