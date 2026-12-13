@@ -79,6 +79,12 @@ import type {
 } from '../src/types/recursiveEarth.ts';
 import { runQuantumStatevectorSimulation } from './quantumEngine.ts';
 import {
+  enqueueReceiptOutboxEntry,
+  listPendingReceiptOutbox,
+  MAX_PENDING_RECEIPT_OUTBOX_ENTRIES,
+  type ReceiptOutboxState,
+} from './receiptArchive/receiptOutbox.ts';
+import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
   SecurityAnomalyMonitor,
@@ -175,6 +181,8 @@ interface RecursiveEarthState {
       committed_at: string;
     }
   >;
+  /** Bounded pending archive outbox; offline_tx_receipts remains authoritative. */
+  receipt_outbox?: ReceiptOutboxState;
   creation_overrides?: Record<
     string,
     {
@@ -1329,6 +1337,7 @@ function createInitialState(): RecursiveEarthState {
     sync_revisions: { descendants: 1 },
     processed_tx_ids: [],
     offline_tx_receipts: {},
+    receipt_outbox: {},
     creation_overrides: {},
     ucre_records: [],
     negative_challenges: [],
@@ -2419,6 +2428,12 @@ export class RecursiveEarthStore {
           }
           if (!parsed.offline_tx_receipts || typeof parsed.offline_tx_receipts !== 'object' || Array.isArray(parsed.offline_tx_receipts)) {
             parsed.offline_tx_receipts = {};
+            dirty = true;
+          }
+          // Legacy states begin with an empty additive outbox. A present but
+          // malformed outbox is deliberately preserved for fail-closed validation.
+          if (parsed.receipt_outbox === undefined) {
+            parsed.receipt_outbox = {};
             dirty = true;
           }
           if (!parsed.creation_overrides) {
@@ -8248,6 +8263,7 @@ export class RecursiveEarthStore {
     if (!this.state.sync_revisions) this.state.sync_revisions = { descendants: 1 };
     if (!Array.isArray(this.state.processed_tx_ids)) this.state.processed_tx_ids = [];
     if (!this.state.offline_tx_receipts || typeof this.state.offline_tx_receipts !== 'object') this.state.offline_tx_receipts = {};
+    let pendingReceiptOutboxCount = 0;
     const results: {
       id: string;
       transaction_id: string;
@@ -8262,6 +8278,26 @@ export class RecursiveEarthStore {
         results: [],
         current_revision: this.state.sync_revisions.descendants || 1,
       };
+    }
+
+    try {
+      pendingReceiptOutboxCount = listPendingReceiptOutbox(this.state.receipt_outbox ?? {}).length;
+    } catch {
+      const serverRev = this.state.sync_revisions.descendants || 1;
+      for (const m of mutations) {
+        const txId = m && typeof m === 'object'
+          ? String(m.transaction_id || m.id || 'unknown').trim() || 'unknown'
+          : 'unknown';
+        results.push({
+          id: m && typeof m.id === 'string' ? m.id : txId,
+          transaction_id: txId,
+          status: 'error',
+          message: 'Offline reconciliation halted: receipt outbox state is invalid and requires integrity review.',
+          current_revision: serverRev,
+          persistence_failed: true,
+        });
+      }
+      return { results, current_revision: serverRev };
     }
 
     if (this.persistenceBlockedOnCorruption) {
@@ -8412,6 +8448,17 @@ export class RecursiveEarthStore {
         continue;
       }
 
+      if (pendingReceiptOutboxCount >= MAX_PENDING_RECEIPT_OUTBOX_ENTRIES) {
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: 'error',
+          message: 'Receipt archive outbox is at its bounded capacity; mutation remains queued for retry after archive progress.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
+
       const evolveMatch = m.endpoint.match(/^\/api\/descendants\/([a-zA-Z0-9-]+)\/evolve$/);
       if (
         (m.endpoint === '/api/descendants' && m.method === 'POST') ||
@@ -8461,14 +8508,38 @@ export class RecursiveEarthStore {
           }
           this.state.processed_tx_ids.unshift(txId);
           this.state.processed_tx_ids = this.state.processed_tx_ids.slice(0, 2000);
-          this.state.offline_tx_receipts![txId] = {
+          const committedAt = new Date().toISOString();
+          const authoritativeReceipt = {
             actor_id: actor.id,
             request_fingerprint: requestFingerprint,
             base_revision: m.base_revision!,
             endpoint: m.endpoint,
             method: m.method,
-            committed_at: new Date().toISOString(),
+            committed_at: committedAt,
           };
+          this.state.offline_tx_receipts![txId] = authoritativeReceipt;
+          try {
+            this.state.receipt_outbox = enqueueReceiptOutboxEntry(
+              this.state.receipt_outbox ?? {},
+              txId,
+              authoritativeReceipt
+            );
+          } catch {
+            this.restoreStateAfterFailedPersistence(JSON.parse(snapshotBeforeJson) as RecursiveEarthState);
+            this.descendantSeals.clear();
+            for (const d of this.state.descendants) {
+              this.descendantSeals.set(d.id, signDescendantManifest(d));
+            }
+            results.push({
+              id: m.id,
+              transaction_id: txId,
+              status: 'error',
+              message: 'Receipt outbox enqueue failed validation; mutation was rolled back before durable commit.',
+              current_revision: this.state.sync_revisions?.descendants || serverRev,
+              persistence_failed: true,
+            });
+            continue;
+          }
           const committed = this.persistToDisk();
 
           if (!committed) {
@@ -8491,6 +8562,7 @@ export class RecursiveEarthStore {
             if (out.descendant) {
               void syncDescendantToSupabase(out.descendant);
             }
+            pendingReceiptOutboxCount += 1;
             processedSet.add(txId);
             results.push({
               id: m.id,
