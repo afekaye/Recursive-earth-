@@ -74,6 +74,7 @@ import { DescendantForgeView } from '../DescendantForgeView';
 import { OverviewSectorsView } from '../OverviewSectorsView';
 import { SectorDiscoveryCatalogueView } from '../SectorDiscoveryCatalogueView';
 import { OwnerAuthorityView } from '../OwnerAuthorityView';
+import { ProjectProgressView } from './ProjectProgressView';
 import { QuantumSectorView } from '../QuantumSectorView';
 import { ReverseEngineeringView } from '../ReverseEngineeringView';
 import { AtomicEarthView } from './AtomicEarthView';
@@ -1049,6 +1050,10 @@ export const DesktopEnvironment: React.FC<DesktopEnvironmentProps> = ({
           onDirtyChange={(dirty: boolean) => handleSetWindowDirty(win.instanceId, dirty)}
         />
       );
+    }
+
+    if (app.id === 'app:project_progress' && user.role === 'owner') {
+      return <ProjectProgressView />;
     }
 
     if (app.id === 'app:owner_authority' && user.role === 'owner') {
