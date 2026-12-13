@@ -131,7 +131,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       const raw = bytes.subarray(0, newline).toString('utf8');
       let request;
       try { request = parseJsonStrict(raw, 'invalid_request_shape'); }
-      catch (error) { safeResponse(socket, { ok: false, error: error.message || 'invalid_request_shape' }); return; }
+      catch { safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return; }
       if (!request || typeof request !== 'object' || Array.isArray(request) || JSON.stringify(request) !== raw) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return;
       }
