@@ -68,20 +68,17 @@ test("archive record conversion preserves every identity field and applied outco
   });
 });
 
-test("outbox acknowledgement requires exact verified archive readback and a digest", () => {
+test("outbox acknowledgement requires exact verified archive readback and returns a canonical receipt digest", () => {
   const entry = enqueueReceiptOutboxEntry({}, "tx-1", receipt());
   const archiveRecord = toReceiptArchiveRecord(entry["tx-1"]);
-  const digest = "c".repeat(64);
   assert.throws(
-    () => acknowledgeReceiptOutboxEntry(entry, "tx-1", { ...archiveRecord, actorId: "other" }, digest),
+    () => acknowledgeReceiptOutboxEntry(entry, "tx-1", { ...archiveRecord, actorId: "other" }),
     /receipt_outbox_archive_readback_mismatch/
   );
-  assert.throws(
-    () => acknowledgeReceiptOutboxEntry(entry, "tx-1", archiveRecord, "invalid"),
-    /receipt_outbox_archive_digest_invalid/
-  );
-  const acknowledged = acknowledgeReceiptOutboxEntry(entry, "tx-1", archiveRecord, digest);
-  assert.deepEqual(acknowledged, {});
+  const result = acknowledgeReceiptOutboxEntry(entry, "tx-1", archiveRecord);
+  assert.deepEqual(result.outbox, {});
+  assert.equal(result.acknowledgement.tx_id, "tx-1");
+  assert.match(result.acknowledgement.archive_receipt_sha256, /^[a-f0-9]{64}$/);
   assert.deepEqual(entry["tx-1"], {
     tx_id: "tx-1",
     ...receipt(),

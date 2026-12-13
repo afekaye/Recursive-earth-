@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export const MAX_PENDING_RECEIPT_OUTBOX_ENTRIES = 512;
 
 export interface OfflineReceiptIdentity {
@@ -26,6 +28,16 @@ export interface ReceiptArchiveReceipt {
 }
 
 export type ReceiptOutboxState = Record<string, ReceiptOutboxEntry>;
+
+export interface ReceiptOutboxAcknowledgement {
+  tx_id: string;
+  archive_receipt_sha256: string;
+}
+
+export interface ReceiptOutboxAcknowledgementResult {
+  outbox: ReceiptOutboxState;
+  acknowledgement: ReceiptOutboxAcknowledgement;
+}
 
 const ENTRY_KEYS = [
   "tx_id", "actor_id", "request_fingerprint", "base_revision",
@@ -160,14 +172,10 @@ export function toReceiptArchiveRecord(entry: ReceiptOutboxEntry): ReceiptArchiv
 export function acknowledgeReceiptOutboxEntry(
   current: Readonly<ReceiptOutboxState>,
   txId: string,
-  verifiedArchiveReceipt: ReceiptArchiveReceipt,
-  archiveReceiptSha256: string
-): ReceiptOutboxState {
+  verifiedArchiveReceipt: ReceiptArchiveReceipt
+): ReceiptOutboxAcknowledgementResult {
   validateOutbox(current);
   validateTransactionId(txId);
-  if (typeof archiveReceiptSha256 !== "string" || !/^[a-f0-9]{64}$/.test(archiveReceiptSha256)) {
-    fail("receipt_outbox_archive_digest_invalid");
-  }
   const pending = current[txId];
   if (!pending) fail("receipt_outbox_entry_missing");
   const expected = toReceiptArchiveRecord(pending);
@@ -181,9 +189,18 @@ export function acknowledgeReceiptOutboxEntry(
       verifiedArchiveReceipt.outcome !== expected.outcome) {
     fail("receipt_outbox_archive_readback_mismatch");
   }
+  const archiveReceiptSha256 = createHash("sha256")
+    .update(JSON.stringify(expected))
+    .digest("hex");
   const next = { ...current };
   delete next[txId];
-  return next;
+  return {
+    outbox: next,
+    acknowledgement: {
+      tx_id: txId,
+      archive_receipt_sha256: archiveReceiptSha256
+    }
+  };
 }
 
 export function assertReceiptOutboxMatchesAuthoritativeReceipts(
