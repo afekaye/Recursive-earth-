@@ -71,6 +71,7 @@ async function main() {
   };
   if (mode === 'fault') {
     fs.writeFileSync(process.env.RE_ARCHIVE_REPLAY_FILE, JSON.stringify(verifyRequest), { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(process.env.RE_ARCHIVE_FAULT_TRIGGER, 'inject\\n', { mode: 0o644, flag: 'wx' });
     const response = await request(frame(verifyRequest));
     assert.equal(response, null, 'fault injection must drop the response after durable nonce consume');
     process.stdout.write('PASS: broker lost response after durable capability consumption.\\n');
