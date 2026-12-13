@@ -115,7 +115,7 @@ test("invalid receipt identity and missing acknowledgement fail closed", () => {
     /receipt_outbox_identity_invalid/
   );
   assert.throws(
-    () => enqueueReceiptOutboxEntry({}, "tx-1", receipt({ committed_at: "yesterday" })),
+    () => enqueueReceiptOutboxEntry({}, "tx-1", receipt({ committed_at: "2026-12-13T03:00:00Z" })),
     /receipt_outbox_timestamp_not_canonical/
   );
   assert.throws(
