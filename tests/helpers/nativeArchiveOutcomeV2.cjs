@@ -27,7 +27,7 @@ function fail(code) { const e = new Error(code); e.code = code; throw e; }
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
 function ordered(value, keys) { const out = {}; for (const k of keys) out[k] = value[k]; return out; }
 function iso(value) {
-  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value)) return NaN;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return NaN;
   const n = Date.parse(value);
   return Number.isFinite(n) && new Date(n).toISOString() === value ? n : NaN;
 }
@@ -85,7 +85,7 @@ async function readOutcomeLedgerV2(directory) {
   await directory.syncAsync();
   const names=(await directory.listAsync()).sort();
   if(names.some(n=>n.startsWith('outcome-stage-'))) return {status:'incomplete_staging',records:[]};
-  const files=names.filter(n=>/^outcome-[0-9]{12}\\.rec$/.test(n));
+  const files=names.filter(n=>/^outcome-[0-9]{12}\.rec$/.test(n));
   if(files.length!==names.length) return {status:'unexpected_entry',records:[]};
   if(files.length>MAX_RECORDS) return {status:'capacity_exceeded',records:[]};
   const records=[], ids=new Set(), nonces=new Set(); let previous=ZERO_HASH;
@@ -96,7 +96,7 @@ async function readOutcomeLedgerV2(directory) {
     let r;
     try { r=parseJsonStrict(bytes.toString('utf8').slice(0,-1),'outcome_invalid_json'); }
     catch { return {status:'outcome_invalid_json',records}; }
-    if(bytes.toString('utf8')!==JSON.stringify(r)+'\\n' || !r || typeof r!=='object' || Array.isArray(r) ||
+    if(bytes.toString('utf8')!==JSON.stringify(r)+'\n' || !r || typeof r!=='object' || Array.isArray(r) ||
       Object.keys(r).length!==OUTCOME_KEYS.length || JSON.stringify(ordered(r,OUTCOME_KEYS))!==JSON.stringify(r) ||
       OUTCOME_KEYS.some(k=>!Object.hasOwn(r,k)) || r.version!==2 || r.sequence!==i+1 ||
       !UUID.test(r.authorizationId||'') || ids.has(r.authorizationId) ||
@@ -153,7 +153,7 @@ async function appendOutcomeV2({directory,consumed,outcome,verificationReceiptSh
   let open=true;
   try {
     await fault?.('outcome_stage_created');
-    await writeAll(file,Buffer.from(JSON.stringify(record)+'\\n'));
+    await writeAll(file,Buffer.from(JSON.stringify(record)+'\n'));
     await fault?.('outcome_record_written');
     await file.syncAsync();
     await fault?.('outcome_file_synced');
