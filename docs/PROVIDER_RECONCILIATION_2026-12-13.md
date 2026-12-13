@@ -129,3 +129,36 @@ Continue from:
 - AI Studio app reference: https://aistudio.google.com/apps/1761c73c-83ae-4c41-a14a-bd651035ef07
 
 This document is an evidence snapshot. Recheck exact heads, live schema, provider state, and source provenance before any later operation.
+
+
+## 9. Exact-head recheck — 13 December 2026, 03:00 UTC
+
+This section supersedes only the older in-progress workflow statements above; the historical snapshot remains intact for provenance.
+
+### PR #209 — archive outcome reconciliation
+
+- Current head: `57debc5b286114e700a4c2e1ef646563eb315ac4`.
+- Archive outcome reconciliation v2 run #49058272405: **PASS**.
+- RECOIN resolver migration qualification run #49058272411: **PASS** (disposable qualification environment only; no live migration).
+- Recursive Earth verification run #49058272432: **PASS**.
+- Native Linux descriptor capability core run #49058272564: **PASS**.
+- PR remains draft/open/unmerged. The disposable-VM hard-power-loss gate remains **OPEN / NOT QUALIFIED**. Production Owner-session validation, signer custody/rotation/revocation, production caller integration and deployment remain unqualified.
+
+### PR #178 — consolidation documentation
+
+- Current head: `725375ac39401f5a70cf49bbff2825061fafc188`.
+- Recursive Earth verification run #49058342212: **PASS**.
+- Recursive Earth verification run #49058342207: **PASS**.
+- PR remains draft/open/unmerged at the time of this update. The change set is documentation and reference-source capture; no application runtime, live database, permission, or deployment changes are included. No review submissions or unresolved inline review threads were returned by the current review query.
+- The PR contains historical snapshots whose older workflow states are preserved as history; this section is the current status authority for the two PR heads above.
+
+### Netlify provider fallback recheck
+
+- Existing project: `recursive-earth-app`, site ID `539b7356-3083-46fc-aae7-3b4dfac42310`.
+- Recent Agent Runner runs: `6b1d82128e71b6c3d28174b4` and `6b1a9495588302a8665fa22a` are interrupted; neither produced a preview URL or PR. Read-only inspection run `6b1beb1f536523411dab4267` is complete.
+- The project remains an unconfigured shell without a connected repository/build configuration or a deploy preview. Continue engineering through GitHub and available integrations; do not start a public production deploy to bypass the blocker.
+
+### Accounting
+
+- Accepted independent cycles remain **162/500 (32.4%)**. These CI results and documentation corrections are not counted as new cycles.
+- No merge, live Supabase migration, production deployment, permission change, protected-root/descendant mutation, or RECOIN transaction has occurred in this recheck.
