@@ -258,7 +258,7 @@ async function withNativeReadLease(root, work, options = {}) {
         await removeReaderLease(readers, leaseName);
         await readers.closeAsync();
         released = true;
-        if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed');
+        if (Date.now() >= deadline) throw new Error('reader_lease_timeout_fail_closed:' + JSON.stringify(activeDetails));
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
         continue;
       }
@@ -285,6 +285,7 @@ async function waitForReadersEmpty(root, options = {}) {
     try { names = await readers.listAsync(); }
     catch (error) { await readers.closeAsync(); throw error; }
     let active = false;
+    const activeDetails = [];
     for (const name of names) {
       if (!/^reader-[a-f0-9-]{36}$/.test(name)) {
         await readers.closeAsync();
@@ -311,6 +312,9 @@ async function waitForReadersEmpty(root, options = {}) {
           await root.syncAsync();
         } else {
           active = true;
+          activeDetails.push({ name, pid: owner.pid, state: observed?.state || 'missing',
+            bootIdMatches: observed?.bootId === owner.bootId,
+            startTicksMatch: observed?.startTicks === owner.startTicks, stale });
         }
       } catch (error) {
         if (lease) { try { await lease.closeAsync(); } catch {} }
