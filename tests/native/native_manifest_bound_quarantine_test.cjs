@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
-const { quarantineManifestUnreferenced } = require('../helpers/nativeManifestBoundQuarantine.cjs');
+const { quarantineManifestUnreferenced, restoreManifestQuarantined } = require('../helpers/nativeManifestBoundQuarantine.cjs');
 
 const addonPath = process.env.NATIVE_DIRFD_ADDON;
 if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to the compiled native capability addon');
@@ -105,6 +105,52 @@ async function run() {
       assert.ok(!(await f.archive.root.listAsync()).includes('compact-orphan-0001.ndjson'));
       assert.deepEqual(await readFile(f.quarantine, 'compact-orphan-0001'), bytes);
       assert.deepEqual((await f.journal.listAsync()).sort(), ['qj-000000000001.rec', 'qj-000000000002.rec']);
+    } finally { await closeFixture(f); fs.rmSync(f.rootPath, { recursive: true, force: true }); }
+  }
+
+  // Manifest-bound restore returns the exact original bytes and leaves cleanup disabled.
+  {
+    const f = await fixture();
+    const bytes = Buffer.from('reversible-manifest-bound-restore-fixture');
+    try {
+      await writeFile(f.archive.root, 'segment-restore-orphan-0001.ndjson', bytes);
+      const moved = await quarantineManifestUnreferenced({
+        archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+        sourceName: 'segment-restore-orphan-0001.ndjson', quarantineName: 'segment-restore-orphan-0001'
+      });
+      assert.equal(moved.status, 'moved');
+      const restored = await restoreManifestQuarantined({
+        archive: f.archive, quarantine: f.quarantine, journal: f.journal
+      });
+      assert.equal(restored.status, 'restored');
+      assert.equal(restored.cleanupEnabled, false);
+      assert.deepEqual(await readFile(f.archive.root, 'segment-restore-orphan-0001.ndjson'), bytes);
+      assert.ok(!(await f.quarantine.listAsync()).includes('segment-restore-orphan-0001'));
+    } finally { await closeFixture(f); fs.rmSync(f.rootPath, { recursive: true, force: true }); }
+  }
+
+  // A changed manifest generation blocks restore; the quarantined bytes are retained.
+  {
+    const f = await fixture();
+    const bytes = Buffer.from('generation-bound-restore-retention-fixture');
+    try {
+      await writeFile(f.archive.root, 'segment-generation-orphan-0001.ndjson', bytes);
+      await quarantineManifestUnreferenced({
+        archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+        sourceName: 'segment-generation-orphan-0001.ndjson', quarantineName: 'segment-generation-orphan-0001'
+      });
+      const manifest = await f.archive.loadManifest();
+      await publishBytes(
+        f.archive.root, 'manifest.json',
+        Buffer.from(JSON.stringify({ ...manifest, generation: manifest.generation + 1 })),
+        false
+      );
+      await assert.rejects(
+        restoreManifestQuarantined({ archive: f.archive, quarantine: f.quarantine, journal: f.journal }),
+        /manifest_restore_generation_changed/
+      );
+      assert.ok(!(await f.archive.root.listAsync()).includes('segment-generation-orphan-0001.ndjson'));
+      assert.deepEqual(await readFile(f.quarantine, 'segment-generation-orphan-0001'), bytes);
     } finally { await closeFixture(f); fs.rmSync(f.rootPath, { recursive: true, force: true }); }
   }
 
