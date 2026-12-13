@@ -126,9 +126,17 @@ function bindConsumedRecord(consumed) {
     expectedManifestSha256:consumed.expectedManifestSha256
   };
 }
-async function appendOutcomeUnlocked({directory,consumed,outcome,verificationReceiptSha256=null,failureCode=null,failureEvidenceSha256=null,fault}) {
+async function appendOutcomeUnlocked({directory,nonceLedger,consumed,outcome,verificationReceiptSha256=null,failureCode=null,failureEvidenceSha256=null,fault}) {
   const prior=await readOutcomeLedgerV2(directory);
   if(prior.status!=='clean') fail('outcome_journal_'+prior.status);
+  if (!nonceLedger || typeof nonceLedger.readLedger !== 'function') fail('outcome_nonce_ledger_required');
+  const nonceState=await nonceLedger.readLedger();
+  if (nonceState.status!=='clean') fail('outcome_nonce_ledger_'+nonceState.status);
+  const consumedMatches=nonceState.records.filter(r=>r.authorizationId===consumed?.authorizationId);
+  if (consumedMatches.length!==1) fail('outcome_authorization_not_consumed');
+  const authoritative=consumedMatches[0];
+  const bindingKeys=['nonce','capabilitySha256','ownerSubject','sessionBindingSha256','keyId','archiveId','snapshotId','expectedGeneration','expectedManifestSha256'];
+  if (bindingKeys.some(k=>authoritative[k]!==consumed[k])) fail('outcome_consumed_binding_mismatch');
   const b=bindConsumedRecord(consumed);
   if(!b || !UUID.test(b.authorizationId||'') || !UUID.test(b.nonce||'') ||
     !HASH.test(b.capabilitySha256||'') || !HASH.test(b.sessionBindingSha256||'') ||
