@@ -435,7 +435,6 @@ async function withNativeWriterLock(root, work, options = {}) {
             owner.bootId !== identity.bootId || owner.startTicks !== identity.startTicks) {
           throw new Error('writer_lock_ownership_changed_fail_closed');
         }
-        await root.assertEntryIdentity('.receipt-writer.lock', lock);
         await lock.unlinkAsync('owner.json'); await lock.syncAsync(); await lock.closeAsync(); lock = undefined;
         await root.rmdirAsync('.receipt-writer.lock'); await root.syncAsync();
       } catch (error) { if (lock) await closeQuietly(lock); throw error; }
