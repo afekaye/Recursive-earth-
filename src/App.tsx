@@ -9,6 +9,8 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
   updateOfflineMutation,
+  validateOfflineMutationAcknowledgements,
+  requiresOfflineMutationReview,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -448,6 +450,13 @@ export default function App() {
           method: 'POST',
           body: { mutations: queued },
         });
+        const acknowledgementValidation = validateOfflineMutationAcknowledgements(queued, res.results);
+        if (!acknowledgementValidation.valid) {
+          throw new Error(
+            acknowledgementValidation.error ||
+              'The reconciliation response could not be verified. All queued changes were retained.'
+          );
+        }
         if (typeof res.current_revision === 'number') {
           setSyncRevision(res.current_revision);
         }
@@ -456,7 +465,7 @@ export default function App() {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
             await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
+          } else if (requiresOfflineMutationReview(item.status)) {
             hasConflict = true;
             if (orig) {
               await updateOfflineMutation({
