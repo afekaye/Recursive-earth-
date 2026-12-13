@@ -47,9 +47,9 @@ END
 $$;
 SQL
 
-SET_ROLE_SQL=$(cat <<'SQL'
+psql -v ON_ERROR_STOP=1 <<'SQL'
 SET ROLE service_role;
-DO $$
+DO $
 BEGIN
   IF public.resolve_recursive_earth_sync_identity('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
        IS DISTINCT FROM '11111111-1111-4111-8111-111111111111'::uuid THEN
@@ -62,10 +62,9 @@ BEGIN
     RAISE EXCEPTION 'missing mapping must resolve to NULL';
   END IF;
 END
-$$;
+$;
 RESET ROLE;
 SQL
-psql -v ON_ERROR_STOP=1 <<< "$SET_ROLE_SQL"
 
 # A partial unique index is insufficient: NULL/missing rows and partial
 # predicates must not satisfy the migration's exact mapping uniqueness gate.
