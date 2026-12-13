@@ -1,8 +1,9 @@
 'use strict';
 
 /*
- * Linux-only, test/development archive broker. Health-only IPC. Archive
- * verification and durable journal replay finish before the listener accepts.
+ * Linux-only, test/development archive broker. Health and v2 describe/verify
+ * IPC are enabled only after archive recovery and the durable v2 nonce ledger
+ * have been validated. This is not a production caller or Owner-session adapter.
  * The socket is either created by the native acceptor for CI or inherited
  * from a systemd .socket unit (LISTEN_PID/LISTEN_FDS); no Node-private fields.
  */
