@@ -74,6 +74,18 @@ async function main(){
   const crossLedger=await resolveStatusV2({authorization:replayAuthorization,publicKeys,expected,nonceLedger:mismatchedLedger,outcomeDirectory:dir});
   assert.deepEqual(crossLedger,{status:'unresolved',reason:'cross_ledger_binding_mismatch'});
 
+  const appendGuardDir=new MemoryDirectory();
+  const appendGuardSource={status:'clean',records:[{...consumed}],async readLedger(){return this;}};
+  await appendOutcomeV2({withLock:work=>work(),directory:appendGuardDir,nonceLedger:appendGuardSource,consumed,outcome:'verified',verificationReceiptSha256:hash('first')});
+  appendGuardSource.records[0].expectedGeneration++;
+  const nextConsumed={...consumed,authorizationId:uuid(),nonce:uuid(),capabilitySha256:hash('next capability'),snapshotId:uuid()};
+  appendGuardSource.records.push({...nextConsumed});
+  await assert.rejects(
+    ()=>appendOutcomeV2({withLock:work=>work(),directory:appendGuardDir,nonceLedger:appendGuardSource,consumed:nextConsumed,outcome:'verified',verificationReceiptSha256:hash('second')}),
+    /outcome_cross_ledger_binding_mismatch/,
+    'a new terminal record must not extend an outcome chain whose prior record no longer matches the authoritative nonce ledger'
+  );
+
   const expired=signStatusAuthorizationV2({
     version:2,keyId:'status-key',issuer:expected.issuer,audience:expected.audience,
     authorizationId:consumed.authorizationId,capabilitySha256:consumed.capabilitySha256,
