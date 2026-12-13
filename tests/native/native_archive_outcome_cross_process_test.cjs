@@ -78,6 +78,12 @@ async function main() {
     child.on('close', (code, signal) => signal === 'SIGKILL' ? resolve() :
       reject(new Error('writer_lock_crash_not_observed: ' + code + ' ' + signal + ' ' + stderr)));
   });
+  const afterCrashRoot = await native.openTrustedAsync(rootPath);
+  try {
+    const entries = await afterCrashRoot.listAsync();
+    assert.equal(entries.includes('.receipt-writer.lock'), false);
+    assert.equal(entries.includes('.receipt-writer.recovery.lock'), false);
+  } finally { await afterCrashRoot.closeAsync(); }
 
   const consumed = Array.from({ length: 8 }, (_, index) => ({
     authorizationId: uuid(), nonce: uuid(), capabilitySha256: hash('capability:' + index),
