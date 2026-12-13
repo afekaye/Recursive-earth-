@@ -18,12 +18,14 @@ No merge, production deployment, production database mutation, migration, grant/
 ### Current baseline and qualified work
 
 - Canonical `main` commit inspected: `a58535c85d0888ca79ce941eb4922bb3d4f6c868`.
-- PR #209 latest head: `8769d02b8b236bb2fa65a4d3071e4dc87a1fa9d9`; all three exact-head workflows now pass:
-  - Native Linux descriptor capability core #49056813273.
-  - Archive outcome reconciliation v2 #49056813193.
-  - Recursive Earth verification #49056813309.
-- PR #209 remains draft/open/unmerged. The new quarantine-journal intent replay cases are CI-qualified at this exact head. This is process-restart/fault-injection evidence, not VM hard-power-loss evidence.
-- PR #178 latest head: `c632cb1baacb28a6698950d0433c1b5a4f2d12f3`; both exact-head Recursive Earth verification runs #49057479910 and #49057479837 passed. It remains draft/open/unmerged and is documentation/source-capture work only.
+- PR #209 latest head: `2a1c9c50e1a01d318df08983e60065bd6f34f002`; latest exact-head workflow state:
+  - Archive outcome reconciliation v2 #49058186832: PASS.
+  - Recursive Earth verification #49058186807: PASS.
+  - RECOIN resolver migration qualification #49058186894: PASS (disposable PostgreSQL 16).
+  - Native Linux descriptor capability core #49058186825: IN PROGRESS at the latest check.
+- Immediately prior identity/session integration head `6595e87756e2de227670ac0e4dd94d388c572615` passed 4/4 workflows, including 317/317 application tests and disposable PostgreSQL 16 resolver qualification. The newer `2a1c9c5` adds a cross-ledger-drift rejection test before outcome append and is not fully exact-head qualified until the native workflow completes.
+- PR #209 remains draft/open/unmerged. Process-restart/fault-injection evidence is not VM hard-power-loss evidence; the latter remains OPEN / NOT QUALIFIED.
+- PR #178 previous head `c632cb1baacb28a6698950d0433c1b5a4f2d12f3` passed both exact-head Recursive Earth verification runs #49057479910 and #49057479837. This reconciliation addendum is on new head `b536d6d37a6959d16aba987c4a8fcc36cd055216`; exact-head workflows #49058188728 and #49058188732 were in progress at the latest check. PR #178 remains draft/open/unmerged and is documentation/source-capture work only.
 - PR #194 head: `38c4b870a3d94e7befc37e3238ba5c1da49e2363`; application verification #49055391288 and disposable PostgreSQL resolver qualification #49055391287 passed. It remains draft/open/unmerged and is based on a non-main parent commit. Its resolver migration has not been applied to live Supabase.
 - PR #205 head: `657bf89b64e185191e56ea70cbe88e44b279b913`; Native Linux and Recursive Earth workflows #49037540607 and #49037540604 passed. It is a design document for the application-side Owner capability/signing boundary, not production integration.
 
@@ -112,8 +114,8 @@ The previous Netlify Agent Runner task was interrupted with `credit_reserve`; it
 
 - Last recorded accepted independent cycles: **162 / 500 = 32.4%**. No new cycle is credited for this read-only audit, source inspection, documentation, or CI checks.
 - This cycle percentage is not the overall application-completion percentage. A truthful weighted project-completion percentage is not recalculated until the full current requirement denominator and evidence register are reconciled.
-- PR #209 archive process-level qualification: exact-head CI 3/3 PASS; VM hard-power-loss: OPEN / NOT QUALIFIED.
-- PR #178 documentation consolidation: exact-head CI 2/2 PASS; remains unmerged.
+- PR #209 latest head `2a1c9c5`: 3/4 exact-head workflows completed successfully; native descriptor workflow remains in progress. VM hard-power-loss: OPEN / NOT QUALIFIED.
+- PR #178 previous head `c632cb1` had exact-head CI 2/2 PASS; the new provider-reconciliation documentation head `b536d6d` has two exact-head workflows in progress. PR remains unmerged.
 - No merge, production deployment, live SQL/migration, permission change, protected data change, or RECOIN transaction occurred.
 
 ## 8. Continuity
