@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { NativeReceiptArchive, publishBytes, withNativeWriterLock, writeAll } = require('../helpers/nativeReceiptArchive.cjs');
+const { NativeReceiptArchive, publishBytes, withNativeWriterLock, writeAll } = require('../../server/receiptArchive/nativeReceiptArchive.cjs');
 
 function identity(receipt) {
   return JSON.stringify([receipt.actorId, receipt.fingerprint, receipt.endpoint, receipt.method, receipt.baseRevision]);
