@@ -17,13 +17,16 @@ async function crashWhileHoldingWriterLock(rootPath) {
   await withNativeWriterLock(root, async () => process.kill(process.pid, 'SIGKILL'));
 }
 
-async function worker(rootPath, outcomeName, consumed) {
+async function worker(rootPath, outcomeName, consumed, consumedRecords) {
   const native = require(process.env.NATIVE_DIRFD_ADDON);
   const root = await native.openTrustedAsync(rootPath);
   let directory;
   try {
     directory = await root.openChildAsync(outcomeName);
-    const nonceLedger = { async readLedger() { return { status: 'clean', records: [consumed] }; } };
+    // Every broker process reads the same complete consumed-nonce ledger.
+    // Supplying only the current process's record would model a broken,
+    // per-process ledger and must fail the cross-ledger reconciliation gate.
+    const nonceLedger = { async readLedger() { return { status: 'clean', records: consumedRecords }; } };
     const receipt = await appendOutcomeV2({
       directory, lockRoot: root, nonceLedger, consumed, outcome: 'verified',
       verificationReceiptSha256: hash('verification:' + consumed.authorizationId)
@@ -35,9 +38,9 @@ async function worker(rootPath, outcomeName, consumed) {
   }
 }
 
-function spawnWorker(rootPath, outcomeName, consumed) {
+function spawnWorker(rootPath, outcomeName, consumed, consumedRecords) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [__filename, 'worker', rootPath, outcomeName, JSON.stringify(consumed)], {
+    const child = spawn(process.execPath, [__filename, 'worker', rootPath, outcomeName, JSON.stringify(consumed), JSON.stringify(consumedRecords)], {
       env: process.env, stdio: ['ignore', 'pipe', 'pipe']
     });
     let stdout = '', stderr = '';
@@ -52,7 +55,7 @@ function spawnWorker(rootPath, outcomeName, consumed) {
 
 async function main() {
   if (process.argv[2] === 'worker') {
-    return worker(process.argv[3], process.argv[4], JSON.parse(process.argv[5]));
+    return worker(process.argv[3], process.argv[4], JSON.parse(process.argv[5]), JSON.parse(process.argv[6]));
   }
   if (process.argv[2] === 'crash-lock') return crashWhileHoldingWriterLock(process.argv[3]);
   if (process.platform !== 'linux' || !process.env.NATIVE_DIRFD_ADDON) {
@@ -85,7 +88,15 @@ async function main() {
     expectedGeneration: index, expectedManifestSha256: hash('manifest:' + index)
   }));
   try {
-    const results = await Promise.all(consumed.map(record => spawnWorker(rootPath, 'outcomes', record)));
+    const settled = await Promise.allSettled(consumed.map(record =>
+      spawnWorker(rootPath, 'outcomes', record, consumed)
+    ));
+    // Wait for every child to exit before cleanup, even when one worker fails.
+    const failures = settled.filter(result => result.status === 'rejected');
+    if (failures.length) {
+      throw new AggregateError(failures.map(result => result.reason), 'cross_process_outcome_workers_failed');
+    }
+    const results = settled.map(result => result.value);
     assert.equal(results.length, consumed.length);
     assert.equal(results.every(result => result.outcome === 'verified'), true);
     assert.equal(new Set(results.map(result => result.authorizationId)).size, consumed.length);
