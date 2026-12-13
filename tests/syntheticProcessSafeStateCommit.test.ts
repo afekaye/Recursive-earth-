@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { access, mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,8 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { commitSyntheticState, inspectSyntheticPair, loadSyntheticState, recoverSyntheticState, seedSyntheticState, withSyntheticCommitLock } from "./helpers/syntheticProcessSafeStateCommit.mjs";
 const helperPath=path.resolve("tests/helpers/syntheticProcessSafeStateCommit.mjs");
 async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),"re-synthetic-state-"));const initial=await seedSyntheticState(root,{count:0});return{root,initial,close:()=>rm(root,{recursive:true,force:true})}}
-function child(code,args){return spawn(process.execPath,["--input-type=module","-e",code,...args],{stdio:["ignore","pipe","pipe"]})}
-async function output(p){let out="",err="";p.stdout.on("data",b=>out+=b);p.stderr.on("data",b=>err+=b);const code=await new Promise((resolve,reject)=>{p.once("error",reject);p.once("exit",resolve)});return{code,out,err}}
+function child(code: string,args: string[]): ChildProcessWithoutNullStreams{return spawn(process.execPath,["--input-type=module","-e",code,...args],{stdio:["ignore","pipe","pipe"]})}
+async function output(p: ChildProcessWithoutNullStreams): Promise<{code: number | null; out: string; err: string}>{let out="",err="";p.stdout.on("data",(b: Buffer)=>out+=b.toString());p.stderr.on("data",(b: Buffer)=>err+=b.toString());const code=await new Promise((resolve,reject)=>{p.once("error",reject);p.once("exit",resolve)});return{code,out,err}}
 test("independent processes serialize; stale-base CAS prevents lost updates",async t=>{
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
@@ -24,7 +24,7 @@ test("independent processes serialize; stale-base CAS prevents lost updates",asy
 test("restart completes commit interrupted after primary replacement",async t=>{
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
-  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:1},{fault:p=>{if(p==="afterPrimaryReplace")throw Error("injected_primary_crash")}}),/injected_primary_crash/);
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:1},{fault:(p: string)=>{if(p==="afterPrimaryReplace")throw Error("injected_primary_crash")}}),/injected_primary_crash/);
   const before=await inspectSyntheticPair(f.root);assert.equal(before.primary.generation,1);assert.equal(before.lastGood.generation,0);assert.equal(before.journalPresent,true);
   const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.generation,1);assert.deepEqual(recovered.state,{count:1});
   const after=await inspectSyntheticPair(f.root);assert.equal(after.primary.digest,after.lastGood.digest);assert.equal(after.journalPresent,false);
