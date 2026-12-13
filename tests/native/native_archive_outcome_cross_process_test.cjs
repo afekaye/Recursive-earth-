@@ -88,6 +88,8 @@ async function main() {
   try {
     const results = await Promise.all(consumed.map(record => spawnWorker(rootPath, 'outcomes', record)));
     assert.equal(results.length, consumed.length);
+    assert.equal(results.every(result => result.outcome === 'verified'), true);
+    assert.equal(new Set(results.map(result => result.authorizationId)).size, consumed.length);
     const readRoot = await native.openTrustedAsync(rootPath);
     try {
       const rootEntries = await readRoot.listAsync();
