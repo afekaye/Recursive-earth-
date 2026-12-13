@@ -78,7 +78,7 @@ static void test_independent_process_serialization_and_kernel_release(const char
     re_state_lock *child_lock=NULL;
     int rc=re_state_lock_acquire(child_dir,5000,&child_lock);
     if(rc!=0)_exit(21);
-    (void)write(pipefd[1],"L",1);
+    if (write(pipefd[1],"L",1) != 1) _exit(23);
     pause_ms(20);
     if(re_state_lock_release(child_lock)!=0)_exit(22);
     close(child_dir); close(pipefd[1]); _exit(0);
@@ -99,7 +99,7 @@ static void test_independent_process_serialization_and_kernel_release(const char
     int child_dir=open_root(root); if(child_dir<0)_exit(30);
     re_state_lock *child_lock=NULL;
     if(re_state_lock_acquire(child_dir,1000,&child_lock)!=0)_exit(31);
-    (void)write(crash_pipe[1],"A",1);
+    if (write(crash_pipe[1],"A",1) != 1) _exit(32);
     for(;;) pause_ms(1000);
   }
   close(crash_pipe[1]);
