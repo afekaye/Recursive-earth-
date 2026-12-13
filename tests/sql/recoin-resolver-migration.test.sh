@@ -15,6 +15,7 @@ CREATE TABLE public.identities (
 );
 CREATE UNIQUE INDEX identities_external_auth_id_key
   ON public.identities (external_auth_id);
+ALTER TABLE public.identities ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO public.identities (id, external_auth_id, status) VALUES
   ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'active'),
@@ -30,6 +31,10 @@ DECLARE
   function_is_definer boolean;
   function_owner oid;
   function_config text[];
+  table_owner oid;
+  owner_bypasses_rls boolean;
+  force_row_security boolean;
+  row_security_enabled boolean;
 BEGIN
   IF NOT has_function_privilege('service_role', function_oid, 'EXECUTE') THEN
     RAISE EXCEPTION 'service_role must be able to execute resolver';
@@ -55,6 +60,18 @@ BEGIN
   END IF;
   IF function_config IS NULL OR NOT ('search_path=""' = ANY(function_config)) THEN
     RAISE EXCEPTION 'resolver must pin an empty search_path';
+  END IF;
+  SELECT relowner, relrowsecurity, relforcerowsecurity
+    INTO table_owner, row_security_enabled, force_row_security
+    FROM pg_catalog.pg_class WHERE oid = 'public.identities'::regclass;
+  SELECT rolbypassrls INTO owner_bypasses_rls
+    FROM pg_catalog.pg_roles WHERE oid = function_owner;
+  IF row_security_enabled IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'fixture must exercise identities with RLS enabled';
+  END IF;
+  IF NOT (owner_bypasses_rls OR
+          (function_owner = table_owner AND force_row_security IS DISTINCT FROM true)) THEN
+    RAISE EXCEPTION 'resolver owner must bypass identities RLS or own a non-FORCE-RLS table';
   END IF;
 END
 $$;
