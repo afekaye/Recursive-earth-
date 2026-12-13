@@ -69,6 +69,11 @@ test('RECOIN bridge enforces the request limit while streaming bytes before JSON
   assert.match(edgeSource, /class RequestTooLargeError/);
   assert.match(edgeSource, /async function readBoundedRequestBody\(req: Request, maxBytes: number\)/);
   assert.match(edgeSource, /Number\(declaredLength\) > maxBytes/);
+  const contentLengthPattern = edgeSource.match(/if \(declaredLength && (\/[^/]+\/)\.test\(declaredLength\)/)?.[1];
+  assert.ok(contentLengthPattern, 'Content-Length guard regex is present');
+  const parsedContentLengthPattern = new RegExp(contentLengthPattern.slice(1, -1));
+  assert.equal(parsedContentLengthPattern.test('10000001'), true, 'digit-only oversized lengths are recognized');
+  assert.equal(parsedContentLengthPattern.test('10mb'), false, 'non-numeric lengths are not treated as byte counts');
   assert.match(edgeSource, /const reader = req\.body\.getReader\(\)/);
   assert.match(edgeSource, /totalBytes \+= value\.byteLength/);
   assert.match(edgeSource, /if \(totalBytes > maxBytes\)/);
