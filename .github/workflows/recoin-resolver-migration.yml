@@ -1,0 +1,42 @@
+name: RECOIN resolver migration qualification
+
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/20261213020000_resolve_recursive_earth_sync_identity.sql"
+      - "tests/sql/recoin-resolver-migration.test.sh"
+      - ".github/workflows/recoin-resolver-migration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-migration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: recursive_earth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recursive_earth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: recursive_earth_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Run disposable PostgreSQL migration qualification
+        run: bash tests/sql/recoin-resolver-migration.test.sh
