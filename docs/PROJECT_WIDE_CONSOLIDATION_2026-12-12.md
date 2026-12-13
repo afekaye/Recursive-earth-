@@ -806,3 +806,46 @@ Final exact-head PR #194 commit: `4826d4b9049b36d1c841467f1d75975a89ee6096`.
 - The disposable harness emitted: `PASS: resolver migration, ACL boundary, active/inactive/missing mappings, and partial-index rejection`.
 
 This materially qualifies SQL execution, ACLs, resolver behavior and fail-closed mapping semantics on PostgreSQL 16. It is not a clone of the live Supabase project and does not prove the live migration can be applied without a separate preflight/backup/Owner approval. Production resolver remains absent; no live migration or Edge Function deployment occurred.
+
+
+## 17. Agent 2 — exact-head continuation and qualification update — 13 December 2026
+
+This section supersedes earlier PR-head/status references above where they differ.
+
+### PR #194 — application and RECOIN integration
+
+Latest exact head: `6a5a3328e15c321b3dcde2b73db2a3c30bf97cae`.
+
+The streaming request parser's Content-Length digit regex was corrected in commit `9c812f8e35f624b505653034bad4ecbb45ab771c`; the regression assertion checks numeric oversized values and rejects non-numeric values. The bounded streaming byte counter remains the authoritative body-size limit.
+
+The disposable PostgreSQL 16 migration harness was strengthened to assert that the resolver's SECURITY DEFINER owner is not service_role, that the function owner has SELECT access to canonical `public.identities`, and that the stored function configuration pins an empty `search_path`. Existing caller ACL, no-direct-SELECT, active/inactive/missing mapping, partial-index rejection and repeatability checks remain.
+
+Exact-head CI:
+- Recursive Earth verification #49054968256: PASS.
+- RECOIN resolver migration qualification #49054968258: PASS.
+
+The live resolver migration remains unapplied. No live RPC invocation, Edge Function deployment, production secrets, Auth/RLS/grants, RECOIN state or wallet data changed. Production application still requires independent review under the actual migration executor role, a verified backup/rollback plan and separate explicit Owner approval. Edge Function deployment remains a separate approval gate. Wildcard CORS remains an origin-policy review item.
+
+### PR #209 — archive / Issue #200
+
+Latest exact head: `e60086b5e22f80dbfc91d0050887fe596bdbf44c`.
+
+Added adapter-level manifest-bound restore coverage to `tests/native/native_manifest_bound_quarantine_test.cjs`:
+- Successful restore returns exact original bytes and keeps reclamation disabled.
+- A changed manifest generation blocks restore while retaining the quarantined object.
+- Existing tests reject manifest-referenced candidates and preserve source bytes on injected pre-move failure.
+
+Exact-head CI:
+- Native Linux descriptor capability core #49055086290: PASS.
+- Recursive Earth verification #49055086250: PASS.
+- Archive outcome reconciliation v2 #49055086257: PASS.
+
+The broader archive tests also retain cross-process writer/reader fencing, journal replay, outcome reconciliation, snapshot and systemd isolation evidence. Hard-power-loss remains OPEN / NOT QUALIFIED: no host-controlled VM hard reset or host-observed power-loss evidence has been produced. Production archive caller integration remains unqualified; quarantine cleanup/reclamation remains disabled.
+
+### Consolidation and governance
+
+PR #178 remains at `5cd674654d4cae5d915d5e57cc6176b1cfa8dfe2` with exact-head CI PASS (2/2) before this documentation update.
+
+All three PRs remain draft/open/unmerged. No bulk merges, production migration, Edge Function deployment, permission changes, protected-root or descendant changes, or RECOIN financial transactions were performed.
+
+Accepted verification cycles remain 162/500 (32.4%). No cycle is credited for documentation, commits, test additions or CI runs.
