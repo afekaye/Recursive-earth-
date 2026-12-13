@@ -67,7 +67,7 @@ A status query must require a distinct, short-lived signed status authorization 
 - exact `authorizationId` and `capabilitySha256` scope;
 - canonical Owner subject, issuer, audience, key ID and archive ID;
 - session-binding digest;
-- issued/expiry bounds and one-use nonce or an explicitly reviewed read-only replay policy.
+- issued/expiry bounds and a freshness nonce. The current implementation selects a bounded read-only replay policy: the same signed status authorization may be reused only until its short expiry (maximum 30 seconds), because the query is scoped to the exact authorization ID and capability digest and cannot consume, complete, retry, or mutate either ledger. A replay may observe the legitimate transition from `pending` to a terminal state; after a terminal record is durable, repeated reads must return the same receipt. This policy is test-qualified only and still requires independent security review before production use.
 
 The test helper can validate a configured Ed25519 signature and binding fields only. It cannot claim live Owner-session authentication. Production session validation and signer custody/rotation/revocation remain separate approval gates.
 
