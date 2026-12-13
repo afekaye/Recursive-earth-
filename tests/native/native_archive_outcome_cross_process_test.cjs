@@ -89,6 +89,7 @@ async function main() {
     assert.equal(results.length, consumed.length);
     assert.equal(results.every(result => result.outcome === 'verified'), true);
     assert.equal(new Set(results.map(result => result.authorizationId)).size, consumed.length);
+    assert.deepEqual(results.map(result => result.sequence).sort((a,b)=>a-b), [1,2,3,4,5,6,7,8]);
     const readRoot = await native.openTrustedAsync(rootPath);
     try {
       const rootEntries = await readRoot.listAsync();
