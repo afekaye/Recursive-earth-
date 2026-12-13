@@ -249,7 +249,9 @@ function createArchiveSnapshotV2({ native, rootPath, archiveId, ttlMs = 30000, c
 
     async verify(request) {
       if (stopped) throw new Error('snapshot_service_stopped');
-      if (!request || Object.keys(request).length !== 4 ||
+      const requestKeys = request && Object.keys(request).sort();
+      if (!request || requestKeys.length !== 5 ||
+          requestKeys.some((key, index) => key !== ['expectedGeneration', 'expectedManifestSha256', 'operation', 'snapshotId', 'version'][index]) ||
           request.version !== 2 || request.operation !== 'archive.verify' ||
           typeof request.snapshotId !== 'string' ||
           !Number.isSafeInteger(request.expectedGeneration) || request.expectedGeneration < 0 ||
