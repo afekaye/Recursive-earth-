@@ -103,3 +103,15 @@ test("boot identity read failure is not misclassified as a dead process",async t
   await assert.rejects(readSyntheticLinuxProcessIdentity(424242,root),(e: unknown)=>e instanceof Error&&(e as NodeJS.ErrnoException).code==="ESYNTHETIC_PROCESS_NOT_FOUND");
  }finally{await rm(root,{recursive:true,force:true})}
 });
+
+test("recovery refuses to overwrite an unknown current last-good image",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:7},{fault:(p: string)=>{if(p==="afterPrimaryReplace")throw Error("injected_after_primary")}}),/injected_after_primary/);
+  const last=path.join(f.root,"state.json.last-good");
+  await writeFile(last,"unexpected-external-image");
+  await assert.rejects(recoverSyntheticState(f.root),/synthetic_recovery_last_good_ambiguous_fail_closed/);
+  assert.equal((await inspectSyntheticPair(f.root)).journalPresent,true);
+  assert.equal(await readFile(last,"utf8"),"unexpected-external-image");
+ }finally{await f.close()}
+});
