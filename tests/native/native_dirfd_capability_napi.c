@@ -567,7 +567,7 @@ static napi_value file_read_at_async(napi_env env, napi_callback_info info) {
   double offset_number = -1; uint32_t capacity = 0;
   if (!file || argc != 2 || napi_get_value_double(env, argv[0], &offset_number) != napi_ok ||
       !isfinite(offset_number) || offset_number < 0 || offset_number > 9007199254740991.0 ||
-      floor(offset_number) != offset_number ||
+      offset_number != (double)(uint64_t)offset_number ||
       napi_get_value_uint32(env, argv[1], &capacity) != napi_ok || capacity > 16 * 1024 * 1024) {
     napi_throw_range_error(env, "ERR_READ_LIMIT", "readAtAsync requires a safe non-negative integer offset and a maximum between 0 and 16 MiB.");
     return NULL;
