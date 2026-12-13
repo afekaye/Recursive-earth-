@@ -342,8 +342,11 @@ async function recoverStaleWriterLock(root) {
       try { ownerFile = await lock.openReadAsync('owner.json'); }
       catch (error) { if (error.code === 'ENOENT') return false; throw error; }
       let owner;
-      try { owner = JSON.parse((await readBounded(ownerFile, 4096, 'writer_lock_owner_too_large')).toString('utf8')); }
-      finally { await ownerFile.closeAsync(); }
+      try {
+        const ownerBytes = await readBounded(ownerFile, 4096, 'writer_lock_owner_too_large');
+        try { owner = JSON.parse(ownerBytes.toString('utf8')); }
+        catch { return false; } // Owner file may still be in its atomic acquisition write.
+      } finally { await ownerFile.closeAsync(); }
       if (!owner || owner.version !== 1 || !Number.isSafeInteger(owner.pid) || owner.pid <= 0 ||
           typeof owner.token !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.token) ||
           typeof owner.bootId !== 'string' || !/^[a-f0-9-]{36}$/.test(owner.bootId) ||
