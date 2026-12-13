@@ -237,6 +237,70 @@ async function run() {
     }
   }
 
+
+  // A crash while the INTENT record is still staged must remain fail-closed.
+  {
+    let f = await fixture();
+    const bytes = Buffer.from('restart-recovery-staged-intent-fixture');
+    try {
+      await writeFile(f.archive.root, 'segment-staged-intent-orphan-0001.ndjson', bytes);
+      await assert.rejects(
+        quarantineManifestUnreferenced({
+          archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+          sourceName: 'segment-staged-intent-orphan-0001.ndjson',
+          quarantineName: 'segment-staged-intent-orphan-0001',
+          fault: async point => { if (point === 'intent_record_file_synced') throw new Error('injected_after_intent_file_sync'); }
+        }),
+        /injected_after_intent_file_sync/
+      );
+      await closeFixture(f);
+      f = await reopenFixture(f.rootPath);
+      const journalApi = require('../helpers/nativeArchiveQuarantineJournal.cjs');
+      const replayed = await journalApi.replay({ archive: f.archive.root, quarantine: f.quarantine, journal: f.journal });
+      assert.equal(replayed.status, 'incomplete_staging');
+      assert.equal(replayed.cleanupEnabled, false);
+      const recovered = await journalApi.recover({ archive: f.archive.root, quarantine: f.quarantine, journal: f.journal });
+      assert.equal(recovered.status, 'incomplete_staging');
+      assert.deepEqual(await readFile(f.archive.root, 'segment-staged-intent-orphan-0001.ndjson'), bytes);
+      assert.ok(!(await f.quarantine.listAsync()).includes('segment-staged-intent-orphan-0001'));
+    } finally {
+      await closeFixture(f);
+      fs.rmSync(f.rootPath, { recursive: true, force: true });
+    }
+  }
+
+  // A published INTENT whose directory sync was interrupted is ambiguous:
+  // replay must not move the source or claim the transaction is durable.
+  {
+    let f = await fixture();
+    const bytes = Buffer.from('restart-recovery-intent-published-fixture');
+    try {
+      await writeFile(f.archive.root, 'segment-intent-published-orphan-0001.ndjson', bytes);
+      await assert.rejects(
+        quarantineManifestUnreferenced({
+          archive: f.archive, quarantine: f.quarantine, journal: f.journal,
+          sourceName: 'segment-intent-published-orphan-0001.ndjson',
+          quarantineName: 'segment-intent-published-orphan-0001',
+          fault: async point => { if (point === 'intent_record_published') throw new Error('injected_after_intent_publish'); }
+        }),
+        /injected_after_intent_publish/
+      );
+      await closeFixture(f);
+      f = await reopenFixture(f.rootPath);
+      const journalApi = require('../helpers/nativeArchiveQuarantineJournal.cjs');
+      const replayed = await journalApi.replay({ archive: f.archive.root, quarantine: f.quarantine, journal: f.journal });
+      assert.equal(replayed.status, 'intent_source_present');
+      assert.equal(replayed.cleanupEnabled, false);
+      const recovered = await journalApi.recover({ archive: f.archive.root, quarantine: f.quarantine, journal: f.journal });
+      assert.equal(recovered.status, 'intent_source_present');
+      assert.deepEqual(await readFile(f.archive.root, 'segment-intent-published-orphan-0001.ndjson'), bytes);
+      assert.deepEqual(await f.quarantine.listAsync(), []);
+    } finally {
+      await closeFixture(f);
+      fs.rmSync(f.rootPath, { recursive: true, force: true });
+    }
+  }
+
 }
 
 run().catch(error => { process.stderr.write(String(error.stack || error) + '\\n'); process.exitCode = 1; });
