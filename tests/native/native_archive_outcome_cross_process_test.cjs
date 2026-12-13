@@ -99,6 +99,7 @@ async function main() {
         const ledger = await readOutcomeLedgerV2(directory);
         assert.equal(ledger.status, 'clean');
         assert.equal(ledger.records.length, consumed.length);
+        assert.equal(ledger.records.every(record => record.outcome === 'verified'), true);
         assert.deepEqual(ledger.records.map(record => record.sequence), [1,2,3,4,5,6,7,8]);
         assert.deepEqual(new Set(ledger.records.map(record => record.authorizationId)),
           new Set(consumed.map(record => record.authorizationId)));
