@@ -125,7 +125,7 @@ start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
   node "$test_root/native/native_archive_service_client_test.cjs" authorized
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/secret/owner-private.pem" \
   RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" authorized
 sudo -u "$unauthorized_user" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$test_root/native/native_archive_service_client_test.cjs" unauthorized
@@ -134,7 +134,7 @@ if sudo -u "$client_user" -- cat "$archive_dir/manifest.json" >/dev/null 2>&1; t
 fi
 
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/secret/owner-private.pem" \
   RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" fault
 for _ in $(seq 1 100); do
@@ -145,7 +145,7 @@ sudo rm -f -- "$socket_path"
 : > "$service_log"
 start_service
 sudo -u "$client_user" -- env RE_ARCHIVE_SOCKET="$socket_path" \
-  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/owner-private.pem" \
+  RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$client_dir/secret/owner-private.pem" \
   RE_ARCHIVE_REPLAY_FILE="$client_dir/replay.json" \
   node "$test_root/native/native_archive_service_v2_client_test.cjs" replay
 stop_service
