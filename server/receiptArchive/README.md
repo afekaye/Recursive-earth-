@@ -21,3 +21,17 @@ The next gate is a separately reviewed native runtime lifecycle/adapter, followe
 `nativeCapability.ts` defines the TypeScript surface for the Node-API descriptor addon, directory capability, and file capability. The archive engine now checks the complete required directory-method surface at construction/open time and closes an incomplete root before failing. The interface is capability-based: production callers must obtain the root through `openTrustedAsync`; they must not substitute ordinary path-based file operations.
 
 The interface does not itself provide process supervision, native-addon loading, systemd socket activation, Owner-session authentication, key custody, or a production service lifecycle. Those remain separate qualification gates.
+
+## Isolated outbox replay/readback/acknowledgement adapter
+
+`nativeReceiptOutboxDrainer.ts` adds an injected-port orchestration layer for the next qualification gate:
+
+1. Read a consistent snapshot and reconcile every pending outbox identity against authoritative `offline_tx_receipts`.
+2. Re-read each candidate before append, then call the native archive's idempotent `append`.
+3. Always perform an independent `lookup`, including after `replayed`, and compare every receipt field including commit timestamp and outcome. This is stricter than the archive's transaction-collision identity.
+4. Only after exact readback, ask the persistence port to atomically remove the exact pending entry and persist the acknowledgement digest/evidence in one durable compare-and-swap commit.
+5. A lost append acknowledgement is retried as an archive replay. Concurrent drainers converge only when the persistence port confirms an identical durable acknowledgement; stale or conflicting state fails closed.
+
+The adapter serializes overlapping calls on one instance and relies on the native archive's cross-process writer fence plus the persistence port's durable CAS across instances. The persistence port is an explicit contract, not a production implementation in this change.
+
+This module does not load a native addon, open filesystem paths, start or supervise a process, mutate `RecursiveEarthStore`, or remove production outbox entries. Production lifecycle wiring and an implementation of the atomic acknowledgement persistence port remain separate gates. Tests use synthetic in-memory ports only.
