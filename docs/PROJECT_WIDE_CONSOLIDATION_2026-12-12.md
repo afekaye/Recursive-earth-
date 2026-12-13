@@ -706,3 +706,57 @@ Compared the PR #193 and PR #194 branch blob SHAs for `server.ts`, `server/secur
 - PR #209 remains open at `e2f0769f623841408a3d71730f026f6757c79968`; hard-power-loss qualification remains OPEN because no host-controlled VM hard reset evidence exists.
 - No additional accepted cycle is claimed for source recovery, code commits or CI alone. Preserve the last recorded count of 162/500 until a genuine independent cycle is completed.
 - No production DB/Auth/RLS/grant, Edge Function deployment, Netlify deployment, canonical root, descendant or RECOIN state was modified.
+
+
+## 14. Agent 2 — RECOIN resolver migration qualification review — 13 December 2026
+
+### Migration review and hardening
+
+Reviewed `supabase/migrations/20261213020000_resolve_recursive_earth_sync_identity.sql` in PR #194 against the live read-only catalog.
+
+Live catalog evidence reconfirmed:
+- `public.identities.id`: UUID, NOT NULL.
+- `public.identities.external_auth_id`: UUID, nullable.
+- `public.identities.status`: text, NOT NULL.
+- `identities_external_auth_id_key`: valid unique index on `external_auth_id`.
+- `public.resolve_recursive_earth_sync_identity(uuid)`: absent in live production.
+- RECOIN snapshot commit RPC accepts `p_actor_local_id text`, is not SECURITY DEFINER, and EXECUTE is granted to service_role only.
+- Owner predicate remains SECURITY DEFINER and authenticated-only; snapshot read/commit remain service_role-only.
+
+Hardened the migration preflight:
+- Checks exact column types and nullability.
+- Requires a valid, non-partial, single-key unique index on exactly `external_auth_id`, using `pg_index`/catalog joins rather than parsing formatted `pg_indexes.indexdef`.
+- Resolver remains SQL STABLE, SECURITY DEFINER, empty search_path, fully qualified table reference, active-only, and returns only the internal identity UUID.
+- Revokes execution from PUBLIC, anon and authenticated; grants EXECUTE only to service_role.
+- No direct SELECT grant on `public.identities`.
+
+Migration hardening commit: `d8463196e7497bedaeb06de3cb3a5db3e9aa6eaa`.
+Static migration contract test commit: `c09bea1feee5b3c497aa0211ae5c37038cc954cc`.
+
+### Exact-head CI — PASS
+
+PR #194 exact head `c09bea1feee5b3c497aa0211ae5c37038cc954cc`.
+Workflow `49053566445`: completed success. All four jobs passed:
+- Canonical application/server TypeScript validation.
+- Server/test TypeScript validation.
+- Persistence and authorization tests (including the new migration preflight and resolver grant assertions).
+- Production build.
+
+This is static source/test qualification only. The migration has not been applied to production, and no live positive/negative RPC invocation has been performed because the resolver is not deployed.
+
+### Remaining migration gates
+
+Before production application:
+1. Independent SQL review of the catalog preflight and function ownership under the actual migration executor role.
+2. Disposable/non-production database execution against a schema clone, including active mapping, missing mapping, inactive mapping, duplicate-index absence, invalid/partial index and wrong-column-type cases.
+3. Verify the resulting function owner and effective ACL in that test database; prove anon/authenticated cannot execute and service_role can.
+4. Backup and rollback plan, then separate explicit Owner authorization for production migration.
+5. After migration approval and application, test the Edge Function's positive and fail-closed paths before separate Owner approval for Edge Function deployment.
+
+### Additional Edge Function review item
+
+The preserved source currently calls `await req.text()` before checking `raw.length`. This buffers the complete request before enforcing the 10,000,000-character limit, and the limit counts UTF-16 code units rather than received bytes. Treat this as an open resource-boundary remediation: implement a streaming byte-bounded reader with an early Content-Length rejection and regression tests before production redeployment. Wildcard CORS remains an origin-policy review item; do not narrow it until actual application origins and supported clients are confirmed.
+
+### Safety and status
+
+No production migration, RPC, Edge Function deployment, secrets, Auth/RLS/grants, RECOIN wallet/balance/snapshot, canonical root, or descendant record was modified. PR #194 remains draft/open/unmerged. VM hard-power-loss qualification on PR #209 remains OPEN. Accepted-cycle count remains 162/500; no cycle is claimed for this review or CI run.
