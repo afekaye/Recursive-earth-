@@ -187,7 +187,8 @@ test("independent drainers converge through archive replay and atomic acknowledg
   assert.equal(persistence.acknowledgements.size, 1);
   assert.deepEqual(persistence.snapshot.receipt_outbox, {});
 });
-\ntest("drainer rechecks authoritative receipt state before archive append", async () => {
+
+test("drainer rechecks authoritative receipt state before archive append", async () => {
   const archive = new FakeArchive();
   const persistence = new FakePersistence(outbox());
   persistence.snapshot = {
