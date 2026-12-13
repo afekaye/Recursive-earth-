@@ -653,3 +653,56 @@ Observed flow:
 5. Keep all migration, Edge Function deployment, Auth/RLS/grant, and RECOIN snapshot mutation changes separately approval-gated.
 
 No live Edge Function, SQL, migration, Auth setting, grant, policy, data, deployment, or RECOIN balance was modified. The identity/source reconciliation is now an explicit open remediation, not a claimed fix.
+
+
+## 13. Agent 2 — RECOIN bridge source recovery and canonical actor remediation — 13 December 2026
+
+### Deployed source recovery — verified
+
+- Retrieved deployed Supabase Edge Function `recoin-private-bridge`, version 2, from project `nekhagvhliunivnqyeje`.
+- Deployed source digest: `401e1f1ec8c339f92ce56c637a4bb5da2ddb4eb604c1d428c339c8d8ec5ba574`.
+- Committed the unmodified deployed source byte-for-byte to `supabase/functions/recoin-private-bridge/index.ts` in PR #194 branch `integration/dirfd-supabase-auth-durability-2026-12-12`.
+- Source recovery commit: `e0bbe1489c0e718710c67ec36407145a53eaa7cc`.
+- Exact source comparison returned true before implementation changes. No deployed function update or secret retrieval occurred.
+
+### Canonical identity and actor attribution — implementation in PR #194
+
+Live read-only evidence:
+- `public.identities` has `id uuid`, `external_auth_id uuid`, and `status text`.
+- A unique index `identities_external_auth_id_key` exists; no duplicate non-null external Auth UUID mappings were found.
+- One active identity was present at inspection; no row-level values or secrets are included in this record.
+- The existing RECOIN commit RPC accepts `p_actor_local_id text`; its mutation ledger stores that value as actor attribution. The deployed Edge Function previously passed Supabase Auth `user.id`, which did not satisfy the documented internal-identity contract.
+- The canonical resolver RPC was absent from live production at inspection.
+
+Changes committed only to the existing PR #194 source branch:
+1. `supabase/migrations/20261213020000_resolve_recursive_earth_sync_identity.sql`: additive resolver with schema/index preflight, SECURITY DEFINER, empty search_path, active-only mapping and EXECUTE grant to service_role only. It does not mutate identities, wallets, RECOIN state, protected roots or descendants.
+2. Edge Function commit path now resolves the verified Auth UUID through the service-role RPC and passes the returned internal identity UUID to `p_actor_local_id`. Missing/error/malformed mapping returns 503 fail-closed. The read path remains available independently.
+3. `tests/recoinPrivateBridgeIdentityContract.test.ts`: static contract tests for authentication/Owner ordering, resolver use, actor attribution, grants and fail-closed behavior.
+4. Added the new test file to the existing package test script.
+
+Latest PR #194 head: `7e0a942700050b89a05a6ae2b057871dc7766aa5`.
+Exact-head workflow run `49053223030` — PASS:
+- Server and test TypeScript validation — PASS.
+- Canonical application and server TypeScript validation — PASS.
+- Persistence and authorization tests — PASS (includes the new RECOIN bridge contract suite).
+- Production build — PASS.
+
+PR #194 remains draft/open/unmerged. No migration was applied and no Edge Function redeployment occurred. The current live Edge Function remains version 2 with the original source/digest until a separately approved migration + deployment gate is completed.
+
+### PR #193 / #194 dependency reconciliation
+
+Compared the PR #193 and PR #194 branch blob SHAs for `server.ts`, `server/security.ts`, `server/supabaseSync.ts`, `server/supabaseBridge.ts`, and `tests/supabaseDirectAuthSecurity.test.ts`: all five are byte-identical. PR #194 therefore carries the same canonical Auth/session identity implementation as PR #193, plus the backup durability and RECOIN bridge work. `package.json` differs only with the new RECOIN contract test appended to the test command. PR #194 is the broader combined candidate; avoid separately merging PR #193 into the same base.
+
+### Remaining RECOIN gates
+
+- Migration application remains Owner-approval gated; the resolver is not yet present in live production.
+- Edge Function deployment remains Owner-approval gated and must follow migration application plus live positive/negative RPC tests.
+- Confirm that the deployed service-role key is available only to the Edge Function runtime; no secret values were read.
+- Existing wildcard CORS and fully buffered request-body size check remain review items. Tighten CORS only after confirming the real app origins; consider streaming byte-bounded request parsing. They were not silently changed in this source-preservation/identity task.
+- No RECOIN financial transaction, balance, wallet, or snapshot data was changed.
+
+### Archive and project status
+
+- PR #209 remains open at `e2f0769f623841408a3d71730f026f6757c79968`; hard-power-loss qualification remains OPEN because no host-controlled VM hard reset evidence exists.
+- No additional accepted cycle is claimed for source recovery, code commits or CI alone. Preserve the last recorded count of 162/500 until a genuine independent cycle is completed.
+- No production DB/Auth/RLS/grant, Edge Function deployment, Netlify deployment, canonical root, descendant or RECOIN state was modified.
