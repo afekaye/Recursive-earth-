@@ -1,7 +1,6 @@
 'use strict';
 // Production extraction of the qualified receipt archive engine.
 // Runtime integration remains explicit: callers must supply the native descriptor addon.
-'use strict';
 
 const { createHash, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
