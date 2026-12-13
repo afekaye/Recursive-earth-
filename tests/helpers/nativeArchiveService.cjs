@@ -47,12 +47,13 @@ async function prepareArchive({ native, rootPath, enableOwnerV2 = false }) {
     }
     const layout = { archive: archive.root, quarantine, journal };
 
-    // Validate the authoritative archive before taking the writer marker.
-    // verify() obtains a reader lease, so it must not run inside the writer
-    // critical section. No IPC listener exists yet and the service UID is
-    // the only untrusted-process-excluded archive principal.
-    const verified = await archive.verify();
+    // Take the native writer fence first. It safely reclaims a prior
+    // process's abandoned writer marker and drains/reaps stale reader leases.
+    // Verify through the unlocked primitive only while this fence is held;
+    // calling verify() here would attempt to acquire a reader lease behind
+    // our own writer marker and deadlock.
     const state = await withNativeWriterLock(archive.root, async () => {
+      const verified = await archive.verifyUnlocked();
       let observed = await replay(layout);
       if (observed.status === 'moved_uncommitted') {
         const expectedGeneration = observed.records[0].manifestGeneration;
