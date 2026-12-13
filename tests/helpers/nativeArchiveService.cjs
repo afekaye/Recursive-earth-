@@ -189,7 +189,13 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           if (!consumed) throw new Error('outcome_consumed_record_missing');
           const terminal = await appendOutcomeV2({ directory: resources.outcomeDirectory,
             nonceLedger: ownerCapability, consumed, outcome: 'verified',
-            verificationReceiptSha256: require('node:crypto').createHash('sha256').update(JSON.stringify(result)).digest('hex') });
+            verificationReceiptSha256: require('node:crypto').createHash('sha256').update(JSON.stringify(result)).digest('hex'),
+            fault: async stage => {
+              if (ownerV2.outcomeFaultStage === stage && ownerV2.outcomeFaultMarker) {
+                fs.writeFileSync(ownerV2.outcomeFaultMarker, stage + '\\n', { flag: 'wx', mode: 0o600 });
+                process.kill(process.pid, 'SIGKILL');
+              }
+            } });
           return { ...result, outcomeReceipt: terminal };
         } catch (error) {
           const payload = request.capability?.payload;
@@ -298,7 +304,9 @@ async function main() {
       archiveId: process.env.RE_ARCHIVE_ID, issuer: process.env.RE_ARCHIVE_OWNER_ISSUER,
       audience: process.env.RE_ARCHIVE_OWNER_AUDIENCE, ownerSubject: process.env.RE_ARCHIVE_OWNER_SUBJECT,
       faultMarker: process.env.RE_ARCHIVE_FAULT_MARKER || null,
-      faultAuthorizationId: process.env.RE_ARCHIVE_FAULT_AUTHORIZATION_ID || null };
+      faultAuthorizationId: process.env.RE_ARCHIVE_FAULT_AUTHORIZATION_ID || null,
+      outcomeFaultStage: process.env.RE_ARCHIVE_OUTCOME_FAULT_STAGE || null,
+      outcomeFaultMarker: process.env.RE_ARCHIVE_OUTCOME_FAULT_MARKER || null };
   }
   if (!addonPath || !acceptorPath || !rootPath) throw new Error('archive_service_configuration_missing');
   const service = createArchiveService({
