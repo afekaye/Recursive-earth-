@@ -58,7 +58,7 @@ async function prepareArchive({ native, rootPath }) {
         return { status: observed.status, manifestGeneration: verified.generation, cleanupEnabled: false };
       }
       return { status: observed.status, cleanupEnabled: false };
-    });
+    }, { recoverStaleReaders: true });
     return { archive, quarantine, journal, capabilityJournal, state,
       readOnly: state.status !== 'empty' && state.status !== 'moved' };
   } catch (error) {
