@@ -22,7 +22,7 @@ async function durableWrite(dir, name, bytes, beforeRename) {
 }
 async function recover(root) {
   const dir = path.join(root, 'commits'); let names;
-  try { names = (await fs.readdir(dir)).filter(n => /^\\d{8}\\.commit$/.test(n)).sort(); }
+  try { names = (await fs.readdir(dir)).filter(n => /^\d{8}\.commit$/.test(n)).sort(); }
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   let tip = null;
   for (const name of names) {
