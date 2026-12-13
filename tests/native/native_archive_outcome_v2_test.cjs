@@ -55,7 +55,7 @@ async function main(){
   const dir=new MemoryDirectory();
   const pending=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
   assert.equal(pending.status,'pending');
-  const receipt=await appendOutcomeV2({directory:dir,consumed,outcome:'verified',verificationReceiptSha256:hash('verification receipt')});
+  const receipt=await appendOutcomeV2({directory:dir,nonceLedger,consumed,outcome:'verified',verificationReceiptSha256:hash('verification receipt')});
   assert.equal(receipt.outcome,'verified');
   const verified=await resolveStatusV2({authorization:authorization(),publicKeys,expected,nonceLedger,outcomeDirectory:dir});
   assert.equal(verified.status,'verified');
@@ -64,16 +64,16 @@ async function main(){
   await assert.rejects(()=>appendOutcomeV2({directory:dir,consumed,outcome:'verified',verificationReceiptSha256:hash('second')}),/outcome_already_terminal/);
 
   const interrupted=new MemoryDirectory();
-  await assert.rejects(()=>appendOutcomeV2({directory:interrupted,consumed:{...consumed,authorizationId:uuid(),nonce:uuid()},outcome:'verified',verificationReceiptSha256:hash('x'),fault:stage=>{if(stage==='outcome_record_written')throw new Error('injected_crash');}}),/injected_crash/);
+  await assert.rejects(()=>appendOutcomeV2({directory:interrupted,nonceLedger:{status:'clean',records:[{...consumed,authorizationId:uuid(),nonce:uuid()}],async readLedger(){return this;}},consumed:{...consumed,authorizationId:uuid(),nonce:uuid()},outcome:'verified',verificationReceiptSha256:hash('x'),fault:stage=>{if(stage==='outcome_record_written')throw new Error('injected_crash');}}),/injected_crash/);
   assert.equal((await readOutcomeLedgerV2(interrupted)).status,'incomplete_staging');
 
   const tampered=new MemoryDirectory();
-  await appendOutcomeV2({directory:tampered,consumed,outcome:'verified',verificationReceiptSha256:hash('receipt')});
+  await appendOutcomeV2({directory:tampered,nonceLedger,consumed,outcome:'verified',verificationReceiptSha256:hash('receipt')});
   const file=[...tampered.files.keys()][0];const bytes=Buffer.from(tampered.files.get(file));bytes[10]^=1;tampered.files.set(file,bytes);
   assert.equal((await readOutcomeLedgerV2(tampered)).status,'outcome_invalid_json');
 
   const failedDir=new MemoryDirectory(), failedConsumed={...consumed,authorizationId:uuid(),nonce:uuid()};
-  await appendOutcomeV2({directory:failedDir,consumed:failedConsumed,outcome:'failed',failureCode:'snapshot_digest_mismatch',failureEvidenceSha256:hash('evidence')});
+  await appendOutcomeV2({directory:failedDir,nonceLedger:failedLedger,consumed:failedConsumed,outcome:'failed',failureCode:'snapshot_digest_mismatch',failureEvidenceSha256:hash('evidence')});
   const failedLedger={status:'clean',records:[failedConsumed],async readLedger(){return this;}};
   const failedAuth=authorization({authorizationId:failedConsumed.authorizationId,capabilitySha256:failedConsumed.capabilitySha256});
   const failed=await resolveStatusV2({authorization:failedAuth,publicKeys,expected,nonceLedger:failedLedger,outcomeDirectory:failedDir});
