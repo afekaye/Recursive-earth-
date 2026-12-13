@@ -65,3 +65,20 @@ This ADR does not load the native addon, create a service, enable a background d
 ## Current status
 
 Design only. No implementation, runtime integration, or verification-cycle credit is claimed.
+
+## Source reconnaissance update (2026-12-13)
+
+A targeted read of the PR #220 source branch confirms the following implementation constraints:
+
+- `server/store.ts` is 10,243 lines and contains **70 call sites** of `persistToDisk()` plus one implementation. The call sites cover ordinary domain mutations, offline reconciliation, startup migration/repair, and staged restore paths. The startup loader can persist repaired or migrated state before the store is returned.
+- `persistToDisk()` is synchronous. It captures primary and `.last-good` file snapshots, serializes a caller-supplied or in-memory state object, replaces the primary and then `.last-good`, and attempts exact-file rollback after an error. It has no shared lock, expected-generation/digest comparison, or inter-process stale-writer check. Adding a lock only to the drainer would leave the other 70 call sites able to overwrite a newer commit.
+- The store constructor accepts a caller-supplied `dataFile`, so two independent `RecursiveEarthStore` instances can target the same state path. Each constructor loads its own in-memory snapshot. This makes independent-instance stale-base behavior a required test, not a theoretical edge case.
+- The archive implementation already has `withNativeWriterLock()`, but it is scoped to the native archive root and is not a store commit primitive. Its owner identity reads Linux `/proc/sys/kernel/random/boot_id` and `/proc/<pid>/stat`; it uses a descriptor-relative lock directory and a separate recovery marker. If the recovery marker itself is abandoned, the code deliberately fails closed for manual review. The archive lock protects archive operations only; it does not coordinate with `RecursiveEarthStore` writes or primary/`.last-good` replacement.
+- The existing test helper `tests/helpers/receiptWriterLock.mjs` is explicitly Linux-only, test-only, and not imported by production. Its independent-process test verifies basic serialization and fail-closed timeout, but does not qualify the complete store commit pair, stale-base CAS, crash recovery, or all supported operating systems.
+
+### Consequence for implementation sequencing
+
+Do not copy or widen the archive lock into the store as a quick patch. First qualify an isolated, synthetic state-commit primitive with independent processes and an explicit supported-platform contract. The test matrix must include stale-base conflict (no primary or `.last-good` overwrite), concurrent unrelated writers, process termination at every replacement/durability boundary, recovery-marker interruption, rollback failure, and restart validation of both files. If the selected lock mechanism cannot safely recover or is unavailable on a supported platform, that platform must fail closed until a separately qualified implementation exists.
+
+Only after that qualification should the project refactor all 70 persistence call sites and startup/restore writers behind one shared commit protocol. The receipt acknowledgement adapter remains injected and inactive until that broader refactor and its backup/restore qualification are complete.
+
