@@ -65,6 +65,17 @@ export interface ReceiptOutboxDrainResult {
 }
 
 /** Exact comparison is deliberately stricter than archive append's collision identity. */
+function samePendingEntry(left: ReceiptOutboxEntry, right: ReceiptOutboxEntry): boolean {
+  return left.tx_id === right.tx_id &&
+    left.actor_id === right.actor_id &&
+    left.request_fingerprint === right.request_fingerprint &&
+    left.base_revision === right.base_revision &&
+    left.endpoint === right.endpoint &&
+    left.method === right.method &&
+    left.committed_at === right.committed_at &&
+    left.outcome === right.outcome;
+}
+
 export function isExactArchiveReceipt(
   actual: ReceiptArchiveReceipt | undefined,
   expected: ReceiptArchiveReceipt
@@ -122,7 +133,7 @@ export class NativeReceiptOutboxDrainer {
       assertReceiptOutboxMatchesAuthoritativeReceipts(currentOutbox, current.offline_tx_receipts);
       const pending = currentOutbox[candidate.tx_id];
       if (!pending) continue;
-      if (JSON.stringify(pending) !== JSON.stringify(candidate)) {
+      if (!samePendingEntry(pending, candidate)) {
         throw new Error("receipt_outbox_pending_entry_changed");
       }
 
