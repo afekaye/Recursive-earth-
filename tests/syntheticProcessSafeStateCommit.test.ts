@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import { access, mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,8 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { commitSyntheticState, inspectSyntheticPair, loadSyntheticState, recoverSyntheticState, seedSyntheticState, withSyntheticCommitLock } from "./helpers/syntheticProcessSafeStateCommit.mjs";
 const helperPath=path.resolve("tests/helpers/syntheticProcessSafeStateCommit.mjs");
 async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),"re-synthetic-state-"));const initial=await seedSyntheticState(root,{count:0});return{root,initial,close:()=>rm(root,{recursive:true,force:true})}}
-function child(code: string,args: string[]): ChildProcessWithoutNullStreams{return spawn(process.execPath,["--input-type=module","-e",code,...args],{stdio:["ignore","pipe","pipe"]})}
-async function output(p: ChildProcessWithoutNullStreams): Promise<{code: number | null; out: string; err: string}>{let out="",err="";p.stdout.on("data",(b: Buffer)=>out+=b.toString());p.stderr.on("data",(b: Buffer)=>err+=b.toString());const code=await new Promise((resolve,reject)=>{p.once("error",reject);p.once("exit",resolve)});return{code,out,err}}
+function child(code: string,args: string[]): ChildProcessByStdio<null, Readable, Readable>{return spawn(process.execPath,["--input-type=module","-e",code,...args],{stdio:["ignore","pipe","pipe"]})}
+async function output(p: ChildProcessByStdio<null, Readable, Readable>): Promise<{code: number | null; out: string; err: string}>{let out="",err="";p.stdout.on("data",(b: Buffer)=>out+=b.toString());p.stderr.on("data",(b: Buffer)=>err+=b.toString());const code=await new Promise<number | null>((resolve,reject)=>{p.once("error",reject);p.once("exit",(value: number | null)=>resolve(value))});return{code,out,err}}
 test("independent processes serialize; stale-base CAS prevents lost updates",async t=>{
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
@@ -33,7 +34,7 @@ test("restart completes commit interrupted after primary replacement",async t=>{
 test("rollback recovery failure retains journal and retry completes safely",async t=>{
  if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
  const f=await fixture();try{
-  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:2},{fault:p=>{if(p==="afterJournal")throw Error("injected_before_primary")}}),/injected_before_primary/);
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:2},{fault:(p: string)=>{if(p==="afterJournal")throw Error("injected_before_primary")}}),/injected_before_primary/);
   await assert.rejects(recoverSyntheticState(f.root,{fault:p=>{if(p==="beforeRecoveryRollback")throw Error("injected_rollback_failure")}}),/injected_rollback_failure/);
   const blocked=await inspectSyntheticPair(f.root);assert.equal(blocked.journalPresent,true);assert.equal(blocked.primary.digest,f.initial.digest);
   const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.digest,f.initial.digest);
