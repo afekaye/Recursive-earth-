@@ -99,7 +99,7 @@ async function main() {
   service = manager(tamperRoot);
   try {
     const d = await service.describe();
-    fs.writeFileSync(path.join(tamperRoot, 'segment-00000001.ndjson'), JSON.stringify({ ...receipt('snapshot-a'), outcome: 'tampered in place' }) + '\\n');
+    fs.writeFileSync(path.join(tamperRoot, 'segment-00000001.ndjson'), JSON.stringify({ ...receipt('snapshot-a'), outcome: 'tampered in place' }) + '\n');
     await assert.rejects(() => service.verify({
       version: 2, operation: 'archive.verify', snapshotId: d.snapshotId,
       expectedGeneration: d.generation, expectedManifestSha256: d.manifestSha256
