@@ -61,7 +61,7 @@ async function acknowledge(root, txId, expectedReceiptDigest, expectedOutbox) {
   const state = structuredClone(tip.state);
   const receipt = state.offline_tx_receipts?.[txId], outbox = state.receipt_outbox?.[txId];
   const prior = state.receipt_acknowledgements?.[txId], outboxDigest = fingerprint(expectedOutbox);
-  if (prior) return prior.receipt_sha256 === expectedReceiptDigest && prior.outbox_sha256 === outboxDigest ? 'already_committed' : 'conflict';
+  if (prior) return !outbox && receipt && fingerprint(receipt) === expectedReceiptDigest && prior.receipt_sha256 === expectedReceiptDigest && prior.outbox_sha256 === outboxDigest ? 'already_committed' : 'conflict';
   if (!receipt || fingerprint(receipt) !== expectedReceiptDigest) return 'conflict';
   if (!outbox || fingerprint(outbox) !== outboxDigest || outbox.receipt_sha256 !== expectedReceiptDigest) return 'conflict';
   state.receipt_acknowledgements ??= {};
@@ -123,6 +123,15 @@ if (process.argv[2] === '--ack') {
     assert.equal(await acknowledge(root, 'tx-001', fingerprint(f.receipt), f.outbox), 'already_committed');
     assert.equal(await acknowledge(root, 'tx-001', fingerprint({ ...f.receipt, amount: 8 }), f.outbox), 'conflict');
     assert.equal((await recover(root)).generation, generation);
+  });
+  test('duplicate acknowledgement conflicts if authoritative receipt changed after original acknowledgement', async t => {
+    const root = await tempRoot('re-mutated-duplicate-ack-'); t.after(() => rm(root)); const f = fixture(); await init(root, f.state);
+    assert.equal(await acknowledge(root, 'tx-001', fingerprint(f.receipt), f.outbox), 'committed');
+    const changed = { ...f.receipt, actor_id: 'substituted-actor' };
+    const current = (await recover(root)).state;
+    await commit(root, { ...current, offline_tx_receipts: { 'tx-001': changed } });
+    assert.equal(await acknowledge(root, 'tx-001', fingerprint(f.receipt), f.outbox), 'conflict');
+    assert.equal((await recover(root)).state.receipt_acknowledgements['tx-001'].receipt_sha256, fingerprint(f.receipt));
   });
   test('two independent competing acknowledgers yield one durable commit and one exact replay', async t => {
     const root = await tempRoot('re-competing-ack-'); t.after(() => rm(root)); const f = fixture(); await init(root, f.state);
