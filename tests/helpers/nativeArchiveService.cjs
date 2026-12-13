@@ -191,7 +191,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           publicKeys: ownerV2.publicKeys, archiveId: ownerV2.archiveId,
           issuer: ownerV2.issuer, audience: ownerV2.audience, ownerSubject: ownerV2.ownerSubject,
           fault: async stage => {
-            if (stage === 'v2_capability_consumed_durable_before_verify' && ownerV2.faultMarker) {
+            if (stage === 'v2_capability_consumed_durable_before_verify' && ownerV2.faultMarker && ownerV2.faultTrigger && fs.existsSync(ownerV2.faultTrigger)) {
               try { fs.writeFileSync(ownerV2.faultMarker, 'consumed\\n', { flag: 'wx', mode: 0o600 }); process.kill(process.pid, 'SIGKILL'); }
               catch (error) { if (error.code !== 'EEXIST') throw error; }
             }
@@ -250,7 +250,8 @@ async function main() {
     ownerV2 = { publicKeys: { [keyId]: fs.readFileSync(publicKeyPath, 'utf8') },
       archiveId: process.env.RE_ARCHIVE_ID, issuer: process.env.RE_ARCHIVE_OWNER_ISSUER,
       audience: process.env.RE_ARCHIVE_OWNER_AUDIENCE, ownerSubject: process.env.RE_ARCHIVE_OWNER_SUBJECT,
-      faultMarker: process.env.RE_ARCHIVE_FAULT_MARKER || null };
+      faultMarker: process.env.RE_ARCHIVE_FAULT_MARKER || null,
+      faultTrigger: process.env.RE_ARCHIVE_FAULT_TRIGGER || null };
   }
   if (!addonPath || !acceptorPath || !rootPath) throw new Error('archive_service_configuration_missing');
   const service = createArchiveService({
