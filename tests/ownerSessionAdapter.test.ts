@@ -127,3 +127,18 @@ test('session binding differs across provider and session identities', async () 
     assert.notEqual(a.sessionBindingSha256, c.sessionBindingSha256);
   }
 });
+
+test('fails closed when the current user lookup or revocation store is unavailable', async () => {
+  assert.deepEqual(
+    await authorizeOwnerArchiveSession(local, scope, deps({
+      getCurrentUser: () => { throw new Error('store unavailable'); },
+    })),
+    { ok: false, reason: 'user_unavailable' }
+  );
+  assert.deepEqual(
+    await authorizeOwnerArchiveSession(local, scope, deps({
+      isSessionRevoked: () => { throw new Error('revocation store unavailable'); },
+    })),
+    { ok: false, reason: 'session_state_unavailable' }
+  );
+});
