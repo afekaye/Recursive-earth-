@@ -8281,7 +8281,9 @@ export class RecursiveEarthStore {
     }
 
     try {
-      pendingReceiptOutboxCount = listPendingReceiptOutbox(this.state.receipt_outbox ?? {}).length;
+      pendingReceiptOutboxCount = listPendingReceiptOutbox(
+        this.state.receipt_outbox === undefined ? {} : this.state.receipt_outbox
+      ).length;
     } catch {
       const serverRev = this.state.sync_revisions.descendants || 1;
       for (const m of mutations) {
@@ -8520,7 +8522,7 @@ export class RecursiveEarthStore {
           this.state.offline_tx_receipts![txId] = authoritativeReceipt;
           try {
             this.state.receipt_outbox = enqueueReceiptOutboxEntry(
-              this.state.receipt_outbox ?? {},
+              this.state.receipt_outbox === undefined ? {} : this.state.receipt_outbox,
               txId,
               authoritativeReceipt
             );
