@@ -161,6 +161,7 @@ Environment=RE_ARCHIVE_OWNER_ISSUER=recursive-earth-test-owner
 Environment=RE_ARCHIVE_OWNER_AUDIENCE=recursive-earth-archive-broker
 Environment=RE_ARCHIVE_OWNER_SUBJECT=test-owner-subject
 Environment=RE_ARCHIVE_FAULT_MARKER=$state_dir/fault-consumed
+Environment=RE_ARCHIVE_FAULT_AUTHORIZATION_ID=f0f0f0f0-0000-4000-8000-000000000001
 Environment=NATIVE_DIRFD_ADDON=$install_dir/native/native_dirfd_capability.node
 ExecStartPre=/usr/bin/node -e 'const a=require(process.env.NATIVE_DIRFD_ADDON); a.openTrustedAsync(process.argv[1]).then(async d=>{await d.closeAsync(); console.log("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=PASS")}).catch(e=>{console.error("OPENAT2_PREFLIGHT_INSIDE_SYSTEMD_UNIT=FAIL",e.code||"",e.message||e);process.exit(1)})' /var/lib/$state_name
 ExecStartPre=/bin/sh -ec 'if [ ! -f /var/lib/$state_name/manifest.json ]; then /usr/bin/node $install_dir/native/native_archive_service_fixture.cjs /var/lib/$state_name; fi'
