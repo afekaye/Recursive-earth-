@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { access, mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -68,5 +68,26 @@ test("restart verifies and completes after last-good replacement but before jour
   const interrupted=await inspectSyntheticPair(f.root);assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);assert.equal(interrupted.journalPresent,true);
   const recovered=await recoverSyntheticState(f.root);assert.equal(recovered.generation,1);assert.equal(recovered.state.count,4);
   const final=await inspectSyntheticPair(f.root);assert.equal(final.journalPresent,false);assert.equal(final.primary.digest,final.lastGood.digest);
+ }finally{await f.close()}
+});
+
+test("corrupt journal digest fails closed and preserves the recovery record",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:5},{fault:(p: string)=>{if(p==="afterJournal")throw Error("injected_journal_boundary")}}),/injected_journal_boundary/);
+  const journalPath=path.join(f.root,".state-commit.journal");
+  const journal=JSON.parse(await readFile(journalPath,"utf8"));journal.nextHash="0".repeat(64);
+  await writeFile(journalPath,JSON.stringify(journal));
+  await assert.rejects(recoverSyntheticState(f.root),/synthetic_journal_integrity_fail_closed/);
+  assert.equal((await inspectSyntheticPair(f.root)).journalPresent,true);
+  assert.equal((await loadSyntheticState(f.root)).generation,0);
+ }finally{await f.close()}
+});
+test("divergent primary and last-good pair blocks a new commit",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await writeFile(path.join(f.root,"state.json.last-good"),"corrupt-last-good");
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:6}),/synthetic_state_invalid_fail_closed/);
+  assert.equal((await loadSyntheticState(f.root)).digest,f.initial.digest);
  }finally{await f.close()}
 });
