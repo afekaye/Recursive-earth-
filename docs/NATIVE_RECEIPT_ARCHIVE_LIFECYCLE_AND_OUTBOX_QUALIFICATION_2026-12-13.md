@@ -162,3 +162,44 @@ The application must never commit a mutation if it cannot atomically persist the
 6. Submit the caller integration as a separate PR only after independent review and explicit Owner approval.
 
 No cycle is earned by this specification or by CI alone.
+
+
+## 9. Concrete Owner-session adapter integration surface (PR #209 source audit)
+
+Additional source audit at PR #209 head `57debc5b286114e700a4c2e1ef646563eb315ac4`:
+
+- `server.ts` defines `AuthenticatedRequest` with `authUser?: EcosystemUser` and `sessionId?: string`.
+- `requireAuth` validates the local HMAC session token through `verifySessionToken`, rejects a revoked `sid`, reloads the internal user by `uid`, rejects missing/suspended users, then assigns `authUser` and `sessionId`.
+- The Supabase path calls `verifySupabaseAccessToken`, rejects a revoked stable session ID, reloads the internal user by the resolved internal ID, rejects missing/suspended users, then assigns `authUser` and `sessionId`.
+- `requireOwner` authorizes only when the current internal user role is exactly `owner`.
+- `server/security.ts` local token payload includes `uid`, `email`, `role`, `sid` and `exp`. The role claim must not be trusted as the current authority; the request path correctly reloads the user from the store.
+- `server/supabaseSync.ts` verifies the access token through both Supabase Auth user and claims calls, derives a stable session ID from verified Auth UUID + verified `session_id`, and resolves the Auth UUID to the canonical internal user ID. Email is descriptive only.
+- The Supabase verifier returns `authUserId`, but the current `AuthenticatedRequest` does not retain it as a separate field. The adapter must not attempt to reconstruct it from email or caller-supplied IPC fields.
+
+### Required adapter shape
+
+The adapter should accept an opaque, server-created authentication context only after `requireAuth` and `requireOwner` have completed. The context must be created inside the trusted application process and must not be deserialized from a client request as a principal.
+
+Minimum internal fields:
+- canonical internal user ID from the reloaded `authUser.id`;
+- verified current role from the reloaded user record;
+- stable session ID from the verified local token or Supabase verified claims;
+- authentication provenance (`local_hmac_session` or `supabase_verified_session`);
+- verified Supabase Auth UUID only when the Supabase verification path supplied it;
+- issuance/verification time and a bounded operation scope.
+
+The adapter must perform a fresh current-user lookup and `isSessionRevoked(sessionId)` check immediately before authorization. It must require the reloaded role to remain `owner`. For Supabase provenance, the Auth UUID-to-internal-ID binding must remain consistent with the canonical resolver; for local HMAC provenance, the signed local session must remain the source of the internal ID. The adapter must reject incomplete provenance rather than silently downgrade between providers.
+
+The application should pass this principal over a narrowly scoped, authenticated IPC contract. The native service must not accept a bare `ownerSubject`, `sessionBindingSha256`, email, internal ID or role supplied by an untrusted IPC caller and treat it as proof. A session-binding digest is useful only after the trusted application adapter has verified the underlying live session.
+
+### Required race and provenance tests
+
+- Local HMAC session: valid Owner, expired token, revoked `sid`, missing user, suspended user, role downgraded after initial request authentication.
+- Supabase session: verified user/claims success, missing `session_id`, invalid claims, missing resolver mapping, resolver error, Auth UUID/internal ID mismatch, revoked stable session.
+- Cross-provider isolation: a local session cannot be reinterpreted as Supabase provenance and vice versa.
+- Revocation race: revoke the session after request authentication but before the archive operation authorization; the operation must be rejected before nonce consumption.
+- Role-change race: downgrade Owner role after request authentication but before authorization; the operation must be rejected before nonce consumption.
+- IPC spoofing: reject caller-supplied principal fields, email-derived identity, mismatched session digest and replayed/expired scoped authorization.
+- Availability: if the canonical identity resolver or session-revocation store cannot be consulted, privileged archive operations fail closed.
+
+No `server.ts`, auth, store, Supabase or route code was modified by this source audit.
