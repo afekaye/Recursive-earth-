@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assertNativeReceiptDirectoryCapability,
+  isNativeReceiptDescriptorAddon,
+  isNativeReceiptDirectoryCapability,
+  isNativeReceiptFileCapability,
+  type NativeReceiptDirectoryCapability,
+  type NativeReceiptFileCapability
+} from "../server/receiptArchive/nativeCapability.ts";
+
+const file: NativeReceiptFileCapability = {
+  readAsync: async (_maxBytes: number) => Buffer.alloc(0),
+  writeAsync: async (_bytes: Buffer) => 0,
+  syncAsync: async () => undefined,
+  closeAsync: async () => undefined
+};
+let directory: NativeReceiptDirectoryCapability;
+directory = {
+  assertPrivate: () => undefined,
+  openChildAsync: async (_name: string) => directory,
+  mkdirAsync: async (_name: string, _mode?: number) => undefined,
+  openReadAsync: async (_name: string) => file,
+  createExclusiveAsync: async (_name: string, _mode?: number) => file,
+  publishAsync: async (_staged: string, _destination: string, _noReplace: boolean) => undefined,
+  unlinkAsync: async (_name: string) => undefined,
+  rmdirAsync: async (_name: string) => undefined,
+  listAsync: async () => [],
+  syncAsync: async () => undefined,
+  closeAsync: async () => undefined
+};
+
+test("native receipt file capability requires bounded async read/write and durable close/sync methods", () => {
+  assert.equal(isNativeReceiptFileCapability(file), true);
+  assert.equal(isNativeReceiptFileCapability({ readAsync: file.readAsync }), false);
+});
+
+test("native receipt directory capability requires the complete descriptor-relative method surface", () => {
+  assert.equal(isNativeReceiptDirectoryCapability(directory), true);
+  const incomplete = { ...directory };
+  delete (incomplete as Partial<NativeReceiptDirectoryCapability>).publishAsync;
+  assert.equal(isNativeReceiptDirectoryCapability(incomplete), false);
+  assert.throws(() => assertNativeReceiptDirectoryCapability(incomplete), /native_archive_descriptor_capability_incomplete/);
+});
+
+test("native descriptor addon is explicitly identified by openTrustedAsync", () => {
+  assert.equal(isNativeReceiptDescriptorAddon({ openTrustedAsync: async () => directory }), true);
+  assert.equal(isNativeReceiptDescriptorAddon({ openTrusted: () => directory }), false);
+});

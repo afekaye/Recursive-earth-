@@ -13,6 +13,17 @@ const { inspectOrphanArtifacts } = require('./nativeReceiptOrphanRecovery.cjs');
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
 const RECEIPT_KEYS = ['txId', 'actorId', 'fingerprint', 'endpoint', 'method', 'baseRevision', 'committedAt', 'outcome'];
 
+function assertNativeReceiptRootCapability(root) {
+  const required = [
+    'assertPrivate', 'openChildAsync', 'mkdirAsync', 'openReadAsync',
+    'createExclusiveAsync', 'publishAsync', 'unlinkAsync', 'rmdirAsync',
+    'listAsync', 'syncAsync', 'closeAsync'
+  ];
+  if (!root || typeof root !== 'object' || required.some(name => typeof root[name] !== 'function')) {
+    throw new Error('native_archive_descriptor_capability_incomplete');
+  }
+}
+
 function sha256(value) { return createHash('sha256').update(value).digest('hex'); }
 function assertName(name) {
   if (typeof name !== 'string' || !SAFE_NAME.test(name) || name === '.' || name === '..') throw new Error('archive_invalid_child_name');
@@ -450,15 +461,14 @@ async function withNativeWriterLock(root, work, options = {}) {
 
 class NativeReceiptArchive {
   constructor(root, options = {}) {
-    if (!root || typeof root.openReadAsync !== 'function' || typeof root.createExclusiveAsync !== 'function' ||
-        typeof root.publishAsync !== 'function') throw new Error('native_archive_capability_required');
+    assertNativeReceiptRootCapability(root);
     this.root = root; this.tail = Promise.resolve(); this.fault = options.fault;
   }
   static async open(nativeAddon, absoluteTrustedRoot, options = {}) {
     if (!nativeAddon || typeof nativeAddon.openTrustedAsync !== 'function') throw new Error('native_archive_addon_required');
     const root = await nativeAddon.openTrustedAsync(absoluteTrustedRoot);
     try {
-      if (typeof root.assertPrivate !== 'function') throw new Error('native_private_root_validation_required');
+      assertNativeReceiptRootCapability(root);
       root.assertPrivate();
     } catch (error) {
       try { await root.closeAsync(); } catch {}
