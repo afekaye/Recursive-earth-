@@ -86,6 +86,7 @@ sudo install -m 0644 "$repo_root/tests/native/native_archive_service_client_test
 sudo install -m 0644 "$repo_root/tests/native/native_archive_service_v2_client_test.cjs" "$install_dir/native/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveSnapshotV2.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveOwnerCapabilityV2.cjs" "$install_dir/helpers/"
+sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveOutcomeV2.cjs" "$install_dir/helpers/"
 owner_key_dir="/var/tmp/$state_name-owner"
 sudo install -d -o "$client" -g "$group" -m 0700 "$owner_key_dir"
 sudo -u "$client" -- openssl genpkey -algorithm ED25519 -out "$owner_key_dir/private.pem" >/dev/null 2>&1
