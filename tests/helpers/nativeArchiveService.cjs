@@ -98,7 +98,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       return;
     }
     activeConnections++;
-    const socket = new net.Socket({ fd: accepted.fd, readable: true, writable: true });
+    const socket = new net.Socket({ fd: accepted.fd, readable: true, writable: true, allowHalfOpen: true });
     let requestHandled = false;
     socket.once('close', () => { activeConnections--; });
     socket.once('error', () => {});
