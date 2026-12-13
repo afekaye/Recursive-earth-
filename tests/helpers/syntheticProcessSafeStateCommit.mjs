@@ -32,7 +32,7 @@ async function recoverAbandoned(root){
  try{
   const again=await readOwner(dir);
   if(again.token!==owner.token||again.pid!==owner.pid||again.bootId!==owner.bootId||again.startTicks!==owner.startTicks)throw Error("synthetic_lock_owner_changed_fail_closed");
-  let live=false;try{const seen=await identity(owner.pid);live=seen.bootId===owner.bootId&&seen.startTicks===owner.startTicks}catch(e){if(e.code!=="ENOENT"&&!String(e.message).includes("ENOENT"))throw e}
+  let live=false;try{const seen=await identity(owner.pid);live=seen.bootId===owner.bootId&&seen.startTicks===owner.startTicks&&seen.state!=="Z"&&seen.state!=="X"}catch(e){if(e.code!=="ENOENT"&&!String(e.message).includes("ENOENT"))throw e}
   if(live)throw Error("synthetic_lock_owner_still_live_fail_closed");
   await rm(dir,{recursive:true});await syncDir(root);
  }finally{await rm(marker,{recursive:true,force:true});await syncDir(root)}
@@ -54,7 +54,8 @@ async function recoverJournal(root,fault){
  const j=JSON.parse(b);if(j.version!==1||typeof j.oldPrimary!=="string"||typeof j.oldLast!=="string"||typeof j.next!=="string")throw Error("synthetic_journal_invalid_fail_closed");
  const oldP=Buffer.from(j.oldPrimary,"base64"),oldL=Buffer.from(j.oldLast,"base64"),next=Buffer.from(j.next,"base64");
  if(hash(oldP)!==j.oldHash||hash(oldL)!==j.oldLastHash||hash(next)!==j.nextHash)throw Error("synthetic_journal_integrity_fail_closed");
- decode(oldP);decode(oldL);decode(next);
+ const oldPrimaryValue=decode(oldP),oldLastValue=decode(oldL),nextValue=decode(next);
+ if(j.oldHash!==j.oldLastHash||oldPrimaryValue.digest!==oldLastValue.digest||oldPrimaryValue.generation!==oldLastValue.generation||nextValue.generation!==oldPrimaryValue.generation+1)throw Error("synthetic_journal_generation_or_pair_inconsistent_fail_closed");
  let current;try{current=await readFile(path.join(root,names.primary))}catch{current=Buffer.alloc(0)}
  if(hash(current)===j.nextHash){await fault?.("beforeRecoveryLastGood");await replace(root,names.last,next)}
  else if(hash(current)===j.oldHash){await fault?.("beforeRecoveryRollback");await replace(root,names.primary,oldP);await replace(root,names.last,oldL)}
@@ -69,7 +70,7 @@ export async function commitSyntheticState(root,expectedDigest,state,options={})
  return withSyntheticCommitLock(root,async()=>{
   await recoverJournal(root,options.fault);const current=await readCurrent(root);
   if(current.value.digest!==expectedDigest)return{status:"conflict",current:current.value};
-  const next=encode(current.value.generation+1,state),oldLast=await readFile(path.join(root,names.last));decode(oldLast);
+  const next=encode(current.value.generation+1,state),oldLast=await readFile(path.join(root,names.last));const oldLastValue=decode(oldLast);if(oldLastValue.digest!==current.value.digest||hash(oldLast)!==hash(current.bytes))throw Error("synthetic_primary_last_good_diverged_fail_closed");
   const j={version:1,oldPrimary:current.bytes.toString("base64"),oldLast:oldLast.toString("base64"),next:next.toString("base64"),oldHash:hash(current.bytes),oldLastHash:hash(oldLast),nextHash:hash(next)};
   const jp=path.join(root,names.journal),tmp=jp+"."+randomUUID()+".tmp";await writeNew(tmp,Buffer.from(JSON.stringify(j)));await rename(tmp,jp);await syncDir(root);
   await options.fault?.("afterJournal");await replace(root,names.primary,next);await options.fault?.("afterPrimaryReplace");
