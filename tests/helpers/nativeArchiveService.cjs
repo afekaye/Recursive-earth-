@@ -13,6 +13,7 @@ const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptA
 const { replay, recover } = require('./nativeArchiveQuarantineJournal.cjs');
 const { createArchiveSnapshotV2, parseJsonStrict } = require('./nativeArchiveSnapshotV2.cjs');
 const { createArchiveOwnerCapabilityV2 } = require('./nativeArchiveOwnerCapabilityV2.cjs');
+const { readOutcomeLedgerV2, appendOutcomeV2, resolveStatusV2 } = require('./nativeArchiveOutcomeV2.cjs');
 const fs = require('node:fs');
 
 const MAX_REQUEST_BYTES = 4096;
@@ -20,22 +21,30 @@ const MAX_CONNECTIONS = 32;
 
 async function prepareArchive({ native, rootPath, enableOwnerV2 = false }) {
   const archive = await NativeReceiptArchive.open(native, rootPath);
-  let quarantine, journal, capabilityJournal;
+  let quarantine, journal, capabilityJournal, outcomeDirectory;
   try {
     const rootNames = await archive.root.listAsync();
     const requiredDirectories = ['quarantine', 'journal'];
-    if (enableOwnerV2) requiredDirectories.push('capability-journal-v2');
+    if (enableOwnerV2) requiredDirectories.push('capability-journal-v2', 'capability-outcome-v2');
     for (const name of requiredDirectories) {
       if (!rootNames.includes(name)) await archive.root.mkdirAsync(name, 0o700);
     }
     await archive.root.syncAsync();
     quarantine = await archive.root.openChildAsync('quarantine');
     journal = await archive.root.openChildAsync('journal');
-    if (enableOwnerV2) capabilityJournal = await archive.root.openChildAsync('capability-journal-v2');
+    if (enableOwnerV2) {
+      capabilityJournal = await archive.root.openChildAsync('capability-journal-v2');
+      outcomeDirectory = await archive.root.openChildAsync('capability-outcome-v2');
+    }
     await archive.root.assertPrivate();
     await quarantine.assertPrivate();
     await journal.assertPrivate();
     if (capabilityJournal) await capabilityJournal.assertPrivate();
+    if (outcomeDirectory) await outcomeDirectory.assertPrivate();
+    if (outcomeDirectory) {
+      const outcomes = await readOutcomeLedgerV2(outcomeDirectory);
+      if (outcomes.status !== 'clean') throw new Error('outcome_journal_' + outcomes.status);
+    }
     const layout = { archive: archive.root, quarantine, journal };
 
     // Validate the authoritative archive before taking the writer marker.
@@ -61,9 +70,10 @@ async function prepareArchive({ native, rootPath, enableOwnerV2 = false }) {
       }
       return { status: observed.status, cleanupEnabled: false };
     }, { recoverStaleReaders: true });
-    return { archive, quarantine, journal, capabilityJournal, state,
+    return { archive, quarantine, journal, capabilityJournal, outcomeDirectory, state,
       readOnly: state.status !== 'empty' && state.status !== 'moved' };
   } catch (error) {
+    try { await outcomeDirectory?.closeAsync(); } catch {}
     try { await capabilityJournal?.closeAsync(); } catch {}
     try { await journal?.closeAsync(); } catch {}
     try { await quarantine?.closeAsync(); } catch {}
@@ -88,6 +98,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
 
   let resources;
   let ownerCapability;
+  let ownerV2Keys;
   let listenerFd = -1;
   let acceptTask;
   let stopping = false;
@@ -142,7 +153,8 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       const v1Health = Object.keys(request).join(',') === 'version,id,op' && request.version === 1 && uuid.test(requestId || '') && request.op === 'health';
       const v2Describe = Object.keys(request).join(',') === 'version,id,op' && request.version === 2 && uuid.test(requestId || '') && request.op === 'describe';
       const v2Verify = Object.keys(request).join(',') === 'version,id,op,snapshotId,capability' && request.version === 2 && uuid.test(requestId || '') && request.op === 'verify' && uuid.test(request.snapshotId || '') && request.capability && typeof request.capability === 'object' && !Array.isArray(request.capability);
-      if (!v1Health && !v2Describe && !v2Verify) {
+      const v2Status = Object.keys(request).join(',') === 'version,id,op,authorization' && request.version === 2 && uuid.test(requestId || '') && request.op === 'status' && request.authorization && typeof request.authorization === 'object' && !Array.isArray(request.authorization);
+      if (!v1Health && !v2Describe && !v2Verify && !v2Status) {
         safeResponse(socket, { ok: false, error: 'invalid_request_shape' }); return;
       }
       if (seenRequestIds.has(requestId)) {
@@ -158,13 +170,43 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
           recovery: resources.state.status, cleanupEnabled: false });
         return;
       }
-      if (resources.readOnly || !ownerCapability) {
+      if (resources.readOnly || !ownerCapability || !ownerV2Keys) {
         safeResponse(socket, { ok: false, id: requestId, error: resources.readOnly ? 'archive_service_read_only' : 'owner_v2_not_configured' });
         return;
       }
       Promise.resolve().then(async () => {
         if (v2Describe) return ownerCapability.describe();
-        return ownerCapability.verify({ version: 2, operation: 'archive.verify', snapshotId: request.snapshotId, capability: request.capability });
+        if (v2Status) return resolveStatusV2({
+          authorization: request.authorization, publicKeys: ownerV2Keys,
+          expected: { issuer: ownerV2.issuer, audience: ownerV2.audience,
+            ownerSubject: ownerV2.ownerSubject, archiveId: ownerV2.archiveId },
+          nonceLedger: ownerCapability, outcomeDirectory: resources.outcomeDirectory
+        });
+        try {
+          const result = await ownerCapability.verify({ version: 2, operation: 'archive.verify', snapshotId: request.snapshotId, capability: request.capability });
+          const consumedState = await ownerCapability.readLedger();
+          const consumed = consumedState.records.find(r => r.authorizationId === result.capabilityReceipt.authorizationId);
+          if (!consumed) throw new Error('outcome_consumed_record_missing');
+          const terminal = await appendOutcomeV2({ directory: resources.outcomeDirectory,
+            nonceLedger: ownerCapability, consumed, outcome: 'verified',
+            verificationReceiptSha256: require('node:crypto').createHash('sha256').update(JSON.stringify(result)).digest('hex') });
+          return { ...result, outcomeReceipt: terminal };
+        } catch (error) {
+          const payload = request.capability?.payload;
+          if (payload && typeof payload.authorizationId === 'string') {
+            const consumedState = await ownerCapability.readLedger();
+            const consumed = consumedState.status === 'clean' && consumedState.records.find(r => r.authorizationId === payload.authorizationId);
+            if (consumed) {
+              const crypto = require('node:crypto');
+              const evidence = crypto.createHash('sha256').update(String(error.code || error.message || 'verification_failed')).digest('hex');
+              await appendOutcomeV2({ directory: resources.outcomeDirectory,
+                nonceLedger: ownerCapability, consumed, outcome: 'failed',
+                failureCode: String(error.code || 'verification_failed').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0,96) || 'verification_failed',
+                failureEvidenceSha256: evidence });
+            }
+          }
+          throw error;
+        }
       }).then(result => safeResponse(socket, { ok: true, id: requestId, result }))
         .catch(error => safeResponse(socket, { ok: false, id: requestId, error: String(error.code || error.message || 'archive_operation_failed') }));
     });
@@ -188,6 +230,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       resources = await prepareArchive({ native, rootPath, enableOwnerV2: Boolean(ownerV2) });
       if (ownerV2 && !resources.readOnly) {
         const snapshotManager = createArchiveSnapshotV2({ native, rootPath, archiveId: ownerV2.archiveId });
+        ownerV2Keys = ownerV2.publicKeys;
         ownerCapability = createArchiveOwnerCapabilityV2({
           snapshotManager, journalDirectory: resources.capabilityJournal,
           publicKeys: ownerV2.publicKeys, archiveId: ownerV2.archiveId,
@@ -229,7 +272,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
         listenerFd = -1;
       }
       try { await ownerCapability?.stop(); } catch {}
-      for (const key of ['capabilityJournal', 'journal', 'quarantine']) {
+      for (const key of ['outcomeDirectory', 'capabilityJournal', 'journal', 'quarantine']) {
         try { await resources?.[key].closeAsync(); } catch {}
       }
       try { await resources?.archive.root.closeAsync(); } catch {}
