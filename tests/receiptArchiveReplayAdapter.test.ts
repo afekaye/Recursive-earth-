@@ -225,7 +225,7 @@ test("invalid limits and missing cross-process fencing fail closed", async () =>
   );
   const incomplete = {
     ...f.dependencies,
-    withDrainLease: async (work: (token: string) => Promise<unknown>) => work(""),
+    withDrainLease: async <T>(work: (token: string) => Promise<T>): Promise<T> => work(""),
   };
   await assert.rejects(
     drainReceiptArchiveOutbox(incomplete),
