@@ -1,0 +1,30 @@
+name: Archive outcome reconciliation v2
+
+on:
+  pull_request:
+    paths:
+      - 'tests/helpers/nativeArchiveOutcomeV2.cjs'
+      - 'tests/native/native_archive_outcome_v2_test.cjs'
+      - '.github/workflows/archive-outcome-v2.yml'
+  push:
+    branches:
+      - 'hardening/archive-result-reconciliation-v2-2026-12-13'
+    paths:
+      - 'tests/helpers/nativeArchiveOutcomeV2.cjs'
+      - 'tests/native/native_archive_outcome_v2_test.cjs'
+      - '.github/workflows/archive-outcome-v2.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  outcome-ledger-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run outcome ledger and signed status authorization tests
+        run: node tests/native/native_archive_outcome_v2_test.cjs
