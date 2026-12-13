@@ -52,3 +52,87 @@ test('offline queue entries are replayed in creation order, not random IndexedDB
 
   assert.deepEqual(sortOfflineMutations(queued).map((item) => item.id), ['earlier', 'later']);
 });
+
+
+test('offline reconciliation accepts only a complete, exact acknowledgement batch', () => {
+  const queued = [
+    {
+      id: 'mutation-a',
+      transaction_id: 'transaction-a',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: {},
+      created_at: '2026-01-01T00:00:01.000Z',
+      label: 'first',
+    },
+    {
+      id: 'mutation-b',
+      transaction_id: 'transaction-b',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: {},
+      created_at: '2026-01-01T00:00:02.000Z',
+      label: 'second',
+    },
+  ] as OfflineMutation[];
+  const acknowledgements = [
+    { id: 'mutation-b', transaction_id: 'transaction-b', status: 'applied', message: 'saved' },
+    { id: 'mutation-a', transaction_id: 'transaction-a', status: 'already_applied_idempotent', message: 'already saved' },
+  ];
+
+  assert.deepEqual(validateOfflineMutationAcknowledgements(queued, acknowledgements), { valid: true });
+});
+
+test('offline reconciliation rejects missing, extra, duplicate, malformed and mismatched acknowledgements', () => {
+  const queued = [
+    {
+      id: 'mutation-a',
+      transaction_id: 'transaction-a',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: {},
+      created_at: '2026-01-01T00:00:01.000Z',
+      label: 'first',
+    },
+  ] as OfflineMutation[];
+  const valid = [{ id: 'mutation-a', transaction_id: 'transaction-a', status: 'applied', message: 'saved' }];
+
+  assert.equal(validateOfflineMutationAcknowledgements(queued, null).valid, false);
+  assert.equal(validateOfflineMutationAcknowledgements(queued, []).valid, false);
+  assert.equal(validateOfflineMutationAcknowledgements(queued, [...valid, ...valid]).valid, false);
+  assert.equal(
+    validateOfflineMutationAcknowledgements(queued, [{ ...valid[0], transaction_id: 'wrong-transaction' }]).valid,
+    false
+  );
+  assert.equal(validateOfflineMutationAcknowledgements(queued, [{ ...valid[0], id: 'unknown-id' }]).valid, false);
+  assert.equal(validateOfflineMutationAcknowledgements(queued, [{ id: 'mutation-a' }]).valid, false);
+  assert.equal(validateOfflineMutationAcknowledgements(queued, ['not-an-object']).valid, false);
+});
+
+test('offline reconciliation rejects duplicate queued IDs and transaction IDs', () => {
+  const base = {
+    endpoint: '/api/descendants',
+    method: 'POST' as const,
+    payload: {},
+    created_at: '2026-01-01T00:00:01.000Z',
+    label: 'queued',
+  };
+  const duplicateIds = [
+    { ...base, id: 'same', transaction_id: 'tx-a' },
+    { ...base, id: 'same', transaction_id: 'tx-b' },
+  ] as OfflineMutation[];
+  const duplicateTransactions = [
+    { ...base, id: 'one', transaction_id: 'same-tx' },
+    { ...base, id: 'two', transaction_id: 'same-tx' },
+  ] as OfflineMutation[];
+
+  assert.equal(validateOfflineMutationAcknowledgements(duplicateIds, []).valid, false);
+  assert.equal(validateOfflineMutationAcknowledgements(duplicateTransactions, []).valid, false);
+});
+
+test('unauthorized offline acknowledgements require manual review', () => {
+  assert.equal(requiresOfflineMutationReview('conflict_review'), true);
+  assert.equal(requiresOfflineMutationReview('rejected_unauthorized'), true);
+  assert.equal(requiresOfflineMutationReview('error'), false);
+  assert.equal(requiresOfflineMutationReview('applied'), false);
+});
