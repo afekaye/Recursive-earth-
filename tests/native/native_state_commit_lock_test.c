@@ -28,6 +28,7 @@ static void test_generation_and_timeout(const char *root) {
   assert(re_state_lock_acquire(dir,1000,&b)==0);
   assert(re_state_lock_validate(b,&generation)==0 && generation==2);
   assert(re_state_lock_release(b)==0);
+  assert(unlinkat(dir,LOCK_NAME,0)==0); /* Isolated fixture teardown only; production lock inode is never unlinked. */
   close(dir);
 }
 
