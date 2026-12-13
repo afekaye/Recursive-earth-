@@ -30,7 +30,7 @@ cleanup() {
   sudo systemctl stop "$socket_unit" "$service_unit" >/dev/null 2>&1 || true
   sudo rm -f "$socket_file" "$service_file"
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
-  sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir" "/var/tmp/$state_name-owner" "/var/tmp/$state_name-fault-trigger"
+  sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir" "/var/tmp/$state_name-owner"
   if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
   if [[ "$created_other" == 1 ]]; then sudo userdel "$other" >/dev/null 2>&1 || true; fi
   if [[ "$created_client" == 1 ]]; then sudo userdel "$client" >/dev/null 2>&1 || true; fi
@@ -93,7 +93,6 @@ sudo openssl pkey -in "$owner_key_dir/private.pem" -pubout -out "$install_dir/na
 sudo chmod 0644 "$install_dir/native/owner-public.pem"
 sudo chmod 0400 "$owner_key_dir/private.pem"
 replay_file="$owner_key_dir/replay.json"
-fault_trigger="/var/tmp/$state_name-fault-trigger"
 
 # /tmp is mounted no-exec in the disposable systemd container. Load the addon
 # from the executable, root-owned qualification directory after copying it.
@@ -254,7 +253,7 @@ sudo -u "$other" -- env RE_ARCHIVE_SOCKET="$socket_path" node "$install_dir/nati
 # Keep the socket unit active. A new authorized connection must reactivate
 # the stopped service and pass startup verification/replay before health.
 sudo systemctl stop "$service_unit"
-sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$owner_key_dir/private.pem" RE_ARCHIVE_REPLAY_FILE="$replay_file" RE_ARCHIVE_FAULT_TRIGGER="$fault_trigger" node "$install_dir/native/native_archive_service_v2_client_test.cjs" fault
+sudo -u "$client" -- env RE_ARCHIVE_SOCKET="$socket_path" RE_ARCHIVE_ID=test-archive-v2 RE_ARCHIVE_OWNER_PRIVATE_KEY="$owner_key_dir/private.pem" RE_ARCHIVE_REPLAY_FILE="$replay_file" node "$install_dir/native/native_archive_service_v2_client_test.cjs" fault
 for _ in $(seq 1 100); do
   state="$(sudo systemctl show -p ActiveState --value "$service_unit" 2>/dev/null || true)"
   [[ "$state" != active ]] && break
