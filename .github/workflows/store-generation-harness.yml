@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tests/store-generation-harness.test.mjs'
+      - 'tests/store-generation-receipt-restore.test.mjs'
       - 'tests/STORE_GENERATION_HARNESS.md'
       - '.github/workflows/store-generation-harness.yml'
   push:
@@ -11,6 +12,7 @@ on:
       - 'agent2/store-generation-harness-2026-12-13'
     paths:
       - 'tests/store-generation-harness.test.mjs'
+      - 'tests/store-generation-receipt-restore.test.mjs'
       - 'tests/STORE_GENERATION_HARNESS.md'
       - '.github/workflows/store-generation-harness.yml'
 
@@ -28,5 +30,5 @@ jobs:
           node-version: 22
       - name: Verify flock is available
         run: command -v flock
-      - name: Run isolated child-process and recovery tests
-        run: node --test tests/store-generation-harness.test.mjs
+      - name: Run isolated child-process, receipt-CAS and restore tests
+        run: node --test tests/store-generation-harness.test.mjs tests/store-generation-receipt-restore.test.mjs
