@@ -21,7 +21,7 @@ class RequestTooLargeError extends Error {
 
 async function readBoundedRequestBody(req: Request, maxBytes: number): Promise<string> {
   const declaredLength = req.headers.get("content-length");
-  if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
+  if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
     throw new RequestTooLargeError();
   }
 
