@@ -82,7 +82,7 @@ function sameEntry(
 
 function validateFencingToken(token: unknown): asserts token is string {
   if (typeof token !== "string" || token.length === 0 || token.length > 256 ||
-      token.trim() !== token || /[\\u0000-\\u001f\\u007f]/.test(token)) {
+      token.trim() !== token || /[\u0000-\u001f\u007f]/.test(token)) {
     fail("receipt_archive_drain_fencing_token_invalid");
   }
 }
