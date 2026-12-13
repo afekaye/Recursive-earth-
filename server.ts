@@ -188,7 +188,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
       }
     }
     req.authUser = user;
-    req.sessionId = supabaseSessionId;
+    req.sessionId = sbIdentity.sessionId;
     next();
     return;
   }
