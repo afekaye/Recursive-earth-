@@ -49,7 +49,7 @@ SQL
 
 psql -v ON_ERROR_STOP=1 <<'SQL'
 SET ROLE service_role;
-DO $
+DO $resolver_test$
 BEGIN
   IF public.resolve_recursive_earth_sync_identity('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
        IS DISTINCT FROM '11111111-1111-4111-8111-111111111111'::uuid THEN
@@ -62,7 +62,7 @@ BEGIN
     RAISE EXCEPTION 'missing mapping must resolve to NULL';
   END IF;
 END
-$;
+$resolver_test$;
 RESET ROLE;
 SQL
 
