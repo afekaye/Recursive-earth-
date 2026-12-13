@@ -26,8 +26,8 @@ client_dir="$test_root/client"
 mkdir -m 0755 "$client_dir"
 mkdir -m 0700 "$client_dir/secret"
 openssl genpkey -algorithm ED25519 -out "$client_dir/secret/owner-private.pem" >/dev/null 2>&1
-openssl pkey -in "$client_dir/owner-private.pem" -pubout -out "$test_root/owner-public.pem" >/dev/null 2>&1
-chmod 0400 "$client_dir/owner-private.pem"
+openssl pkey -in "$client_dir/secret/owner-private.pem" -pubout -out "$test_root/owner-public.pem" >/dev/null 2>&1
+chmod 0400 "$client_dir/secret/owner-private.pem"
 chmod 0644 "$test_root/owner-public.pem"
 
 cleanup() {
