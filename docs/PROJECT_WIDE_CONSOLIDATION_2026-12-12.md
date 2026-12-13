@@ -760,3 +760,26 @@ The preserved source currently calls `await req.text()` before checking `raw.len
 ### Safety and status
 
 No production migration, RPC, Edge Function deployment, secrets, Auth/RLS/grants, RECOIN wallet/balance/snapshot, canonical root, or descendant record was modified. PR #194 remains draft/open/unmerged. VM hard-power-loss qualification on PR #209 remains OPEN. Accepted-cycle count remains 162/500; no cycle is claimed for this review or CI run.
+
+
+## 15. Agent 2 — streaming byte-bound RECOIN request parser — 13 December 2026
+
+Addressed the resource-boundary finding from section 14 in PR #194:
+- Added `readBoundedRequestBody(req, 10_000_000)`.
+- Rejects a valid declared Content-Length above the limit before reading.
+- Streams request chunks and counts actual `Uint8Array.byteLength`; cancels the reader as soon as the byte limit is exceeded.
+- Decodes UTF-8 with fatal validation only after the bounded read completes.
+- Maps the explicit size exception to HTTP 413; malformed JSON/invalid UTF-8 remains HTTP 400.
+- Removes the previous unbounded `req.text()` and post-buffer character-count check.
+- Added static contract assertions for early length rejection, streaming byte accounting, cancellation, UTF-8 decoding and size-error handling.
+
+Implementation commit: `79a6abeb934a8d7d425005173b1a6d7a73738c44`.
+Regression test commit: `bbdd24a1b396812004df1bf1906fa991e4ea422e`.
+
+PR #194 exact-head workflow `49053696644` on `bbdd24a1b396812004df1bf1906fa991e4ea422e`: completed SUCCESS. All four jobs passed:
+- Canonical application/server TypeScript validation.
+- Server/test TypeScript validation.
+- Persistence and authorization tests.
+- Production build.
+
+This remains source/CI qualification, not a deployed-function runtime test. No production Edge Function redeployment occurred. Wildcard CORS remains open pending confirmation of actual app origins and supported clients.
