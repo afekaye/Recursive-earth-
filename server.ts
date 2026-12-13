@@ -7,13 +7,13 @@ import { store } from './server/store.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
+  getSupabaseAdmin,
   getSupabaseAnon,
   isSupabaseConfigured,
   signSessionToken,
   verifySessionToken,
 } from './server/security.ts';
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
-import { getSupabaseAdmin } from './server/security.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
   authorizeOwnerArchiveSession,
