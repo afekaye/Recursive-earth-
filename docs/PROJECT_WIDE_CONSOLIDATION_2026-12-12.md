@@ -938,3 +938,41 @@ Therefore:
 - Third: reconcile PR #194 identity/session changes into the eventual combined integration candidate without altering protected history.
 - Fourth: keep production archive caller integration, VM hard-power-loss qualification, live Supabase migration, Edge Function deployment, and Netlify production deployment as separately gated work.
 - Continue independent repository work while any external approval or infrastructure gate is blocked. Never convert a proposal, preview, CI result, or test-only prototype into a production-completion claim.
+
+## 20. Agent 2 — PR #194 identity/session reconciliation into archive review branch — 13 December 2026
+
+### Reconciled candidate
+
+PR #209 now advances to exact head `6595e87756e2de227670ac0e4dd94d388c572615`. The identity/session contract previously qualified on PR #194 has been ported into the PR #209 review branch without merging either PR or changing the canonical default branch.
+
+The candidate now:
+- Derives a stable local revocation identifier from the verified Supabase Auth UUID and verified `session_id` claim; raw access tokens and raw session IDs are not persisted as revocation keys.
+- Requires both `auth.getUser(token)` and `auth.getClaims(token)` to succeed and requires the verified `sub` to match the Auth user UUID.
+- Resolves the Auth UUID to the active canonical Recursive Earth internal identity through `resolve_recursive_earth_sync_identity`; email is descriptive only and no longer authorizes identity selection.
+- Uses the same verified `sessionId` and `internalUserId` in both `requireAuth` and the direct project-archive route.
+- Includes regression tests for stable session derivation, mismatched/missing claims, missing/failed/malformed canonical mappings, durable revocation across store restart, logout persistence failure, and both direct Supabase authentication paths.
+- Carries the additive resolver migration candidate plus a disposable PostgreSQL 16 qualification workflow.
+
+### Exact-head CI
+
+All four required PR #209 workflows passed on exact head `6595e87756e2de227670ac0e4dd94d388c572615`:
+- Archive outcome reconciliation v2 #49057970407 — PASS.
+- Recursive Earth verification #49057970455 — PASS. The persistence/authorization suite reports 317 tests, 317 passed, 0 failed, 0 skipped; production build, canonical lint and server/test typecheck passed.
+- RECOIN resolver migration qualification #49057970451 — PASS in disposable PostgreSQL 16.
+- Native Linux descriptor capability core #49057970422 — PASS, including native descriptor and systemd-isolation jobs.
+
+PR #209 remains open, draft and unmerged. These are review-branch CI results only.
+
+### Deployment and identity-migration gate
+
+The resolver migration is a candidate in GitHub and has been tested only against disposable PostgreSQL 16. The live Supabase project still has no applied resolver migration. Because the new direct Supabase authentication path fails closed without the canonical mapping RPC, deploying this candidate before the separately approved live migration would prevent direct Supabase-token authentication from resolving. Therefore keep the application deployment and live migration blocked until the production migration packet, independent SQL review, verified restorable backup/rollback, actual executor privileges and explicit Owner approval are satisfied. Edge Function deployment remains a separate gate.
+
+### Production archive-caller review
+
+The repository's production server directory contains `backupManager.ts`, `projectArchive.ts`, `store.ts`, `supabaseBridge.ts` and `supabaseSync.ts`; the native receipt archive, archive service and outcome ledger implementations remain under `tests/helpers`. A direct scan of `server/store.ts` found no references to `NativeReceiptArchive`, `nativeArchiveService`, or the v2 outcome ledger.
+
+The existing `/api/owner/project-archive` endpoint is a source-code ZIP export using `buildRecursiveEarthProjectZip()`; it is not a caller of the native transaction-receipt archive. Do not replace or conflate these distinct archive functions. The next production integration design must first identify the authoritative production transaction/receipt persistence caller and define a bounded migration/rollback path. No caller was added in this checkpoint.
+
+### Safety
+
+No live Supabase migration/RPC, Edge Function deployment, production deployment, production backup/restore, permission/Auth/RLS/grant change, protected-root/descendant mutation or RECOIN financial transaction occurred. Accepted programme cycles remain 162/500 (32.4%); no cycle is credited for this integration commit, tests or CI.
