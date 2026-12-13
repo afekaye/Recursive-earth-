@@ -9,7 +9,7 @@
  */
 const net = require('node:net');
 const { spawnSync } = require('node:child_process');
-const { NativeReceiptArchive, withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
+const { NativeReceiptArchive, withNativeWriterLock, withNativeReadLease } = require('./nativeReceiptArchive.cjs');
 const { replay, recover } = require('./nativeArchiveQuarantineJournal.cjs');
 const { createArchiveSnapshotV2, parseJsonStrict } = require('./nativeArchiveSnapshotV2.cjs');
 const { createArchiveOwnerCapabilityV2 } = require('./nativeArchiveOwnerCapabilityV2.cjs');
@@ -176,18 +176,18 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
       }
       Promise.resolve().then(async () => {
         if (v2Describe) return ownerCapability.describe();
-        if (v2Status) return resolveStatusV2({
+        if (v2Status) return withNativeReadLease(resources.archive.root, () => resolveStatusV2({
           authorization: request.authorization, publicKeys: ownerV2Keys,
           expected: { issuer: ownerV2.issuer, audience: ownerV2.audience,
             ownerSubject: ownerV2.ownerSubject, archiveId: ownerV2.archiveId },
           nonceLedger: ownerCapability, outcomeDirectory: resources.outcomeDirectory
-        });
+        }));
         try {
           const result = await ownerCapability.verify({ version: 2, operation: 'archive.verify', snapshotId: request.snapshotId, capability: request.capability });
           const consumedState = await ownerCapability.readLedger();
           const consumed = consumedState.records.find(r => r.authorizationId === result.capabilityReceipt.authorizationId);
           if (!consumed) throw new Error('outcome_consumed_record_missing');
-          const terminal = await appendOutcomeV2({ directory: resources.outcomeDirectory,
+          const terminal = await appendOutcomeV2({ directory: resources.outcomeDirectory, lockRoot: resources.archive.root,
             nonceLedger: ownerCapability, consumed, outcome: 'verified',
             verificationReceiptSha256: require('node:crypto').createHash('sha256').update(JSON.stringify(result)).digest('hex'),
             fault: async stage => {
@@ -207,7 +207,7 @@ function createArchiveService({ native, acceptor, rootPath, socketPath, allowedU
             if (consumed) {
               const crypto = require('node:crypto');
               const evidence = crypto.createHash('sha256').update(failureCode).digest('hex');
-              await appendOutcomeV2({ directory: resources.outcomeDirectory,
+              await appendOutcomeV2({ directory: resources.outcomeDirectory, lockRoot: resources.archive.root,
                 nonceLedger: ownerCapability, consumed, outcome: 'failed',
                 failureCode: failureCode.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0,96) || 'verification_failed',
                 failureEvidenceSha256: evidence });
