@@ -4,6 +4,7 @@
 // descriptor-relative directory adapter contract as the v2 nonce journal.
 const crypto = require('node:crypto');
 const { parseJsonStrict } = require('./nativeArchiveSnapshotV2.cjs');
+const { withNativeWriterLock } = require('./nativeReceiptArchive.cjs');
 
 const ZERO_HASH = '0'.repeat(64);
 const HASH = /^[a-f0-9]{64}$/;
@@ -181,8 +182,22 @@ async function appendOutcomeV2(args) {
   const current=new Promise(resolve=>{release=resolve;});
   directoryTails.set(directory,current);
   await previous;
-  try { return await appendOutcomeUnlocked(args); }
-  finally { release(); if(directoryTails.get(directory)===current) directoryTails.delete(directory); }
+  try {
+    if (args.lockRoot) {
+      // The native archive writer marker is an atomic mkdir-based inter-process
+      // lock. It also drains active readers before the ledger's sequence/hash
+      // head is read, so independent broker processes cannot allocate one seq.
+      return await withNativeWriterLock(args.lockRoot, () => appendOutcomeUnlocked(args),
+        { timeoutMs: args.lockTimeoutMs ?? 10000, pollMs: 10 });
+    }
+    // Memory-only contract tests may inject a no-op lock. The native broker
+    // must always pass lockRoot; absence is rejected on the service path.
+    if (typeof args.withLock === 'function') return await args.withLock(() => appendOutcomeUnlocked(args));
+    fail('outcome_interprocess_lock_root_required');
+  } finally {
+    release();
+    if(directoryTails.get(directory)===current) directoryTails.delete(directory);
+  }
 }
 async function resolveStatusV2({authorization,publicKeys,expected,nonceLedger,outcomeDirectory,now}) {
   const p=verifyStatusAuthorizationV2(authorization,publicKeys,expected,now);
