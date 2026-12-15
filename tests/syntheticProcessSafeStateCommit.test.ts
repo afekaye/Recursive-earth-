@@ -93,6 +93,19 @@ test("divergent primary and last-good pair blocks a new commit",async t=>{
  }finally{await f.close()}
 });
 
+test("malformed primary JSON fails closed without rewriting either state image",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  const primaryPath=path.join(f.root,"state.json"),lastPath=path.join(f.root,"state.json.last-good");
+  const originalLast=await readFile(lastPath),corrupt=Buffer.from("{malformed");
+  await writeFile(primaryPath,corrupt);
+  await assert.rejects(loadSyntheticState(f.root),/synthetic_state_invalid_fail_closed/);
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:8}),/synthetic_state_invalid_fail_closed/);
+  assert.deepEqual(await readFile(primaryPath),corrupt);
+  assert.deepEqual(await readFile(lastPath),originalLast);
+ }finally{await f.close()}
+});
+
 test("boot identity read failure is not misclassified as a dead process",async t=>{
  if(process.platform!=="linux"){t.skip("prototype identity reader requires Linux");return}
  const root=await mkdtemp(path.join(os.tmpdir(),"re-proc-fixture-"));
