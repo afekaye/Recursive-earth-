@@ -124,7 +124,8 @@ test("recovery refuses to overwrite an unknown current last-good image",async t=
   const last=path.join(f.root,"state.json.last-good");
   await writeFile(last,"unexpected-external-image");
   await assert.rejects(recoverSyntheticState(f.root),/synthetic_recovery_last_good_ambiguous_fail_closed/);
-  assert.equal((await inspectSyntheticPair(f.root)).journalPresent,true);
+  assert.equal((await loadSyntheticState(f.root)).generation,1);
+  await assert.doesNotReject(access(path.join(f.root,".state-commit.journal")));
   assert.equal(await readFile(last,"utf8"),"unexpected-external-image");
  }finally{await f.close()}
 });
