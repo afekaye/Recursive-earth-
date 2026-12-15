@@ -50,7 +50,7 @@ export async function withSyntheticCommitLock(root,work,options={}){
  try{return await work()}finally{const owner=await readOwner(dir);if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");await rm(dir,{recursive:true});await syncDir(root)}
 }
 function encode(generation,state){const core={version:1,generation,state};return Buffer.from(JSON.stringify({...core,digest:hash(Buffer.from(JSON.stringify(core)))}))}
-function decode(bytes){const v=JSON.parse(bytes.toString("utf8"));if(v.version!==1||!Number.isSafeInteger(v.generation)||v.generation<0||!v.state||typeof v.state!=="object"||typeof v.digest!=="string")throw Error("synthetic_state_invalid_fail_closed");const core={version:v.version,generation:v.generation,state:v.state};if(hash(Buffer.from(JSON.stringify(core)))!==v.digest)throw Error("synthetic_state_digest_invalid_fail_closed");return v}
+function decode(bytes){let v;try{v=JSON.parse(bytes.toString("utf8"))}catch{throw Error("synthetic_state_invalid_fail_closed")}if(!v||typeof v!=="object"||Array.isArray(v)||v.version!==1||!Number.isSafeInteger(v.generation)||v.generation<0||!v.state||typeof v.state!=="object"||typeof v.digest!=="string")throw Error("synthetic_state_invalid_fail_closed");const core={version:v.version,generation:v.generation,state:v.state};if(hash(Buffer.from(JSON.stringify(core)))!==v.digest)throw Error("synthetic_state_digest_invalid_fail_closed");return v}
 async function readCurrent(root){const bytes=await readFile(path.join(root,names.primary));return{bytes,value:decode(bytes)}}
 async function recoverJournal(root,fault){
  const jp=path.join(root,names.journal);if(!(await exists(jp)))return;
