@@ -114,3 +114,39 @@ test('archive publication failure leaves no visible archive, manifest, or tempor
     f.cleanup();
   }
 });
+
+
+test('backup verification rejects a manifest archive path that escapes the backup directory', () => {
+  const f = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'isolated archive path traversal test',
+    });
+    const manifestPath = path.join(f.backupDir, `${manifest.id}.manifest.json`);
+    const outsidePath = path.join(path.dirname(f.backupDir), 'outside-backup-target.json.gz');
+    fs.writeFileSync(outsidePath, 'must-not-be-read-as-an-archive');
+    try {
+      const tampered = {
+        ...manifest,
+        archive_filename: `../${path.basename(outsidePath)}`,
+      };
+      fs.writeFileSync(manifestPath, JSON.stringify(tampered, null, 2));
+
+      const report = verifyBackupRestorability(manifest.id, f.backupDir);
+      assert.equal(report.valid_and_recoverable, false);
+      assert.equal(report.manifest_ok, true);
+      assert.equal(report.archive_exists, false);
+      assert.equal(report.archive_checksum_ok, false);
+      assert.ok(report.errors.some((message) => message.includes('Archive file')));
+      assert.equal(fs.readFileSync(outsidePath, 'utf8'), 'must-not-be-read-as-an-archive');
+    } finally {
+      fs.rmSync(outsidePath, { force: true });
+    }
+  } finally {
+    f.cleanup();
+  }
+});
