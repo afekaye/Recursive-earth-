@@ -78,7 +78,13 @@ function validLeaseDuration(leaseMs: number): void {
 }
 
 export function assertCompletionTaskInvariant(task: CompletionTask): void {
-  if (!task.task_id || !task.idempotency_key || !task.task_type) throw new Error('Task identity fields are required');
+  const statuses: CompletionTaskStatus[] = ['queued', 'leased', 'blocked', 'succeeded', 'failed', 'cancelled'];
+  if (!task || !statuses.includes(task.status)) throw new Error('Task status is invalid');
+  if (typeof task.task_id !== 'string' || !task.task_id.trim() || task.task_id.length > 256 ||
+      typeof task.idempotency_key !== 'string' || !task.idempotency_key.trim() || task.idempotency_key.length > 256 ||
+      typeof task.task_type !== 'string' || !task.task_type.trim() || task.task_type.length > 128) {
+    throw new Error('Task identity fields are required and must be bounded strings');
+  }
   if (!DIGEST.test(task.payload_digest)) throw new Error('Payload digest must be a SHA-256 hex digest');
   if (!Number.isInteger(task.attempt) || task.attempt < 0) throw new Error('Attempt must be a non-negative integer');
   if (!Number.isInteger(task.max_attempts) || task.max_attempts < 1 || task.attempt > task.max_attempts) {
@@ -92,9 +98,25 @@ export function assertCompletionTaskInvariant(task: CompletionTask): void {
   }
   if (task.lease) {
     if (!task.lease.owner || !task.lease.token) throw new Error('Lease owner and token are required');
+    timestamp(task.lease.acquired_at, 'lease.acquired_at');
     if (timestamp(task.lease.expires_at, 'lease.expires_at') <= timestamp(task.lease.acquired_at, 'lease.acquired_at')) {
       throw new Error('Lease expiry must follow acquisition');
     }
+  }
+  if (task.checkpoint) {
+    if (!Number.isInteger(task.checkpoint.sequence) || task.checkpoint.sequence < 1 ||
+        !DIGEST.test(task.checkpoint.state_digest)) {
+      throw new Error('Checkpoint sequence or digest is invalid');
+    }
+    timestamp(task.checkpoint.created_at, 'checkpoint.created_at');
+  }
+  if (task.status === 'succeeded' && !task.checkpoint) {
+    throw new Error('A succeeded task must have a durable checkpoint');
+  }
+  if (typeof task.owner_approval_required !== 'boolean' ||
+      !(task.owner_approval_reference === null ||
+        (typeof task.owner_approval_reference === 'string' && task.owner_approval_reference.trim().length > 0))) {
+    throw new Error('Owner approval fields are invalid');
   }
   if (task.owner_approval_required && !task.owner_approval_reference && task.status === 'succeeded') {
     throw new Error('A task requiring Owner approval cannot succeed without an approval reference');
