@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   createBackupBundle,
   listBackupManifests,
+  readVerifiedBackupState,
   verifyBackupRestorability,
 } from '../server/backupManager';
 
@@ -141,11 +142,68 @@ test('backup verification rejects a manifest archive path that escapes the backu
       assert.equal(report.manifest_ok, true);
       assert.equal(report.archive_exists, false);
       assert.equal(report.archive_checksum_ok, false);
-      assert.ok(report.errors.some((message) => message.includes('Archive file')));
+      assert.ok(report.errors.some((message) => message.includes('canonical backup filename')));
       assert.equal(fs.readFileSync(outsidePath, 'utf8'), 'must-not-be-read-as-an-archive');
     } finally {
       fs.rmSync(outsidePath, { force: true });
     }
+  } finally {
+    f.cleanup();
+  }
+});
+
+
+test('backup verification rejects a canonical archive path that is a symlink outside the backup directory', () => {
+  const f = fixture();
+  const outsidePath = path.join(path.dirname(f.backupDir), 'outside-valid-backup-target.json.gz');
+  try {
+    const manifest = createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'isolated archive symlink test',
+    });
+    const archivePath = path.join(f.backupDir, manifest.archive_filename);
+    fs.copyFileSync(archivePath, outsidePath);
+    fs.unlinkSync(archivePath);
+    fs.symlinkSync(outsidePath, archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, f.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.equal(report.archive_checksum_ok, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(readVerifiedBackupState(manifest.id, f.backupDir, (value): value is typeof minimalState => {
+      return Boolean(value && typeof value === 'object' && 'users' in value);
+    }), null);
+    assert.equal(fs.lstatSync(archivePath).isSymbolicLink(), true);
+    assert.ok(fs.statSync(outsidePath).isFile());
+  } finally {
+    fs.rmSync(outsidePath, { force: true });
+    f.cleanup();
+  }
+});
+
+test('backup verification rejects a directory at the canonical archive path', () => {
+  const f = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'isolated non-regular archive test',
+    });
+    const archivePath = path.join(f.backupDir, manifest.archive_filename);
+    fs.unlinkSync(archivePath);
+    fs.mkdirSync(archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, f.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(fs.statSync(archivePath).isDirectory(), true);
   } finally {
     f.cleanup();
   }
