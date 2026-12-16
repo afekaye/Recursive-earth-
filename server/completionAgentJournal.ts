@@ -542,6 +542,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
               existing.lease.owner !== nextTask.lease.owner ||
               existing.lease.token !== nextTask.lease.token ||
               existing.lease.acquired_at !== nextTask.lease.acquired_at ||
+              !leaseWithinBounds(existing.lease, nextTask.updated_at) ||
+              !leaseWithinBounds(nextTask.lease, nextTask.updated_at) ||
               Date.parse(nextTask.lease.expires_at) <= Date.parse(existing.lease.expires_at) ||
               !sameCheckpoint) {
             throw new CompletionJournalError('Lease renewal violates ownership or monotonicity invariants', 'INVALID');
