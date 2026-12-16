@@ -208,3 +208,23 @@ test("post-publication exceptions release only this process claim at every clean
   }finally{await f.close()}
  }
 });
+
+test("restart reconciles the fully synced mirror pair when interrupted before journal removal",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:14},{fault:(p: string)=>{if(p==="afterDirectorySync")throw Error("injected_after_directory_sync")}}),/injected_after_directory_sync/);
+  const interrupted=await inspectSyntheticPair(f.root);
+  assert.equal(interrupted.primary.generation,1);
+  assert.equal(interrupted.lastGood.generation,1);
+  assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);
+  assert.equal(interrupted.journalPresent,true);
+  const recovered=await recoverSyntheticState(f.root);
+  assert.equal(recovered.generation,1);
+  assert.deepEqual(recovered.state,{count:14});
+  const after=await inspectSyntheticPair(f.root);
+  assert.equal(after.journalPresent,false);
+  assert.equal(after.primary.digest,after.lastGood.digest);
+  const repeated=await recoverSyntheticState(f.root);
+  assert.equal(repeated.digest,recovered.digest);
+ }finally{await f.close()}
+});
