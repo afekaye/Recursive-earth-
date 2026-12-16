@@ -431,6 +431,10 @@ async function startServer() {
     }
     const result = store.claimOwnerPassword(email, password, claimSecret);
     if (!result.ok || !result.user) {
+      if (result.code === 'PRE_OPERATION_BACKUP_FAILED') {
+        res.status(503).json({ error: result.error });
+        return;
+      }
       const failedClaim = store.recordSecurityIncident({
         category: 'authentication_failure',
         severity: 'warning',
@@ -1493,7 +1497,7 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const out = store.updateUserGovernance(id, req.body ?? {}, actor);
     if (!out.ok) {
-      res.status(400).json({ error: out.error });
+      res.status(out.code === 'PRE_OPERATION_BACKUP_FAILED' ? 503 : 400).json({ error: out.error });
       return;
     }
     res.json({ user: out.user });
@@ -1524,6 +1528,10 @@ async function startServer() {
       allowedPatch.architecture_release_channel = body.architecture_release_channel.trim();
     }
     const updated = store.updatePolicies(allowedPatch, actor);
+    if (!updated) {
+      res.status(503).json({ error: 'Policy update aborted because mandatory pre-operation safety backup failed.' });
+      return;
+    }
     res.json({ policies: updated, hardware_profiles: store.getHardwareProfiles() });
   });
 
@@ -1554,7 +1562,12 @@ async function startServer() {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const updated = store.updateSector(id, req.body ?? {}, actor);
     if (!updated) {
-      res.status(404).json({ error: 'Sector not found.' });
+      const exists = store.listSectorsForUser(actor).some((sector) => sector.id === id);
+      res.status(exists ? 503 : 404).json({
+        error: exists
+          ? 'Sector update aborted because mandatory pre-operation safety backup failed.'
+          : 'Sector not found.',
+      });
       return;
     }
     res.json({ sector: updated });
@@ -1568,6 +1581,10 @@ async function startServer() {
   app.post('/api/owner/supabase-sync', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const actor = req.authUser!;
     const out = await store.hydrateAndSyncSupabase();
+    if (out.backupBlocked) {
+      res.status(503).json(out);
+      return;
+    }
     store.recordAudit({
       actor_id: actor.id,
       actor_email: actor.email,
@@ -2255,7 +2272,7 @@ async function startServer() {
     }
     const out = store.updateCreationLifecycle(sourceId, action, owner);
     if (!out.ok) {
-      res.status(403).json({ error: out.error });
+      res.status(out.code === 'PRE_OPERATION_BACKUP_FAILED' ? 503 : 403).json({ error: out.error });
       return;
     }
     res.json({ ok: true, entries: store.listCreationRegistry(owner) });
@@ -2276,6 +2293,10 @@ async function startServer() {
   app.patch('/api/owner/recoin/policy', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const policy = store.updateRecoinPolicy(req.body ?? {}, owner);
+    if (!policy) {
+      res.status(503).json({ error: 'RECOIN policy update aborted because mandatory pre-operation safety backup failed.' });
+      return;
+    }
     res.json({ policy, recoin_state: store.getRecoinState() });
   });
 
