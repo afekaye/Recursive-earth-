@@ -140,7 +140,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
   }
   for (const event of body.events) {
     validateEvent(event);
-    if (seenEvents.has(event.event_id) || !body.tasks[event.task_id]) {
+    if (seenEvents.has(event.event_id) || !Object.hasOwn(body.tasks, event.task_id)) {
       throw new CompletionJournalError('Duplicate event ID or event without task', 'CORRUPT');
     }
     seenEvents.add(event.event_id);
