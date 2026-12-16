@@ -1,0 +1,95 @@
+# Completion-agent journal design gate (Agent 1)
+
+Status: design decision and acceptance plan only. This document does not implement a journal, acquire locks, start a worker, or change runtime persistence.
+
+## Decision
+
+Use a dedicated, single-authority task/event journal file, separate from the Recursive Earth monolithic state file. Each committed journal revision contains task records, an idempotency index, and append-only task events in one checksummed snapshot. A task mutation and its corresponding event are represented by one replacement of one authoritative file.
+
+Do not store completion-agent arrays in RecursiveEarthState, and do not call the existing persistToDisk method as if its primary and .last-good writes were one transaction.
+
+## Why this is a separate persistence boundary
+
+The current persistToDisk implementation serializes ecosystem state, atomically replaces the primary state file, and then separately replaces the .last-good file. A failure during the second replacement can occur after the primary has already changed. The method records the error but does not universally restore the prior primary bytes.
+
+The existing atomicWriteFile helper:
+- creates a same-directory temporary file with restrictive mode;
+- writes and fsyncs the temporary file;
+- closes it and renames it over the target;
+- attempts a directory fsync, but deliberately treats directory-fsync errors as unsupported/best-effort.
+
+It provides a useful per-path replacement primitive, but it does not provide cross-process mutual exclusion, compare-and-swap, idempotency uniqueness, task/event atomicity across separate files, or a strict proof of directory-entry durability on every filesystem.
+
+## Proposed journal envelope
+
+The implementation proposal is one JSON envelope:
+- format_version: explicit schema version;
+- journal_revision: monotonically increasing integer;
+- previous_snapshot_sha256: digest of the preceding committed envelope (null only at genesis);
+- tasks: task records keyed by immutable task ID;
+- idempotency_index: unique idempotency key to task ID mapping;
+- events: append-only task lifecycle events;
+- snapshot_sha256: digest over a canonical serialization of all preceding envelope fields.
+
+The canonical serialization algorithm must be specified and tested (stable object-key ordering, UTF-8, no non-finite numbers). A malformed digest, duplicate idempotency key, broken task/event revision relationship, or unsupported format version must fail closed. Do not silently reset, truncate, or seed a replacement journal.
+
+## Commit protocol requirements
+
+1. Acquire an exclusive journal lock using an OS primitive with documented cross-process semantics. A lock-file created with exclusive-create may be used only if all supported hosts/filesystems provide the required semantics.
+2. If a lock already exists, return a bounded busy result. Never automatically reclaim a lock based only on age or PID; PID reuse, host changes, and clock skew make that unsafe. An abandoned lock requires a separately authenticated Owner recovery procedure with evidence.
+3. Read and validate the complete current envelope while holding the lock.
+4. For creation, enforce idempotency-key uniqueness inside the same critical section. A duplicate key returns the existing task and does not append another creation event.
+5. For mutation, compare the supplied expected task revision with the stored revision. A mismatch returns conflict without changing task or events.
+6. Build the next envelope in memory, increment the journal revision once, update the task, and append exactly one corresponding event.
+7. Write a unique same-directory temporary file with restrictive permissions; handle partial writes; fsync the file; close it; atomically rename it over the journal; then fsync the containing directory. Unlike the existing best-effort helper, the journal implementation must surface directory-fsync failure as an uncertain commit outcome and reconcile by reopening and validating the authoritative path while still holding the lock.
+8. Do not report created, committed, claimed, checkpointed, or succeeded until post-rename reconciliation proves the expected revision and digest are present.
+9. Release the lock in a finally path. If lock cleanup fails, fail closed and surface an operator-visible error; do not pretend the journal is writable.
+
+## Crash and uncertain-outcome semantics
+
+- Crash before rename: old journal remains authoritative; orphan temporary files are ignored and cleaned only under a bounded, safe cleanup policy.
+- Crash after rename: new journal is authoritative if it validates; retrying the same idempotency key must return the existing task.
+- File fsync failure: do not rename; return an error and preserve the old journal.
+- Rename failure: preserve/reopen old journal; return an error.
+- Directory fsync failure after rename: outcome is uncertain until the authoritative path is reopened and validated. If validation succeeds in the running process, return an explicit durability-qualified result; do not claim power-loss durability beyond the host filesystem guarantee.
+- Corrupt or ambiguous journal: fail closed, preserve bytes, and require Owner-reviewed recovery. Never fall back to an empty journal.
+- A process that dies while holding the lock may leave a stale lock. Automatic stale-lock reclamation is intentionally excluded from the first implementation.
+
+## Backup and restore boundary
+
+The completion journal is independent from the monolithic state file, but it still needs a coordinated backup policy before production use. The implementation must define:
+- whether journal snapshots are included in encrypted exports and local backup manifests;
+- how a backup records the journal revision and digest;
+- restore ordering and consistency checks between the ecosystem backup and journal;
+- how a restore avoids replaying work already completed after the backup;
+- how rollback handles journal corruption without overwriting evidence.
+
+Until those rules and tests exist, the journal is development-only and must not be included in production restore or backup flows.
+
+## Required implementation and acceptance tests
+
+- Cross-process exclusive lock contention; two concurrent claimers; lock release on normal and exceptional paths.
+- Duplicate idempotency submissions from concurrent processes; exactly one task and one creation event.
+- Compare-and-swap races; exactly one mutation wins for a given expected revision.
+- Event/task atomicity: no visible state where task revision advances without its matching event, or vice versa.
+- Fault injection at open, partial write, file fsync, close, rename, directory open/fsync, read-back, and lock cleanup.
+- Process termination before and after rename, then restart/reopen validation.
+- Corrupt/truncated/unknown-version snapshots; preserve evidence and fail closed.
+- Checkpoint preservation across retry/restart and lease expiry.
+- Bounded snapshot/event growth and explicit compaction policy that preserves auditability.
+- Supported OS/filesystem matrix and documented durability guarantees.
+
+## Owner and operational gates
+
+This design does not grant the worker Owner authority. Owner approval remains a separately authenticated operation with an append-only audit event committed atomically with the approval reference. Worker-supplied approval is forbidden.
+
+No production state, Supabase schema, deployment, permission, protected root, re_descendants, or RECOIN financial operation may be changed by the journal implementation without corresponding explicit Owner authorization. No continuously running worker may be advertised until a real process, heartbeat, health signal, and durable recovery behavior have been independently verified.
+
+## Current status
+
+- Design decision: documented.
+- Runtime journal: not implemented.
+- Cross-process lock: not implemented.
+- Fault-injection harness: not implemented.
+- Backup/restore integration: not implemented.
+- Production readiness: not established.
