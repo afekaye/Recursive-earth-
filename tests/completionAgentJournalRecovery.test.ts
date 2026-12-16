@@ -58,6 +58,36 @@ function leasedTask(): CompletionTask {
     '2026-12-16T00:01:00.000Z', 30_000);
 }
 
+
+test('orphan-temp inspection is bounded, read-only, and suppressed while a lock exists', () => {
+  const f = fixture();
+  try {
+    const journal = new FileCompletionAgentJournal(f.journalPath);
+    const staleTemp = `${f.journalPath}.tmp.12345.0123456789abcdef01234567`;
+    const freshTemp = `${f.journalPath}.tmp.12345.1123456789abcdef01234567`;
+    const unrelated = `${f.journalPath}.tmp.12345.not-a-valid-token`;
+    fs.writeFileSync(staleTemp, 'preserve-this-evidence');
+    fs.writeFileSync(freshTemp, 'fresh');
+    fs.writeFileSync(unrelated, 'unrelated');
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    fs.utimesSync(staleTemp, old, old);
+
+    const candidates = journal.inspectOrphanTempFiles();
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].path, staleTemp);
+    assert.equal(candidates[0].sizeBytes, Buffer.byteLength('preserve-this-evidence'));
+    assert.equal(fs.readFileSync(staleTemp, 'utf8'), 'preserve-this-evidence');
+    assert.equal(fs.existsSync(freshTemp), true);
+    assert.equal(fs.existsSync(unrelated), true);
+
+    fs.writeFileSync(`${f.journalPath}.lock`, JSON.stringify({ token: 'owner-review-required' }));
+    assert.deepEqual(journal.inspectOrphanTempFiles(), []);
+    assert.equal(fs.existsSync(staleTemp), true);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock is released', async () => {
   const f = fixture();
   try {
