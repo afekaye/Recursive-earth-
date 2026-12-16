@@ -1481,138 +1481,51 @@ export function mergeHydratedStateSafely(
     }
   }
 
-  // 2. Policies: preserve newer local policies and newer optional policy toggles omitted by SQL schema
+  // 2. Platform policies are Owner-governed authority, never cloud-hydrated.
+  // A remote timestamp is not proof of Owner authorization. Keep the local
+  // canonical policy set and record any divergent remote projection for review.
   if (remote.policies) {
     const localPol = next.policies;
     const remotePol = remote.policies;
-    const localPolMs = parseMs(localPol.updated_at);
-    const remotePolMs = parseMs(remotePol.updated_at);
-    const corePolicyKeys: Array<keyof PlatformPolicies> = [
-      'allow_new_descendants',
-      'allow_external_integrations',
-      'allow_commercialization',
-      'allow_protected_exports',
-      'allow_cross_user_sharing',
-      'allow_quantum_hardware_connectors',
-      'require_owner_approval_for_re',
-      'architecture_release_channel',
-    ];
-    const policyDiffers = corePolicyKeys.some((k) => localPol[k] !== remotePol[k]);
-
-    if (remotePolMs < localPolMs && policyDiffers) {
-      rejectedRemoteCounts.policies++;
-      recordConflict({
-        entity_type: 'policy',
-        entity_id: 'global',
-        entity_label: 'Platform Policies',
-        conflict_kind: 'stale_remote_rejected',
-        reason: `Remote policies (${remotePol.updated_at}) are older than local policies (${localPol.updated_at}).`,
-        local_summary: { updated_at: localPol.updated_at, allow_new_descendants: localPol.allow_new_descendants },
-        remote_summary: { updated_at: remotePol.updated_at, allow_new_descendants: remotePol.allow_new_descendants },
-        local_snapshot: localPol,
-        remote_snapshot: remotePol,
-      });
-    } else if (remotePolMs === localPolMs && policyDiffers) {
+    const policyDiffers = JSON.stringify(localPol) !== JSON.stringify(remotePol);
+    if (policyDiffers) {
       rejectedRemoteCounts.policies++;
       recordConflict({
         entity_type: 'policy',
         entity_id: 'global',
         entity_label: 'Platform Policies',
         conflict_kind: 'divergent_branch_preserved',
-        reason: 'Remote and local policies have identical timestamps with differing governance flags.',
-        local_summary: { updated_at: localPol.updated_at, allow_new_descendants: localPol.allow_new_descendants },
-        remote_summary: { updated_at: remotePol.updated_at, allow_new_descendants: remotePol.allow_new_descendants },
+        reason: 'Rejected remote platform policy projection; timestamps cannot establish Owner authorization. Local Owner-governed policies and hardware authorization remain canonical.',
+        local_summary: { updated_at: localPol.updated_at },
+        remote_summary: { updated_at: remotePol.updated_at },
         local_snapshot: localPol,
         remote_snapshot: remotePol,
       });
-    } else if (remotePolMs > localPolMs) {
-      next.policies = {
-        ...localPol,
-        ...remotePol,
-        allow_afekaye_collective_answer:
-          typeof remotePol.allow_afekaye_collective_answer === 'boolean'
-            ? remotePol.allow_afekaye_collective_answer
-            : localPol.allow_afekaye_collective_answer,
-        allow_will_assistant:
-          typeof remotePol.allow_will_assistant === 'boolean'
-            ? remotePol.allow_will_assistant
-            : localPol.allow_will_assistant,
-        allow_social_external_bridges:
-          typeof remotePol.allow_social_external_bridges === 'boolean'
-            ? remotePol.allow_social_external_bridges
-            : localPol.allow_social_external_bridges,
-        allow_sponsorship_intelligence:
-          typeof remotePol.allow_sponsorship_intelligence === 'boolean'
-            ? remotePol.allow_sponsorship_intelligence
-            : localPol.allow_sponsorship_intelligence,
-        allow_os_interoperability:
-          typeof remotePol.allow_os_interoperability === 'boolean'
-            ? remotePol.allow_os_interoperability
-            : localPol.allow_os_interoperability,
-      };
-      next.hardware_profiles = next.hardware_profiles.map((hw) => ({
-        ...hw,
-        status: next.policies.allow_quantum_hardware_connectors
-          ? 'authorized_ready'
-          : 'policy_blocked',
-      }));
-      mergedCounts.policies++;
     }
   }
 
-  // 3. Sectors: timestamp-guarded merge
+  // 3. Sector catalogue and access policy are Owner-governed local authority.
+  // Remote timestamps cannot provision sectors or change their status/access policy.
   const sectorMap = new Map(next.sectors.map((s) => [s.id, s]));
   for (const r of remote.sectors || []) {
     const localS = sectorMap.get(r.id);
-    if (!localS) {
-      sectorMap.set(r.id, r);
-      mergedCounts.sectors++;
-      continue;
-    }
-    const localMs = parseMs(localS.updated_at);
-    const remoteMs = parseMs(r.updated_at);
-    const differs =
-      localS.status !== r.status ||
-      localS.access_policy !== r.access_policy ||
-      localS.architecture_version !== r.architecture_version ||
-      localS.name !== r.name ||
-      localS.description !== r.description ||
-      localS.governance_notes !== r.governance_notes;
-
-    if (remoteMs < localMs && differs) {
-      rejectedRemoteCounts.sectors++;
-      recordConflict({
-        entity_type: 'sector',
-        entity_id: localS.id,
-        entity_label: localS.code || localS.name,
-        conflict_kind: 'stale_remote_rejected',
-        reason: `Remote sector (${r.updated_at}) is older than local sector (${localS.updated_at}).`,
-        local_summary: { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at },
-        remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
-        local_snapshot: localS,
-        remote_snapshot: r,
-      });
-    } else if (remoteMs === localMs && differs) {
-      rejectedRemoteCounts.sectors++;
-      recordConflict({
-        entity_type: 'sector',
-        entity_id: localS.id,
-        entity_label: localS.code || localS.name,
-        conflict_kind: 'divergent_branch_preserved',
-        reason: 'Remote and local sector updates share timestamp with differing governance state.',
-        local_summary: { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at },
-        remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
-        local_snapshot: localS,
-        remote_snapshot: r,
-      });
-    } else if (remoteMs > localMs) {
-      sectorMap.set(r.id, {
-        ...localS,
-        ...r,
-        allowed_user_ids: Array.isArray(r.allowed_user_ids) ? r.allowed_user_ids : localS.allowed_user_ids,
-      });
-      mergedCounts.sectors++;
-    }
+    if (localS && JSON.stringify(localS) === JSON.stringify(r)) continue;
+    rejectedRemoteCounts.sectors++;
+    recordConflict({
+      entity_type: 'sector',
+      entity_id: r.id,
+      entity_label: r.code || r.name,
+      conflict_kind: 'divergent_branch_preserved',
+      reason: localS
+        ? 'Rejected remote sector projection; sector catalogue, status, access policy, and governance metadata remain Owner-governed local authority.'
+        : 'Rejected remote sector because sectors must be provisioned through the local Owner-governed catalogue.',
+      local_summary: localS
+        ? { status: localS.status, access_policy: localS.access_policy, updated_at: localS.updated_at }
+        : { status: 'not_found_locally' },
+      remote_summary: { status: r.status, access_policy: r.access_policy, updated_at: r.updated_at },
+      local_snapshot: localS || null,
+      remote_snapshot: r,
+    });
   }
   next.sectors = Array.from(sectorMap.values());
 
