@@ -246,3 +246,12 @@ Reviewed directly against server/completionAgentJournal.ts at the same PR head. 
 - JR-REC-05: crash/restart at each uncertainty boundary; distinguish readable visibility from confirmed directory durability and never infer commit solely from successful JSON parsing.
 
 These tests are not yet implemented or run. The current adapter remains development/test-only. No production worker, route, store, database, or deployment changes are authorized by this addendum.
+
+
+## Implemented development-adapter recovery correction — 2026-12-16
+
+The file-backed development adapter now retains its exclusive lock when a post-rename operation returns `COMMIT_UNCERTAIN`. This prevents a subsequent transaction from proceeding on a generation whose read-back or directory-entry durability was not established. The retained lock is an intentional fail-closed fence; it is not automatically reclaimed. Recovery remains Owner-reviewed and is not implemented by this adapter.
+
+When an ordinary transaction error and lock-release error occur together, the adapter now returns the typed `TRANSACTION_AND_LOCK_RELEASE_FAILED` outcome and preserves both underlying errors in `failureDetails`. This prevents a secondary lock-release failure from being hidden by the primary operation error.
+
+Regression tests were added for both behaviors. The prior read-back failure test now asserts that the new generation may be readable while the lock remains and later writers receive `BUSY`. A separate injected test asserts both errors remain inspectable. These tests are authored but have not yet been confirmed by exact-head CI. This change does not add an Owner recovery endpoint, stale-lock reclamation, a worker, or production integration.
