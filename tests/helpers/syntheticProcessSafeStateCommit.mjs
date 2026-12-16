@@ -43,10 +43,27 @@ async function recoverAbandoned(root,options={}){
  }finally{await rm(marker,{recursive:true,force:true});await syncDir(root)}
 }
 export async function withSyntheticCommitLock(root,work,options={}){
- linux();const dir=path.join(root,names.lock),token=randomUUID(),me=await identity(process.pid),deadline=Date.now()+(options.timeoutMs??2500);let acquired=false;
+ linux();const dir=path.join(root,names.lock),token=randomUUID(),staging=path.join(root,names.lock+".init-"+token),me=await identity(process.pid),deadline=Date.now()+(options.timeoutMs??2500);let acquired=false;
  while(!acquired){
-  try{await mkdir(dir);acquired=true;await options.fault?.("afterLockDirectoryCreate");await writeNew(path.join(dir,"owner.json"),Buffer.from(JSON.stringify({version:1,token,...me})));await syncDir(root)}
-  catch(e){if(acquired){await rm(dir,{recursive:true,force:true});throw e}if(e.code!=="EEXIST")throw e;if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())))}
+  let staged=false;
+  try{
+   await mkdir(staging);staged=true;
+   await writeNew(path.join(staging,"owner.json"),Buffer.from(JSON.stringify({version:1,token,...me})));
+   await syncDir(staging);
+   await options.fault?.("afterLockOwnerStaged");
+   try{
+    await rename(staging,dir);staged=false;acquired=true;
+   }catch(e){
+    if(e.code!=="EEXIST"&&e.code!=="ENOTEMPTY")throw e;
+    await rm(staging,{recursive:true,force:true});staged=false;
+    if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}
+    await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())));
+   }
+   if(acquired)await syncDir(root);
+  }catch(e){
+   if(staged)await rm(staging,{recursive:true,force:true});
+   throw e;
+  }
  }
  try{return await work()}finally{const owner=await readOwner(dir);if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");await rm(dir,{recursive:true});await syncDir(root)}
 }
