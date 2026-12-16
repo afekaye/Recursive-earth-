@@ -1,0 +1,415 @@
+/**
+ * Development-only durable snapshot adapter for the Recursive Earth completion agent.
+ *
+ * Each task mutation and its event are committed in one checksummed snapshot rename.
+ * This adapter intentionally does not integrate with RecursiveEarthStore backups,
+ * production routes, Supabase, or any worker process.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  assertCompletionTaskInvariant,
+  type CompletionAgentStore,
+  type CompletionTask,
+  type CompletionTaskEvent,
+} from './completionAgent';
+
+const FORMAT_VERSION = 1;
+const MAX_JOURNAL_BYTES = 32 * 1024 * 1024;
+const MAX_EVENTS = 100_000;
+
+interface JournalEnvelope {
+  format_version: number;
+  journal_revision: number;
+  previous_snapshot_sha256: string | null;
+  tasks: Record<string, CompletionTask>;
+  idempotency_index: Record<string, string>;
+  events: CompletionTaskEvent[];
+  snapshot_sha256: string;
+}
+
+type SnapshotBody = Omit<JournalEnvelope, 'snapshot_sha256'>;
+
+export class CompletionJournalError extends Error {
+  constructor(
+    message: string,
+    readonly code:
+      | 'BUSY'
+      | 'CORRUPT'
+      | 'CONFLICT'
+      | 'INVALID'
+      | 'LIMIT'
+      | 'COMMIT_UNCERTAIN'
+      | 'LOCK_RELEASE_FAILED'
+  ) {
+    super(message);
+    this.name = 'CompletionJournalError';
+  }
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Journal contains a non-finite number');
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return '{' + keys.map((key) => JSON.stringify(key) + ':' + canonical(record[key])).join(',') + '}';
+  }
+  throw new Error('Journal contains an unsupported value');
+}
+
+function digest(value: unknown): string {
+  return crypto.createHash('sha256').update(canonical(value), 'utf8').digest('hex');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateEvent(event: CompletionTaskEvent): void {
+  if (!event || !event.event_id || !event.task_id || !event.actor) {
+    throw new CompletionJournalError('Journal event identity is incomplete', 'CORRUPT');
+  }
+  if (!Number.isInteger(event.task_revision) || event.task_revision < 0) {
+    throw new CompletionJournalError('Journal event revision is invalid', 'CORRUPT');
+  }
+  if (!Number.isFinite(Date.parse(event.occurred_at))) {
+    throw new CompletionJournalError('Journal event timestamp is invalid', 'CORRUPT');
+  }
+  if (!/^[a-f0-9]{64}$/i.test(event.details_digest)) {
+    throw new CompletionJournalError('Journal event digest is invalid', 'CORRUPT');
+  }
+}
+
+function validateEnvelope(value: unknown): JournalEnvelope {
+  if (!isRecord(value) || value.format_version !== FORMAT_VERSION ||
+      !Number.isSafeInteger(value.journal_revision) || (value.journal_revision as number) < 0 ||
+      !(value.previous_snapshot_sha256 === null ||
+        (typeof value.previous_snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.previous_snapshot_sha256))) ||
+      !isRecord(value.tasks) || !isRecord(value.idempotency_index) || !Array.isArray(value.events) ||
+      typeof value.snapshot_sha256 !== 'string') {
+    throw new CompletionJournalError('Journal envelope shape or version is invalid', 'CORRUPT');
+  }
+
+  const body: SnapshotBody = {
+    format_version: value.format_version as number,
+    journal_revision: value.journal_revision as number,
+    previous_snapshot_sha256: value.previous_snapshot_sha256 as string | null,
+    tasks: value.tasks as Record<string, CompletionTask>,
+    idempotency_index: value.idempotency_index as Record<string, string>,
+    events: value.events as CompletionTaskEvent[],
+  };
+  if (digest(body) !== value.snapshot_sha256) {
+    throw new CompletionJournalError('Journal snapshot checksum mismatch', 'CORRUPT');
+  }
+  if (body.events.length > MAX_EVENTS) {
+    throw new CompletionJournalError('Journal event limit exceeded', 'LIMIT');
+  }
+
+  const expectedIndex: Record<string, string> = {};
+  const latestRevision = new Map<string, number>();
+  const seenEvents = new Set<string>();
+  for (const [taskId, task] of Object.entries(body.tasks)) {
+    try {
+      assertCompletionTaskInvariant(task);
+    } catch (error) {
+      throw new CompletionJournalError(
+        `Invalid task ${taskId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'CORRUPT'
+      );
+    }
+    if (task.task_id !== taskId || expectedIndex[task.idempotency_key]) {
+      throw new CompletionJournalError('Task identity or idempotency index is inconsistent', 'CORRUPT');
+    }
+    expectedIndex[task.idempotency_key] = taskId;
+  }
+  if (canonical(expectedIndex) !== canonical(body.idempotency_index)) {
+    throw new CompletionJournalError('Journal idempotency index mismatch', 'CORRUPT');
+  }
+  for (const event of body.events) {
+    validateEvent(event);
+    if (seenEvents.has(event.event_id) || !body.tasks[event.task_id]) {
+      throw new CompletionJournalError('Duplicate event ID or event without task', 'CORRUPT');
+    }
+    seenEvents.add(event.event_id);
+    const previous = latestRevision.get(event.task_id);
+    if (previous === undefined ? event.event_type !== 'created' || event.task_revision !== 0
+      : event.task_revision !== previous + 1) {
+      throw new CompletionJournalError('Task event revisions are not contiguous', 'CORRUPT');
+    }
+    latestRevision.set(event.task_id, event.task_revision);
+  }
+  for (const [taskId, task] of Object.entries(body.tasks)) {
+    if (latestRevision.get(taskId) !== task.revision) {
+      throw new CompletionJournalError('Task state has no matching latest event', 'CORRUPT');
+    }
+  }
+  return value as unknown as JournalEnvelope;
+}
+
+function makeEnvelope(body: SnapshotBody): JournalEnvelope {
+  return { ...body, snapshot_sha256: digest(body) };
+}
+
+function isNotFound(error: unknown): boolean {
+  return isRecord(error) && error.code === 'ENOENT';
+}
+
+/**
+ * File-backed adapter for development/test environments on local filesystems.
+ * Lock files are never reclaimed automatically: a crash may require Owner-reviewed
+ * removal after verifying the recorded token and that no writer remains.
+ */
+export class FileCompletionAgentJournal implements CompletionAgentStore {
+  private readonly journalPath: string;
+  private readonly lockPath: string;
+
+  constructor(journalPath: string) {
+    this.journalPath = path.resolve(journalPath);
+    this.lockPath = `${this.journalPath}.lock`;
+  }
+
+  private empty(): JournalEnvelope {
+    return makeEnvelope({
+      format_version: FORMAT_VERSION,
+      journal_revision: 0,
+      previous_snapshot_sha256: null,
+      tasks: {},
+      idempotency_index: {},
+      events: [],
+    });
+  }
+
+  private read(): JournalEnvelope {
+    let raw: string;
+    try {
+      const stat = fs.statSync(this.journalPath);
+      if (!stat.isFile() || stat.size > MAX_JOURNAL_BYTES) {
+        throw new CompletionJournalError('Journal file exceeds the supported size or is not a file', 'LIMIT');
+      }
+      raw = fs.readFileSync(this.journalPath, 'utf8');
+    } catch (error) {
+      if (isNotFound(error)) return this.empty();
+      if (error instanceof CompletionJournalError) throw error;
+      throw error;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new CompletionJournalError('Journal JSON is corrupt; evidence was preserved', 'CORRUPT');
+    }
+    return validateEnvelope(parsed);
+  }
+
+  private acquireLock(): string {
+    fs.mkdirSync(path.dirname(this.journalPath), { recursive: true });
+    const token = crypto.randomBytes(32).toString('hex');
+    let fd: number;
+    try {
+      fd = fs.openSync(this.lockPath, 'wx', 0o600);
+    } catch (error) {
+      if (isRecord(error) && error.code === 'EEXIST') {
+        throw new CompletionJournalError('Journal is locked; automatic stale-lock reclamation is disabled', 'BUSY');
+      }
+      throw error;
+    }
+    try {
+      const record = Buffer.from(JSON.stringify({
+        token,
+        pid: process.pid,
+        created_at: new Date().toISOString(),
+      }));
+      let offset = 0;
+      while (offset < record.length) {
+        offset += fs.writeSync(fd, record, offset, record.length - offset);
+      }
+      fs.fsyncSync(fd);
+    } catch (error) {
+      try { fs.closeSync(fd); } catch { /* retain original failure */ }
+      try { fs.unlinkSync(this.lockPath); } catch { /* fail closed on next acquisition */ }
+      throw error;
+    }
+    fs.closeSync(fd);
+    return token;
+  }
+
+  private releaseLock(token: string): void {
+    try {
+      const record = JSON.parse(fs.readFileSync(this.lockPath, 'utf8')) as { token?: string };
+      if (record.token !== token) {
+        throw new CompletionJournalError('Journal lock ownership changed unexpectedly', 'LOCK_RELEASE_FAILED');
+      }
+      fs.unlinkSync(this.lockPath);
+    } catch (error) {
+      if (error instanceof CompletionJournalError) throw error;
+      throw new CompletionJournalError(
+        `Unable to safely release journal lock: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'LOCK_RELEASE_FAILED'
+      );
+    }
+  }
+
+  private write(next: JournalEnvelope): void {
+    const serialized = JSON.stringify(next);
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_JOURNAL_BYTES) {
+      throw new CompletionJournalError('Journal snapshot size limit exceeded', 'LIMIT');
+    }
+    const directory = path.dirname(this.journalPath);
+    const tempPath = `${this.journalPath}.tmp.${process.pid}.${crypto.randomBytes(12).toString('hex')}`;
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tempPath, 'wx', 0o600);
+      const bytes = Buffer.from(serialized, 'utf8');
+      let offset = 0;
+      while (offset < bytes.length) {
+        offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
+      }
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tempPath, this.journalPath);
+    } catch (error) {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch { /* retain original failure */ }
+      }
+      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* preserve evidence */ }
+      throw error;
+    }
+
+    // Rename may already have committed. Reopen and validate before interpreting
+    // directory-fsync failure; never report a confirmed commit on that failure.
+    let directorySyncError: unknown = null;
+    let dirFd: number | null = null;
+    try {
+      dirFd = fs.openSync(directory, 'r');
+      fs.fsyncSync(dirFd);
+    } catch (error) {
+      directorySyncError = error;
+    } finally {
+      if (dirFd !== null) {
+        try { fs.closeSync(dirFd); } catch (error) { directorySyncError ??= error; }
+      }
+    }
+
+    const persisted = this.read();
+    if (persisted.journal_revision !== next.journal_revision ||
+        persisted.snapshot_sha256 !== next.snapshot_sha256) {
+      throw new CompletionJournalError('Post-rename journal reconciliation did not match expected revision', 'COMMIT_UNCERTAIN');
+    }
+    if (directorySyncError) {
+      throw new CompletionJournalError(
+        'Journal snapshot is readable after rename, but directory fsync failed; retry idempotently to reconcile durability',
+        'COMMIT_UNCERTAIN'
+      );
+    }
+  }
+
+  private transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T }): T {
+    const token = this.acquireLock();
+    let result!: T;
+    let operationError: unknown;
+    try {
+      const current = this.read();
+      const outcome = operation(current);
+      result = outcome.result;
+      if (outcome.next) this.write(outcome.next);
+    } catch (error) {
+      operationError = error;
+    }
+    try {
+      this.releaseLock(token);
+    } catch (error) {
+      if (!operationError) operationError = error;
+    }
+    if (operationError) throw operationError;
+    return result;
+  }
+
+  async getTask(taskId: string): Promise<CompletionTask | null> {
+    return this.read().tasks[taskId] ?? null;
+  }
+
+  async getByIdempotencyKey(key: string): Promise<CompletionTask | null> {
+    const snapshot = this.read();
+    const taskId = snapshot.idempotency_index[key];
+    return taskId ? snapshot.tasks[taskId] ?? null : null;
+  }
+
+  async listRunnable(limit: number): Promise<CompletionTask[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new CompletionJournalError('Runnable task limit must be between 1 and 500', 'INVALID');
+    }
+    return Object.values(this.read().tasks)
+      .filter((task) => task.status === 'queued' ||
+        (task.status === 'leased' && task.lease !== null &&
+          Date.parse(task.lease.expires_at) <= Date.now()))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .slice(0, limit);
+  }
+
+  async createIfAbsent(task: CompletionTask, event: CompletionTaskEvent): Promise<'created' | 'duplicate'> {
+    return this.transact((current) => {
+      if (current.idempotency_index[task.idempotency_key]) return { result: 'duplicate' as const };
+      try { assertCompletionTaskInvariant(task); } catch (error) {
+        throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
+      }
+      if (task.status !== 'queued' || task.revision !== 0 || task.lease !== null ||
+          current.tasks[task.task_id] || event.task_id !== task.task_id ||
+          event.task_revision !== 0 || event.event_type !== 'created') {
+        throw new CompletionJournalError('New task or creation event violates journal invariants', 'INVALID');
+      }
+      validateEvent(event);
+      if (current.events.some((existing) => existing.event_id === event.event_id)) {
+        throw new CompletionJournalError('Event ID already exists', 'INVALID');
+      }
+      const body: SnapshotBody = {
+        format_version: FORMAT_VERSION,
+        journal_revision: current.journal_revision + 1,
+        previous_snapshot_sha256: current.snapshot_sha256,
+        tasks: { ...current.tasks, [task.task_id]: task },
+        idempotency_index: { ...current.idempotency_index, [task.idempotency_key]: task.task_id },
+        events: [...current.events, event],
+      };
+      return { next: makeEnvelope(body), result: 'created' as const };
+    });
+  }
+
+  async commit(
+    taskId: string,
+    expectedRevision: number,
+    nextTask: CompletionTask,
+    event: CompletionTaskEvent
+  ): Promise<'committed' | 'conflict'> {
+    return this.transact((current) => {
+      const existing = current.tasks[taskId];
+      if (!existing || existing.revision !== expectedRevision) return { result: 'conflict' as const };
+      try { assertCompletionTaskInvariant(nextTask); } catch (error) {
+        throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
+      }
+      if (nextTask.task_id !== taskId || nextTask.idempotency_key !== existing.idempotency_key ||
+          nextTask.revision !== expectedRevision + 1 || event.task_id !== taskId ||
+          event.task_revision !== nextTask.revision || event.event_type === 'created' ||
+          current.events.some((item) => item.event_id === event.event_id)) {
+        throw new CompletionJournalError('Task update or event violates compare-and-swap invariants', 'INVALID');
+      }
+      validateEvent(event);
+      const body: SnapshotBody = {
+        format_version: FORMAT_VERSION,
+        journal_revision: current.journal_revision + 1,
+        previous_snapshot_sha256: current.snapshot_sha256,
+        tasks: { ...current.tasks, [taskId]: nextTask },
+        idempotency_index: current.idempotency_index,
+        events: [...current.events, event],
+      };
+      return { next: makeEnvelope(body), result: 'committed' as const };
+    });
+  }
+}
