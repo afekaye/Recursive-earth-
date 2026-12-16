@@ -59,7 +59,18 @@ export async function withSyntheticCommitLock(root,work,options={}){
    }
    if(acquired){await rm(staging);staged=false;await syncDir(root)}
   }catch(e){
-   if(staged)await rm(staging,{force:true});
+   let cleanupError;
+   if(acquired){
+    try{
+     const owner=await readOwner(lockPath);
+     if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");
+     await rm(lockPath);await syncDir(root);acquired=false;
+    }catch(error){cleanupError=error}
+   }
+   if(staged){
+    try{await rm(staging,{force:true})}catch(error){cleanupError??=error}
+   }
+   if(cleanupError)throw new AggregateError([e,cleanupError],"synthetic_lock_acquisition_cleanup_uncertain_fail_closed");
    throw e;
   }
  }
