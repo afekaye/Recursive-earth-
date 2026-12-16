@@ -208,3 +208,56 @@ test('backup verification rejects a directory at the canonical archive path', ()
     f.cleanup();
   }
 });
+
+
+test('verified backup state remains bound to opened archive bytes if its pathname is replaced before return', () => {
+  const f = fixture();
+  const originalRename = fs.renameSync;
+  const validState = {
+    users: [{ id: 'owner-fixture', role: 'owner', email: 'owner@example.invalid' }],
+    policies: {},
+    sectors: [{ id: 'core-fixture' }],
+    descendants: [],
+    audit_logs: [],
+  };
+  try {
+    const manifest = createBackupBundle({
+      state: validState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'isolated descriptor identity race test',
+    });
+    const archivePath = path.join(f.backupDir, manifest.archive_filename);
+    const manifestPath = path.join(f.backupDir, `${manifest.id}.manifest.json`);
+    let replaced = false;
+
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      const result = originalRename(from, to);
+      if (!replaced && String(to) === manifestPath) {
+        replaced = true;
+        fs.unlinkSync(archivePath);
+        fs.writeFileSync(archivePath, Buffer.from('replacement after verification read'));
+      }
+      return result;
+    }) as typeof fs.renameSync;
+
+    const loaded = readVerifiedBackupState(manifest.id, f.backupDir, (value): value is typeof validState => {
+      return Boolean(
+        value &&
+        typeof value === 'object' &&
+        'users' in value &&
+        'sectors' in value &&
+        'descendants' in value &&
+        'audit_logs' in value
+      );
+    });
+
+    assert.equal(replaced, true);
+    assert.deepEqual(loaded?.state, validState);
+    assert.equal(fs.readFileSync(archivePath, 'utf8'), 'replacement after verification read');
+  } finally {
+    fs.renameSync = originalRename;
+    f.cleanup();
+  }
+});
