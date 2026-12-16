@@ -18,7 +18,7 @@ enum fault_op { F_NONE, F_FSTAT, F_FSTATAT, F_PREAD, F_PWRITE, F_FTRUNCATE,
 static enum fault_op armed = F_NONE;
 static unsigned skip_calls = 0;
 static int fault_errno = EIO;
-static unsigned pread_wrap_hits = 0, pread64_wrap_hits = 0;
+static unsigned pread_wrap_hits = 0, pread64_wrap_hits = 0, pread_chk_wrap_hits = 0;
 static unsigned pwrite_wrap_hits = 0, pwrite64_wrap_hits = 0;
 
 static int inject(enum fault_op op) {
@@ -41,6 +41,12 @@ int __real_fstatat(int, const char *, struct stat *, int);
 int __wrap_fstatat(int fd, const char *path, struct stat *st, int flags) {
   if (inject(F_FSTATAT)) return -1;
   return __real_fstatat(fd, path, st, flags);
+}
+ssize_t __real___pread_chk(int, void *, size_t, off_t, size_t);
+ssize_t __wrap___pread_chk(int fd, void *buf, size_t n, off_t off, size_t buflen) {
+  pread_chk_wrap_hits++;
+  if (inject(F_PREAD)) return -1;
+  return __real___pread_chk(fd, buf, n, off, buflen);
 }
 ssize_t __real_pread(int, void *, size_t, off_t);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t off) {
@@ -115,7 +121,7 @@ static void assert_acquire_fails(int dirfd, enum fault_op op, unsigned skip, int
   re_state_lock *lock=(re_state_lock *)(uintptr_t)1;
   arm(op,skip,error);
   int rc=re_state_lock_acquire(dirfd,1000,&lock);
-  if (rc!=expected) { fprintf(stderr,"fault mismatch op=%d skip=%u got=%d expected=%d pread=%u pread64=%u pwrite=%u pwrite64=%u\\n",(int)op,skip,rc,expected,pread_wrap_hits,pread64_wrap_hits,pwrite_wrap_hits,pwrite64_wrap_hits); abort(); }
+  if (rc!=expected) { fprintf(stderr,"fault mismatch op=%d skip=%u got=%d expected=%d pread=%u pread64=%u pread_chk=%u pwrite=%u pwrite64=%u\\n",(int)op,skip,rc,expected,pread_wrap_hits,pread64_wrap_hits,pread_chk_wrap_hits,pwrite_wrap_hits,pwrite64_wrap_hits); abort(); }
   assert(lock==NULL);
   assert(armed==F_NONE);
   re_state_lock *after=NULL;
