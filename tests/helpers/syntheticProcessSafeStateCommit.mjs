@@ -94,7 +94,7 @@ async function recoverJournal(root,fault){
  if(hash(current)===j.nextHash){await fault?.("beforeRecoveryLastGood");await replace(root,names.last,next)}
  else if(hash(current)===j.oldHash){await fault?.("beforeRecoveryRollback");await replace(root,names.primary,oldP);await replace(root,names.last,oldL)}
  else throw Error("synthetic_recovery_ambiguous_fail_closed");
- await syncDir(root);await rm(jp);await syncDir(root);
+ await syncDir(root);await fault?.("afterRecoveryDirectorySync");await rm(jp);await syncDir(root);
 }
 export async function seedSyntheticState(root,state={count:0}){
  await mkdir(root,{recursive:true});const b=encode(0,state);await writeNew(path.join(root,names.primary),b);await writeNew(path.join(root,names.last),b);await syncDir(root);return decode(b);
