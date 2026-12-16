@@ -530,7 +530,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
             Date.parse(existing.lease.expires_at) <= Date.parse(nextTask.updated_at);
           if (!(existing.status === 'queued' || reclaimingExpiredLease) ||
               nextTask.status !== 'leased' || nextTask.attempt !== existing.attempt + 1 ||
-              !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at ||\n              !leaseWithinBounds(nextTask.lease, nextTask.updated_at) || !sameCheckpoint) {
+              !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at ||
+              !leaseWithinBounds(nextTask.lease, nextTask.updated_at) || !sameCheckpoint) {
             throw new CompletionJournalError('Lease claim violates task transition invariants', 'INVALID');
           }
           break;
@@ -558,7 +559,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         case 'succeeded':
         case 'failed':
           if (existing.status !== 'leased' || nextTask.attempt !== existing.attempt ||
-              nextTask.lease !== null || !existing.lease ||\n              Date.parse(nextTask.updated_at) >= Date.parse(existing.lease.expires_at) || !sameCheckpoint) {
+              nextTask.lease !== null || !existing.lease ||
+              Date.parse(nextTask.updated_at) >= Date.parse(existing.lease.expires_at) || !sameCheckpoint) {
             throw new CompletionJournalError('Terminal transition violates task lifecycle invariants', 'INVALID');
           }
           break;
