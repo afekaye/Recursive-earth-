@@ -93,3 +93,31 @@ The following exact source observations were made after the original review:
 - A replacement must be built from a new branch at exact current main, transplanting only the four reviewed files after checking their current versions and resolving the current render/registry integration deliberately.
 - The first replacement should remain a static, timestamped, read-only evidence view. Live ingestion requires a separately approved read-only API and must not be smuggled into this UI transplant.
 - No dashboard source file, PR #127 branch, main branch, or deployment was modified by this review.
+
+
+## 7. Replacement draft PR created from current main (2026-12-16)
+
+A separate replacement proposal was created without rebasing, closing, or modifying PR #127:
+
+- New branch: `agent1/dashboard-reconcile-2026-12-16`
+- Exact branch base: `334de7caccfa906218dd23c9cd58f4ea2849d126`
+- Replacement PR: #231 — OPEN / DRAFT / UNMERGED
+- Head: `c79aab08beaaa36b51c40b54be2360c5d1d3053d`
+- Compare: 4 ahead / 0 behind; exactly the four reviewed dashboard paths.
+
+The replacement contains a deliberately smaller static snapshot than PR #127. It:
+- labels the view as a timestamped, read-only evidence snapshot;
+- distinguishes 162/500 accepted cycles (32.4%) from the 45% provisional overall development estimate;
+- identifies last accepted numbered cycle 219;
+- labels PR #230 and PR #127 as draft/unmerged with links to the live PR records;
+- lists unresolved security, adapter, worker and platform gates;
+- does not claim live GitHub/Supabase polling or use unverified cloud state.
+
+Owner-only protection is applied twice: `ownerOnly: true` in the desktop registry and an explicit `user.role === 'owner'` render condition. A registry test asserts hidden access for Love, Restricted and Suspended roles and visible access for Owner. The current Sector Discovery Catalogue path remains in place.
+
+Exact-head CI on PR #231 head `c79aab08beaaa36b51c40b54be2360c5d1d3053d` passed:
+- Workflow `49896127157`: four jobs succeeded (canonical app/server TypeScript, server/test TypeScript, persistence/authorization tests, production build).
+- Workflow `49896127135`: typecheck/build succeeded.
+- Five jobs succeeded in total.
+
+Visual/browser QA and independent Owner review remain outstanding. PR #231 remains draft and must not be merged or deployed without those gates. PR #127 remains OPEN / DRAFT / UNMERGED and unchanged.
