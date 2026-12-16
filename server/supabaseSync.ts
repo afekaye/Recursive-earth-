@@ -15,6 +15,8 @@ export interface SupabaseStatusReport {
   configured: boolean;
   connected: boolean;
   tablesReady: boolean;
+  schemaReady: boolean;
+  cloudSyncEnabled: boolean;
   missingTables: string[];
   verificationErrors: string[];
   lastSyncAt: string | null;
@@ -49,6 +51,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       configured: false,
       connected: false,
       tablesReady: false,
+      schemaReady: false,
+      cloudSyncEnabled: CLOUD_SYNC_ENABLED,
       missingTables: [],
       verificationErrors: ['Supabase is not configured; required-table presence cannot be checked.'],
       lastSyncAt,
@@ -62,6 +66,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
       configured: true,
       connected: false,
       tablesReady: false,
+      schemaReady: false,
+      cloudSyncEnabled: CLOUD_SYNC_ENABLED,
       missingTables: [],
       verificationErrors: ['Supabase admin client could not be initialized.'],
       lastSyncAt,
@@ -136,6 +142,8 @@ export async function probeSupabaseStatus(): Promise<SupabaseStatusReport> {
     configured: true,
     connected,
     tablesReady,
+    schemaReady: physicalContractReady,
+    cloudSyncEnabled: CLOUD_SYNC_ENABLED,
     missingTables,
     verificationErrors,
     lastSyncAt,
@@ -170,7 +178,11 @@ export async function syncProfileToSupabase(
   verifiedAuthUserId?: string
 ): Promise<boolean> {
   const sb = getSupabaseAdmin();
-  if (!sb || !schemaReady || !verifiedAuthUserId) return false;
+  if (!sb || !schemaReady) return false;
+  if (!verifiedAuthUserId) {
+    lastError = 'Profile projection skipped: no server-verified Supabase Auth UUID was supplied; email inference and client-supplied identity IDs are not accepted.';
+    return false;
+  }
 
   const identityId = await resolveInternalIdentityId(sb, verifiedAuthUserId);
   if (!identityId) {
