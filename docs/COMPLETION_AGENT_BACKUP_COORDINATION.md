@@ -160,3 +160,56 @@ A future coordinated restore should use an explicit prepare/commit protocol:
 - No authenticity/signature key, protected high-water store, generation-pointer activation, or paired snapshot mechanism is currently established.
 - The existing journal remains development/test-only; the existing backup manager remains unchanged.
 - This design is a gate for future implementation, not evidence that the gate has passed.
+
+## Backup/restore qualification matrix — next test gate
+
+A review of the current main-branch tests directory at 334de7caccfa906218dd23c9cd58f4ea2849d126 found no dedicated backup-manager or encrypted-restore test file. Existing verification functions perform integrity checks, but do not replace fault-injection coverage of publication, resource exhaustion, and rollback. The following is the required test matrix; **none of these cases is claimed as executed or passed by this documentation update**.
+
+### A. Local archive publication and verification
+
+| ID | Injected condition | Required assertion |
+|---|---|---|
+| BK-PUB-01 | Archive write fails before rename | No manifest is published; previous backups remain byte-identical; temporary-file handling is deterministic. |
+| BK-PUB-02 | Archive rename succeeds; manifest write fails | Backup is not listed as complete; archive remains an identifiable orphan for read-only reconciliation. |
+| BK-PUB-03 | Process terminates between archive and manifest publication | Restart reports an incomplete generation; it never infers completeness from the archive filename alone. |
+| BK-PUB-04 | Directory fsync fails or is unsupported | Result distinguishes durable commit from best-effort publication; no false durability claim. |
+| BK-VER-01 | Manifest path replaced between validation and read | Reads remain bound to the validated opened descriptor or detect identity change. |
+| BK-VER-02 | Archive is truncated, replaced, or appended after initial metadata read | Verification fails closed against the exact opened object and digest. |
+| BK-VER-03 | Valid compressed archive expands beyond configured limit | Decompression aborts at a strict output ceiling; memory use stays bounded; report is invalid. |
+| BK-VER-04 | Manifest has oversized fields, malformed data, or unsafe archive name | Strict schema and path checks reject it without reading outside the backup directory. |
+| BK-VER-05 | Verification receipt write fails | Integrity result remains available, immutable backup identity/content metadata stays unchanged, and receipt failure is separately reported. |
+
+### B. Retention and evidence preservation
+
+| ID | Injected condition | Required assertion |
+|---|---|---|
+| BK-RET-01 | Backup is referenced by an active restore incident or journal archive | Retention skips it and records the hold reason. |
+| BK-RET-02 | Manifest or archive deletion fails part-way through pair removal | No pair is falsely reported as retained or removed; reconciliation identifies the orphan. |
+| BK-RET-03 | Owner/legal hold is set | Count-based pruning cannot override the hold. |
+
+### C. Encrypted restore and rollback
+
+| ID | Injected condition | Required assertion |
+|---|---|---|
+| BK-RST-01 | In-memory state digest differs from primary file digest before restore | Restore records the discrepancy and preserves exact primary bytes. |
+| BK-RST-02 | Primary state write, read-back, or validation fails | Original primary and .last-good bytes are independently restored and digest-verified. |
+| BK-RST-03 | Primary rollback succeeds but .last-good rollback fails (and vice versa) | Outcome is explicitly rollback-uncertain/failed, writers remain fenced, and both file outcomes are reported. |
+| BK-RST-04 | Process terminates after primary replacement but before .last-good promotion | Restart detects incomplete restore generation and does not accept an unpaired state as committed. |
+| BK-RST-05 | Staged backup changes after preview but before confirmation | Confirmation rejects digest mismatch and does not mutate live state. |
+| BK-RST-06 | Two restore attempts race or a writer persists during restore | A durable exclusive restore fence prevents overlapping mutation; the competing operation fails safely. |
+| BK-RST-07 | Old but valid backup is replayed after a newer generation | Protected anti-replay/high-water policy rejects rollback unless separately authenticated Owner-approved recovery explicitly permits it. |
+| BK-RST-08 | Restore succeeds but durable completion receipt/audit write fails | Outcome is not reported as fully committed; recovery reconciles exact state and journal generation after restart. |
+
+### Test harness requirements
+
+- Run filesystem failure tests in isolated temporary directories with injected filesystem operations; never use a real user data directory.
+- Use child processes for termination windows and reopen/recovery assertions.
+- Assert exact bytes and SHA-256 values for primary, .last-good, archive, manifest, journal snapshot and archive segments before and after each fault.
+- Assert bounded peak decompressed bytes and bounded read chunk sizes; functional correctness alone does not establish memory bounds.
+- Test platform-specific directory fsync and rename behavior separately. A Linux pass does not qualify Windows, macOS, network filesystems, or power-loss durability.
+- Verify no test writes to Supabase, production data, permissions, protected roots or re_descendants.
+- Every failure case must assert a machine-readable outcome: NOT_COMMITTED, COMMITTED, or COMMIT_UNCERTAIN, plus independently verifiable rollback status and recovery action.
+
+### Execution boundary
+
+This matrix is a test specification only. It does not change the backup format, restore implementation, production store, journal integration, retention behavior, database, or permissions. Implementation should begin only after tests can be added to an isolated branch and run against the exact reviewed source revision. The current whole-buffer backup path remains unqualified for hostile or large inputs until bounded streaming/decompression controls are implemented and tested.
