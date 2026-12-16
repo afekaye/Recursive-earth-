@@ -100,10 +100,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile
-      - name: Verify stable-inode flock is available on Linux
-        run: flock --version
-      - name: Exercise synthetic stable-inode transaction and restart matrix
-        run: bun run tsx --test tests/syntheticProcessSafeStateCommit.test.ts
+      - name: Compile stable-inode native lock helper and lifecycle tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_holder.c -o /tmp/native_state_commit_lock_holder
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_test.c -o /tmp/native_state_commit_lock_test
+      - name: Exercise native stable-inode lock lifecycle
+        run: /tmp/native_state_commit_lock_test
+      - name: Exercise synthetic native stable-inode transaction matrix
+        env:
+          RE_NATIVE_STATE_LOCK_HELPER: /tmp/native_state_commit_lock_holder
+        run: bun run tsx --test tests/syntheticProcessSafeStateCommit.test.ts tests/syntheticProcessSafeStateCommitCrash.test.ts
       - name: Exercise synthetic archive facade through native capabilities
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node

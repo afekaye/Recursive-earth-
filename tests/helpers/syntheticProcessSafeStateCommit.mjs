@@ -3,7 +3,6 @@ import { constants } from "node:fs";
 import { open, readFile, rename, rm, mkdir, lstat } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 const names={primary:"state.json",last:"state.json.last-good",journal:".state-commit.journal",lock:".state-commit.lock"};
 const MAX_JOURNAL_BYTES=2*1024*1024;
@@ -13,55 +12,64 @@ async function syncDir(root){const h=await open(root,constants.O_RDONLY|(constan
 async function writeNew(p,b){const h=await open(p,"wx",0o600);try{await h.writeFile(b);await h.sync()}finally{await h.close()}}
 async function replace(root,name,b){const tmp=path.join(root,"."+name+"."+process.pid+"."+Date.now()+".tmp");await writeNew(tmp,b);await rename(tmp,path.join(root,name));await syncDir(root)}
 async function exists(p){try{await lstat(p);return true}catch(e){if(e.code==="ENOENT")return false;throw e}}
-function crc32(buf){let c=0xffffffff;for(const byte of buf){c^=byte;for(let i=0;i<8;i++)c=(c>>>1)^(0xedb88320&-(c&1))}return(~c)>>>0}
-function slot(g){const b=Buffer.alloc(16);b.write("REFG",0);b.writeBigUInt64BE(BigInt(g),4);b.writeUInt32BE(crc32(b.subarray(0,12)),12);return b}
-function parseSlot(b){if(b.subarray(0,4).toString()!=="REFG"||b.readUInt32BE(12)!==crc32(b.subarray(0,12)))return null;const g=b.readBigUInt64BE(4);if(g===0n||g>BigInt(Number.MAX_SAFE_INTEGER))return null;return Number(g)}
-async function bumpFence(root,identity){
- const p=path.join(root,names.lock),h=await open(p,constants.O_RDWR|constants.O_NOFOLLOW);
- try{
-  const st=await h.stat(),named=await lstat(p);
-  if(!st.isFile()||st.uid!==process.getuid?.()||st.nlink!==1||(st.mode&0o077)!==0||st.dev!==identity.dev||st.ino!==identity.ino||named.dev!==st.dev||named.ino!==st.ino||named.nlink!==1)throw Error("synthetic_lock_inode_identity_invalid_fail_closed");
-  const bytes=Buffer.alloc(32);if(st.size!==0&&st.size!==32)throw Error("synthetic_fencing_ledger_size_invalid_fail_closed");
-  if(st.size===32){await h.read(bytes,0,32,0)}
-  const a=parseSlot(bytes.subarray(0,16)),b=parseSlot(bytes.subarray(16,32));
-  if(a===null&&b===null&&st.size!==0)throw Error("synthetic_fencing_ledger_corrupt_fail_closed");
-  if(a!==null&&b!==null&&Math.abs(a-b)!==1)throw Error("synthetic_fencing_ledger_divergent_fail_closed");
-  const current=a===null?(b??0):b===null?a:Math.max(a,b);
-  if(current>=Number.MAX_SAFE_INTEGER)throw Error("synthetic_fencing_generation_overflow_fail_closed");
-  const next=current+1,encoded=slot(next),offset=(next&1)?16:0;
-  await h.write(encoded,0,encoded.length,offset);await h.truncate(32);await h.sync();await syncDir(root);
-  return next;
- }finally{await h.close()}
+function lineReader(stream){
+ let buffer="",lines=[],waiters=[],ended=false,failure=null;
+ const deliver=()=>{while(lines.length&&waiters.length)waiters.shift().resolve(lines.shift())};
+ stream.setEncoding("utf8");
+ stream.on("data",chunk=>{buffer+=chunk;for(;;){const at=buffer.indexOf("\n");if(at<0)break;lines.push(buffer.slice(0,at).replace(/\r$/,""));buffer=buffer.slice(at+1)}deliver()});
+ stream.on("end",()=>{ended=true;while(waiters.length)waiters.shift().reject(failure??Error("native_stable_lock_holder_closed_output"))});
+ stream.on("error",error=>{failure=error;ended=true;while(waiters.length)waiters.shift().reject(error)});
+ return ()=>{if(lines.length)return Promise.resolve(lines.shift());if(failure)return Promise.reject(failure);if(ended)return Promise.reject(Error("native_stable_lock_holder_closed_output"));return new Promise((resolve,reject)=>waiters.push({resolve,reject}))};
 }
-const holderScript = `const expected=Number(process.argv[1]);if(process.ppid!==expected)process.exit(73);process.stdout.write("READY\\n");const timer=setInterval(()=>{if(process.ppid!==expected)process.exit(0)},10);process.stdin.resume();process.stdin.on("end",()=>{clearInterval(timer);process.exit(0)});`;
 async function acquireStableLock(root,options={}){
- linux();await mkdir(root,{recursive:true});
- const lockPath=path.join(root,names.lock);
- let h;
- try{h=await open(lockPath,constants.O_RDWR|constants.O_CREAT|constants.O_NOFOLLOW,0o600)}catch(e){throw Error("synthetic_stable_lock_open_failed_fail_closed",{cause:e})}
- let st;try{st=await h.stat();const named=await lstat(lockPath);if(!st.isFile()||st.uid!==process.getuid?.()||st.nlink!==1||(st.mode&0o077)!==0||named.dev!==st.dev||named.ino!==st.ino||named.nlink!==1)throw Error("synthetic_stable_lock_identity_invalid_fail_closed");await h.sync();await syncDir(root)}finally{await h.close()}
- const identity={dev:st.dev,ino:st.ino};
+ linux();
+ const nativeHelper=process.env.RE_NATIVE_STATE_LOCK_HELPER;
+ if(!nativeHelper)throw Error("native_state_lock_helper_missing_fail_closed");
  const timeoutMs=options.timeoutMs??2500;
- const child=spawn("flock",["-F","-x","-w",String(timeoutMs/1000),lockPath,process.execPath,"-e",holderScript,String(process.pid)],{stdio:["pipe","pipe","pipe"]});
- let stderr="",buffer="",ready=false;
- child.stderr.setEncoding("utf8");child.stderr.on("data",v=>stderr+=v);
- const acquired=new Promise((resolve,reject)=>{
-  child.once("error",reject);
-  child.once("exit",(code)=>{if(!ready)reject(Error(code===1?"synthetic_stable_lock_timeout_fail_closed":"synthetic_stable_lock_holder_exit_"+code+":"+stderr))});
-  child.stdout.setEncoding("utf8");child.stdout.on("data",v=>{buffer+=v;if(buffer.includes("\n")&&!ready){ready=true;resolve()}})
- });
- try{await acquired;const generation=await bumpFence(root,identity);return{child,generation,identity}}
- catch(e){child.stdin.end();if(child.pid&&child.exitCode===null&&child.signalCode===null){try{await new Promise(r=>child.once("exit",r))}catch{}}throw e}
+ if(!Number.isInteger(timeoutMs)||timeoutMs<0||timeoutMs>30000)throw Error("native_state_lock_timeout_invalid_fail_closed");
+ const dirHandle=await open(root,constants.O_RDONLY|(constants.O_DIRECTORY??0)|constants.O_NOFOLLOW);
+ let child;
+ try{child=spawn(nativeHelper,[String(timeoutMs)],{stdio:["pipe","pipe","pipe",dirHandle.fd]})}
+ finally{await dirHandle.close()}
+ let stderr="";
+ child.stderr.setEncoding("utf8");child.stderr.on("data",value=>stderr+=value);
+ const nextLine=lineReader(child.stdout);
+ child.once("error",()=>{});
+ let ready;
+ try{ready=await nextLine()}
+ catch(error){throw Error("native_stable_lock_acquire_failed:"+stderr,{cause:error})}
+ const match=/^READY (\d+)$/.exec(ready);
+ if(!match)throw Error("native_stable_lock_unexpected_ready:"+ready+":"+stderr);
+ const generation=Number(match[1]);
+ if(!Number.isSafeInteger(generation)||generation<1)throw Error("native_stable_lock_generation_invalid_fail_closed");
+ const assertHeld=async()=>{
+  if(child.exitCode!==null||child.signalCode!==null)throw Error("native_stable_lock_holder_exited_fail_closed");
+  if(!child.stdin.write("V"))throw Error("native_stable_lock_validation_pipe_closed_fail_closed");
+  const line=await nextLine();
+  if(line!==`VALID ${generation}`)throw Error("native_stable_lock_validation_failed:"+line+":"+stderr);
+ };
+ return{child,generation,assertHeld,stderr:()=>stderr};
 }
 async function releaseStableLock(handle){
- handle.child.stdin.end();
- const result=await new Promise((resolve,reject)=>{handle.child.once("error",reject);handle.child.once("exit",(code,signal)=>resolve({code,signal}))});
- if(result.code!==0&&result.code!==null)throw Error("synthetic_stable_lock_release_failed:"+JSON.stringify(result));
+ if(handle.child.exitCode===null&&handle.child.signalCode===null)handle.child.stdin.end();
+ const result=await new Promise((resolve,reject)=>{
+  if(handle.child.exitCode!==null||handle.child.signalCode!==null)return resolve({code:handle.child.exitCode,signal:handle.child.signalCode});
+  handle.child.once("error",reject);
+  handle.child.once("exit",(code,signal)=>resolve({code,signal}));
+ });
+ if(result.code!==0)throw Error("native_stable_lock_release_failed:"+JSON.stringify(result)+":"+handle.stderr());
 }
 export async function withSyntheticCommitLock(root,work,options={}){
  const handle=await acquireStableLock(root,options);
- try{await options.fault?.("afterLockAcquired",handle.generation);return await work(handle.generation)}
- finally{try{await options.fault?.("beforeLockRelease",handle.generation)}finally{await releaseStableLock(handle)}}
+ try{
+  await handle.assertHeld();
+  await options.fault?.("afterLockAcquired",handle.generation);
+  await handle.assertHeld();
+  return await work(handle.generation,handle.assertHeld);
+ }finally{
+  try{await options.fault?.("beforeLockRelease",handle.generation)}
+  finally{await releaseStableLock(handle)}
+ }
 }
 function encode(generation,state){const core={version:1,generation,state};return Buffer.from(JSON.stringify({...core,digest:hash(Buffer.from(JSON.stringify(core)))}))}
 function decode(bytes){let v;try{v=JSON.parse(bytes.toString("utf8"))}catch{throw Error("synthetic_state_invalid_fail_closed")}if(!v||typeof v!=="object"||Array.isArray(v)||v.version!==1||!Number.isSafeInteger(v.generation)||v.generation<0||!v.state||typeof v.state!=="object"||typeof v.digest!=="string")throw Error("synthetic_state_invalid_fail_closed");const core={version:v.version,generation:v.generation,state:v.state};if(hash(Buffer.from(JSON.stringify(core)))!==v.digest)throw Error("synthetic_state_digest_invalid_fail_closed");return v}
@@ -85,47 +93,48 @@ function parseJournal(bytes){
  if(nextValue.generation!==oldValue.generation+1)throw Error("synthetic_journal_generation_invalid_fail_closed");
  return{...j,oldBytes,nextBytes}
 }
-async function recoverJournal(root,fault){
+async function recoverJournal(root,fault,assertHeld=async()=>{}){
  const jp=path.join(root,names.journal);if(!(await exists(jp)))return;
+ await assertHeld();
  const j=parseJournal(await readFile(jp));
  const p=await readImage(root,names.primary),l=await readImage(root,names.last);
  const allowed=new Set([j.oldHash,j.nextHash]);
  if(!allowed.has(hash(p))||!allowed.has(hash(l)))throw Error("synthetic_recovery_ambiguous_image_fail_closed");
  const target=j.phase==="COMMIT_DECIDED"?j.nextBytes:j.oldBytes;
- await fault?.("beforeRecoveryPrimaryReplace",j.phase);
- await replace(root,names.primary,target);
- await fault?.("afterRecoveryPrimaryReplace",j.phase);
- await replace(root,names.last,target);
- await fault?.("afterRecoveryLastGoodReplace",j.phase);
- await syncDir(root);await fault?.("afterRecoveryDirectorySync",j.phase);
- await rm(jp);await syncDir(root);
+ await assertHeld();await fault?.("beforeRecoveryPrimaryReplace",j.phase);await assertHeld();
+ await replace(root,names.primary,target);await assertHeld();
+ await fault?.("afterRecoveryPrimaryReplace",j.phase);await assertHeld();
+ await replace(root,names.last,target);await assertHeld();
+ await fault?.("afterRecoveryLastGoodReplace",j.phase);await assertHeld();
+ await syncDir(root);await assertHeld();await fault?.("afterRecoveryDirectorySync",j.phase);
+ await assertHeld();await rm(jp);await syncDir(root);await assertHeld();
 }
 export async function seedSyntheticState(root,state={count:0}){await mkdir(root,{recursive:true});const b=encode(0,state);await writeNew(path.join(root,names.primary),b);await writeNew(path.join(root,names.last),b);await syncDir(root);return decode(b)}
 export async function loadSyntheticState(root){return decode(await readImage(root,names.primary))}
 export async function commitSyntheticState(root,expectedDigest,state,options={}){
- return withSyntheticCommitLock(root,async()=>{
-  await recoverJournal(root,options.fault);const current=await readCurrent(root);
+ return withSyntheticCommitLock(root,async(_fence,assertHeld)=>{
+  await recoverJournal(root,options.fault,assertHeld);const current=await readCurrent(root);
   if(current.value.digest!==expectedDigest)return{status:"conflict",current:current.value};
   if(current.value.generation>=Number.MAX_SAFE_INTEGER)throw Error("synthetic_generation_overflow_fail_closed");
   const oldLast=await readImage(root,names.last),oldLastValue=decode(oldLast);
   if(oldLastValue.digest!==current.value.digest||hash(oldLast)!==hash(current.bytes))throw Error("synthetic_primary_last_good_diverged_fail_closed");
   const next=encode(current.value.generation+1,state);
-  await writeJournal(root,journalBytes("PREPARED",current.bytes,next));
+  await assertHeld();await writeJournal(root,journalBytes("PREPARED",current.bytes,next));await assertHeld();
   await options.fault?.("afterPreparedJournalSync");
-  await replace(root,names.primary,next);
+  await assertHeld();await replace(root,names.primary,next);await assertHeld();
   await options.fault?.("afterPrimaryReplaceSync");
-  await writeJournal(root,journalBytes("COMMIT_DECIDED",current.bytes,next));
+  await assertHeld();await writeJournal(root,journalBytes("COMMIT_DECIDED",current.bytes,next));await assertHeld();
   await options.fault?.("afterCommitDecidedSync");
-  await replace(root,names.last,next);
+  await assertHeld();await replace(root,names.last,next);await assertHeld();
   await options.fault?.("afterLastGoodReplaceSync");
-  await syncDir(root);
+  await syncDir(root);await assertHeld();
   await options.fault?.("afterMirrorDirectorySync");
   await options.fault?.("beforeJournalRemoval");
-  await rm(path.join(root,names.journal));await syncDir(root);
+  await assertHeld();await rm(path.join(root,names.journal));await syncDir(root);await assertHeld();
   return{status:"committed",state:decode(next)};
  },options);
 }
 export async function recoverSyntheticState(root,options={}){
- return withSyntheticCommitLock(root,async()=>{await recoverJournal(root,options.fault);const p=await readCurrent(root),l=decode(await readImage(root,names.last));if(p.value.digest!==l.digest)throw Error("synthetic_primary_last_good_diverged_fail_closed");return p.value},options);
+ return withSyntheticCommitLock(root,async(_fence,assertHeld)=>{await recoverJournal(root,options.fault,assertHeld);const p=await readCurrent(root),l=decode(await readImage(root,names.last));if(p.value.digest!==l.digest)throw Error("synthetic_primary_last_good_diverged_fail_closed");return p.value},options);
 }
 export async function inspectSyntheticPair(root){const primary=decode(await readImage(root,names.primary)),lastGood=decode(await readImage(root,names.last));return{primary,lastGood,journalPresent:await exists(path.join(root,names.journal)),lockPresent:await exists(path.join(root,names.lock))}}
