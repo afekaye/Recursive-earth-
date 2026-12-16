@@ -51,3 +51,23 @@ At minimum, tests must prove:
 9. Read-back receipts match the complete persisted task and event state.
 
 The in-memory reference model can exercise logical cases only. It cannot establish crash durability, filesystem/database transaction semantics, cross-process locking, multi-host isolation, fencing, anti-rollback, backup/restore, or platform qualification.
+
+
+## Parser resource-budget qualification status
+
+The isolated raw-byte validator currently defaults to:
+- maximum depth: 256;
+- aggregate object members: 250,000;
+- aggregate value/name tokens: 1,000,000;
+- raw bytes supplied by caller: route-specific, with 10 MiB global JSON and 64 MiB backup-preview values represented in tests.
+
+The byte cap is not interchangeable with the encrypted-backup manager's existing limits: 64 MiB raw import envelope, 48 MiB ciphertext and 128 MiB declared/decompressed plaintext. Those checks protect different representations and must remain distinct.
+
+**Qualification status: provisional, not calibrated against a real backup fixture.** The current main-branch repository tree contains no checked-in representative backup archive or backup-state fixture. The current tests prove bounded rejection on synthetic payloads, not that these aggregate defaults accept every legitimate Owner backup. Before production integration:
+1. obtain an Owner-authorized sanitized representative backup fixture or generate a schema-faithful fixture from a documented state snapshot;
+2. measure object-member, token and nesting distributions plus serialized byte size;
+3. run the full fixture corpus through both parser entry points and backup validation;
+4. test just-under/at/over boundaries and adversarial many-small-object inputs;
+5. record the selected safety margin and ensure valid historical backups remain importable.
+
+The helper remains prototype-only. Neither Express JSON parser path is wired to it, and no production parser behavior is changed.
