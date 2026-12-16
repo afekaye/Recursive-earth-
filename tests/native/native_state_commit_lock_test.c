@@ -195,7 +195,7 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
       while((entry=readdir(fds))!=NULL) {
         char *end=NULL;
         long candidate=strtol(entry->d_name,&end,10);
-        if(!end || *end!='\\0' || candidate<0 || candidate>INT_MAX)continue;
+        if(!end || *end!='\0' || candidate<0 || candidate>INT_MAX)continue;
         struct stat candidate_st;
         if(fstat((int)candidate,&candidate_st)==0 &&
            candidate_st.st_dev==probe_st.st_dev &&
