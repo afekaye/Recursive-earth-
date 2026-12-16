@@ -232,7 +232,10 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         }
         if (!entry.name.startsWith(prefix)) continue;
         const suffix = entry.name.slice(prefix.length);
-        if (!/^[0-9]+\\.[a-f0-9]{24}$/.test(suffix)) continue;
+        const separator = suffix.indexOf('.');
+        if (separator <= 0 || separator !== suffix.lastIndexOf('.') ||
+            !/^[0-9]+$/.test(suffix.slice(0, separator)) ||
+            !/^[a-f0-9]{24}$/.test(suffix.slice(separator + 1))) continue;
         const candidatePath = path.join(directoryPath, entry.name);
         let stat: fs.Stats;
         try { stat = this.io.lstatSync(candidatePath); } catch { continue; }
