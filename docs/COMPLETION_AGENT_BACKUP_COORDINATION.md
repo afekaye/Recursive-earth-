@@ -213,3 +213,12 @@ A review of the current main-branch tests directory at 334de7caccfa906218dd23c9c
 ### Execution boundary
 
 This matrix is a test specification only. It does not change the backup format, restore implementation, production store, journal integration, retention behavior, database, or permissions. Implementation should begin only after tests can be added to an isolated branch and run against the exact reviewed source revision. The current whole-buffer backup path remains unqualified for hostile or large inputs until bounded streaming/decompression controls are implemented and tested.
+
+
+## Implemented isolated backup fault cases — 2026-12-16
+
+Added `tests/backupManagerFaultInjection.test.ts` with two isolated temporary-directory cases:
+- Inject failure at manifest rename after archive publication; assert the archive is left unreferenced, no manifest is listed, and restorability verification rejects the incomplete candidate.
+- Truncate a local archive after a valid backup; assert checksum verification rejects it and the original manifest bytes remain unchanged.
+
+These are characterization/regression tests for the existing two-file publication behavior, not a fix to that behavior. They do not cover the remaining paired-publication, retention-hold, bounded-decompression, encrypted restore, anti-replay, or rollback-failure matrix. No production backup/restore code was changed. Exact-head CI is pending.
