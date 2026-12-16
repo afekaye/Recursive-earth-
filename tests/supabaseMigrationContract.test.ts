@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { appendSyncEvent, writeSyncRecord } from '../server/supabaseBridge.ts';
 
 const root = process.cwd();
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), 'utf8');
@@ -126,4 +127,97 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   const startup = serverSource.slice(start, end);
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
+});
+
+
+test('bridge writes validate runtime payloads and schema version before duplicate success', () => {
+  const start = bridgeSource.indexOf('export async function writeSyncRecord(');
+  const end = bridgeSource.indexOf('export async function appendSyncEvent(', start);
+  const writeFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(writeFn, /allowedRecordTypes\.includes\(input\.recordType\)/);
+  assert.match(writeFn, /Array\.isArray\(input\.payload\)/);
+  assert.match(writeFn, /Object\.getPrototypeOf\(input\.payload\)/);
+  assert.match(writeFn, /JSON\.stringify\(input\.payload\)/);
+  const schemaCheck = writeFn.indexOf('if (Number(existing.schema_version) !== 1) return false;');
+  const duplicateCheck = writeFn.indexOf('if (input.ignoreDuplicates) return true;');
+  assert.ok(schemaCheck >= 0 && duplicateCheck > schemaCheck, 'unknown schema versions must fail before duplicate success');
+});
+
+test('append-only audit writes validate event fields and JSON details at runtime', () => {
+  const start = bridgeSource.indexOf('export async function appendSyncEvent(');
+  const end = bridgeSource.indexOf('export async function readSyncRecords(', start);
+  const appendFn = bridgeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(appendFn, /allowedSeverities/);
+  assert.match(appendFn, /allowedOutcomes/);
+  assert.match(appendFn, /Number\.isFinite\(Date\.parse\(input\.occurredAt\)\)/);
+  assert.match(appendFn, /Object\.getPrototypeOf\(input\.details\)/);
+  assert.match(appendFn, /JSON\.stringify\(input\.details\)/);
+  assert.match(appendFn, /\.insert\(/);
+  assert.doesNotMatch(appendFn, /\.upsert\(|\.update\(|\.delete\(/);
+});
+
+
+test('writeSyncRecord rejects unsupported stored schema even when ignoreDuplicates is true', async () => {
+  const makeClient = (schemaVersion: number) => ({
+    from: () => ({
+      select: () => ({
+        match: () => ({
+          maybeSingle: async () => ({
+            data: { schema_version: schemaVersion, record_version: 1 },
+            error: null,
+          }),
+        }),
+      }),
+    }),
+  });
+  const baseInput = {
+    recordType: 'sector' as const,
+    recordId: 'sector-1',
+    payload: { name: 'Example' },
+    ignoreDuplicates: true,
+  };
+  assert.equal(await writeSyncRecord(makeClient(2) as never, baseInput), false);
+  assert.equal(await writeSyncRecord(makeClient(1) as never, baseInput), true);
+});
+
+test('writeSyncRecord rejects malformed runtime payloads before database access', async () => {
+  let databaseAccessed = false;
+  const client = {
+    from: () => {
+      databaseAccessed = true;
+      throw new Error('database should not be accessed for malformed payload');
+    },
+  };
+  const result = await writeSyncRecord(client as never, {
+    recordType: 'sector',
+    recordId: 'sector-1',
+    payload: [] as never,
+  });
+  assert.equal(result, false);
+  assert.equal(databaseAccessed, false);
+});
+
+test('appendSyncEvent rejects unsupported outcome before database access', async () => {
+  let databaseAccessed = false;
+  const client = {
+    from: () => {
+      databaseAccessed = true;
+      throw new Error('database should not be accessed for invalid event');
+    },
+  };
+  const result = await appendSyncEvent(client as never, {
+    id: 'a2f0e3a1-24b2-4a71-8d88-43f0a7d1c0c2',
+    actorEmail: 'owner@example.invalid',
+    eventType: 'SYNC_TEST',
+    severity: 'info',
+    resourceType: 'sync',
+    resourceId: null,
+    outcome: 'unknown' as never,
+    details: {},
+    occurredAt: '2026-12-10T00:00:00.000Z',
+  });
+  assert.equal(result, false);
+  assert.equal(databaseAccessed, false);
 });
