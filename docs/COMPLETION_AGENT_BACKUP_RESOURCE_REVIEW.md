@@ -16,10 +16,14 @@ The current `server/backupManager.ts` implementation defines:
 - Gzip verification: `gunzipSync` with `maxOutputLength` set to the decompressed-state ceiling.
 - Backup creation: rejects serialized state and gzip output above the same respective limits before publishing.
 
-Exact-head verification at the reviewed revision:
-- Workflow `49915866742`: 4/4 jobs passed.
-- Workflow `49915866566`: typecheck-and-build passed.
-- The decompression-bomb and sparse-oversize regression tests are included in the successful verification workflow.
+Exact-head verification:
+- Code head `8b1b1c433b961ca8fe219360e3177c8312db9777`:
+  - Workflow `49915866742`: 4/4 jobs passed.
+  - Workflow `49915866566`: typecheck-and-build passed.
+- Documentation head `4b10d57645add2b7e4869cadd4e564f42fcbe479`:
+  - Workflow `49916495594`: four jobs passed (persistence/authorization tests, both TypeScript validations, production build).
+  - Workflow `49916495616`: typecheck-and-build passed.
+- The decompression-bomb and sparse-oversize regression tests are included in the successful code verification workflow.
 
 These results establish that the checked code and tests passed those CI jobs. They do not establish that existing user backup files fit the new ceilings.
 
