@@ -50,7 +50,7 @@ export async function withSyntheticCommitLock(root,work,options={}){
    await writeNew(staging,Buffer.from(JSON.stringify({version:1,token,...me})));staged=true;
    await options.fault?.("afterLockOwnerStaged");
    try{
-    await link(staging,lockPath);acquired=true;
+    await link(staging,lockPath);acquired=true;await options.fault?.("afterLockClaimPublished");
    }catch(e){
     if(e.code!=="EEXIST")throw e;
     await rm(staging,{force:true});staged=false;
