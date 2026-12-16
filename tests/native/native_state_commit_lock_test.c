@@ -149,6 +149,72 @@ static void test_independent_process_serialization_and_kernel_release(const char
 }
 
 
+/*
+ * The lock owner forks a child while holding the lock, then dies abruptly.
+ * The child deliberately keeps the inherited lock descriptor open. A fresh
+ * contender must time out until that child exits and the kernel closes its
+ * final descriptor. This is distinct from the explicit LOCK_UN path above.
+ */
+static void test_parent_death_child_retains_inherited_lock(const char *root) {
+  int dir=open_root(root); assert(dir>=0);
+  int ready_pipe[2], release_pipe[2];
+  assert(pipe(ready_pipe)==0 && pipe(release_pipe)==0);
+
+  pid_t owner=fork(); assert(owner>=0);
+  if(owner==0) {
+    close(ready_pipe[0]);
+    close(release_pipe[1]);
+    re_state_lock *owner_lock=NULL;
+    if(re_state_lock_acquire(dir,1000,&owner_lock)!=0)_exit(40);
+
+    pid_t inherited_child=fork();
+    if(inherited_child<0)_exit(41);
+    if(inherited_child==0) {
+      close(ready_pipe[0]);
+      if(write(ready_pipe[1],"H",1)!=1)_exit(42);
+      char release=0;
+      ssize_t n;
+      do { n=read(release_pipe[0],&release,1); } while(n<0 && errno==EINTR);
+      if(n!=1 || release!='X')_exit(43);
+      /* _exit closes the inherited lock fd without issuing LOCK_UN. */
+      _exit(0);
+    }
+
+    close(ready_pipe[1]);
+    close(release_pipe[0]);
+    int status=0;
+    if(waitpid(inherited_child,&status,0)!=inherited_child)_exit(44);
+    _exit(45); /* Controller is expected to kill this owner first. */
+  }
+
+  close(ready_pipe[1]);
+  close(release_pipe[0]);
+  struct pollfd ready={.fd=ready_pipe[0],.events=POLLIN};
+  assert(poll(&ready,1,3000)==1);
+  char marker=0;
+  assert(read(ready_pipe[0],&marker,1)==1 && marker=='H');
+
+  /* The owner dies, but its forked child still owns an inherited lock fd. */
+  assert(kill(owner,SIGKILL)==0);
+  int owner_status=0;
+  assert(waitpid(owner,&owner_status,0)==owner);
+  assert(WIFSIGNALED(owner_status) && WTERMSIG(owner_status)==SIGKILL);
+
+  re_state_lock *contender=NULL;
+  assert(re_state_lock_acquire(dir,60,&contender)==ETIMEDOUT);
+  assert(contender==NULL);
+
+  /* Let the inherited child exit; descriptor closure releases the kernel lock. */
+  assert(write(release_pipe[1],"X",1)==1);
+  close(release_pipe[1]);
+  close(ready_pipe[0]);
+
+  assert(re_state_lock_acquire(dir,2000,&contender)==0);
+  assert(re_state_lock_release(contender)==0);
+  close(dir);
+}
+
+
 static void test_directory_capability_is_close_on_exec(const char *root) {
   int dir=open_root(root); assert(dir>=0);
   re_state_lock *lock=NULL;
@@ -188,6 +254,7 @@ int main(int argc,char **argv) {
   test_corrupt_generation_fails_closed(root);
   test_lock_inode_substitution_fails_closed(root);
   test_independent_process_serialization_and_kernel_release(root);
+  test_parent_death_child_retains_inherited_lock(root);
   int cleanup_dir=open_root(root); assert(cleanup_dir>=0);
   assert(unlinkat(cleanup_dir,LOCK_NAME,0)==0); close(cleanup_dir);
   assert(rmdir(root)==0);
