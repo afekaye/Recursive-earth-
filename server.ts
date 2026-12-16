@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { createOfflineReconcileJsonParser, validateOfflineReconcileBatch } from './server/offlineReconcileValidation.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -259,11 +260,32 @@ async function startServer() {
   };
 
   const standardJsonParser = express.json({ limit: '10mb' });
+  const reconcileJsonParser = createOfflineReconcileJsonParser();
   const largeImportJsonParser = express.json({ limit: '64mb' });
   app.use((req, res, next) => {
     const reqPath = req.path.toLowerCase().replace(/\/+$/, '');
     if (req.method === 'POST' && reqPath === '/api/owner/backups/import/preview') {
       next();
+      return;
+    }
+    if (req.method === 'POST' && reqPath === '/api/sync/reconcile') {
+      reconcileJsonParser(req, res, (err?: unknown) => {
+        if (err) {
+          const status =
+            typeof err === 'object' && err !== null && 'status' in err &&
+            (err as { status?: unknown }).status === 413
+              ? 413
+              : 400;
+          res.status(status).json({
+            error: status === 413
+              ? 'Offline reconciliation request exceeds the 1280 KiB request-body limit.'
+              : 'Offline reconciliation request body is invalid JSON.',
+            code: status === 413 ? 'REQUEST_TOO_LARGE' : 'INVALID_JSON',
+          });
+          return;
+        }
+        next();
+      });
       return;
     }
     standardJsonParser(req, res, next);
@@ -1420,13 +1442,19 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   app.post('/api/sync/reconcile', requireAuth, (req: AuthenticatedRequest, res) => {
     const user = req.authUser!;
-    const { mutations } = req.body ?? {};
-    if (!Array.isArray(mutations)) {
-      res.status(400).json({ error: 'mutations array is required.' });
+    const validation = validateOfflineReconcileBatch(req.body?.mutations);
+    if (!validation.ok) {
+      res.status(validation.error.status).json({
+        error: validation.error.message,
+        code: validation.error.code,
+        ...(validation.error.index !== undefined ? { index: validation.error.index } : {}),
+        ...(validation.error.mutation_id ? { mutation_id: validation.error.mutation_id } : {}),
+      });
       return;
     }
 
-    const out = store.reconcileOfflineMutations(mutations, user);
+    // Complete-batch validation runs before any store operation; invalid batches are atomic rejects.
+    const out = store.reconcileOfflineMutations(validation.mutations as any[], user);
     res.json(out);
   });
 
