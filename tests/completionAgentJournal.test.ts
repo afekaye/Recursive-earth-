@@ -649,3 +649,54 @@ test('terminal task transition is rejected at or after the lease expiry instant'
     f.cleanup();
   }
 });
+
+
+test('directory-fsync COMMIT_UNCERTAIN retains the lock and fences subsequent writers', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-uncertain-fence-seed'));
+    let directoryFd: number | null = null;
+    const io = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (flags === 'r' && String(filePath) === f.directory) directoryFd = fd;
+          return fd;
+        };
+        if (property === 'fsyncSync') return (fd: number) => {
+          if (fd === directoryFd) {
+            throw Object.assign(new Error('injected directory fsync uncertainty'), { code: 'EIO' });
+          }
+          return target.fsyncSync(fd);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+
+    const firstLease = claimCompletionTask(base, 'uncertain-worker', 'uncertain-lease',
+      '2026-12-16T00:01:00.000Z', 30_000);
+    await assert.rejects(
+      new FileCompletionAgentJournal(f.journalPath, io).commit(
+        base.task_id, 0, firstLease, event(firstLease, 'leased', 'event-uncertain-fence-commit')
+      ),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'COMMIT_UNCERTAIN'
+    );
+
+    assert.equal(fs.existsSync(`${f.journalPath}.lock`), true);
+    const reopened = new FileCompletionAgentJournal(f.journalPath);
+    assert.equal((await reopened.getTask(base.task_id))?.revision, 1);
+
+    const secondLease = { ...firstLease, updated_at: '2026-12-16T00:01:01.000Z' };
+    await assert.rejects(
+      reopened.commit(
+        base.task_id, 1, secondLease, event(secondLease, 'leased', 'event-uncertain-fence-retry')
+      ),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'BUSY'
+    );
+    assert.equal(fs.existsSync(`${f.journalPath}.lock`), true);
+    assert.equal(JSON.parse(fs.readFileSync(f.journalPath, 'utf8')).journal_revision, 2);
+  } finally {
+    f.cleanup();
+  }
+});
