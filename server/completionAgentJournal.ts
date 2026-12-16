@@ -95,7 +95,9 @@ function validateEnvelope(value: unknown): JournalEnvelope {
       !(value.previous_snapshot_sha256 === null ||
         (typeof value.previous_snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.previous_snapshot_sha256))) ||
       !isRecord(value.tasks) || !isRecord(value.idempotency_index) || !Array.isArray(value.events) ||
-      typeof value.snapshot_sha256 !== 'string') {
+      typeof value.snapshot_sha256 !== 'string' ||
+      (value.journal_revision as number) !== (value.events as unknown[]).length ||
+      ((value.journal_revision as number) === 0 ? value.previous_snapshot_sha256 !== null : value.previous_snapshot_sha256 === null)) {
     throw new CompletionJournalError('Journal envelope shape or version is invalid', 'CORRUPT');
   }
 
@@ -339,12 +341,13 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   async getTask(taskId: string): Promise<CompletionTask | null> {
-    return this.read().tasks[taskId] ?? null;
+    const tasks = this.read().tasks;
+    return Object.hasOwn(tasks, taskId) ? tasks[taskId] : null;
   }
 
   async getByIdempotencyKey(key: string): Promise<CompletionTask | null> {
     const snapshot = this.read();
-    const taskId = snapshot.idempotency_index[key];
+    const taskId = Object.hasOwn(snapshot.idempotency_index, key) ? snapshot.idempotency_index[key] : undefined;
     return taskId ? snapshot.tasks[taskId] ?? null : null;
   }
 
@@ -362,6 +365,11 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   async createIfAbsent(task: CompletionTask, event: CompletionTaskEvent): Promise<'created' | 'duplicate'> {
     return this.transact((current) => {
+      if (!task.task_id || task.task_id.length > 256 || ['__proto__', 'constructor', 'prototype'].includes(task.task_id) ||
+          !task.idempotency_key || task.idempotency_key.length > 256 ||
+          ['__proto__', 'constructor', 'prototype'].includes(task.idempotency_key)) {
+        throw new CompletionJournalError('Task and idempotency identifiers are invalid', 'INVALID');
+      }
       if (Object.hasOwn(current.idempotency_index, task.idempotency_key)) {
         const prior = current.tasks[current.idempotency_index[task.idempotency_key]];
         if (!prior || prior.payload_digest !== task.payload_digest || prior.task_type !== task.task_type) {
