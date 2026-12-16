@@ -149,6 +149,78 @@ static void test_independent_process_serialization_and_kernel_release(const char
 }
 
 
+
+struct inherited_lock_notice { pid_t holder; char stage; };
+
+static void run_fork_inherited_descriptor_case(const char *root, int graceful_release) {
+  int notice[2], control[2];
+  assert(pipe(notice)==0 && pipe(control)==0);
+  pid_t owner=fork(); assert(owner>=0);
+  if(owner==0) {
+    close(notice[0]); close(control[1]);
+    int owner_dir=open_root(root); if(owner_dir<0)_exit(40);
+    re_state_lock *owner_lock=NULL;
+    if(re_state_lock_acquire(owner_dir,1000,&owner_lock)!=0)_exit(41);
+    pid_t holder=fork(); if(holder<0)_exit(42);
+    if(holder==0) {
+      close(notice[1]);
+      char command;
+      ssize_t n;
+      do { n=read(control[0],&command,1); } while(n<0 && errno==EINTR);
+      _exit(n==0 || (n==1 && command=='X') ? 0 : 43);
+    }
+    close(control[0]);
+    struct inherited_lock_notice message={.holder=holder,.stage=graceful_release?'G':'A'};
+    if(graceful_release && re_state_lock_release(owner_lock)!=0)_exit(44);
+    if(write(notice[1],&message,sizeof(message))!=(ssize_t)sizeof(message))_exit(45);
+    close(notice[1]);
+    if(graceful_release)_exit(0);
+    for(;;) pause_ms(1000);
+  }
+
+  close(notice[1]); close(control[0]);
+  struct inherited_lock_notice message={0};
+  ssize_t received;
+  do { received=read(notice[0],&message,sizeof(message)); } while(received<0 && errno==EINTR);
+  assert(received==(ssize_t)sizeof(message));
+  assert(message.holder>0);
+  if(graceful_release) {
+    int status=0;
+    assert(waitpid(owner,&status,0)==owner && WIFEXITED(status) && WEXITSTATUS(status)==0);
+  } else {
+    assert(kill(owner,SIGKILL)==0);
+    int status=0;
+    assert(waitpid(owner,&status,0)==owner && WIFSIGNALED(status) && WTERMSIG(status)==SIGKILL);
+  }
+  assert(kill(message.holder,0)==0); /* Holder is still alive with the inherited lock descriptor. */
+
+  int contender_dir=open_root(root); assert(contender_dir>=0);
+  re_state_lock *contender=NULL;
+  if(graceful_release) {
+    /* Explicit LOCK_UN by the parent must release flock despite the live forked holder. */
+    assert(re_state_lock_acquire(contender_dir,1000,&contender)==0);
+    assert(re_state_lock_release(contender)==0);
+  } else {
+    /* Abrupt parent death does not unlock while the forked child retains the inherited open-file-description. */
+    assert(re_state_lock_acquire(contender_dir,80,&contender)==ETIMEDOUT && contender==NULL);
+  }
+
+  assert(write(control[1],"X",1)==1);
+  close(control[1]);
+  if(!graceful_release) {
+    /* The contender must acquire after the holder exits and closes its inherited descriptors. */
+    assert(re_state_lock_acquire(contender_dir,3000,&contender)==0);
+    assert(re_state_lock_release(contender)==0);
+  }
+  close(contender_dir);
+  close(notice[0]);
+}
+
+static void test_fork_inherited_descriptor_lifecycle(const char *root) {
+  run_fork_inherited_descriptor_case(root,0);
+  run_fork_inherited_descriptor_case(root,1);
+}
+
 static void test_directory_capability_is_close_on_exec(const char *root) {
   int dir=open_root(root); assert(dir>=0);
   re_state_lock *lock=NULL;
@@ -182,7 +254,7 @@ int main(int argc,char **argv) {
   char root[]="/tmp/re-state-lock-XXXXXX";
   assert(mkdtemp(root)!=NULL);
   test_generation_and_timeout(root);
-  test_directory_capability_is_close_on_exec(root);
+  test_fork_inherited_descriptor_lifecycle(root);\n  test_directory_capability_is_close_on_exec(root);
   test_symlink_rejected(root);
   test_non_adjacent_valid_generation_slots_fail_closed(root);
   test_corrupt_generation_fails_closed(root);
