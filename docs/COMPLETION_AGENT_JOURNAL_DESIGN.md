@@ -173,3 +173,18 @@ Exact tested code head: `0d8d688c19e712bf3ff62c1d33f87008ad71c501`.
 - Workflow `49890186790`: typecheck, focused server/registry validation, hardening regression tests, and production build completed successfully; final job cleanup was still running at time of evidence capture.
 
 These tests validate the adapter's local-filesystem lock/CAS behavior for the exercised independent-process races. They do not establish network-filesystem or multi-host locking guarantees, power-loss durability, production integration, or safe stale-lock reclamation. Backup/restore coordination, compaction, authenticated Owner operations, and independent review remain open.
+
+
+## Orphan temporary-file inspection — Agent 1
+
+The development adapter now exposes `inspectOrphanTempFiles()` as a read-only discovery operation. It:
+- requires a minimum age of at least one hour (default 24 hours);
+- scans at most 4,096 directory entries and reports at most 100 candidates;
+- matches only the adapter's exact `<journal-basename>.tmp.<decimal-pid>.<24-hex-token>` filename shape;
+- uses `lstat` and reports regular files only, excluding symlinks;
+- suppresses all candidate reporting while the journal lock path exists;
+- returns path, size, modification time, and observed age without reading candidate contents.
+
+This is deliberately **inspection, not cleanup**. A missing lock does not prove that no writer is about to start, and an old PID/token-shaped file is not proof that it is safe to delete. The result is advisory and must be revalidated under an Owner-reviewed procedure before any future deletion. No temp file, lock, snapshot, or historical evidence is removed by this method.
+
+The regression test verifies exact-name matching, age filtering, evidence preservation, and lock-based suppression. Full CI on the exact current PR head is required before treating this change as validated.
