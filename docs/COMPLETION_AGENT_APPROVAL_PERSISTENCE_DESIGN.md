@@ -173,3 +173,46 @@ Required enforcement:
 6. Tests must prove worker attempts to set, replace, clear and toggle approval fields fail without changing task, event, idempotency or audit state; expired, revoked, mismatched and pending approvals must not authorize completion.
 
 The current PR #232 memory adapter now contains a test-only reference guard for the set/replace/clear cases. It is volatile test infrastructure only and does not implement production authorization or durable storage. Independent review remains outstanding.
+
+
+## 10. Exact-main Owner middleware review — direct Supabase bearer fallback
+
+Reviewed source: `server.ts` at main `334de7caccfa906218dd23c9cd58f4ea2849d126`, `requireAuth` around lines 123–202, `requireOwner` around lines 205–239, login/logout around lines 464–566, and Owner route declarations from approximately line 623 onward.
+
+### Finding
+
+`requireAuth` accepts two distinct authentication paths:
+
+1. A Recursive Earth signed session token. This path verifies the local token and checks `store.isSessionRevoked(payload.sid)`.
+2. A direct Supabase access-token fallback. This path calls `verifySupabaseAccessToken(token)`, maps the verified Supabase identity to a local profile by email, and sets `req.sessionId = sb_<authUserId>`. It does not check the local revoked-session list.
+
+`requireOwner` then checks only that `req.authUser` exists and its local role is `owner`. It does not require a locally signed Recursive Earth session or a verified per-session identifier. Therefore a direct Supabase access token that resolves to the local Owner profile can satisfy the same Owner middleware as a locally signed session. This is a source-level authorization-boundary gap; it is not evidence of account compromise.
+
+Important distinction: the normal Supabase password-login route first authenticates through Supabase and then issues a new Recursive Earth signed token with a fresh random `sid`. That path is not the same as presenting a direct Supabase access JWT to `requireAuth`. The compatibility login path need not be removed merely to close the direct-fallback privilege gap.
+
+### Logout durability consequence
+
+The local logout route calls `store.revokeSession(req.sessionId)`, clears the archive cookie, and responds `{ ok: true }`. The current `revokeSession` returns `void`; it calls `persistToDisk()`, which may return early when persistence is blocked or catch a write error and return normally. Consequently, logout can report success without proving that the local revocation tombstone was durably committed. This creates a restart/replay risk if the revocation existed only in memory.
+
+The synthetic direct-Supabase fallback ID is user-scoped rather than session-scoped. Treating it as an ordinary per-session revocation key would silently change semantics toward account-wide revocation and must not be used as a substitute for a real session identifier.
+
+### Required correction design — no production change made
+
+- Add an explicit authentication provenance/session assurance field to the request context, derived only by the trusted authentication middleware and never from request body/header claims.
+- Keep direct Supabase bearer fallback available only for routes whose policy explicitly accepts that assurance level. It must not satisfy `requireOwner` or any high-impact Owner/step-up/approval operation.
+- Require a verified local signed-session `sid` for Owner authority, and check its authoritative revocation state on every protected request.
+- Preserve the normal Supabase password-login flow that issues a local signed Recursive Earth session, subject to the same local revocation and Owner policy as other signed sessions.
+- Change logout semantics only as part of a separately approved durable-revocation implementation. Do not return successful durable logout until a committed outcome/read-back is established; on uncertain outcome, fail closed and expose a safe reconciliation path.
+- Do not use `sb_<authUserId>` as a per-login session key. If global account revocation is required, model and name that separately from individual session revocation.
+
+### Required tests
+
+1. Direct Supabase access JWT mapped to an Owner is denied by `requireOwner` and every high-impact Owner route.
+2. Supabase password login that returns a local signed session is accepted only while its exact local `sid` is valid and unrevoked.
+3. Local Owner signed session revoked before request is denied; revocation after restart remains effective.
+4. Logout with persistence blocked, write failure, process termination and lost acknowledgement never reports durable success without authoritative read-back.
+5. Concurrent logout/replay and refresh-rotation cases have deterministic session-level versus account-level semantics.
+6. Non-Owner local users, suspended Owner profiles, malformed tokens and stale role claims remain denied.
+7. Archive-session cookie and any route that authenticates it are reviewed independently; a route-specific cookie must not bypass local revocation or Owner assurance requirements.
+
+This finding is additional to the previously documented synthetic session-ID and persistence-return issues. It remains an unimplemented design/remediation item; independent security review is still outstanding.
