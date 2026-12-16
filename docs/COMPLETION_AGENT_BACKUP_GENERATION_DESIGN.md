@@ -170,3 +170,34 @@ Until a matrix row passes independent review, label that platform/filesystem com
 - Production backup/restore integration: NOT AUTHORIZED.
 
 This document is an acceptance contract, not evidence that any listed capability exists in the current implementation.
+
+## 11. Source-to-design gap review — exact inspected revision
+
+Read-only source review performed against PR #230 head `e8b9603a2d01170505ac830a168995c21a9e1a7c`, file `server/backupManager.ts` blob `fd6cec3ce04225248135be5091d19ca744194010`. This is a code inspection, not a runtime test or independent security review.
+
+The following current behaviors remain inconsistent with the target design:
+
+1. **Parent path is not anchored.** `readRegularFileNoFollow(filePath)` calls `openSync(filePath, O_RDONLY | O_NOFOLLOW)`. This protects the final path component on platforms exposing that flag, but the backup-directory parent components are still resolved by pathname. No retained directory descriptor/capability or relative child operation is present.
+2. **Manifest access is path-based.** `listBackupManifests()` enumerates a directory pathname and reads manifest sidecars by joined pathname. Manifest identity is not established by an anchored, no-follow descriptor before parsing.
+3. **Archive read is bounded but not streaming-memory bounded.** The 64 KiB loop retains copied chunks in an array and then allocates a concatenated buffer. The compressed ceiling bounds the input, but peak memory can include both chunk storage and the concatenated archive buffer, in addition to decompressed state and parser allocations.
+4. **Backup creation retains multiple full representations.** `createBackupBundle()` constructs a complete JSON string, a complete UTF-8 buffer, and a complete gzip buffer. The 128 MiB state and 129 MiB archive limits do not establish a peak RSS/external-memory budget.
+5. **Publication is two independent pathname writes.** The archive and manifest are written through `atomicWriteFile()` as separate operations. There is no immutable generation directory, no-replace publication contract, single active-generation pointer, or paired crash-commit point.
+6. **Directory durability is best-effort.** `atomicWriteFile()` catches and suppresses directory-open/fsync errors. The caller therefore cannot distinguish a durable directory-entry commit from an unsupported or failed directory flush.
+7. **Temporary creation and replacement are pathname-based.** The temporary file is opened with `'w'` rather than an exclusive create flag, and the final rename is path-based. This is not the required anchored create-exclusive/no-replace adapter contract.
+8. **Retention can delete evidence automatically.** `createBackupBundle()` invokes `pruneBackups()`; pruning deletes archive and manifest paths independently and best-effort, without generation references, retention holds, incident holds, or a durable deletion receipt. This must be addressed before immutable generations or paired journal evidence are relied upon.
+9. **Hash helper has a separate path-open surface.** `hashFileSha256Sync(filePath)` opens a pathname without no-follow or directory anchoring. Callers must not treat it as a safe substitute for hashing bytes obtained from the verified descriptor.
+10. **Manifest mutability remains.** The current manifest schema includes mutable verification fields (`last_verified_at`, `last_verification`); verification updates must move to separate immutable/append-only receipts before the manifest can satisfy the generation design.
+
+### Required implementation sequencing
+
+- Do not attempt a partial path fix inside the existing helpers and label it anchored.
+- First select and review a platform adapter contract with explicit capability acquisition, relative open/create/no-replace rename/unlink/stat, and file/directory flush outcomes.
+- Add isolated adapter conformance tests for the supported OS/filesystem matrix before wiring backup operations to it.
+- Build immutable archive and manifest generations plus a single activation record behind a new versioned path; retain a read-only legacy reader and explicit compatibility status.
+- Separate verification receipts and retention/hold records from immutable manifest content.
+- Replace automatic pair pruning with a separately reviewed, evidence-preserving retention protocol; do not delete existing backups as part of this work.
+- Add streaming I/O and an aggregate memory/disk/concurrency budget, then fault-inject every publication and activation boundary.
+- Only after the retained-backup inventory and Owner-approved compatibility plan should any legacy-size or format migration be considered.
+
+No source code, backup bytes, manifests, journal files, production data, permissions, or deployments were changed by this review.
+
