@@ -406,3 +406,52 @@ test('directory fsync failure is reported as uncertain after readable rename com
     f.cleanup();
   }
 });
+
+
+test('journal adapter rejects checkpoint sequence jumps from direct callers', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-transition-create'));
+    const leased = claimCompletionTask(base, 'worker-a', 'lease-a', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(base.task_id, 0, leased, event(leased, 'leased', 'event-transition-lease'));
+    const forged = {
+      ...leased,
+      revision: 2,
+      updated_at: '2026-12-16T00:01:01.000Z',
+      checkpoint: { sequence: 2, state_digest: digest, created_at: '2026-12-16T00:01:01.000Z' },
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 1, forged, event(forged, 'checkpoint_saved', 'event-transition-gap')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.revision, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('journal adapter rejects lease renewal that changes worker ownership', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-renewal-create'));
+    const leased = claimCompletionTask(base, 'worker-a', 'lease-a', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(base.task_id, 0, leased, event(leased, 'leased', 'event-renewal-lease'));
+    const forged = {
+      ...leased,
+      revision: 2,
+      updated_at: '2026-12-16T00:01:01.000Z',
+      lease: {
+        ...leased.lease!,
+        token: 'lease-forged',
+        expires_at: '2026-12-16T00:02:00.000Z',
+      },
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 1, forged, event(forged, 'lease_renewed', 'event-renewal-forged')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.lease?.token, 'lease-a');
+  } finally {
+    f.cleanup();
+  }
+});
