@@ -1,13 +1,26 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readFile, rename, rm, mkdir, lstat } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { open, readFile, rename, rm, mkdir, lstat, mkdtemp } from "node:fs/promises";
+import { spawn, execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 const names={primary:"state.json",last:"state.json.last-good",journal:".state-commit.journal",lock:".state-commit.lock"};
 const MAX_JOURNAL_BYTES=2*1024*1024;
 const hash=b=>createHash("sha256").update(b).digest("hex");
 function linux(){if(process.platform!=="linux")throw Error("synthetic_commit_platform_unsupported_fail_closed")}
+let nativeHelperPromise;
+async function resolveNativeHelper(){
+ if(process.env.RE_NATIVE_STATE_LOCK_HELPER)return process.env.RE_NATIVE_STATE_LOCK_HELPER;
+ if(!nativeHelperPromise)nativeHelperPromise=(async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"re-native-state-lock-"));
+  const output=path.join(dir,"native_state_commit_lock_holder");
+  execFileSync("cc",["-std=c11","-Wall","-Wextra","-Werror","-O2","-pthread","-Itests/native","tests/native/native_state_commit_lock.c","tests/native/native_state_commit_lock_holder.c","-o",output],{stdio:"pipe"});
+  process.env.RE_NATIVE_STATE_LOCK_HELPER=output;
+  return output;
+ })();
+ return nativeHelperPromise;
+}
 async function syncDir(root){const h=await open(root,constants.O_RDONLY|(constants.O_DIRECTORY??0));try{await h.sync()}finally{await h.close()}}
 async function writeNew(p,b){const h=await open(p,"wx",0o600);try{await h.writeFile(b);await h.sync()}finally{await h.close()}}
 async function replace(root,name,b){const tmp=path.join(root,"."+name+"."+process.pid+"."+Date.now()+".tmp");await writeNew(tmp,b);await rename(tmp,path.join(root,name));await syncDir(root)}
@@ -23,8 +36,7 @@ function lineReader(stream){
 }
 async function acquireStableLock(root,options={}){
  linux();
- const nativeHelper=process.env.RE_NATIVE_STATE_LOCK_HELPER;
- if(!nativeHelper)throw Error("native_state_lock_helper_missing_fail_closed");
+ const nativeHelper=await resolveNativeHelper();
  const timeoutMs=options.timeoutMs??2500;
  if(!Number.isInteger(timeoutMs)||timeoutMs<0||timeoutMs>30000)throw Error("native_state_lock_timeout_invalid_fail_closed");
  const dirHandle=await open(root,constants.O_RDONLY|(constants.O_DIRECTORY??0)|constants.O_NOFOLLOW);
