@@ -96,7 +96,7 @@ static void assert_acquire_fails(int dirfd, enum fault_op op, unsigned skip, int
   re_state_lock *lock=(re_state_lock *)(uintptr_t)1;
   arm(op,skip,error);
   int rc=re_state_lock_acquire(dirfd,1000,&lock);
-  assert(rc==expected);
+  if (rc!=expected) { fprintf(stderr,"fault mismatch op=%d skip=%u got=%d expected=%d\\n",(int)op,skip,rc,expected); abort(); }
   assert(lock==NULL);
   assert(armed==F_NONE);
   re_state_lock *after=NULL;
