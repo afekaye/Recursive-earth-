@@ -9,7 +9,9 @@ import {
   type CompletionAgentTransactionalAdapter,
   type CreateTaskTransaction,
   type CommitTaskTransitionTransaction,
-  assertNoDuplicateJsonMemberNames,\n  decodeStrictJsonUtf8,\n  validateRawJsonBytes,
+  assertNoDuplicateJsonMemberNames,
+  decodeStrictJsonUtf8,
+  validateRawJsonBytes,
 } from '../server/completionAgentAdapterContract';
 
 function assertUnicodeScalarString(value: string): void {
