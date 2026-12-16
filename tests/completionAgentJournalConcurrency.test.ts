@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -41,7 +42,7 @@ function event(task: CompletionTask, type: CompletionTaskEvent['event_type'], id
 }
 
 function fixture() {
-  const directory = fs.mkdtempSync(path.join(process.cwd(), '.recursive-earth-journal-concurrency-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'recursive-earth-journal-concurrency-'));
   const journalPath = path.join(directory, 'completion.journal.json');
   return {
     directory,
