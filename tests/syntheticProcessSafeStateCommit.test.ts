@@ -162,3 +162,19 @@ test("generation overflow is rejected before journal or state files are changed"
   assert.equal(await access(path.join(f.root,".state-commit.journal")).then(()=>true,()=>false),false);
  }finally{await f.close()}
 });
+
+test("SIGKILL during lock initialization never publishes an ownerless canonical lock",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();let p;try{
+  const marker=path.join(f.root,"child.staged");
+  const code="import {pathToFileURL} from 'node:url';const m=await import(pathToFileURL(process.argv[1]));await m.withSyntheticCommitLock(process.argv[2],async()=>{}, {fault:async phase=>{if(phase==='afterLockOwnerStaged'){await import('node:fs/promises').then(fs=>fs.writeFile(process.argv[3],'staged'));await new Promise(()=>{})}}});";
+  p=child(code,[helperPath,f.root,marker]);let staged=false;
+  for(let i=0;i<300&&!staged;i++){try{await access(marker);staged=true}catch{}if(!staged)await delay(10)}
+  assert.equal(staged,true,"child completed durable staging before the publication boundary");
+  p.kill("SIGKILL");await output(p);p=undefined;
+  await assert.rejects(access(path.join(f.root,".state-commit.lock")),{code:"ENOENT"});
+  const committed=await commitSyntheticState(f.root,f.initial.digest,{count:11},{timeoutMs:500,pollMs:5});
+  assert.equal(committed.status,"committed");
+  const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+ }finally{if(p)p.kill("SIGKILL");await f.close()}
+});
