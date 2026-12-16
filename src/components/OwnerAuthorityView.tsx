@@ -508,6 +508,7 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
           password: newPassword,
           permissions: {
             can_create_descendant: newRole !== 'restricted',
+            can_manage_descendants: false,
             can_use_reverse_engineering: newCanRe,
             can_run_quantum_sim: true,
             can_connect_quantum_hardware: false,
@@ -1401,7 +1402,8 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
               <tr className="border-b border-slate-800 text-slate-400">
                 <th className="py-2.5 pr-4 font-medium">User</th>
                 <th className="py-2.5 px-3 font-medium">Role</th>
-                <th className="py-2.5 px-3 font-medium">Descendant</th>
+                <th className="py-2.5 px-3 font-medium">Descendant Create</th>
+                <th className="py-2.5 px-3 font-medium">Descendant Manage</th>
                 <th className="py-2.5 px-3 font-medium">Reverse Eng.</th>
                 <th className="py-2.5 px-3 font-medium">Quantum Sim</th>
                 <th className="py-2.5 px-3 font-medium">WILL</th>
@@ -1431,6 +1433,18 @@ export const OwnerAuthorityView: React.FC<OwnerAuthorityViewProps> = ({ onGlobal
                       }`}
                     >
                       {u.permissions.can_create_descendant === true ? 'Allow' : 'Deny'}
+                    </button>
+                  </td>
+                  <td className="py-3 px-3">
+                    <button
+                      type="button"
+                      disabled={u.role === 'owner'}
+                      onClick={() => handleToggleUserPermission(u, 'can_manage_descendants')}
+                      className={`font-mono ${
+                        u.permissions.can_manage_descendants === true ? 'text-emerald-400' : 'text-slate-500'
+                      }`}
+                    >
+                      {u.permissions.can_manage_descendants === true ? 'Allow' : 'Deny'}
                     </button>
                   </td>
                   <td className="py-3 px-3">

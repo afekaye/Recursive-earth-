@@ -875,6 +875,7 @@ function createInitialState(): RecursiveEarthState {
         clearance_tier: 10,
         permissions: {
           can_create_descendant: true,
+          can_manage_descendants: true,
           can_use_reverse_engineering: true,
           can_run_quantum_sim: true,
           can_connect_quantum_hardware: true,
@@ -900,6 +901,7 @@ function createInitialState(): RecursiveEarthState {
         clearance_tier: 6,
         permissions: {
           can_create_descendant: true,
+          can_manage_descendants: false,
           can_use_reverse_engineering: true,
           can_run_quantum_sim: true,
           can_connect_quantum_hardware: false,
@@ -925,6 +927,7 @@ function createInitialState(): RecursiveEarthState {
         clearance_tier: 3,
         permissions: {
           can_create_descendant: true,
+          can_manage_descendants: false,
           can_use_reverse_engineering: false,
           can_run_quantum_sim: true,
           can_connect_quantum_hardware: false,
@@ -2145,6 +2148,10 @@ export class RecursiveEarthStore {
           }
 
           for (const u of parsed.users) {
+            if (typeof u.permissions.can_manage_descendants !== 'boolean') {
+              u.permissions.can_manage_descendants = u.role === 'owner';
+              dirty = true;
+            }
             if (typeof u.permissions.can_use_will !== 'boolean') {
               u.permissions.can_use_will = u.role === 'owner' || u.role === 'steward';
               dirty = true;
@@ -2871,7 +2878,10 @@ export class RecursiveEarthStore {
       display_name: params.display_name.trim() || normalized.split('@')[0],
       role: params.role,
       clearance_tier: Math.max(1, Math.min(9, params.clearance_tier)),
-      permissions: params.permissions,
+      permissions: {
+        ...params.permissions,
+        can_manage_descendants: params.permissions.can_manage_descendants === true,
+      },
       password_hash: hashSecret(params.password),
       created_at: now,
       updated_at: now,
@@ -2936,6 +2946,7 @@ export class RecursiveEarthStore {
     if (updates.permissions !== undefined) {
       const allowedPermissionKeys: (keyof UserPermissions)[] = [
         'can_create_descendant',
+        'can_manage_descendants',
         'can_use_reverse_engineering',
         'can_run_quantum_sim',
         'can_connect_quantum_hardware',
@@ -3433,13 +3444,15 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
-    if (actor.role === 'restricted' || actor.role === 'suspended') {
-      return { ok: false, error: 'Restricted accounts cannot evolve descendant versions.' };
+    const currentActor = this.state.users.find((user) => user.id === actor.id);
+    if (!currentActor || currentActor.role === 'restricted' || currentActor.role === 'suspended') {
+      return { ok: false, error: 'Restricted or unavailable accounts cannot evolve descendant versions.' };
     }
-    if (actor.role !== 'owner' && desc.owner_id !== actor.id) {
+    const isOwner = currentActor.role === 'owner';
+    if (!isOwner && (desc.owner_id !== currentActor.id || currentActor.permissions.can_manage_descendants !== true)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'UNAUTHORIZED_EVOLUTION_ATTEMPT',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3455,7 +3468,7 @@ export class RecursiveEarthStore {
       version: desc.version,
       changelog: params.changelog.trim() || 'Iterative architecture evolution.',
       released_at: now,
-      released_by: actor.email,
+      released_by: currentActor.email,
     });
     if (typeof params.lock_export === 'boolean') {
       desc.export_locked = params.lock_export;
@@ -3467,7 +3480,7 @@ export class RecursiveEarthStore {
     this.descendantSeals.set(desc.id, signDescendantManifest(desc));
     this.pushAuditNoPersist(this.state, {
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_VERSION_EVOLVED',
       severity: 'info',
       resource_type: 'descendant',
@@ -3637,13 +3650,18 @@ export class RecursiveEarthStore {
     if (!desc) {
       return { ok: false, error: 'Descendant application not found.' };
     }
-    const isOwner = actor.role === 'owner';
-    const isRestricted = actor.role === 'restricted' || actor.role === 'suspended';
-    const isCreator = desc.owner_id === actor.id;
-    if (!isOwner && !this.listDescendantsForUser(actor).some((item) => item.id === desc.id)) {
+    const currentActor = this.state.users.find((user) => user.id === actor.id);
+    if (!currentActor) {
+      return { ok: false, error: 'Authenticated account is no longer available.' };
+    }
+    const isOwner = currentActor.role === 'owner';
+    const isRestricted = currentActor.role === 'restricted' || currentActor.role === 'suspended';
+    const isCreator = desc.owner_id === currentActor.id;
+    const canManage = isOwner || (!isRestricted && isCreator && currentActor.permissions.can_manage_descendants === true);
+    if (!isOwner && !this.listDescendantsForUser(currentActor).some((item) => item.id === desc.id)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
         severity: 'warning',
         resource_type: 'descendant',
@@ -3656,7 +3674,7 @@ export class RecursiveEarthStore {
     if (!isOwner && !isCreator && desc.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_CONTAINMENT_BLOCKED',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3674,7 +3692,7 @@ export class RecursiveEarthStore {
     if (!isOwner && sector && sector.access_policy === 'owner_only') {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'DESCENDANT_SECTOR_BLOCKED',
         severity: 'warning',
         resource_type: 'descendant',
@@ -3694,7 +3712,7 @@ export class RecursiveEarthStore {
         category: 'signature_tamper_detected',
         severity: 'critical',
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         source_ip: 'internal',
         endpoint: `/api/descendants/${desc.id}/launch`,
         details: `Blocked launch of "${desc.name}": ${integrity.message}`,
@@ -3706,7 +3724,7 @@ export class RecursiveEarthStore {
       };
     }
 
-    const channels = this.listConnectionChannelsForUser(actor).filter(
+    const channels = this.listConnectionChannelsForUser(currentActor).filter(
       (c) =>
         (c.source_kind === 'descendant_app' && c.source_id === desc.id) ||
         (c.target_kind === 'descendant_app' && c.target_id === desc.id)
@@ -3714,7 +3732,7 @@ export class RecursiveEarthStore {
 
     this.recordAudit({
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_CONTAINED_LAUNCH',
       severity: 'info',
       resource_type: 'descendant',
@@ -3729,28 +3747,28 @@ export class RecursiveEarthStore {
         contained: true,
         external_hosting_permitted: false,
         launched_at: new Date().toISOString(),
-        descendant: this.sanitizeDescendantForActor(desc, actor),
+        descendant: this.sanitizeDescendantForActor(desc, currentActor),
         sector,
         allowed_actions: {
-          can_evolve: isOwner || (!isRestricted && isCreator),
+          can_evolve: canManage,
           can_fork:
             isOwner ||
             (!isRestricted &&
-              (isCreator || (desc.permissions.allow_fork === true && actor.permissions.can_create_descendant === true))),
+              (isCreator || (desc.permissions.allow_fork === true && currentActor.permissions.can_create_descendant === true))),
           can_export:
             isOwner ||
             (!isRestricted &&
               !desc.export_locked &&
               desc.permissions.allow_export === true &&
               this.state.policies.allow_protected_exports &&
-              (isCreator || actor.permissions.can_export_protected === true)),
-          can_edit_policy: isOwner || (!isRestricted && isCreator),
+              (isCreator || currentActor.permissions.can_export_protected === true)),
+          can_edit_policy: canManage,
           can_request_external_bridge:
             isOwner ||
             (!isRestricted &&
               this.state.policies.allow_external_integrations &&
               desc.permissions.allow_external_share === true &&
-              actor.permissions.can_share_external === true),
+              currentActor.permissions.can_share_external === true),
         },
         connected_channels: channels,
       },
@@ -3769,15 +3787,16 @@ export class RecursiveEarthStore {
   ): { ok: boolean; descendant?: DescendantApp; error?: string } {
     const desc = this.getDescendantById(descendantId);
     if (!desc) return { ok: false, error: 'Descendant not found.' };
-    if (actor.role === 'restricted' || actor.role === 'suspended') {
-      return { ok: false, error: 'Restricted accounts cannot alter descendant policies.' };
+    const currentActor = this.state.users.find((user) => user.id === actor.id);
+    if (!currentActor || currentActor.role === 'restricted' || currentActor.role === 'suspended') {
+      return { ok: false, error: 'Restricted or unavailable accounts cannot alter descendant policies.' };
     }
 
-    const isOwner = actor.role === 'owner';
-    if (!isOwner && desc.owner_id !== actor.id) {
+    const isOwner = currentActor.role === 'owner';
+    if (!isOwner && (desc.owner_id !== currentActor.id || currentActor.permissions.can_manage_descendants !== true)) {
       this.recordAudit({
         actor_id: actor.id,
-        actor_email: actor.email,
+        actor_email: currentActor.email,
         event_type: 'UNAUTHORIZED_DESCENDANT_POLICY_EDIT',
         severity: 'critical',
         resource_type: 'descendant',
@@ -3826,7 +3845,7 @@ export class RecursiveEarthStore {
 
     this.recordAudit({
       actor_id: actor.id,
-      actor_email: actor.email,
+      actor_email: currentActor.email,
       event_type: 'DESCENDANT_POLICY_UPDATED',
       severity: 'warning',
       resource_type: 'descendant',
