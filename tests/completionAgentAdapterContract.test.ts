@@ -9,7 +9,7 @@ import {
   type CompletionAgentTransactionalAdapter,
   type CreateTaskTransaction,
   type CommitTaskTransitionTransaction,
-  assertNoDuplicateJsonMemberNames,
+  assertNoDuplicateJsonMemberNames,\n  decodeStrictJsonUtf8,\n  validateRawJsonBytes,
 } from '../server/completionAgentAdapterContract';
 
 function assertUnicodeScalarString(value: string): void {
@@ -618,4 +618,40 @@ test('canonical JSON and independent RFC 8785 oracle both reject non-I-JSON valu
     assert.throws(() => canonicalJson(invalid));
     assert.throws(() => canonicalizeOracle(invalid));
   }
+});
+
+
+test('raw JSON: strict UTF-8 rejects malformed, truncated and overlong byte sequences', () => {
+  for (const bytes of [
+    Uint8Array.from([0xc3, 0x28]),
+    Uint8Array.from([0xe2, 0x82]),
+    Uint8Array.from([0xc0, 0xaf]),
+    Uint8Array.from([0xed, 0xa0, 0x80]),
+  ]) {
+    assert.throws(() => decodeStrictJsonUtf8(bytes, 16), /Invalid UTF-8/);
+  }
+});
+
+test('raw JSON: UTF-8 BOM is explicitly rejected and valid UTF-8 is preserved', () => {
+  assert.throws(() => decodeStrictJsonUtf8(Uint8Array.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d]), 16), /BOM/);
+  assert.equal(decodeStrictJsonUtf8(new TextEncoder().encode('{"label":"café"}'), 64), '{"label":"café"}');
+});
+
+test('raw JSON: aggregate object-member and total token budgets bound scanner work', () => {
+  assert.throws(() => assertNoDuplicateJsonMemberNames('{"a":1,"b":2}', { maxMembers: 1 }), /aggregate member budget/);
+  assert.throws(() => assertNoDuplicateJsonMemberNames('[1,2,3]', { maxTokens: 3 }), /token budget/);
+  assert.throws(() => assertNoDuplicateJsonMemberNames('[[[0]]]', { maxDepth: 2 }), /nesting limit/);
+  assert.doesNotThrow(() => assertNoDuplicateJsonMemberNames('{"a":1,"b":[2]}', {
+    maxMembers: 2, maxTokens: 5, maxDepth: 4,
+  }));
+});
+
+test('raw JSON: route-specific 10 MiB and 64 MiB byte caps remain independently enforceable', () => {
+  const mib = 1024 * 1024;
+  const globalLimit = 10 * mib;
+  const previewLimit = 64 * mib;
+  assert.throws(() => decodeStrictJsonUtf8(new Uint8Array(globalLimit + 1), globalLimit), /byte limit/);
+  assert.throws(() => decodeStrictJsonUtf8(new Uint8Array(previewLimit + 1), previewLimit), /byte limit/);
+  assert.equal(decodeStrictJsonUtf8(Uint8Array.from([0x30]), globalLimit), '0');
+  assert.equal(decodeStrictJsonUtf8(Uint8Array.from([0x30]), previewLimit), '0');
 });
