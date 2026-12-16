@@ -33,30 +33,13 @@ export async function openPinnedDirectory(directoryPath) {
   if (process.platform !== "linux") {
     throw new Error("pinned_fs_unavailable_fail_closed");
   }
-  const before = await lstat(directoryPath);
-  if (before.isSymbolicLink() || !before.isDirectory()) {
-    throw new Error("pinned_fs_not_directory");
+  if (typeof directoryPath !== "string" || !path.isAbsolute(directoryPath)) {
+    throw new Error("pinned_fs_invalid_absolute_path");
   }
-  const handle = await open(
-    directoryPath,
-    constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0)
-  );
-  try {
-    const after = await handle.stat();
-    if (!after.isDirectory() || after.dev !== before.dev || after.ino !== before.ino) {
-      throw new Error("pinned_fs_directory_changed_during_open");
-    }
-    const procPath = `/proc/self/fd/${handle.fd}`;
-    const probe = await open(procPath, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
-    await probe.close();
-    return new PinnedDirectory(handle);
-  } catch (error) {
-    await handle.close();
-    if (error?.code === "ENOENT" || error?.code === "EACCES") {
-      throw new Error("pinned_fs_unavailable_fail_closed");
-    }
-    throw error;
-  }
+  // Pin and validate every ancestor from the filesystem root. O_NOFOLLOW on
+  // only the final component is insufficient when an earlier component is a
+  // pre-existing symlink.
+  return openTrustedDirectoryChain(path.normalize(directoryPath));
 }
 
 class PinnedDirectory {
