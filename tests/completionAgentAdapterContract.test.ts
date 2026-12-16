@@ -634,7 +634,7 @@ test('raw JSON: strict UTF-8 rejects malformed, truncated and overlong byte sequ
 
 test('raw JSON: UTF-8 BOM is explicitly rejected and valid UTF-8 is preserved', () => {
   assert.throws(() => decodeStrictJsonUtf8(Uint8Array.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d]), 16), /BOM/);
-  assert.equal(decodeStrictJsonUtf8(new TextEncoder().encode('{"label":"café"}'), 64), '{"label":"café"}');
+  assert.equal(decodeStrictJsonUtf8(Buffer.from('{"label":"café"}', 'utf8'), 64), '{"label":"café"}');
 });
 
 test('raw JSON: aggregate object-member and total token budgets bound scanner work', () => {
@@ -652,6 +652,6 @@ test('raw JSON: route-specific 10 MiB and 64 MiB byte caps remain independently 
   const previewLimit = 64 * mib;
   assert.throws(() => decodeStrictJsonUtf8(new Uint8Array(globalLimit + 1), globalLimit), /byte limit/);
   assert.throws(() => decodeStrictJsonUtf8(new Uint8Array(previewLimit + 1), previewLimit), /byte limit/);
-  assert.equal(decodeStrictJsonUtf8(Uint8Array.from([0x30]), globalLimit), '0');
-  assert.equal(decodeStrictJsonUtf8(Uint8Array.from([0x30]), previewLimit), '0');
+  assert.equal(validateRawJsonBytes(Buffer.from('0'), globalLimit), '0');
+  assert.equal(validateRawJsonBytes(Buffer.from('0'), previewLimit), '0');
 });
