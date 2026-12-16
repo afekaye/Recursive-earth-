@@ -150,7 +150,7 @@ static void test_independent_process_serialization_and_kernel_release(const char
 
 
 
-struct inherited_lock_notice { pid_t holder; char stage; };
+struct inherited_lock_notice { pid_t holder; };
 
 static void run_fork_inherited_descriptor_case(const char *root, int graceful_release) {
   int notice[2], control[2];
@@ -170,7 +170,7 @@ static void run_fork_inherited_descriptor_case(const char *root, int graceful_re
       _exit(n==0 || (n==1 && command=='X') ? 0 : 43);
     }
     close(control[0]);
-    struct inherited_lock_notice message={.holder=holder,.stage=graceful_release?'G':'A'};
+    struct inherited_lock_notice message={.holder=holder};
     if(graceful_release && re_state_lock_release(owner_lock)!=0)_exit(44);
     if(write(notice[1],&message,sizeof(message))!=(ssize_t)sizeof(message))_exit(45);
     close(notice[1]);
@@ -254,7 +254,8 @@ int main(int argc,char **argv) {
   char root[]="/tmp/re-state-lock-XXXXXX";
   assert(mkdtemp(root)!=NULL);
   test_generation_and_timeout(root);
-  test_fork_inherited_descriptor_lifecycle(root);\n  test_directory_capability_is_close_on_exec(root);
+  test_fork_inherited_descriptor_lifecycle(root);
+  test_directory_capability_is_close_on_exec(root);
   test_symlink_rejected(root);
   test_non_adjacent_valid_generation_slots_fail_closed(root);
   test_corrupt_generation_fails_closed(root);
