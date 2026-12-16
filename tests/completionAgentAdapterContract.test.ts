@@ -141,7 +141,8 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
     event: CompletionTaskEvent,
     key: string,
     requestDigest: string,
-    expectedRevision: number | null
+    expectedRevision: number | null,
+    enforceApprovalImmutability = false
   ): Promise<AdapterMutationOutcome> {
     // Serialize the reference model's mutation boundary so overlapping calls
     // observe one completed idempotency/CAS decision at a time.
@@ -150,7 +151,7 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
     this.mutationTail = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try {
-      return await this.applyExclusive(task, event, key, requestDigest, expectedRevision);
+      return await this.applyExclusive(task, event, key, requestDigest, expectedRevision, enforceApprovalImmutability);
     } finally {
       release();
     }
@@ -161,7 +162,8 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
     event: CompletionTaskEvent,
     key: string,
     requestDigest: string,
-    expectedRevision: number | null
+    expectedRevision: number | null,
+    enforceApprovalImmutability: boolean
   ): Promise<AdapterMutationOutcome> {
     if (typeof key !== 'string' || !key.trim() || key.length > 256) {
       return { status: 'failed_before_commit', error_code: 'INVALID_IDEMPOTENCY_KEY' };
@@ -196,6 +198,11 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
       current === undefined || current.revision !== expectedRevision) {
       return { status: 'conflict', expected_revision: expectedRevision ?? -1,
         observed_revision: current?.revision ?? null };
+    }
+    if (enforceApprovalImmutability && current &&
+        (task.owner_approval_required !== current.owner_approval_required ||
+         task.owner_approval_reference !== current.owner_approval_reference)) {
+      return { status: 'failed_before_commit', error_code: 'OWNER_APPROVAL_FIELDS_IMMUTABLE' };
     }
     if (this.failNextBeforeCommit) {
       this.failNextBeforeCommit = false;
@@ -233,12 +240,7 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
     return this.apply(command.task, command.event, command.idempotency_key, command.request_digest, null);
   }
 
-  async commitTaskTransition(command: CommitTaskTransitionTransaction): Promise<AdapterMutationOutcome> {
-    const current = await this.readTask(command.task_id);
-    if (current && (command.next_task.owner_approval_required !== current.owner_approval_required ||
-        command.next_task.owner_approval_reference !== current.owner_approval_reference)) {
-      return { status: 'failed_before_commit', error_code: 'OWNER_APPROVAL_FIELDS_IMMUTABLE' };
-    }
+  commitTaskTransition(command: CommitTaskTransitionTransaction): Promise<AdapterMutationOutcome> {
     if (command.next_task.task_id !== command.task_id ||
         command.next_task.revision !== command.expected_revision + 1 ||
         command.event.task_id !== command.task_id ||
@@ -252,7 +254,7 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
       return Promise.resolve({ status: 'failed_before_commit', error_code: 'REQUEST_DIGEST_MISMATCH' });
     }
     return this.apply(command.next_task, command.event, command.idempotency_key,
-      command.request_digest, command.expected_revision);
+      command.request_digest, command.expected_revision, true);
   }
 
   async readTask(taskId: string): Promise<CompletionTask | null> {
