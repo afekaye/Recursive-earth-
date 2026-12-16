@@ -216,3 +216,14 @@ The synthetic direct-Supabase fallback ID is user-scoped rather than session-sco
 7. Archive-session cookie and any route that authenticates it are reviewed independently; a route-specific cookie must not bypass local revocation or Owner assurance requirements.
 
 This finding is additional to the previously documented synthetic session-ID and persistence-return issues. It remains an unimplemented design/remediation item; independent security review is still outstanding.
+
+
+### Additional route-specific Owner archive finding
+
+The separate `GET /api/owner/project-archive` route does not use `requireAuth` / `requireOwner`; it implements its own authentication. A valid locally signed session is checked against `isSessionRevoked(payload.sid)`, but when the supplied bearer token is not a valid local signed token, the route calls `verifySupabaseAccessToken`, maps by email, and accepts the result when the local profile role is `owner`. This independently reproduces the direct-Supabase-to-Owner privilege path for project archive download. The HttpOnly `re_archive_session` cookie contains the local signed token and is scoped to the archive path; that cookie path correctly takes the local signature/revocation branch when valid.
+
+The correction must cover both the shared Owner middleware and this custom archive handler (or refactor the route to a single reviewed Owner-authentication boundary). Do not fix only `requireOwner` and leave the archive route as a parallel bypass. Tests must cover direct Supabase bearer, valid archive cookie, revoked archive cookie, malformed cookie, and non-Owner profile.
+
+### Scope note on current repository evidence
+
+The main-branch tree currently contains no checked-in representative backup archives or backup-state fixtures. Therefore the new PR #232 parser caps have not been calibrated against a real project backup fixture in this review. The 64 MiB raw envelope, 48 MiB ciphertext and 128 MiB plaintext ceilings in `server/backupManager.ts` are existing distinct constraints; they must not be collapsed into the raw JSON parser limit. Use owner-authorized sanitized representative fixtures or a generated schema-faithful fixture before selecting aggregate member/token defaults for production.
