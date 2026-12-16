@@ -29,10 +29,11 @@ async function readOwner(lockDir){
  if(o.version!==1||typeof o.token!=="string"||!Number.isInteger(o.pid)||typeof o.bootId!=="string"||typeof o.startTicks!=="string")throw Error("lock_owner_invalid");return o;
  }catch(e){if(e.code==="ENOENT")throw Error("synthetic_lock_owner_missing_fail_closed");throw e}
 }
-async function recoverAbandoned(root){
+async function recoverAbandoned(root,options={}){
  const dir=path.join(root,names.lock), marker=path.join(root,names.recovery);let owner;
  try{owner=await readOwner(dir)}catch{throw Error("synthetic_lock_ambiguous_owner_fail_closed")}
  try{await mkdir(marker)}catch(e){if(e.code==="EEXIST")throw Error("synthetic_lock_recovery_marker_present_fail_closed");throw e}
+  await options.fault?.("afterRecoveryMarkerCreate");
  try{
   const again=await readOwner(dir);
   if(again.token!==owner.token||again.pid!==owner.pid||again.bootId!==owner.bootId||again.startTicks!==owner.startTicks)throw Error("synthetic_lock_owner_changed_fail_closed");
@@ -44,8 +45,8 @@ async function recoverAbandoned(root){
 export async function withSyntheticCommitLock(root,work,options={}){
  linux();const dir=path.join(root,names.lock),token=randomUUID(),me=await identity(process.pid),deadline=Date.now()+(options.timeoutMs??2500);let acquired=false;
  while(!acquired){
-  try{await mkdir(dir);acquired=true;await writeNew(path.join(dir,"owner.json"),Buffer.from(JSON.stringify({version:1,token,...me})));await syncDir(root)}
-  catch(e){if(acquired){await rm(dir,{recursive:true,force:true});throw e}if(e.code!=="EEXIST")throw e;if(Date.now()>=deadline){await recoverAbandoned(root);continue}await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())))}
+  try{await mkdir(dir);acquired=true;await options.fault?.("afterLockDirectoryCreate");await writeNew(path.join(dir,"owner.json"),Buffer.from(JSON.stringify({version:1,token,...me})));await syncDir(root)}
+  catch(e){if(acquired){await rm(dir,{recursive:true,force:true});throw e}if(e.code!=="EEXIST")throw e;if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())))}
  }
  try{return await work()}finally{const owner=await readOwner(dir);if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");await rm(dir,{recursive:true});await syncDir(root)}
 }
