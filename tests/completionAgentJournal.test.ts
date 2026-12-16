@@ -455,3 +455,63 @@ test('journal adapter rejects lease renewal that changes worker ownership', asyn
     f.cleanup();
   }
 });
+
+
+test('journal adapter rejects direct claims with leases beyond the 15-minute bound', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-lease-bound-create'));
+    const forged = {
+      ...base,
+      status: 'leased' as const,
+      attempt: 1,
+      revision: 1,
+      updated_at: '2026-12-16T00:01:00.000Z',
+      lease: {
+        owner: 'worker-a',
+        token: 'lease-a',
+        acquired_at: '2026-12-16T00:01:00.000Z',
+        expires_at: '2026-12-16T00:17:00.001Z',
+      },
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 0, forged, event(forged, 'leased', 'event-lease-bound-forged')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.status, 'queued');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('journal adapter rejects lease renewal after expiry and overlong renewal windows', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-renew-bound-create'));
+    const leased = claimCompletionTask(base, 'worker-a', 'lease-a', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(base.task_id, 0, leased, event(leased, 'leased', 'event-renew-bound-lease'));
+    const overlong = {
+      ...leased,
+      revision: 2,
+      updated_at: '2026-12-16T00:01:01.000Z',
+      lease: { ...leased.lease!, expires_at: '2026-12-16T00:16:01.001Z' },
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 1, overlong, event(overlong, 'lease_renewed', 'event-renew-bound-long')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    const afterExpiry = {
+      ...leased,
+      revision: 2,
+      updated_at: '2026-12-16T00:01:31.000Z',
+      lease: { ...leased.lease!, expires_at: '2026-12-16T00:02:00.000Z' },
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 1, afterExpiry, event(afterExpiry, 'lease_renewed', 'event-renew-bound-expired')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.revision, 1);
+  } finally {
+    f.cleanup();
+  }
+});
