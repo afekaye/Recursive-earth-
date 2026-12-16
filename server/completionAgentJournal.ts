@@ -508,6 +508,55 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError('Task update or event violates compare-and-swap invariants', 'INVALID');
       }
       validateEvent(event);
+      // The adapter is a trust boundary too: callers may invoke commit() without
+      // using the pure transition helpers, so enforce transition monotonicity here.
+      if (Date.parse(nextTask.updated_at) < Date.parse(existing.updated_at)) {
+        throw new CompletionJournalError('Task update timestamp cannot move backwards', 'INVALID');
+      }
+      const sameCheckpoint = canonical(nextTask.checkpoint) === canonical(existing.checkpoint);
+      const sameLease = (a: CompletionTask['lease'], b: CompletionTask['lease']) =>
+        canonical(a) === canonical(b);
+      switch (event.event_type) {
+        case 'leased': {
+          const reclaimingExpiredLease = existing.status === 'leased' && existing.lease !== null &&
+            Date.parse(existing.lease.expires_at) <= Date.parse(nextTask.updated_at);
+          if (!(existing.status === 'queued' || reclaimingExpiredLease) ||
+              nextTask.status !== 'leased' || nextTask.attempt !== existing.attempt + 1 ||
+              !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at || !sameCheckpoint) {
+            throw new CompletionJournalError('Lease claim violates task transition invariants', 'INVALID');
+          }
+          break;
+        }
+        case 'lease_renewed':
+          if (existing.status !== 'leased' || nextTask.status !== 'leased' ||
+              nextTask.attempt !== existing.attempt || !existing.lease || !nextTask.lease ||
+              existing.lease.owner !== nextTask.lease.owner ||
+              existing.lease.token !== nextTask.lease.token ||
+              existing.lease.acquired_at !== nextTask.lease.acquired_at ||
+              Date.parse(nextTask.lease.expires_at) <= Date.parse(existing.lease.expires_at) ||
+              !sameCheckpoint) {
+            throw new CompletionJournalError('Lease renewal violates ownership or monotonicity invariants', 'INVALID');
+          }
+          break;
+        case 'checkpoint_saved':
+          if (existing.status !== 'leased' || nextTask.status !== 'leased' ||
+              nextTask.attempt !== existing.attempt || !sameLease(existing.lease, nextTask.lease) ||
+              !nextTask.checkpoint ||
+              nextTask.checkpoint.sequence !== (existing.checkpoint?.sequence ?? 0) + 1 ||
+              nextTask.checkpoint.created_at !== nextTask.updated_at) {
+            throw new CompletionJournalError('Checkpoint update violates lease or sequence invariants', 'INVALID');
+          }
+          break;
+        case 'succeeded':
+        case 'failed':
+          if (existing.status !== 'leased' || nextTask.attempt !== existing.attempt ||
+              nextTask.lease !== null || !sameCheckpoint) {
+            throw new CompletionJournalError('Terminal transition violates task lifecycle invariants', 'INVALID');
+          }
+          break;
+        default:
+          throw new CompletionJournalError('Unsupported worker task transition', 'INVALID');
+      }
       const expectedStatus: Record<string, CompletionTask['status']> = {
         leased: 'leased', lease_renewed: 'leased', checkpoint_saved: 'leased',
         succeeded: 'succeeded', failed: 'failed',
