@@ -234,6 +234,7 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
   assert(re_state_lock_acquire(dir,2000,&contender)==0);
   assert(re_state_lock_release(contender)==0);
   close(dir);
+  assert(prctl(PR_SET_CHILD_SUBREAPER,was_subreaper)==0);
 }
 
 static void test_directory_capability_is_close_on_exec(const char *root) {
