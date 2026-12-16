@@ -188,3 +188,5 @@ The development adapter now exposes `inspectOrphanTempFiles()` as a read-only di
 This is deliberately **inspection, not cleanup**. A missing lock does not prove that no writer is about to start, and an old PID/token-shaped file is not proof that it is safe to delete. The result is advisory and must be revalidated under an Owner-reviewed procedure before any future deletion. No temp file, lock, snapshot, or historical evidence is removed by this method.
 
 The regression test verifies exact-name matching, age filtering, evidence preservation, and lock-based suppression. Full CI on the exact current PR head is required before treating this change as validated.
+
+Implementation note: an intermediate branch revision contained a malformed source edit and failed CI. That revision is superseded by the clean rebuild of `server/completionAgentJournal.ts` at commit `4011b8ea8236687b097cc24ef3bc60dd80b08e59`. The earlier failed results are not accepted as verification of the corrected implementation; rerun the full workflows against the current PR head before treating this feature as validated.
