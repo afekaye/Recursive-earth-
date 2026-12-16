@@ -79,7 +79,24 @@ Exact-head CI passed on `6ccd59e4787d8ee24cc87d96ef0070d82a16ec70`:
 Until these gates are met, local backup verification is not a sufficient file-identity guarantee for hostile or concurrently mutable backup directories. This gate does not authorize changes to encrypted backup v1 semantics, paired state+journal restore, retention policy, or production recovery workflows.
 
 
-## Local archive resource ceilings — implementation added, CI pending
+## Local archive resource ceilings — implemented; exact-head CI verified
+
+At branch commit `531abfb0f75da16347aee72153ce03eb6af640cd`, local backup creation and verification gained shared resource ceilings:
+
+- Maximum decompressed local state: 128 MiB. This aligns with the existing encrypted-import plaintext ceiling (`MAX_IMPORT_PLAINTEXT_BYTES`).
+- Maximum compressed local archive: 129 MiB, allowing 1 MiB above the state ceiling for gzip framing/overhead and incompressible payloads.
+- Local archive reads check the opened descriptor size before reading, then read in bounded 64 KiB chunks with a cumulative byte ceiling.
+- Local decompression uses Node's `maxOutputLength` with the 128 MiB ceiling.
+- New backup creation rejects serialized state or gzip archives above the same limits before publishing either file.
+
+This is an explicit compatibility boundary: a local backup whose serialized state exceeds 128 MiB is rejected at creation, and a legacy local archive above 129 MiB or expanding beyond 128 MiB is rejected by this verifier. The encrypted-import ceiling is a defensible existing project limit, not evidence that all historical local backups fit it. A read-only inventory of retained archives and representative maximum-size states remains required before release.
+
+Regression tests cover a sparse archive above the compressed ceiling and a gzip payload expanding one byte beyond the decompressed ceiling. On live PR head `174eedc995bcfd8e9c8369571c75b6d16581905a`, exact-head CI completed successfully:
+- Workflow `49918048665`: typecheck-and-build passed; its steps included the existing hardening regression tests.
+- Workflow `49918048706`: all four jobs passed, including persistence/authorization tests, canonical application/server TypeScript, server/test TypeScript, and production build.
+- Total: five successful jobs across both workflows.
+
+These CI results establish successful execution of the configured checks on that exact source head; they do not establish retained-backup compatibility, filesystem durability, parent-directory anchoring, or platform qualification. No historical archive was modified or migrated.
 
 At branch commit `531abfb0f75da16347aee72153ce03eb6af640cd`, local backup creation and verification now share explicit resource ceilings:
 
