@@ -52,7 +52,7 @@ test("journal writer accepts the largest encodable image and rejects the next by
   assert.equal(largestPayload+1>0,true);
 
   let observedSize=-1;
-  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{payload:"x".repeat(largestPayload)},{fault:async phase=>{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{payload:"x".repeat(largestPayload)},{fault:async (phase:string)=>{
    if(phase==="afterPreparedJournalSync"){
     observedSize=(await readFile(path.join(f.root,".state-commit.journal"))).length;
     throw Error("boundary_capture");
