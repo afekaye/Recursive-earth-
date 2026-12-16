@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/prctl.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -161,68 +162,72 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
   assert(prctl(PR_GET_CHILD_SUBREAPER,&was_subreaper)==0);
   assert(prctl(PR_SET_CHILD_SUBREAPER,1)==0);
   int dir=open_root(root); assert(dir>=0);
-  int ready_pipe[2], release_pipe[2];
-  assert(pipe(ready_pipe)==0 && pipe(release_pipe)==0);
+  int ready_pipe[2], release_pipe[2], probe_pipe[2];
+  assert(pipe(ready_pipe)==0 && pipe(release_pipe)==0 && pipe(probe_pipe)==0);
 
   pid_t owner=fork(); assert(owner>=0);
   if(owner==0) {
-    close(ready_pipe[0]);
-    close(release_pipe[1]);
+    close(ready_pipe[0]); close(release_pipe[1]);
+    close(probe_pipe[0]);
     re_state_lock *owner_lock=NULL;
     if(re_state_lock_acquire(dir,1000,&owner_lock)!=0)_exit(40);
-
     pid_t inherited_child=fork();
     if(inherited_child<0)_exit(41);
     if(inherited_child==0) {
       close(ready_pipe[0]);
+      close(probe_pipe[0]);
       pid_t self=getpid();
       if(write(ready_pipe[1],&self,sizeof(self))!=(ssize_t)sizeof(self))_exit(42);
-      char release=0;
+      char command=0;
       ssize_t n;
-      do { n=read(release_pipe[0],&release,1); } while(n<0 && errno==EINTR);
-      if(n!=1 || release!='X')_exit(43);
-      /* _exit closes the inherited lock fd without issuing LOCK_UN. */
+      do { n=read(release_pipe[0],&command,1); } while(n<0 && errno==EINTR);
+      if(n!=1 || command!='P')_exit(43);
+      int probe=openat(dir,LOCK_NAME,O_RDWR|O_CLOEXEC|O_NOFOLLOW);
+      if(probe<0)_exit(44);
+      int probe_rc=flock(probe,LOCK_EX|LOCK_NB)==0 ? 0 : errno;
+      if(probe_rc==0) (void)flock(probe,LOCK_UN);
+      close(probe);
+      if(write(probe_pipe[1],&probe_rc,sizeof(probe_rc))!=(ssize_t)sizeof(probe_rc))_exit(45);
+      do { n=read(release_pipe[0],&command,1); } while(n<0 && errno==EINTR);
+      if(n!=1 || command!='X')_exit(46);
       _exit(0);
     }
-
-    close(ready_pipe[1]);
-    close(release_pipe[0]);
+    close(ready_pipe[1]); close(release_pipe[0]); close(probe_pipe[1]);
     int status=0;
-    if(waitpid(inherited_child,&status,0)!=inherited_child)_exit(44);
-    _exit(45);
+    if(waitpid(inherited_child,&status,0)!=inherited_child)_exit(47);
+    _exit(48);
   }
 
-  close(ready_pipe[1]);
-  close(release_pipe[0]);
+  close(ready_pipe[1]); close(release_pipe[0]); close(probe_pipe[1]);
   struct pollfd ready={.fd=ready_pipe[0],.events=POLLIN};
   assert(poll(&ready,1,3000)==1);
   pid_t inherited_child=0;
   assert(read(ready_pipe[0],&inherited_child,sizeof(inherited_child))==(ssize_t)sizeof(inherited_child));
   assert(inherited_child>0);
-
-  /* The owner dies, but independently verify its inherited-fd child survives. */
   assert(kill(owner,SIGKILL)==0);
   int owner_status=0;
   assert(waitpid(owner,&owner_status,0)==owner);
   assert(WIFSIGNALED(owner_status) && WTERMSIG(owner_status)==SIGKILL);
   assert(kill(inherited_child,0)==0);
 
+  /* Ask the surviving child to probe with a fresh open file description. */
+  assert(write(release_pipe[1],"P",1)==1);
+  int probe_rc=-1;
+  assert(read(probe_pipe[0],&probe_rc,sizeof(probe_rc))==(ssize_t)sizeof(probe_rc));
+  assert(probe_rc==EWOULDBLOCK || probe_rc==EAGAIN);
+
   re_state_lock *contender=NULL;
   int acquire_rc=re_state_lock_acquire(dir,100,&contender);
   if (acquire_rc != ETIMEDOUT || contender != NULL) {
-    int child_alive = (kill(inherited_child,0)==0) ? 1 : 0;
-    fprintf(stderr, "inherited-lock contention: rc=%d (%s), contender=%p, child_alive=%d\\n",
-            acquire_rc, strerror(acquire_rc), (void *)contender, child_alive);
+    fprintf(stderr, "inherited-lock contention: rc=%d (%s), contender=%p, child_alive=%d, child_probe_rc=%d (%s)\\n",
+            acquire_rc, strerror(acquire_rc), (void *)contender,
+            kill(inherited_child,0)==0, probe_rc, strerror(probe_rc));
     if (contender) (void)re_state_lock_release(contender);
   }
   assert(acquire_rc==ETIMEDOUT && contender==NULL);
-  assert(kill(inherited_child,0)==0);
 
-  /* Let the inherited child exit; descriptor closure releases the kernel lock. */
   assert(write(release_pipe[1],"X",1)==1);
-  close(release_pipe[1]);
-  close(ready_pipe[0]);
-
+  close(release_pipe[1]); close(probe_pipe[0]); close(ready_pipe[0]);
   int child_status=0;
   assert(waitpid(inherited_child,&child_status,0)==inherited_child);
   assert(WIFEXITED(child_status) && WEXITSTATUS(child_status)==0);
