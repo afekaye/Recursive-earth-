@@ -588,7 +588,7 @@ test('journal rejects unbounded or control-character event actors', async () => 
       f.journal.createIfAbsent(base, oversizedActor),
       (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
     );
-    const controlActor = { ...event(base, 'created', 'event-actor-control'), actor: 'worker\\nforged' };
+    const controlActor = { ...event(base, 'created', 'event-actor-control'), actor: 'worker\nforged' };
     await assert.rejects(
       f.journal.createIfAbsent(base, controlActor),
       (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
