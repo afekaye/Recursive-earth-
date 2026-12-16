@@ -50,7 +50,9 @@ export class CompletionJournalError extends Error {
 
 function canonical(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return JSON.stringify(value);
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new Error('Journal value cannot be canonically serialized');
+    return encoded;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error('Journal contains a non-finite number');
