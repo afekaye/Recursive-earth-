@@ -81,3 +81,11 @@ Required fault matrix: crash/failure after archive staging, archive fsync, archi
 - No production database, permission, deployment, protected-root, or `re_descendants` change was made.
 - No RECOIN transaction was performed.
 - Journal compaction and authenticated Owner recovery remain separate design/implementation gates.
+
+## 6. Latest exact-head CI — 2026-12-16
+
+The PR head `af61218466e20c0a399f09eb3dc12b48ea666744` was checked directly against GitHub Actions. Both workflows completed successfully:
+- Workflow `49916764941`: all four jobs passed — production build, canonical application/server TypeScript validation, persistence/authorization tests, and server/test TypeScript validation.
+- Workflow `49916765236`: `typecheck-and-build` passed.
+
+Five jobs succeeded in total on this exact head. This verifies those CI jobs only; it is not independent security review, live-backup compatibility evidence, power-loss testing, or cross-platform filesystem qualification. PR #230 remains OPEN / DRAFT / UNMERGED.
