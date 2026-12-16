@@ -108,7 +108,7 @@ jobs:
         run: /tmp/native_state_commit_lock_test
       - name: Compile native stable-inode lock syscall fault harness
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_fault_test.c -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=pread -Wl,--wrap=pread64 -Wl,--wrap=pwrite -Wl,--wrap=pwrite64 -Wl,--wrap=ftruncate -Wl,--wrap=fsync -Wl,--wrap=flock -Wl,--wrap=fcntl -Wl,--wrap=calloc -Wl,--wrap=close -o /tmp/native_state_commit_lock_fault_test
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_fault_test.c -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=pread -Wl,--wrap=pread64 -Wl,--wrap=__pread_chk -Wl,--wrap=pwrite -Wl,--wrap=pwrite64 -Wl,--wrap=ftruncate -Wl,--wrap=fsync -Wl,--wrap=flock -Wl,--wrap=fcntl -Wl,--wrap=calloc -Wl,--wrap=close -o /tmp/native_state_commit_lock_fault_test
           echo 'Unresolved lock-I/O symbols:'
           nm -u /tmp/native_state_commit_lock_fault_test | grep -E 'pread|pwrite' || true
           echo 'Dynamic symbol table (read/write wrappers and libc entries):'
