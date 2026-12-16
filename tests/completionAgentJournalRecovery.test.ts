@@ -95,6 +95,7 @@ test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock is released
     await seed.createIfAbsent(base, makeEvent(base, 'created', 'event-recovery-seed'));
     let renamed = false;
     let failReadOnce = true;
+    let readBackFd: number | null = null;
     const io = new Proxy(fs, {
       get(target, property) {
         if (property === 'renameSync') return (from: fs.PathLike, to: fs.PathLike) => {
@@ -102,12 +103,17 @@ test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock is released
           renamed = true;
           return result;
         };
-        if (property === 'readFileSync') return (filePath: fs.PathOrFileDescriptor, options?: BufferEncoding | { encoding?: BufferEncoding | null; flag?: string }) => {
-          if (renamed && failReadOnce && String(filePath) === f.journalPath) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (renamed && String(filePath) === f.journalPath && flags === 'r') readBackFd = fd;
+          return fd;
+        };
+        if (property === 'readSync') return (fd: number, ...args: unknown[]) => {
+          if (renamed && failReadOnce && fd === readBackFd) {
             failReadOnce = false;
             throw Object.assign(new Error('injected post-rename read-back failure'), { code: 'EIO' });
           }
-          return Reflect.apply(target.readFileSync, target, [filePath, options]);
+          return Reflect.apply(target.readSync, target, [fd, ...args]);
         };
         const value = Reflect.get(target, property, target);
         return typeof value === 'function' ? value.bind(target) : value;
