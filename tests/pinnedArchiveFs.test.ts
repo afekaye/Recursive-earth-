@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { isPinnedDirectoryCapability, openPinnedDirectory } from "./helpers/pinnedArchiveFs.mjs";
+import { isPinnedDirectoryCapability, openPinnedDirectory, openTrustedDirectoryChain } from "./helpers/pinnedArchiveFs.mjs";
 
 test("PINNED-FS-01: read, create, rename, unlink, list and directory sync remain anchored after parent-path substitution", async t => {
   if (process.platform !== "linux") {
@@ -130,6 +130,35 @@ test("PINNED-FS-04: opening through a pre-existing symlinked ancestor fails clos
     } finally {
       await pinned.close();
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("PINNED-FS-07: ancestor replacement between descriptor traversal steps fails closed", async t => {
+  if (process.platform !== "linux") {
+    t.skip("Linux /proc/self/fd is required for this adapter prototype");
+    return;
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), "re-pinned-fs-race-"));
+  const trusted = path.join(root, "trusted");
+  const displaced = path.join(root, "trusted-displaced");
+  const attacker = path.join(root, "attacker");
+  await mkdir(path.join(trusted, "archive"), { recursive: true });
+  await mkdir(path.join(attacker, "archive"), { recursive: true });
+  try {
+    await assert.rejects(
+      openTrustedDirectoryChain(path.join(trusted, "archive"), {
+        beforeComponentOpen: async ({ component }: { component: string }) => {
+          if (component !== "trusted") return;
+          await rename(trusted, displaced);
+          await symlink(attacker, trusted, "dir");
+        }
+      }),
+      /pinned_fs_symlink_or_non_directory_component/
+    );
+    await access(path.join(displaced, "archive"));
+    await access(path.join(attacker, "archive"));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
