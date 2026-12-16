@@ -57,7 +57,7 @@ export async function withSyntheticCommitLock(root,work,options={}){
     if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}
     await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())));
    }
-   if(acquired){await rm(staging);staged=false;await syncDir(root)}
+   if(acquired){await rm(staging);staged=false;await options.fault?.("afterLockStagingUnlink");await options.fault?.("beforeLockDirectorySync");await syncDir(root)}
   }catch(e){
    let cleanupError;
    if(acquired){
