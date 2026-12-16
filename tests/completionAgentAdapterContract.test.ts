@@ -590,8 +590,32 @@ test('canonical JSON matches independent erdtman/canonicalize 5.1.0 RFC 8785 ora
   ];
 
   for (const vector of vectors) {
-    const jsonValue = JSON.parse(JSON.stringify(vector)) as unknown;
+    const jsonValue = JSON.parse(JSON.stringify(vector) ?? 'null') as unknown;
     assert.equal(canonicalJson(jsonValue), canonicalizeOracle(jsonValue as object),
       `independent oracle mismatch for ${JSON.stringify(vector)}`);
+  }
+});
+
+
+test('canonical JSON matches independent RFC 8785 oracle across 10,000 finite IEEE-754 values', () => {
+  const view = new DataView(new ArrayBuffer(8));
+  let state = 0x9e3779b97f4a7c15n;
+  const values: number[] = [];
+  while (values.length < 10_000) {
+    state ^= state << 13n;
+    state ^= state >> 7n;
+    state ^= state << 17n;
+    state = BigInt.asUintN(64, state);
+    view.setBigUint64(0, state, false);
+    const value = view.getFloat64(0, false);
+    if (Number.isFinite(value)) values.push(value);
+  }
+  assert.equal(canonicalJson(values), canonicalizeOracle(values));
+});
+
+test('canonical JSON and independent RFC 8785 oracle both reject non-I-JSON values', () => {
+  for (const invalid of [NaN, Infinity, -Infinity, '\\ud800']) {
+    assert.throws(() => canonicalJson(invalid));
+    assert.throws(() => canonicalizeOracle(invalid));
   }
 });
