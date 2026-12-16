@@ -87,7 +87,7 @@ int __wrap_fsync(int fd) {
 }
 int __real_flock(int, int);
 int __wrap_flock(int fd, int operation) {
-  if (operation == LOCK_EX && inject(F_FLOCK_EX)) return -1;
+  if ((operation & LOCK_EX) != 0 && inject(F_FLOCK_EX)) return -1;
   if (operation == LOCK_UN && inject(F_FLOCK_UN)) return -1;
   return __real_flock(fd, operation);
 }
