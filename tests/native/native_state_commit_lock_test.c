@@ -176,8 +176,9 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
     pid_t inherited_child=fork();
     if(inherited_child<0)_exit(41);
     if(inherited_child==0) {
-      close(ready_pipe[0]);
-      close(probe_pipe[0]);
+      /* These pipe read ends were closed before lock acquisition. Their fd
+         numbers may have been reused by the lock descriptor; do not close
+         them again in the post-acquire child. */
       pid_t self=getpid();
       if(write(ready_pipe[1],&self,sizeof(self))!=(ssize_t)sizeof(self))_exit(42);
       char command=0;
