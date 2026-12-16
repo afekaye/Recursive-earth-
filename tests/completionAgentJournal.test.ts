@@ -301,8 +301,8 @@ test('partial snapshot write failure preserves the prior committed journal', asy
         if (property === 'writeSync') return (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number) => {
           if (fd === tempFd) {
             tempWrites += 1;
-            if (tempWrites === 2) return target.writeSync(fd, buffer, offset, Math.max(1, length - 1));
-            if (tempWrites > 2) throw Object.assign(new Error('injected partial-write failure'), { code: 'EIO' });
+            if (tempWrites === 1) return target.writeSync(fd, buffer, offset, Math.max(1, length - 1));
+            throw Object.assign(new Error('injected partial-write failure'), { code: 'EIO' });
           }
           return target.writeSync(fd, buffer, offset, length);
         };
