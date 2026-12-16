@@ -143,3 +143,19 @@ Exact-head GitHub Actions verification for `702b05c8805ed861fb016a0e989bb3772ba4
 - Full test output: 115 tests, 113 passed, 0 failed, 2 skipped.
 
 This evidence covers these two process-termination points on the CI host filesystem only. It does not establish power-loss durability, kernel-crash recovery, network-filesystem safety, or cleanup/reclamation of abandoned locks and orphan temporary files. Stale locks remain intentionally unreclaimed; Owner-reviewed recovery is still required. Additional failure injection for lock cleanup and read-back remains open.
+
+
+## Read-back and lock-release failure evidence — 2026-12-16
+
+The post-rename reconciliation path now converts read-back I/O/validation failures into an explicit `COMMIT_UNCERTAIN` result. The commit may already exist; callers must reopen and reconcile rather than assume rollback.
+
+Two injected tests passed:
+- Post-rename read-back I/O failure returns `COMMIT_UNCERTAIN`, releases the lock when cleanup is available, and a clean adapter instance confirms the renamed revision is readable.
+- Lock unlink failure returns `LOCK_RELEASE_FAILED` after the snapshot commit; the lock remains in place and the committed snapshot remains readable. The adapter does not silently remove or reclaim the lock.
+
+Exact-head verification for `0fcf74fef4933b17bd6034d398af79ef5ebf1bb9`:
+- Workflow `49889324452`: all four jobs succeeded.
+- Workflow `49889324290`: typecheck/build workflow succeeded.
+- Test output: 117 tests, 115 passed, 0 failed, 2 skipped.
+
+These injected cases validate application-level error reporting and readable snapshot outcomes on the CI filesystem. They do not establish hardware/power-loss behavior or a safe automated lock-recovery procedure.
