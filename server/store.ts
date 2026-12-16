@@ -2413,6 +2413,8 @@ export class RecursiveEarthStore {
           }
 
         if (dirty) {
+          let migrationBackupFailed = false;
+          let migrationBackupError: string | null = null;
           try {
             const preMig = createBackupBundle({
               state: preMigrationSnapshot,
@@ -2433,6 +2435,8 @@ export class RecursiveEarthStore {
               details: `Created pre-migration backup ${preMig.id} before startup backfill.`,
             });
           } catch (err) {
+            migrationBackupFailed = true;
+            migrationBackupError = err instanceof Error ? err.message : 'unknown error';
             this.pushAuditNoPersist(parsed, {
               actor_id: null,
               actor_email: parsed.owner_email || resolveValidOwnerEmail(),
@@ -2441,9 +2445,29 @@ export class RecursiveEarthStore {
               resource_type: 'backup',
               resource_id: 'pre_startup_migration',
               outcome: 'denied',
-              details: `Startup pre-migration backup failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+              details: `Startup pre-migration backup failed: ${migrationBackupError}`,
             });
           }
+
+          if (migrationBackupFailed) {
+            // Keep the migrated view available in memory, but do not commit it
+            // or allow subsequent writes without a durable pre-migration copy.
+            this.persistenceBlockedOnCorruption = true;
+            this.lastPersistError =
+              `Startup migration was not persisted because its required pre-migration backup failed: ${migrationBackupError || 'unknown error'}. Disk writes are blocked pending Owner review.`;
+            this.pushAuditNoPersist(parsed, {
+              actor_id: null,
+              actor_email: parsed.owner_email || resolveValidOwnerEmail(),
+              event_type: 'STARTUP_MIGRATION_BLOCKED',
+              severity: 'critical',
+              resource_type: 'persistence',
+              resource_id: 'pre_startup_migration',
+              outcome: 'denied',
+              details: this.lastPersistError,
+            });
+            return parsed;
+          }
+
           this.persistToDisk(parsed);
         } else if (!fs.existsSync(this.lastGoodFile)) {
           try {
