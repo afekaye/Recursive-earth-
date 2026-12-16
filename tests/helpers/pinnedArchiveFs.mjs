@@ -41,7 +41,7 @@ export async function openPinnedDirectory(directoryPath) {
   // Pin and validate every ancestor from the filesystem root. O_NOFOLLOW on
   // only the final component is insufficient when an earlier component is a
   // pre-existing symlink.
-  return openTrustedDirectoryChain(path.normalize(directoryPath));
+  return openTrustedDirectoryChain(directoryPath);
 }
 
 class PinnedDirectory {
