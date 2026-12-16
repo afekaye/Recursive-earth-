@@ -195,3 +195,14 @@ test("SIGKILL after atomic lock claim publication is recovered using durable own
   const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
  }finally{if(p)p.kill("SIGKILL");await f.close()}
 });
+
+test("exception after atomic lock publication releases only this process claim",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(withSyntheticCommitLock(f.root,async()=>undefined,{fault:(phase: string)=>{if(phase==="afterLockClaimPublished")throw Error("injected_after_lock_publication")}}),/injected_after_lock_publication/);
+  await assert.rejects(access(path.join(f.root,".state-commit.lock")),{code:"ENOENT"});
+  const committed=await commitSyntheticState(f.root,f.initial.digest,{count:13},{timeoutMs:500,pollMs:5});
+  assert.equal(committed.status,"committed");
+  const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+ }finally{await f.close()}
+});
