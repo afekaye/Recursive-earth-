@@ -701,3 +701,18 @@ test('raw JSON: raw-byte entry point rejects duplicate keys before JSON.parse', 
   assert.throws(() => validateRawJsonBytes(Buffer.from('{"role":"user","role":"owner"}'), 128),
     /Duplicate JSON object member name/);
 });
+
+
+test('raw JSON: aggregate member budget spans many tiny objects, not only one object', () => {
+  const manySmallObjects = '[' + Array.from({ length: 5_000 }, (_, index) => `{"k${index}":0}`).join(',') + ']';
+  assert.throws(() => assertNoDuplicateJsonMemberNames(manySmallObjects, {
+    maxMembers: 4_096,
+    maxTokens: 20_000,
+  }), /aggregate member budget/);
+});
+
+test('raw JSON: byte validation applies before scanning and accepts the exact configured byte cap', () => {
+  assert.equal(validateRawJsonBytes(Buffer.from('0'), 1), '0');
+  assert.throws(() => validateRawJsonBytes(Buffer.from('00'), 1), /byte limit/);
+  assert.throws(() => validateRawJsonBytes(Buffer.from([0xc3, 0x28]), 8), /Invalid UTF-8/);
+});
