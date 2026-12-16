@@ -2460,14 +2460,19 @@ export class RecursiveEarthStore {
       // Primary state file exists but is unreadable, truncated, or structurally corrupt.
       // Quarantine it and NEVER blindly overwrite disk with createInitialState().
       let quarantined: ReturnType<typeof quarantineCorruptFile> = null;
+      let quarantineFailure: string | null = null;
       try {
         quarantined = quarantineCorruptFile(
           this.dataFile,
           this.quarantineDir,
           parseFailureReason || 'Primary state file corruption detected during startup.'
         );
+        if (!quarantined) {
+          quarantineFailure = 'Corrupt primary state file disappeared before it could be quarantined.';
+        }
       } catch (qErr) {
-        this.lastPersistError = `Corruption quarantine failed: ${qErr instanceof Error ? qErr.message : 'unknown error'}`;
+        quarantineFailure = qErr instanceof Error ? qErr.message : 'Unable to quarantine corrupt primary state file.';
+        this.lastPersistError = `Corruption quarantine failed: ${quarantineFailure}`;
       }
 
       const recovered = recoverStateFromBackups<RecursiveEarthState>({
@@ -2480,6 +2485,36 @@ export class RecursiveEarthStore {
         const recState = recovered.recoveredState;
         const recoveryNow = new Date().toISOString();
         const ownerEmail = recState.owner_email || resolveValidOwnerEmail();
+
+        // A valid backup does not authorize replacing a corrupt primary until
+        // that primary has been preserved. Keep recovered data available in
+        // memory, but block all persistence if quarantine did not succeed.
+        if (!quarantined) {
+          this.persistenceBlockedOnCorruption = true;
+          this.lastPersistError =
+            `Recovered state from ${recovered.source}, but the corrupt primary could not be confirmed quarantined. Durable writes are blocked pending Owner inspection.`;
+          this.pushAuditNoPersist(recState, {
+            actor_id: null,
+            actor_email: ownerEmail,
+            event_type: 'STATE_RECOVERY_WRITE_BLOCKED',
+            severity: 'critical',
+            resource_type: 'persistence',
+            resource_id: path.basename(this.dataFile),
+            outcome: 'denied',
+            details: [
+              'Recovered state is available in memory only; the corrupt primary file was not overwritten.',
+              quarantineFailure ? `Quarantine failure: ${quarantineFailure}` : '',
+            ].filter(Boolean).join(' '),
+          });
+          this.lastRecoveryEvent = {
+            recovered_at: recoveryNow,
+            source: 'recovery_blocked_quarantine_failure',
+            backup_id: recovered.backupId,
+            quarantined_file: null,
+            details: this.lastPersistError,
+          };
+          return recState;
+        }
         if (quarantined) {
           this.pushAuditNoPersist(recState, {
             actor_id: null,
