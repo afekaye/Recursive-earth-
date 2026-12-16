@@ -1,7 +1,7 @@
 import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = '174eedc995bcfd8e9c8369571c75b6d16581905a';
+const PR230_HEAD = 'e8b9603a2d01170505ac830a168995c21a9e1a7c';
 
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
@@ -17,7 +17,14 @@ export const ProjectProgressView: React.FC = () => (
       <article className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <p className="text-xs text-slate-400">Canonically accepted cycles</p>
         <p className="mt-1 text-3xl font-semibold tabular-nums">162 <span className="text-lg text-slate-400">/ 500</span></p>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+        <div
+          className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800"
+          role="progressbar"
+          aria-label="Accepted verification cycles"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={32.4}
+        >
           <div className="h-full rounded-full bg-cyan-400" style={{ width: '32.4%' }} />
         </div>
         <p className="mt-2 text-xs text-slate-400">32.4% accepted · last accepted numbered cycle: 219. This is cycle acceptance, not total project completion.</p>
@@ -51,7 +58,7 @@ export const ProjectProgressView: React.FC = () => (
       </ul>
     </section>
 
-    <footer className="border-t border-slate-800 pt-3 text-[11px] leading-5 text-slate-500">
+    <footer className="border-t border-slate-800 pt-3 text-[11px] leading-5 text-slate-400">
       Snapshot owner: Recursive Earth Agent 1 continuation. Values above are explicitly timestamped and partially based on the latest supplied project checkpoint. Re-check linked repository records before making release, merge or production decisions.
     </footer>
   </main>
