@@ -66,6 +66,52 @@ export interface CompletionAgentTransactionalAdapter {
 }
 
 
+import { TextDecoder } from 'node:util';
+
+export interface RawJsonValidationLimits {
+  maxDepth?: number;
+  maxMembers?: number;
+  maxTokens?: number;
+}
+
+const DEFAULT_RAW_JSON_LIMITS: Required<RawJsonValidationLimits> = {
+  maxDepth: 256,
+  maxMembers: 250_000,
+  maxTokens: 1_000_000,
+};
+
+/**
+ * Decode raw UTF-8 bytes without replacement characters. A leading UTF-8 BOM
+ * is explicitly rejected (network JSON must not carry one).
+ */
+export function decodeStrictJsonUtf8(bytes: Uint8Array, maxBytes: number): string {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('JSON input must be raw bytes');
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new RangeError('Invalid JSON byte limit');
+  if (bytes.byteLength > maxBytes) throw new RangeError('JSON byte limit exceeded');
+  let decoded: string;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new SyntaxError('Invalid UTF-8 in JSON request body');
+  }
+  if (decoded.charCodeAt(0) === 0xfeff) throw new SyntaxError('UTF-8 BOM is not permitted in JSON request bodies');
+  return decoded;
+}
+
+/**
+ * Raw-byte entry point for the isolated parser prototype. The caller must pass
+ * the route-specific byte cap (10 MiB global JSON or 64 MiB backup preview).
+ */
+export function validateRawJsonBytes(
+  bytes: Uint8Array,
+  maxBytes: number,
+  limits?: RawJsonValidationLimits,
+): string {
+  const decoded = decodeStrictJsonUtf8(bytes, maxBytes);
+  assertNoDuplicateJsonMemberNames(decoded, limits);
+  return decoded;
+}
+
 /**
  * Validate raw JSON syntax and reject duplicate object member names before the
  * caller invokes JSON.parse. This is an isolated prototype helper: production
@@ -73,7 +119,7 @@ export interface CompletionAgentTransactionalAdapter {
  * the body. Duplicate detection compares decoded member names, so "a" and
  * "\\u0061" are treated as the same name.
  */
-export function assertNoDuplicateJsonMemberNames(jsonText: string): void {
+export function assertNoDuplicateJsonMemberNames(jsonText: string, limits?: RawJsonValidationLimits): void {
   if (typeof jsonText !== 'string') throw new TypeError('JSON input must be a string');
   let offset = 0;
   const fail = (message: string): never => {
