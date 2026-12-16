@@ -148,10 +148,40 @@ static void test_independent_process_serialization_and_kernel_release(const char
   close(dir);
 }
 
-int main(void) {
+
+static void test_directory_capability_is_close_on_exec(const char *root) {
+  int dir=open_root(root); assert(dir>=0);
+  re_state_lock *lock=NULL;
+  assert(re_state_lock_acquire(dir,1000,&lock)==0);
+  pid_t child=fork(); assert(child>=0);
+  if(child==0) {
+    execl("/proc/self/exe","native_state_commit_lock_test",
+          "--assert-no-root-fd",root,(char *)NULL);
+    _exit(127);
+  }
+  int status=0;
+  assert(waitpid(child,&status,0)==child);
+  assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+  assert(re_state_lock_release(lock)==0);
+  close(dir);
+}
+static int assert_no_inherited_root_fd(const char *root) {
+  struct stat expected, candidate;
+  if(stat(root,&expected)<0) return 2;
+  for(int fd=3;fd<4096;fd++) {
+    if(fstat(fd,&candidate)==0 && candidate.st_dev==expected.st_dev &&
+       candidate.st_ino==expected.st_ino) return 1;
+  }
+  return 0;
+}
+
+int main(int argc,char **argv) {
+  if(argc==3 && strcmp(argv[1],"--assert-no-root-fd")==0)
+    return assert_no_inherited_root_fd(argv[2]);
   char root[]="/tmp/re-state-lock-XXXXXX";
   assert(mkdtemp(root)!=NULL);
   test_generation_and_timeout(root);
+  test_directory_capability_is_close_on_exec(root);
   test_symlink_rejected(root);
   test_non_adjacent_valid_generation_slots_fail_closed(root);
   test_corrupt_generation_fails_closed(root);
