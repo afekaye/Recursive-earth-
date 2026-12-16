@@ -129,3 +129,17 @@ Tests now inject:
 - containing-directory fsync failure after rename.
 
 For pre-rename failures, tests require the previously committed journal bytes to remain unchanged, the lock to be released, and temporary files to be cleaned. For directory-fsync failure after rename, the test requires an explicit `COMMIT_UNCERTAIN` result and verifies that reopening finds the newly renamed, checksummed revision. These tests establish application-level behavior under the injected errors; they do not simulate power loss, storage-controller caches, kernel crashes, or all filesystem implementations.
+
+
+## Crash/restart test evidence — 2026-12-16
+
+Two independent child-process termination tests now exercise the commit boundary:
+- Termination after the temporary snapshot file has been written and fsynced, but before rename: a fresh adapter instance reads the previous committed task/event revision; the uncommitted temporary file and abandoned lock remain as evidence.
+- Termination immediately after the atomic rename: a fresh adapter instance reads the new task/event revision with a valid checksum; the temporary path is absent and the abandoned lock remains.
+
+Exact-head GitHub Actions verification for `702b05c8805ed861fb016a0e989bb3772ba452aa`:
+- Workflow `49888924762`: all four jobs succeeded.
+- Workflow `49888924777`: typecheck, focused server/registry validation, hardening regression tests, and production build succeeded.
+- Full test output: 115 tests, 113 passed, 0 failed, 2 skipped.
+
+This evidence covers these two process-termination points on the CI host filesystem only. It does not establish power-loss durability, kernel-crash recovery, network-filesystem safety, or cleanup/reclamation of abandoned locks and orphan temporary files. Stale locks remain intentionally unreclaimed; Owner-reviewed recovery is still required. Additional failure injection for lock cleanup and read-back remains open.
