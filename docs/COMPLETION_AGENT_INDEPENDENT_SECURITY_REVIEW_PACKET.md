@@ -158,3 +158,21 @@ Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
 ## 8. Packet update boundary
 
 This update corrects the prior refresh record, which was written while the production-build job for `a6d930c5bc03c819772e890f9bd62f60dd9e52e6` was still running. That workflow subsequently completed successfully. This packet update is documentation-only; it does not change the source/design review findings or authorize production integration. Re-read the PR head before beginning an independent review, because this documentation commit itself will advance the branch.
+
+
+## 9. Exact review target refresh — 2026-12-16 (Agent 1 continuation)
+
+The live PR #230 branch advanced beyond the prior packet target. The previous section's target `a6d930c5bc03c819772e890f9bd62f60dd9e52e6` is superseded.
+
+- Live PR #230 head observed before this packet-only update: `df301c35822b9aa444771248c626242e9db64055`.
+- Main baseline: `334de7caccfa906218dd23c9cd58f4ea2849d126`.
+- PR state at refresh: OPEN / DRAFT / UNMERGED.
+- Workflow `49917491154`: `typecheck-and-build` passed (1/1 job).
+- Workflow `49917491114`: all four jobs passed — Server and test TypeScript validation, Persistence and authorization tests, Canonical application and server TypeScript validation, and Production build.
+- GitHub review submissions at refresh: 0.
+- No independent reviewer identity, attributable report, approval, or completed security assessment is recorded.
+- This update changes this review packet only. It does not change implementation or tests and does not constitute independent review.
+
+The reviewer must fetch the PR's new live head after this documentation update and inspect that exact commit, rather than treating `df301c35822b9aa444771248c626242e9db64055` as the final review target. The review remains blocked on an independently selected and attributable reviewer. Do not grant repository access, disclose private project data, or contact a reviewer on the Owner's behalf without explicit Owner authorization.
+
+Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
