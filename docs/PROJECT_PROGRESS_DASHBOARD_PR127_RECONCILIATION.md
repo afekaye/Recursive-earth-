@@ -69,3 +69,27 @@ Changed paths in PR #127 (four files):
 - Its branch is 7 ahead / 75 behind current main and is divergent.
 - No rebase, force push, merge, close, file transplant or main-branch mutation has occurred.
 - This document records the safe next procedure; it does not claim the dashboard is reconciled or current.
+
+
+## 6. Fresh source reconciliation (2026-12-16)
+
+The following exact source observations were made after the original review:
+
+### Current main
+- `src/lib/desktopRegistry.ts` at blob `96c8d2988bbbd172346201cd196d5b638fa1c388` contains the existing `app:sector_catalogue` entry. Its keywords include medical, hospital, pharmaceutical, organic medicine and business intelligence. This is a discovery-catalogue entry, not evidence that every named domain has a completed operational application.
+- `src/components/desktop/DesktopEnvironment.tsx` at blob `f499883ee8755c40cd608a318b80f74680ae262a` imports and renders `SectorDiscoveryCatalogueView`, but contains no `ProjectProgressView`, `project_progress` app ID, or project-progress render branch.
+- Fetching `src/components/desktop/ProjectProgressView.tsx` from current main returned 404: the dashboard component from PR #127 is not present at that path on main.
+- Therefore, PR #127 is not already integrated in current main. The existing sector catalogue must be preserved during any future transplant.
+
+### PR #127 source
+- PR branch `feature/owner-project-progress-dashboard-2026-12-10` still has head `6e8b1b2b2629032c576c277fea4d83c2d1f58dbf`.
+- Its `ProjectProgressView.tsx` blob is `2ae06b008720ed80710c016288aa51d233c29c65`. It is a static evidence snapshot dated 10 Dec 2026, with hard-coded cycle, PR, CI, Supabase, main-commit and workstream values. Those values must be refreshed or explicitly labelled historical before reuse.
+- Its `desktopRegistry.ts` adds `app:project_progress` as category `owner` with `ownerOnly: true`.
+- Its `DesktopEnvironment.tsx` adds a direct render condition requiring `user.role === 'owner'` before rendering `ProjectProgressView`. Preserve both registry filtering and this render guard, while retaining server-side authorization for any future data endpoint.
+- The PR remains OPEN / DRAFT / UNMERGED and its compare to current main remains divergent: 7 ahead / 75 behind, merge base `b26e12c1ec15377759ac540bac60be9c15c77473`.
+
+### Decision
+- Do not transplant or merge the stale branch directly.
+- A replacement must be built from a new branch at exact current main, transplanting only the four reviewed files after checking their current versions and resolving the current render/registry integration deliberately.
+- The first replacement should remain a static, timestamped, read-only evidence view. Live ingestion requires a separately approved read-only API and must not be smuggled into this UI transplant.
+- No dashboard source file, PR #127 branch, main branch, or deployment was modified by this review.
