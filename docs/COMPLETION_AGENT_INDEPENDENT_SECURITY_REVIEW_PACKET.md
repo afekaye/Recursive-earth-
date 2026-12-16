@@ -122,3 +122,35 @@ Do not authorize production integration if any of the following remain:
 - No external independent reviewer has been identified or recorded in this packet.
 
 Review status: `NOT REVIEWED — REVIEWER REQUIRED`.
+
+
+## 7. Exact review target refresh — 2026-12-16
+
+The current PR #230 head has advanced. The reviewer must inspect this exact commit, not the earlier revision referenced elsewhere in this packet:
+
+- Exact PR head: `6a56092605f390698b3a914fd1282e48638b2782`
+- Main baseline: `334de7caccfa906218dd23c9cd58f4ea2849d126`
+- PR state: OPEN / DRAFT / UNMERGED.
+- Exact-head workflow `49917173195`: `typecheck-and-build` passed.
+- Exact-head workflow `49917173726`: persistence/authorization tests, server/test TypeScript validation and canonical application/server TypeScript validation passed; production build was still in progress when this packet was refreshed. Do not record this workflow as fully passed until its final result is confirmed.
+- GitHub PR review submissions at refresh: zero. No reviewer identity is recorded.
+
+Additional current review targets include:
+- `docs/COMPLETION_AGENT_BACKUP_RESOURCE_REVIEW.md`
+- `docs/COMPLETION_AGENT_PLATFORM_QUALIFICATION.md`
+- `docs/COMPLETION_AGENT_BACKUP_PATH_IDENTITY.md`
+- `docs/COMPLETION_AGENT_JOURNAL_COMPACTION.md`
+- `docs/COMPLETION_AGENT_APPROVAL_PERSISTENCE_DESIGN.md`
+- `server/backupManager.ts`, `server/completionAgent.ts`, `server/completionAgentJournal.ts`
+- `tests/backupManagerFaultInjection.test.ts` and the completion-agent journal/task test suite.
+
+The backup resource review is still a source-review record, not a live backup inventory. Parent-directory anchoring and immutable manifest generations remain unresolved. Linux, macOS and Windows remain NOT QUALIFIED by the platform matrix. A representative backup fixture and retained-backup size inventory have not been supplied or inspected.
+
+Reviewer instructions:
+1. Check out exact head `6a56092605f390698b3a914fd1282e48638b2782` and baseline `334de7caccfa906218dd23c9cd58f4ea2849d126`.
+2. Independently inspect the implementation and tests listed above, plus the current authentication and persistence paths.
+3. Re-run relevant tests or clearly identify any that cannot be reproduced.
+4. Return attributable findings, evidence, severity, exploitability, remediation, residual risks and release recommendation.
+5. Do not treat this packet, CI success, or the author's own review as independent approval.
+
+Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
