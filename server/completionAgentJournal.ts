@@ -310,7 +310,15 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       }
     }
 
-    const persisted = this.read();
+    let persisted: JournalEnvelope;
+    try {
+      persisted = this.read();
+    } catch (error) {
+      throw new CompletionJournalError(
+        `Snapshot was renamed, but post-rename read-back failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'COMMIT_UNCERTAIN'
+      );
+    }
     if (persisted.journal_revision !== next.journal_revision ||
         persisted.snapshot_sha256 !== next.snapshot_sha256) {
       throw new CompletionJournalError('Post-rename journal reconciliation did not match expected revision', 'COMMIT_UNCERTAIN');
