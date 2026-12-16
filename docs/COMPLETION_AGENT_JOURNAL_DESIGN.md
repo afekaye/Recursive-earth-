@@ -228,3 +228,21 @@ The current lock record contains a random ownership token, process ID, and creat
 - Post-recovery snapshot validation and fresh-writer qualification pass before the maintenance fence can be lifted.
 
 **Current decision:** retain the existing no-auto-reclaim behavior. Do not add stale-lock deletion, takeover, or recovery code until the lock identity/fencing design, platform qualification, authenticated Owner authorization, and failure-injection tests are independently reviewed.
+
+## Source-review addendum — combined recovery outcomes
+
+Reviewed directly against server/completionAgentJournal.ts at the same PR head. These are code-path observations requiring regression coverage; they are not claims of a reproduced production failure.
+
+1. **A commit-uncertain result does not retain the writer lock.** The write path can throw COMMIT_UNCERTAIN after rename when post-rename read-back fails, or after a readable read-back when directory fsync fails. The surrounding transact() then attempts normal lock release. A subsequent transaction may acquire the lock and proceed without a separately recorded reconciliation decision for the prior uncertain commit. Before enabling any worker or production adapter, add a durable uncertain-generation marker or equivalent recovery fence, and require a fresh exact snapshot/receipt reconciliation before another mutation.
+2. **A simultaneous operation failure and lock-release failure is not represented as two outcomes.** transact() preserves operationError when releaseLock() also throws. This keeps the primary failure visible, but can suppress the distinct LOCK_RELEASE_FAILED condition even though the lock may remain on disk. The caller then lacks a structured indication that both commit state and lock state require recovery. Preserve both errors in a typed aggregate/compound result, or attach the release failure as a separately machine-readable secondary outcome without replacing the primary failure.
+3. **The snapshot's previous_snapshot_sha256 is a predecessor reference, not a currently verifiable retained chain.** The adapter stores only the latest snapshot. validateEnvelope() checks the field's shape and null/non-null relationship, but cannot independently retrieve or verify the referenced predecessor. This is not a tamper-evident historical chain. The compaction/archive protocol must introduce independently retained, authenticated generation manifests rather than treating this pointer as proof of historical continuity.
+
+### Required additional recovery tests
+
+- JR-REC-01: inject post-rename read-back failure; assert COMMIT_UNCERTAIN, preserve the exact on-disk bytes, then assert a subsequent mutation is blocked until explicit reconciliation succeeds.
+- JR-REC-02: inject directory-fsync failure after successful read-back; assert the new generation is readable but marked uncertain, and no later writer commits until a recovery receipt resolves the uncertainty.
+- JR-REC-03: inject a primary operation failure and a lock-unlink failure in the same transaction; assert both the primary outcome and LOCK_RELEASE_FAILED are observable, and the retained lock prevents another writer.
+- JR-REC-04: construct a snapshot whose previous_snapshot_sha256 is a syntactically valid but unavailable digest; document that current format can only validate shape, and require a future retained-generation verifier to reject an unresolved predecessor before claiming chain continuity.
+- JR-REC-05: crash/restart at each uncertainty boundary; distinguish readable visibility from confirmed directory durability and never infer commit solely from successful JSON parsing.
+
+These tests are not yet implemented or run. The current adapter remains development/test-only. No production worker, route, store, database, or deployment changes are authorized by this addendum.
