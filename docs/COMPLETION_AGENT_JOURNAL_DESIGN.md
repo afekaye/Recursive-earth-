@@ -93,3 +93,18 @@ No production state, Supabase schema, deployment, permission, protected root, re
 - Fault-injection harness: not implemented.
 - Backup/restore integration: not implemented.
 - Production readiness: not established.
+
+
+## Development adapter implementation status (Agent 1)
+
+A file-backed development adapter now exists in `server/completionAgentJournal.ts`, with regression tests in `tests/completionAgentJournal.test.ts`. It uses a single checksummed JSON snapshot, a same-directory temporary file and rename, a separate exclusive-create lock file, task/event revision consistency checks, idempotency checks, and post-rename read-back.
+
+Important limitations:
+- The lock relies on exclusive file creation semantics of the host filesystem. It is not approved for network filesystems or unverified multi-host mounts.
+- A stale lock is never reclaimed automatically. An interrupted process may require Owner-reviewed manual recovery after confirming no writer remains.
+- Directory-fsync failure is surfaced as an uncertain commit even when read-back succeeds; retrying the same idempotency key is the reconciliation path.
+- The adapter is not connected to the existing backup/export/restore system, authenticated Owner endpoints, production routes, or a running worker.
+- The journal has bounded file/event limits but no compaction or archive implementation yet.
+- Owner approval fields are immutable through the worker-facing generic commit operation. A separate authenticated Owner operation is still required.
+
+The adapter is development/test infrastructure only until the supported filesystem matrix, crash/fault-injection coverage, backup/restore coordination, and independent review are complete.
