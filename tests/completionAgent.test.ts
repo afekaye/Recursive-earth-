@@ -31,6 +31,12 @@ const base: CompletionTask = {
 test('task invariant rejects lease/status disagreement and malformed digests', () => {
   assert.throws(() => assertCompletionTaskInvariant({ ...base, status: 'leased' }), /must carry one/);
   assert.throws(() => assertCompletionTaskInvariant({ ...base, payload_digest: 'bad' }), /SHA-256/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, status: 'unknown' as CompletionTask['status'] }), /status is invalid/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, status: 'succeeded' }), /durable checkpoint/);
+  assert.throws(() => assertCompletionTaskInvariant({
+    ...base,
+    checkpoint: { sequence: 0, state_digest: digest, created_at: base.created_at },
+  }), /Checkpoint sequence or digest/);
 });
 
 test('claim increments attempt and revision and issues a bounded lease', () => {
