@@ -77,7 +77,7 @@ test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock is released
             failReadOnce = false;
             throw Object.assign(new Error('injected post-rename read-back failure'), { code: 'EIO' });
           }
-          return target.readFileSync(filePath, options as BufferEncoding);
+          return Reflect.apply(target.readFileSync, target, [filePath, options]);
         };
         const value = Reflect.get(target, property, target);
         return typeof value === 'function' ? value.bind(target) : value;
