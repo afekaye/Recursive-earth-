@@ -515,3 +515,66 @@ test('journal adapter rejects lease renewal after expiry and overlong renewal wi
     f.cleanup();
   }
 });
+
+
+test('snapshot read stays on the opened descriptor when the pathname is replaced', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-read-descriptor'));
+    const displacedPath = `${f.journalPath}.displaced`;
+    let replaced = false;
+    const io = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (!replaced && String(filePath) === f.journalPath && flags === 'r') {
+            replaced = true;
+            target.renameSync(f.journalPath, displacedPath);
+            target.writeFileSync(f.journalPath, '{"replacement":"not-the-open-inode"}');
+          }
+          return fd;
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+
+    const reader = new FileCompletionAgentJournal(f.journalPath, io);
+    assert.deepEqual(await reader.getTask(base.task_id), base);
+    assert.equal(replaced, true);
+    assert.equal(fs.readFileSync(displacedPath, 'utf8').includes('"journal_revision":1'), true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('snapshot read enforces the byte limit if the opened file grows after fstat', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-read-growth'));
+    let grew = false;
+    const io = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'fstatSync') return (fd: number) => {
+          const stat = target.fstatSync(fd);
+          if (!grew) {
+            grew = true;
+            target.appendFileSync(f.journalPath, Buffer.alloc(32 * 1024 * 1024 + 1));
+          }
+          return stat;
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+
+    await assert.rejects(
+      new FileCompletionAgentJournal(f.journalPath, io).getTask(base.task_id),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'LIMIT'
+    );
+    assert.equal(grew, true);
+    assert.equal(fs.statSync(f.journalPath).size > 32 * 1024 * 1024, true);
+  } finally {
+    f.cleanup();
+  }
+});
