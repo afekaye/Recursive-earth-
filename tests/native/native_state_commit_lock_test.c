@@ -163,6 +163,7 @@ static void test_directory_capability_is_close_on_exec(const char *root) {
   assert(waitpid(child,&status,0)==child);
   assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
   assert(re_state_lock_release(lock)==0);
+  assert(unlinkat(dir,LOCK_NAME,0)==0);
   close(dir);
 }
 static int assert_no_inherited_root_fd(const char *root) {
