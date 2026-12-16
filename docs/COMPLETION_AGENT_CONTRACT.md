@@ -28,6 +28,18 @@ A future adapter implementing `CompletionAgentStore` must:
 
 The interface is not a claim that such an adapter exists. No durable backend has been selected or wired in this change. Before implementing one, inspect the current `server/store.ts` transaction and recovery semantics and prove atomic event/task persistence without bypassing its established backup and last-good guarantees.
 
+## Existing persistence review (main `334de7c`)
+
+The first source review of `server/store.ts` and `server/backupManager.ts` found an important integration constraint:
+
+- `atomicWriteFile` writes a temporary file, fsyncs it, renames it over one target, and attempts a directory fsync. This gives an atomic replacement for that individual path, subject to host filesystem guarantees.
+- `persistToDisk` serializes the state and calls `atomicWriteFile(dataFile, serialized)`, then calls `atomicWriteFile(lastGoodFile, serialized)` as a separate operation.
+- Those two file replacements are not one atomic transaction. If the primary write succeeds and the .last-good write fails, the method records `lastPersistError`; it does not itself restore the previous primary bytes. Some callers perform their own in-memory rollback, but that is not a universal transaction guarantee for all persistence callsites.
+- The existing offline reconciliation path demonstrates explicit snapshot/rollback around a persistence error. The encrypted restore path has a separate staged four-phase rollback protocol; it must not be bypassed.
+
+**Adapter gate:** Do not add completion-agent task/event arrays to the existing monolithic state and assume `persistToDisk` makes the task plus event durable atomically. Before adapter implementation, select and test one transaction strategy: either a single authoritative task/event journal file committed by one atomic replacement with a recoverable snapshot protocol, or a reviewed write-ahead journal with replay and crash-consistency tests. Any strategy must define fsync/rename failure handling, process termination at each boundary, concurrent claims, idempotency uniqueness, corruption recovery, backup/restore interaction, and migration/rollback. No production persistence path is changed by this review.
+
+
 ## Execution and authority boundaries
 
 - No scheduled or continuous worker is started by this change.
