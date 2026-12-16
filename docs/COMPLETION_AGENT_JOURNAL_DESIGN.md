@@ -190,3 +190,41 @@ This is deliberately **inspection, not cleanup**. A missing lock does not prove 
 The regression test verifies exact-name matching, age filtering, evidence preservation, and lock-based suppression. Full CI on the exact current PR head is required before treating this change as validated.
 
 Implementation note: an intermediate branch revision contained a malformed source edit and failed CI. That revision is superseded by the clean rebuild of `server/completionAgentJournal.ts` at commit `4011b8ea8236687b097cc24ef3bc60dd80b08e59`. The earlier failed results are not accepted as verification of the corrected implementation; rerun the full workflows against the current PR head before treating this feature as validated.
+## Owner-reviewed stale-lock recovery protocol — design only
+
+**Status: not implemented; no lock has been reclaimed.** The existing adapter deliberately treats any existing lock as busy. A lock's age, PID, or the absence of a process with that PID is not sufficient evidence that it is stale: PIDs can be reused, process namespaces differ, hosts can be remote, and a writer may be starting or paused.
+
+### Current evidence limitation
+
+The current lock record contains a random ownership token, process ID, and creation timestamp. It does not contain a verified host identity, boot identity, process start identity, or fencing generation. Consequently, the record alone cannot establish whether the writer is still alive or whether a PID refers to the original process. No automated stale determination or lock reclamation is safe with this record and the currently supported assumptions.
+
+### Mandatory gates before any recovery action
+
+1. **Stop and fence writers.** The Owner/operator must place the journal's owning service into a documented maintenance state, stop every process that could write this journal, and prevent new workers from starting. A simple “PID not found” check is not a fence.
+2. **Establish scope.** Confirm the exact canonical journal path, local host, filesystem/mount identity, and that no second host, container, namespace, scheduled job, or manually launched process can access it. If this cannot be established, stop; preserve the lock and escalate.
+3. **Capture evidence before intervention.** Preserve byte-for-byte copies of the lock, authoritative snapshot, and all matching temporary files in a separate restricted evidence location. Record SHA-256 digests, sizes, timestamps, filesystem identity, operator, UTC capture time, and the observed service/process state. Do not edit or rename the originals during evidence capture.
+4. **Validate the authoritative snapshot.** Open it read-only through the normal checksum/schema validator. Record its journal revision, snapshot digest, and task/event consistency. If validation fails or the snapshot is missing/ambiguous, do not recover the lock or seed a new journal; retain all evidence for Owner-directed recovery.
+5. **Resolve ownership.** Compare the lock token with the captured evidence and the service's process records/logs. Because the present lock format lacks host/boot/process-start identity, these records can support a human investigation but cannot independently prove staleness. If any writer might still hold the lock, stop.
+6. **Require explicit Owner authorization.** Authorization must identify the exact journal path, exact lock digest/token fingerprint, proposed action, evidence bundle digest, operator, and a one-time approval reference. Approval must be recorded outside the worker-controlled journal before any lock operation. No worker, retry loop, health check, or generic journal mutation may authorize recovery.
+7. **Perform a separately reviewed recovery.** Recovery must be a dedicated maintenance operation, not a side effect of acquireLock(), inspectOrphanTempFiles(), task retry, or journal open. It must re-check the maintenance fence and exact lock bytes immediately before acting, preserve the original lock as evidence, and use a non-overwriting quarantine destination. If the re-check differs, abort without mutation.
+8. **Reopen and reconcile.** After an authorized recovery, reopen the unchanged authoritative snapshot, validate checksum/revision/events, record the recovery outcome and evidence digests, then release maintenance only after a fresh writer can acquire a new lock and complete a harmless, isolated qualification test. Any ambiguity leaves the system fenced.
+
+### Design requirements for a future implementation
+
+- Prefer a supported OS-level lock/fencing primitive with documented semantics over PID/age heuristics. If file locks remain necessary, qualify each OS/filesystem combination and test process crash, host restart, lock release, and simultaneous recovery.
+- Extend future lock metadata with a random token plus host identity, boot identity, process start identity, creation time, format version, and a monotonic fencing generation. Metadata is diagnostic, not a substitute for an OS-enforced fence.
+- Recovery must be opt-in, Owner-authenticated, one-shot, auditable, path-confined, race-resistant, and fail-closed. No age-based automatic deletion or stale-lock takeover.
+- The recovery event/evidence record must be append-only and must not be written only into the potentially locked journal being recovered.
+- A failed or interrupted recovery must preserve both original and quarantined evidence and leave writers fenced.
+- No network/multi-host filesystem support is implied. Until a concrete platform matrix and independent recovery tests exist, this adapter remains local-development/test-only.
+
+### Acceptance tests required before implementation approval
+
+- Active writer, paused writer, PID reuse, wrong-host record, changed boot identity, inaccessible process namespace, and maintenance-fence loss all refuse recovery.
+- Two simultaneous recovery operators: at most one can proceed; the other receives a conflict without altering evidence.
+- Lock bytes change between review and execution: recovery aborts.
+- Evidence capture failure, digest mismatch, snapshot corruption, quarantine collision, rename/fsync failure, and process termination at each recovery boundary all fail closed and preserve original bytes.
+- Successful recovery requires explicit Owner approval bound to the exact evidence digest and exact lock identity; approval cannot be replayed for another path or lock.
+- Post-recovery snapshot validation and fresh-writer qualification pass before the maintenance fence can be lifted.
+
+**Current decision:** retain the existing no-auto-reclaim behavior. Do not add stale-lock deletion, takeover, or recovery code until the lock identity/fencing design, platform qualification, authenticated Owner authorization, and failure-injection tests are independently reviewed.
