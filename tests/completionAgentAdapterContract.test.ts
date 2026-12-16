@@ -614,7 +614,7 @@ test('canonical JSON matches independent RFC 8785 oracle across 10,000 finite IE
 });
 
 test('canonical JSON and independent RFC 8785 oracle both reject non-I-JSON values', () => {
-  for (const invalid of [NaN, Infinity, -Infinity, '\\ud800']) {
+  for (const invalid of [NaN, Infinity, -Infinity, '\ud800']) {
     assert.throws(() => canonicalJson(invalid));
     assert.throws(() => canonicalizeOracle(invalid));
   }
