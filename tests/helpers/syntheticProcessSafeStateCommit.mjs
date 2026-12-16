@@ -77,6 +77,7 @@ export async function commitSyntheticState(root,expectedDigest,state,options={})
  return withSyntheticCommitLock(root,async()=>{
   await recoverJournal(root,options.fault);const current=await readCurrent(root);
   if(current.value.digest!==expectedDigest)return{status:"conflict",current:current.value};
+  if(current.value.generation>=Number.MAX_SAFE_INTEGER)throw Error("synthetic_generation_overflow_fail_closed");
   const next=encode(current.value.generation+1,state),oldLast=await readFile(path.join(root,names.last));const oldLastValue=decode(oldLast);if(oldLastValue.digest!==current.value.digest||hash(oldLast)!==hash(current.bytes))throw Error("synthetic_primary_last_good_diverged_fail_closed");
   const j={version:1,oldPrimary:current.bytes.toString("base64"),oldLast:oldLast.toString("base64"),next:next.toString("base64"),oldHash:hash(current.bytes),oldLastHash:hash(oldLast),nextHash:hash(next)};
   const jp=path.join(root,names.journal),tmp=jp+"."+randomUUID()+".tmp";await writeNew(tmp,Buffer.from(JSON.stringify(j)));await rename(tmp,jp);await syncDir(root);
