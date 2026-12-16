@@ -1473,25 +1473,160 @@ interface AuditArchiveChunkPayload {
   entries: AuditLogEntry[];
 }
 
+const MAX_AUDIT_ARCHIVE_INDEX_BYTES = 16 * 1024 * 1024;
+const MAX_AUDIT_ARCHIVE_CHUNK_BYTES = 32 * 1024 * 1024;
+const MAX_AUDIT_ARCHIVE_CHUNKS_FOR_DEDUP = 5000;
+
+function readAuditArchiveFileNoFollow(
+  archiveDir: string,
+  filename: string,
+  maxBytes: number
+): Buffer {
+  if (!filename || filename !== path.basename(filename) || filename.includes('\\\\') || filename.includes('..')) {
+    throw new Error('Rejected unsafe audit archive filename.');
+  }
+  const realDir = fs.realpathSync(archiveDir);
+  const target = path.resolve(realDir, filename);
+  const relative = path.relative(realDir, target);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Audit archive file escaped its archive directory.');
+  }
+  const before = fs.lstatSync(target);
+  if (!before.isFile() || before.isSymbolicLink()) {
+    throw new Error('Audit archive entry is not a regular non-symlink file.');
+  }
+  if (before.size > maxBytes) throw new Error('Audit archive file exceeds the configured read-size limit.');
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const fd = fs.openSync(target, fs.constants.O_RDONLY | noFollow);
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error('Audit archive file changed while it was being opened.');
+    }
+    if (opened.size > maxBytes) throw new Error('Audit archive file exceeds the configured read-size limit.');
+    const content = fs.readFileSync(fd);
+    if (content.length > maxBytes) throw new Error('Audit archive file grew beyond the configured read-size limit.');
+    return content;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function validateAuditArchiveChunkMeta(value: unknown): AuditArchiveChunkMeta {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Audit archive chunk metadata is not an object.');
+  }
+  const meta = value as Partial<AuditArchiveChunkMeta>;
+  if (
+    typeof meta.chunk_id !== 'string' ||
+    !/^audit_chunk_[A-Za-z0-9_-]{1,128}$/.test(meta.chunk_id) ||
+    meta.filename !== `${meta.chunk_id}.json` ||
+    typeof meta.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(meta.created_at)) ||
+    !Number.isSafeInteger(meta.entry_count) ||
+    (meta.entry_count ?? -1) < 0 ||
+    typeof meta.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(meta.sha256) ||
+    typeof meta.oldest_created_at !== 'string' ||
+    !Number.isFinite(Date.parse(meta.oldest_created_at)) ||
+    typeof meta.newest_created_at !== 'string' ||
+    !Number.isFinite(Date.parse(meta.newest_created_at))
+  ) {
+    throw new Error('Audit archive chunk metadata failed strict schema validation.');
+  }
+  return meta as AuditArchiveChunkMeta;
+}
+
+function readVerifiedAuditArchiveChunk(
+  auditArchiveDir: string,
+  rawMeta: unknown
+): AuditLogEntry[] {
+  const meta = validateAuditArchiveChunkMeta(rawMeta);
+  const raw = readAuditArchiveFileNoFollow(auditArchiveDir, meta.filename, MAX_AUDIT_ARCHIVE_CHUNK_BYTES);
+  if (sha256Hex(raw) !== meta.sha256) {
+    throw new Error(`SHA-256 verification failed for audit archive chunk ${meta.filename}.`);
+  }
+  const parsed = JSON.parse(raw.toString('utf-8')) as Partial<AuditArchiveChunkPayload>;
+  if (
+    !parsed ||
+    parsed.chunk_id !== meta.chunk_id ||
+    parsed.created_at !== meta.created_at ||
+    parsed.entry_count !== meta.entry_count ||
+    !Array.isArray(parsed.entries) ||
+    parsed.entries.length !== meta.entry_count ||
+    !parsed.entries.every((entry) =>
+      Boolean(
+        entry &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        typeof (entry as AuditLogEntry).id === 'string' &&
+        (entry as AuditLogEntry).id.length > 0 &&
+        typeof (entry as AuditLogEntry).created_at === 'string' &&
+        (entry as AuditLogEntry).created_at.length > 0
+      )
+    )
+  ) {
+    throw new Error(`Audit archive chunk ${meta.filename} failed payload identity or count validation.`);
+  }
+  const timestamps = (parsed.entries as AuditLogEntry[])
+    .map((entry) => entry.created_at)
+    .filter((timestamp) => typeof timestamp === 'string' && timestamp.length > 0)
+    .sort();
+  if (
+    (timestamps[0] || meta.created_at) !== meta.oldest_created_at ||
+    (timestamps[timestamps.length - 1] || meta.created_at) !== meta.newest_created_at
+  ) {
+    throw new Error(`Audit archive chunk ${meta.filename} timestamp bounds do not match its manifest.`);
+  }
+  return parsed.entries as AuditLogEntry[];
+}
+
 function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
   if (!fs.existsSync(indexPath)) return null;
-  const raw = fs.readFileSync(indexPath, 'utf-8');
-  const parsed = JSON.parse(raw) as Partial<AuditArchiveIndex>;
+  const raw = readAuditArchiveFileNoFollow(
+    path.dirname(indexPath),
+    path.basename(indexPath),
+    MAX_AUDIT_ARCHIVE_INDEX_BYTES
+  );
+  const parsed = JSON.parse(raw.toString('utf-8')) as Partial<AuditArchiveIndex>;
   if (
     !parsed ||
     parsed.format !== AUDIT_ARCHIVE_FORMAT ||
+    typeof parsed.updated_at !== 'string' ||
+    !Number.isFinite(Date.parse(parsed.updated_at)) ||
+    !Number.isSafeInteger(parsed.total_archived_entries) ||
+    (parsed.total_archived_entries ?? -1) < 0 ||
     !Array.isArray(parsed.chunks)
   ) {
-    throw new Error('Audit archive index failed structural validation.');
+    throw new Error('Audit archive index failed strict structural validation.');
+  }
+  const chunks: AuditArchiveChunkMeta[] = [];
+  const chunkIds = new Set<string>();
+  const filenames = new Set<string>();
+  let calculatedTotal = 0;
+  for (const rawMeta of parsed.chunks) {
+    const meta = validateAuditArchiveChunkMeta(rawMeta);
+    if (chunkIds.has(meta.chunk_id) || filenames.has(meta.filename)) {
+      throw new Error('Audit archive index contains duplicate chunk identifiers or filenames.');
+    }
+    chunkIds.add(meta.chunk_id);
+    filenames.add(meta.filename);
+    calculatedTotal += meta.entry_count;
+    if (!Number.isSafeInteger(calculatedTotal)) {
+      throw new Error('Audit archive index entry total exceeds the safe integer range.');
+    }
+    chunks.push(meta);
+  }
+  if (calculatedTotal !== parsed.total_archived_entries) {
+    throw new Error('Audit archive index total does not match the sum of its chunk entry counts.');
   }
   return {
     format: AUDIT_ARCHIVE_FORMAT,
-    updated_at: String(parsed.updated_at || new Date().toISOString()),
-    total_archived_entries: Number(parsed.total_archived_entries || 0),
-    chunks: parsed.chunks,
+    updated_at: parsed.updated_at,
+    total_archived_entries: parsed.total_archived_entries,
+    chunks,
   };
 }
-
 export function archiveOverflowAuditEntries(
   auditArchiveDir: string,
   overflowEntries: AuditLogEntry[]
@@ -1511,34 +1646,56 @@ export function archiveOverflowAuditEntries(
     };
   }
 
+  let lockFd: number | null = null;
+  let lockStat: fs.Stats | null = null;
+  const lockPath = path.join(auditArchiveDir, '.audit-index.lock');
+  const lockOwner = JSON.stringify({
+    pid: process.pid,
+    started_at: new Date().toISOString(),
+    token: crypto.randomUUID(),
+  });
   try {
     fs.mkdirSync(auditArchiveDir, { recursive: true });
+    try {
+      lockFd = fs.openSync(lockPath, 'wx', 0o600);
+      lockStat = fs.fstatSync(lockFd);
+      fs.writeFileSync(lockFd, lockOwner);
+    } catch (lockError) {
+      if ((lockError as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        throw new Error('Another audit archive writer holds the index lock; this batch was not archived and active audit entries must be retained for retry.');
+      }
+      throw lockError;
+    }
     const indexPath = path.join(auditArchiveDir, 'audit-index.json');
     const existingIndex = readAuditArchiveIndex(indexPath);
     const chunks = existingIndex ? [...existingIndex.chunks] : [];
 
-    // Deduplicate against recent existing chunks and within the overflow batch
-    const knownIds = new Set<string>();
-    for (const meta of chunks.slice(-25)) {
-      const safeName = path.basename(meta.filename);
-      const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || !fs.existsSync(chunkPath)) continue;
-      try {
-        const parsedChunk = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as Partial<AuditArchiveChunkPayload>;
-        if (Array.isArray(parsedChunk.entries)) {
-          for (const e of parsedChunk.entries) {
-            if (e && typeof e.id === 'string') knownIds.add(e.id);
-          }
-        }
-      } catch {
-        // Ignore non-recent read errors during deduplication hint pass
+    // Deduplicate against every indexed chunk, not only a recent window. Scan
+    // one verified chunk at a time and retain only incoming/matched IDs in memory.
+    // If any chunk cannot be verified, fail closed so active audit entries remain.
+    if (chunks.length > MAX_AUDIT_ARCHIVE_CHUNKS_FOR_DEDUP) {
+      throw new Error(
+        `Audit archive has ${chunks.length} chunks; archive-wide deduplication is paused above the ${MAX_AUDIT_ARCHIVE_CHUNKS_FOR_DEDUP}-chunk work limit.`
+      );
+    }
+    const incomingIds = new Set(
+      overflowEntries
+        .filter((entry) => entry && typeof entry.id === 'string' && entry.id.length > 0)
+        .map((entry) => entry.id)
+    );
+    const archivedIds = new Set<string>();
+    for (const meta of chunks) {
+      const archivedEntries = readVerifiedAuditArchiveChunk(auditArchiveDir, meta);
+      for (const archived of archivedEntries) {
+        if (incomingIds.has(archived.id)) archivedIds.add(archived.id);
       }
     }
 
     const dedupedBatch: AuditLogEntry[] = [];
+    const batchIds = new Set<string>();
     for (const entry of overflowEntries) {
-      if (!entry || typeof entry.id !== 'string' || knownIds.has(entry.id)) continue;
-      knownIds.add(entry.id);
+      if (!entry || typeof entry.id !== 'string' || !entry.id || archivedIds.has(entry.id) || batchIds.has(entry.id)) continue;
+      batchIds.add(entry.id);
       dedupedBatch.push(entry);
     }
 
@@ -1619,6 +1776,28 @@ export function archiveOverflowAuditEntries(
       totalArchivedCount: 0,
       error: msg,
     };
+  } finally {
+    if (lockFd !== null) {
+      try {
+        fs.closeSync(lockFd);
+      } catch {
+        // Best-effort close; lock cleanup still checks inode identity.
+      }
+      try {
+        const current = fs.lstatSync(lockPath);
+        if (
+          lockStat &&
+          current.isFile() &&
+          !current.isSymbolicLink() &&
+          current.dev === lockStat.dev &&
+          current.ino === lockStat.ino
+        ) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch {
+        // Preserve an uncertain lock rather than deleting a replacement lock.
+      }
+    }
   }
 }
 
@@ -1680,23 +1859,14 @@ export function readArchivedAuditEntries(
     const newestFirstChunks = [...idx.chunks].reverse();
     for (const meta of newestFirstChunks) {
       if (entries.length >= limit) break;
-      const safeName = path.basename(meta.filename);
-      const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || !fs.existsSync(chunkPath)) {
-        errors.push(`Missing audit archive chunk ${meta.filename}.`);
-        continue;
-      }
-      const actualSha = hashFileSha256Sync(chunkPath);
-      if (actualSha !== meta.sha256) {
-        errors.push(`SHA-256 verification failed for audit archive chunk ${meta.filename}.`);
-        continue;
-      }
-      const payload = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as AuditArchiveChunkPayload;
-      if (Array.isArray(payload.entries)) {
-        for (const item of payload.entries) {
+      try {
+        const verifiedEntries = readVerifiedAuditArchiveChunk(auditArchiveDir, meta);
+        for (const item of verifiedEntries) {
           entries.push(item);
           if (entries.length >= limit) break;
         }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Unable to verify audit archive chunk ${meta.filename}.`);
       }
     }
   } catch (err) {
