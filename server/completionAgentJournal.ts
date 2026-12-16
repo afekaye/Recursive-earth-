@@ -516,13 +516,21 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       const sameCheckpoint = canonical(nextTask.checkpoint) === canonical(existing.checkpoint);
       const sameLease = (a: CompletionTask['lease'], b: CompletionTask['lease']) =>
         canonical(a) === canonical(b);
+      const leaseWithinBounds = (lease: CompletionTask['lease'], at: string): boolean => {
+        if (!lease) return false;
+        const acquired = Date.parse(lease.acquired_at);
+        const expires = Date.parse(lease.expires_at);
+        const operationTime = Date.parse(at);
+        return Number.isFinite(acquired) && Number.isFinite(expires) && Number.isFinite(operationTime) &&
+          expires > operationTime && expires - operationTime <= 15 * 60 * 1000;
+      };
       switch (event.event_type) {
         case 'leased': {
           const reclaimingExpiredLease = existing.status === 'leased' && existing.lease !== null &&
             Date.parse(existing.lease.expires_at) <= Date.parse(nextTask.updated_at);
           if (!(existing.status === 'queued' || reclaimingExpiredLease) ||
               nextTask.status !== 'leased' || nextTask.attempt !== existing.attempt + 1 ||
-              !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at || !sameCheckpoint) {
+              !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at ||\n              !leaseWithinBounds(nextTask.lease, nextTask.updated_at) || !sameCheckpoint) {
             throw new CompletionJournalError('Lease claim violates task transition invariants', 'INVALID');
           }
           break;
@@ -550,7 +558,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         case 'succeeded':
         case 'failed':
           if (existing.status !== 'leased' || nextTask.attempt !== existing.attempt ||
-              nextTask.lease !== null || !sameCheckpoint) {
+              nextTask.lease !== null || !existing.lease ||\n              Date.parse(nextTask.updated_at) >= Date.parse(existing.lease.expires_at) || !sameCheckpoint) {
             throw new CompletionJournalError('Terminal transition violates task lifecycle invariants', 'INVALID');
           }
           break;
