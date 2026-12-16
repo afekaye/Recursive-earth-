@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {spawn, type ChildProcess} from "node:child_process";
 import {access,mkdtemp,rm,readFile,writeFile} from "node:fs/promises";
 import os from "node:os";
@@ -21,3 +22,52 @@ test("corrupt journal fails closed without deleting recovery evidence",async()=>
 test("journal writer enforces the same two-megabyte recovery bound",async()=>{const f=await fixture();try{const huge={data:"x".repeat(2*1024*1024)};await assert.rejects(commitSyntheticState(f.root,f.initial.digest,huge),/writer_size_limit/);assert.equal((await inspectSyntheticPair(f.root)).journalPresent,false);assert.equal((await loadSyntheticState(f.root)).generation,0)}finally{await f.close()}});
 
 test("descriptor-bound native capability rejects lock pathname substitution",async()=>{const f=await fixture();try{await assert.rejects(withSyntheticCommitLock(f.root,async(_g:number,assertHeld:()=>Promise<void>)=>{const lockPath=path.join(f.root,".state-commit.lock");await rm(lockPath);await writeFile(lockPath,"replacement",{flag:"wx",mode:0o600});await assertHeld()}),/native_stable_lock_(validation_failed|release_failed)/);assert.equal((await inspectSyntheticPair(f.root)).lockPresent,true)}finally{await f.close()}});
+
+
+test("journal writer accepts the largest encodable image and rejects the next byte at the exact 2 MiB boundary",async()=>{
+ const f=await fixture();
+ const limit=2*1024*1024;
+ const hash=(bytes:Buffer)=>createHash("sha256").update(bytes).digest("hex");
+ const oldBytes=await readFile(path.join(f.root,"state.json"));
+ const encodedJournalLength=(payloadLength:number)=>{
+  const state={payload:"x".repeat(payloadLength)};
+  const stateCore={version:1,generation:1,state};
+  const stateCoreBytes=Buffer.from(JSON.stringify(stateCore));
+  const nextBytes=Buffer.from(JSON.stringify({...stateCore,digest:hash(stateCoreBytes)}));
+  const journalCore={version:2,phase:"PREPARED",oldImage:oldBytes.toString("base64"),nextImage:nextBytes.toString("base64"),oldHash:hash(oldBytes),nextHash:hash(nextBytes)};
+  const body=JSON.stringify(journalCore);
+  return Buffer.byteLength(JSON.stringify({...journalCore,recordDigest:hash(Buffer.from(body))}));
+ };
+ try{
+  let low=0,high=3*1024*1024;
+  while(low<high){
+   const mid=Math.ceil((low+high)/2);
+   if(encodedJournalLength(mid)<=limit)low=mid;else high=mid-1;
+  }
+  const largestPayload=low;
+  const exactSize=encodedJournalLength(largestPayload);
+  const nextSize=encodedJournalLength(largestPayload+1);
+  assert.ok(exactSize<=limit,"largest payload must fit the encoded journal limit");
+  assert.ok(nextSize>limit,"one additional payload byte must exceed the encoded journal limit");
+  assert.equal(largestPayload+1>0,true);
+
+  let observedSize=-1;
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{payload:"x".repeat(largestPayload)},{fault:async phase=>{
+   if(phase==="afterPreparedJournalSync"){
+    observedSize=(await readFile(path.join(f.root,".state-commit.journal"))).length;
+    throw Error("boundary_capture");
+   }
+  }}),/boundary_capture/);
+  assert.equal(observedSize,exactSize,"published PREPARED journal must match independently computed encoded size");
+  assert.equal(observedSize<=limit,true);
+  const rolledBack=await recoverSyntheticState(f.root);
+  assert.equal(rolledBack.generation,0);
+  assert.equal((await inspectSyntheticPair(f.root)).journalPresent,false);
+
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{payload:"x".repeat(largestPayload+1)}),/synthetic_journal_writer_size_limit_exceeded_fail_closed/);
+  const pair=await inspectSyntheticPair(f.root);
+  assert.equal(pair.journalPresent,false,"over-limit journal must not be published");
+  assert.equal(pair.primary.digest,pair.lastGood.digest);
+  assert.equal((await loadSyntheticState(f.root)).generation,0);
+ }finally{await f.close()}
+});
