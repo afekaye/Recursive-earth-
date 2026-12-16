@@ -18,6 +18,27 @@
 static void pause_ms(long ms) { struct timespec t={.tv_sec=ms/1000,.tv_nsec=(ms%1000)*1000000L}; while(nanosleep(&t,&t)<0&&errno==EINTR){} }
 static int open_root(const char *path) { return open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW); }
 
+static uint32_t fixture_crc32(const unsigned char *p, size_t n) {
+  uint32_t crc=0xffffffffU;
+  for(size_t i=0;i<n;i++) {
+    crc^=p[i];
+    for(unsigned bit=0;bit<8;bit++)
+      crc=(crc>>1)^(0xedb88320U&(uint32_t)-(int32_t)(crc&1U));
+  }
+  return ~crc;
+}
+static void fixture_put_u64(unsigned char *p,uint64_t value) {
+  for(int i=7;i>=0;i--){p[i]=(unsigned char)(value&0xffU);value>>=8;}
+}
+static void fixture_put_u32(unsigned char *p,uint32_t value) {
+  p[0]=(unsigned char)(value>>24);p[1]=(unsigned char)(value>>16);
+  p[2]=(unsigned char)(value>>8);p[3]=(unsigned char)value;
+}
+static void fixture_slot(unsigned char *slot,uint64_t generation) {
+  memcpy(slot,"RELG",4);fixture_put_u64(slot+4,generation);
+  fixture_put_u32(slot+12,fixture_crc32(slot,12));
+}
+
 static void test_generation_and_timeout(const char *root) {
   int dir=open_root(root); assert(dir>=0);
   re_state_lock *a=NULL,*b=NULL; uint64_t generation=0;
@@ -38,6 +59,18 @@ static void test_symlink_rejected(const char *root) {
   re_state_lock *lock=NULL;
   int rc=re_state_lock_acquire(dir,50,&lock);
   assert((rc==ELOOP || rc==EMLINK) && lock==NULL);
+  assert(unlinkat(dir,LOCK_NAME,0)==0);
+  close(dir);
+}
+
+static void test_non_adjacent_valid_generation_slots_fail_closed(const char *root) {
+  int dir=open_root(root); assert(dir>=0);
+  int fd=openat(dir,LOCK_NAME,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC,0600); assert(fd>=0);
+  unsigned char slots[32];fixture_slot(slots,3);fixture_slot(slots+16,9);
+  ssize_t written=write(fd,slots,sizeof(slots));assert(written==(ssize_t)sizeof(slots));
+  assert(fsync(fd)==0);assert(close(fd)==0);
+  re_state_lock *lock=NULL;
+  assert(re_state_lock_acquire(dir,100,&lock)==EBADMSG && lock==NULL);
   assert(unlinkat(dir,LOCK_NAME,0)==0);
   close(dir);
 }
@@ -120,6 +153,7 @@ int main(void) {
   assert(mkdtemp(root)!=NULL);
   test_generation_and_timeout(root);
   test_symlink_rejected(root);
+  test_non_adjacent_valid_generation_slots_fail_closed(root);
   test_corrupt_generation_fails_closed(root);
   test_lock_inode_substitution_fails_closed(root);
   test_independent_process_serialization_and_kernel_release(root);
