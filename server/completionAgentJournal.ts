@@ -56,6 +56,8 @@ export class CompletionJournalError extends Error {
       | 'LIMIT'
       | 'COMMIT_UNCERTAIN'
       | 'LOCK_RELEASE_FAILED'
+      | 'TRANSACTION_AND_LOCK_RELEASE_FAILED',
+    readonly failureDetails?: { primaryError: unknown; lockReleaseError: unknown }
   ) {
     super(message);
     this.name = 'CompletionJournalError';
@@ -457,10 +459,31 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     } catch (error) {
       operationError = error;
     }
+    // A post-rename uncertain commit must retain the exclusive lock. The
+    // authoritative path may contain the new generation, but durability or
+    // read-back could not be established. Releasing here would let a later
+    // writer build on an outcome that has not been reconciled. The retained
+    // lock is an intentional fail-closed recovery fence; stale-lock recovery
+    // remains a separately authenticated Owner operation.
+    if (operationError instanceof CompletionJournalError && operationError.code === 'COMMIT_UNCERTAIN') {
+      throw operationError;
+    }
+
     try {
       this.releaseLock(token);
-    } catch (error) {
-      if (!operationError) operationError = error;
+    } catch (releaseError) {
+      if (!operationError) throw releaseError;
+      const primaryCode = operationError instanceof CompletionJournalError
+        ? operationError.code
+        : 'UNCLASSIFIED';
+      const releaseCode = releaseError instanceof CompletionJournalError
+        ? releaseError.code
+        : 'UNCLASSIFIED';
+      throw new CompletionJournalError(
+        `Journal operation failed (${primaryCode}), and lock release also failed (${releaseCode}); both outcomes require operator review`,
+        'TRANSACTION_AND_LOCK_RELEASE_FAILED',
+        { primaryError: operationError, lockReleaseError: releaseError }
+      );
     }
     if (operationError) throw operationError;
     return result;
