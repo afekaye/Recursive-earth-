@@ -125,3 +125,17 @@ Request validation must enforce bounded JSON size, strict allowlisted fields, sc
 - The development journal intentionally blocks worker mutation of Owner approval fields.
 - No production route, permission, identity, audit schema, database or journal behavior has changed.
 - This document defines acceptance requirements only. It is not evidence that Owner approval has been implemented or tested.
+
+
+## 10. Authentication implementation caveat found during source review
+
+The current server has two `requireAuth` paths:
+
+- The Recursive Earth signed-session path calls `store.isSessionRevoked(payload.sid)` before resolving the current user.
+- The Supabase access-token fallback calls `verifySupabaseAccessToken()`, which delegates to Supabase Auth `getUser(token)`, and then sets `req.sessionId` to `sb_<authUserId>`. In the reviewed `requireAuth` code, this fallback does not call `store.isSessionRevoked(req.sessionId)`.
+
+Therefore a future Owner approval route must not assume that the shared `requireAuth` middleware currently applies the same local revocation check to both token paths. Before approval endpoints are implemented, either:
+1. require a Recursive Earth signed Owner session with the existing explicit local revocation check and a fresh step-up proof; or
+2. extend and test the Supabase fallback's session revocation semantics so that a revoked Supabase session is rejected server-side before `requireOwner` succeeds.
+
+The chosen behavior must be documented and tested against actual Supabase Auth semantics, including refresh/revocation behavior. Do not infer revocation from successful `getUser(token)` alone. This is a source-level design finding, not evidence of a currently exploitable bypass or a change to current authentication behavior.
