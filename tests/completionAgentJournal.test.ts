@@ -252,3 +252,157 @@ test('independent processes serialize concurrent idempotent task creation', asyn
     f.cleanup();
   }
 });
+
+
+test('partial snapshot write failure preserves the prior committed journal', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-fault-write-seed'));
+    const before = fs.readFileSync(f.journalPath);
+    let tempFd: number | null = null;
+    let tempWrites = 0;
+    const io = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          if (String(filePath).includes('.tmp.')) throw Object.assign(new Error('injected temp open failure'), { code: 'EIO' });
+          return target.openSync(filePath, flags, mode);
+        };
+        if (property === 'writeSync') return (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number) => {
+          if (tempFd === fd) {
+            tempWrites += 1;
+            if (tempWrites === 1) return target.writeSync(fd, buffer, offset, Math.max(1, length - 1));
+            throw Object.assign(new Error('injected partial-write failure'), { code: 'EIO' });
+          }
+          return target.writeSync(fd, buffer, offset, length);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    // A second adapter with an injected temp-open failure exercises pre-write cleanup.
+    const openFailure = new FileCompletionAgentJournal(f.journalPath, io);
+    await assert.rejects(openFailure.commit(
+      base.task_id, 0,
+      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
+      { ...event(base, 'leased', 'event-fault-open'), task_revision: 1 }
+    ));
+    assert.deepEqual(fs.readFileSync(f.journalPath), before);
+    assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
+    assert.equal(fs.readdirSync(f.directory).some((name) => name.includes('.tmp.')), false);
+
+    // Target the snapshot descriptor, allow a partial write, then fail its continuation.
+    const partialIo = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (String(filePath).includes('.tmp.')) tempFd = fd;
+          return fd;
+        };
+        if (property === 'writeSync') return (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number) => {
+          if (fd === tempFd) {
+            tempWrites += 1;
+            if (tempWrites === 2) return target.writeSync(fd, buffer, offset, Math.max(1, length - 1));
+            if (tempWrites > 2) throw Object.assign(new Error('injected partial-write failure'), { code: 'EIO' });
+          }
+          return target.writeSync(fd, buffer, offset, length);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    tempWrites = 0;
+    await assert.rejects(new FileCompletionAgentJournal(f.journalPath, partialIo).commit(
+      base.task_id, 0,
+      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
+      { ...event(base, 'leased', 'event-fault-partial'), task_revision: 1 }
+    ));
+    assert.deepEqual(fs.readFileSync(f.journalPath), before);
+    assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
+    assert.equal(fs.readdirSync(f.directory).some((name) => name.includes('.tmp.')), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('snapshot fsync and rename failures preserve the old authoritative revision', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-fault-fsync-seed'));
+    const before = fs.readFileSync(f.journalPath);
+    let tempFd: number | null = null;
+    const fsyncIo = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (String(filePath).includes('.tmp.')) tempFd = fd;
+          return fd;
+        };
+        if (property === 'fsyncSync') return (fd: number) => {
+          if (fd === tempFd) throw Object.assign(new Error('injected snapshot fsync failure'), { code: 'EIO' });
+          return target.fsyncSync(fd);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    await assert.rejects(new FileCompletionAgentJournal(f.journalPath, fsyncIo).commit(
+      base.task_id, 0,
+      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
+      { ...event(base, 'leased', 'event-fault-fsync'), task_revision: 1 }
+    ));
+    assert.deepEqual(fs.readFileSync(f.journalPath), before);
+
+    const renameIo = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'renameSync') return () => { throw Object.assign(new Error('injected rename failure'), { code: 'EIO' }); };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    await assert.rejects(new FileCompletionAgentJournal(f.journalPath, renameIo).commit(
+      base.task_id, 0,
+      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
+      { ...event(base, 'leased', 'event-fault-rename'), task_revision: 1 }
+    ));
+    assert.deepEqual(fs.readFileSync(f.journalPath), before);
+    assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('directory fsync failure is reported as uncertain after readable rename commit', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-fault-dir-seed'));
+    let directoryFd: number | null = null;
+    const io = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'openSync') return (filePath: fs.PathLike, flags: string, mode?: number) => {
+          const fd = target.openSync(filePath, flags, mode);
+          if (flags === 'r' && String(filePath) === f.directory) directoryFd = fd;
+          return fd;
+        };
+        if (property === 'fsyncSync') return (fd: number) => {
+          if (fd === directoryFd) throw Object.assign(new Error('injected directory fsync failure'), { code: 'EIO' });
+          return target.fsyncSync(fd);
+        };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    await assert.rejects(
+      new FileCompletionAgentJournal(f.journalPath, io).commit(
+        base.task_id, 0,
+        { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
+        { ...event(base, 'leased', 'event-fault-dir-sync'), task_revision: 1 }
+      ),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'COMMIT_UNCERTAIN'
+    );
+    const reopened = new FileCompletionAgentJournal(f.journalPath);
+    assert.equal((await reopened.getTask(base.task_id))?.revision, 1);
+    assert.equal(JSON.parse(fs.readFileSync(f.journalPath, 'utf8')).events.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
