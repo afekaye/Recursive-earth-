@@ -175,8 +175,10 @@ function isNotFound(error: unknown): boolean {
 export class FileCompletionAgentJournal implements CompletionAgentStore {
   private readonly journalPath: string;
   private readonly lockPath: string;
+  private readonly io: typeof fs;
 
-  constructor(journalPath: string) {
+  constructor(journalPath: string, io: typeof fs = fs) {
+    this.io = io;
     this.journalPath = path.resolve(journalPath);
     this.lockPath = `${this.journalPath}.lock`;
   }
@@ -195,11 +197,11 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   private read(): JournalEnvelope {
     let raw: string;
     try {
-      const stat = fs.statSync(this.journalPath);
+      const stat = this.io.statSync(this.journalPath);
       if (!stat.isFile() || stat.size > MAX_JOURNAL_BYTES) {
         throw new CompletionJournalError('Journal file exceeds the supported size or is not a file', 'LIMIT');
       }
-      raw = fs.readFileSync(this.journalPath, 'utf8');
+      raw = this.io.readFileSync(this.journalPath, 'utf8');
     } catch (error) {
       if (isNotFound(error)) return this.empty();
       if (error instanceof CompletionJournalError) throw error;
@@ -215,11 +217,11 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private acquireLock(): string {
-    fs.mkdirSync(path.dirname(this.journalPath), { recursive: true });
+    this.io.mkdirSync(path.dirname(this.journalPath), { recursive: true });
     const token = crypto.randomBytes(32).toString('hex');
     let fd: number;
     try {
-      fd = fs.openSync(this.lockPath, 'wx', 0o600);
+      fd = this.io.openSync(this.lockPath, 'wx', 0o600);
     } catch (error) {
       if (isRecord(error) && error.code === 'EEXIST') {
         throw new CompletionJournalError('Journal is locked; automatic stale-lock reclamation is disabled', 'BUSY');
@@ -234,27 +236,27 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       }));
       let offset = 0;
       while (offset < record.length) {
-        const written = fs.writeSync(fd, record, offset, record.length - offset);
+        const written = this.io.writeSync(fd, record, offset, record.length - offset);
         if (written <= 0) throw new Error('Journal lock write made no progress');
         offset += written;
       }
-      fs.fsyncSync(fd);
+      this.io.fsyncSync(fd);
     } catch (error) {
-      try { fs.closeSync(fd); } catch { /* retain original failure */ }
-      try { fs.unlinkSync(this.lockPath); } catch { /* fail closed on next acquisition */ }
+      try { this.io.closeSync(fd); } catch { /* retain original failure */ }
+      try { this.io.unlinkSync(this.lockPath); } catch { /* fail closed on next acquisition */ }
       throw error;
     }
-    fs.closeSync(fd);
+    this.io.closeSync(fd);
     return token;
   }
 
   private releaseLock(token: string): void {
     try {
-      const record = JSON.parse(fs.readFileSync(this.lockPath, 'utf8')) as { token?: string };
+      const record = JSON.parse(this.io.readFileSync(this.lockPath, 'utf8')) as { token?: string };
       if (record.token !== token) {
         throw new CompletionJournalError('Journal lock ownership changed unexpectedly', 'LOCK_RELEASE_FAILED');
       }
-      fs.unlinkSync(this.lockPath);
+      this.io.unlinkSync(this.lockPath);
     } catch (error) {
       if (error instanceof CompletionJournalError) throw error;
       throw new CompletionJournalError(
@@ -273,23 +275,23 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     const tempPath = `${this.journalPath}.tmp.${process.pid}.${crypto.randomBytes(12).toString('hex')}`;
     let fd: number | null = null;
     try {
-      fd = fs.openSync(tempPath, 'wx', 0o600);
+      fd = this.io.openSync(tempPath, 'wx', 0o600);
       const bytes = Buffer.from(serialized, 'utf8');
       let offset = 0;
       while (offset < bytes.length) {
-        const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        const written = this.io.writeSync(fd, bytes, offset, bytes.length - offset);
         if (written <= 0) throw new Error('Journal snapshot write made no progress');
         offset += written;
       }
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
+      this.io.fsyncSync(fd);
+      this.io.closeSync(fd);
       fd = null;
-      fs.renameSync(tempPath, this.journalPath);
+      this.io.renameSync(tempPath, this.journalPath);
     } catch (error) {
       if (fd !== null) {
-        try { fs.closeSync(fd); } catch { /* retain original failure */ }
+        try { this.io.closeSync(fd); } catch { /* retain original failure */ }
       }
-      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* preserve evidence */ }
+      try { if (this.io.existsSync(tempPath)) this.io.unlinkSync(tempPath); } catch { /* preserve evidence */ }
       throw error;
     }
 
@@ -298,13 +300,13 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     let directorySyncError: unknown = null;
     let dirFd: number | null = null;
     try {
-      dirFd = fs.openSync(directory, 'r');
-      fs.fsyncSync(dirFd);
+      dirFd = this.io.openSync(directory, 'r');
+      this.io.fsyncSync(dirFd);
     } catch (error) {
       directorySyncError = error;
     } finally {
       if (dirFd !== null) {
-        try { fs.closeSync(dirFd); } catch (error) { directorySyncError ??= error; }
+        try { this.io.closeSync(dirFd); } catch (error) { directorySyncError ??= error; }
       }
     }
 
