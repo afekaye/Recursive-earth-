@@ -83,3 +83,34 @@ test('truncated local archive is rejected without changing the backup manifest i
     f.cleanup();
   }
 });
+
+
+test('archive publication failure leaves no visible archive, manifest, or temporary file', () => {
+  const f = fixture();
+  const originalRename = fs.renameSync;
+  try {
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to).endsWith('.json.gz')) {
+        throw Object.assign(new Error('injected archive publication failure'), { code: 'EIO' });
+      }
+      return originalRename(from, to);
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'isolated archive publication failure',
+    }), /injected archive publication failure/);
+
+    const entries = fs.readdirSync(f.backupDir);
+    assert.equal(entries.some((name) => name.endsWith('.json.gz')), false);
+    assert.equal(entries.some((name) => name.endsWith('.manifest.json')), false);
+    assert.equal(entries.some((name) => name.includes('.tmp.')), false);
+    assert.equal(listBackupManifests(f.backupDir).length, 0);
+  } finally {
+    fs.renameSync = originalRename;
+    f.cleanup();
+  }
+});
