@@ -171,23 +171,29 @@ export function saveCompletionCheckpoint(
   };
 }
 
+/**
+ * Complete a task using only the approval reference already persisted on the task.
+ * A worker cannot supply or manufacture Owner approval through this transition.
+ * The only code allowed to set owner_approval_reference is a separately authenticated
+ * Owner-approval path, which must verify the Owner session and atomically append its audit event.
+ */
 export function finishCompletionTask(
   task: CompletionTask,
   owner: string,
   token: string,
-  now: string,
-  approvalReference: string | null = null
+  now: string
 ): CompletionTask {
   assertActiveLease(task, owner, token, now);
   if (!task.checkpoint) throw new Error('A task requires a durable checkpoint before success');
-  if (task.owner_approval_required && !approvalReference) throw new Error('Owner approval is required');
+  if (task.owner_approval_required && !task.owner_approval_reference) {
+    throw new Error('Owner approval is required');
+  }
   return {
     ...task,
     status: 'succeeded',
     revision: task.revision + 1,
     updated_at: now,
     lease: null,
-    owner_approval_reference: approvalReference ?? task.owner_approval_reference,
   };
 }
 
