@@ -209,6 +209,12 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
 
   re_state_lock *contender=NULL;
   int acquire_rc=re_state_lock_acquire(dir,100,&contender);
+  if (acquire_rc != ETIMEDOUT || contender != NULL) {
+    int child_alive = (kill(inherited_child,0)==0) ? 1 : 0;
+    fprintf(stderr, "inherited-lock contention: rc=%d (%s), contender=%p, child_alive=%d\\n",
+            acquire_rc, strerror(acquire_rc), (void *)contender, child_alive);
+    if (contender) (void)re_state_lock_release(contender);
+  }
   assert(acquire_rc==ETIMEDOUT && contender==NULL);
   assert(kill(inherited_child,0)==0);
 
