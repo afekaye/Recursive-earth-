@@ -178,3 +178,20 @@ test("SIGKILL during lock initialization never publishes an ownerless canonical 
   const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
  }finally{if(p)p.kill("SIGKILL");await f.close()}
 });
+
+test("SIGKILL after atomic lock claim publication is recovered using durable owner identity",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();let p;try{
+  const marker=path.join(f.root,"child.published");
+  const code="import {pathToFileURL} from 'node:url';const m=await import(pathToFileURL(process.argv[1]));await m.withSyntheticCommitLock(process.argv[2],async()=>{}, {fault:async phase=>{if(phase==='afterLockClaimPublished'){await import('node:fs/promises').then(fs=>fs.writeFile(process.argv[3],'published'));await new Promise(()=>{})}}});";
+  p=child(code,[helperPath,f.root,marker]);let published=false;
+  for(let i=0;i<300&&!published;i++){try{await access(marker);published=true}catch{}if(!published)await delay(10)}
+  assert.equal(published,true,"child atomically published its complete owner record");
+  const owner=JSON.parse(await readFile(path.join(f.root,".state-commit.lock"),"utf8"));
+  assert.equal(owner.version,1);assert.equal(owner.pid,p.pid);
+  p.kill("SIGKILL");await output(p);p=undefined;
+  const committed=await commitSyntheticState(f.root,f.initial.digest,{count:12},{timeoutMs:500,pollMs:5});
+  assert.equal(committed.status,"committed");
+  const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+ }finally{if(p)p.kill("SIGKILL");await f.close()}
+});
