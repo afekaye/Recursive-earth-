@@ -272,3 +272,10 @@ Inject termination/failure:
 For each point, prove the outcome is one of committed/conflict/failed-before-commit/commit-uncertain, no false success is emitted, retries are idempotent, and no restart/restore path resurrects a revoked session.
 
 This is a proposed design, not an implementation. It must be reviewed independently and authorized before touching `server/store.ts`, authentication middleware, backup/restore or production persistence.
+
+
+### Direct-fallback logout is not an effective local revocation
+
+The source path also shows a concrete mismatch: `/api/auth/logout` calls `revokeSession(req.sessionId)` for both authentication paths, but the direct Supabase fallback in `requireAuth` does not call `isSessionRevoked` on subsequent requests. Thus, even if the synthetic `sb_<authUserId>` tombstone is durably stored, the direct Supabase bearer fallback ignores that tombstone and can authenticate again while Supabase still accepts the access token. If persistence fails, the tombstone may not survive at all. This is distinct from the ambiguity of whether the synthetic ID represents one session or all sessions.
+
+Do not describe local logout as revoking a direct Supabase access token under the current implementation. The remediation must either reject direct Supabase bearer fallback for routes requiring local logout/revocation semantics, or implement a separately reviewed verified token/session revocation design whose identity, expiry, refresh rotation, storage, and failure behavior are explicit. The fallback must never be permitted to satisfy Owner authorization while that design is unresolved.
