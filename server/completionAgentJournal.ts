@@ -31,6 +31,20 @@ interface JournalEnvelope {
 
 type SnapshotBody = Omit<JournalEnvelope, 'snapshot_sha256'>;
 
+export interface OrphanTempInspectionOptions {
+  /** Minimum file age before a temp file is reported. Defaults to 24 hours. */
+  minimumAgeMs?: number;
+  /** Maximum reported candidates. Defaults to 100. */
+  maximumCandidates?: number;
+}
+
+export interface OrphanTempCandidate {
+  path: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  ageMs: number;
+}
+
 export class CompletionJournalError extends Error {
   constructor(
     message: string,
@@ -181,6 +195,263 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     this.io = io;
     this.journalPath = path.resolve(journalPath);
     this.lockPath = `${this.journalPath}.lock`;
+  }
+
+
+  /**
+   * Read-only discovery of possible abandoned snapshot temp files.
+   *
+   * This never deletes, renames, truncates, or opens candidate contents. If a lock
+   * exists, discovery is suppressed because a writer may still be active or the
+   * lock may require Owner-reviewed recovery. A candidate is advisory only: a
+   * caller must re-check writer/lock state and obtain explicit Owner authorization
+   * before any future cleanup operation.
+   */
+  inspectOrphanTempFiles(options: OrphanTempInspectionOptions = {}): OrphanTempCandidate[] {
+    const minimumAgeMs = options.minimumAgeMs ?? 24 * 60 * 60 * 1000;
+    const maximumCandidates = options.maximumCandidates ?? 100;
+    if (!Number.isSafeInteger(minimumAgeMs) || minimumAgeMs < 60 * 60 * 1000 ||
+        !Number.isSafeInteger(maximumCandidates) || maximumCandidates < 1 || maximumCandidates > 100) {
+      throw new CompletionJournalError('Orphan-temp inspection bounds are invalid', 'INVALID');
+    }
+    if (this.io.existsSync(this.lockPath)) return [];
+
+    const directoryPath = path.dirname(this.journalPath);
+    const prefix = `${path.basename(this.journalPath)}.tmp.`;
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\  private empty(): JournalEnvelope {');
+    const pattern = new RegExp(`^${escapedPrefix}([0-9]+)\\.([a-f0-9]{24})/**
+ * Development-only durable snapshot adapter for the Recursive Earth completion agent.
+ *
+ * Each task mutation and its event are committed in one checksummed snapshot rename.
+ * This adapter intentionally does not integrate with RecursiveEarthStore backups,
+ * production routes, Supabase, or any worker process.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  assertCompletionTaskInvariant,
+  type CompletionAgentStore,
+  type CompletionTask,
+  type CompletionTaskEvent,
+} from './completionAgent';
+
+const FORMAT_VERSION = 1;
+const MAX_JOURNAL_BYTES = 32 * 1024 * 1024;
+const MAX_EVENTS = 100_000;
+
+interface JournalEnvelope {
+  format_version: number;
+  journal_revision: number;
+  previous_snapshot_sha256: string | null;
+  tasks: Record<string, CompletionTask>;
+  idempotency_index: Record<string, string>;
+  events: CompletionTaskEvent[];
+  snapshot_sha256: string;
+}
+
+type SnapshotBody = Omit<JournalEnvelope, 'snapshot_sha256'>;
+
+export interface OrphanTempInspectionOptions {
+  /** Minimum file age before a temp file is reported. Defaults to 24 hours. */
+  minimumAgeMs?: number;
+  /** Maximum reported candidates. Defaults to 100. */
+  maximumCandidates?: number;
+}
+
+export interface OrphanTempCandidate {
+  path: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  ageMs: number;
+}
+
+export class CompletionJournalError extends Error {
+  constructor(
+    message: string,
+    readonly code:
+      | 'BUSY'
+      | 'CORRUPT'
+      | 'CONFLICT'
+      | 'INVALID'
+      | 'LIMIT'
+      | 'COMMIT_UNCERTAIN'
+      | 'LOCK_RELEASE_FAILED'
+  ) {
+    super(message);
+    this.name = 'CompletionJournalError';
+  }
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new Error('Journal value cannot be canonically serialized');
+    return encoded;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Journal contains a non-finite number');
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return '{' + keys.map((key) => JSON.stringify(key) + ':' + canonical(record[key])).join(',') + '}';
+  }
+  throw new Error('Journal contains an unsupported value');
+}
+
+function digest(value: unknown): string {
+  return crypto.createHash('sha256').update(canonical(value), 'utf8').digest('hex');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateEvent(event: CompletionTaskEvent): void {
+  const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
+  if (!event || !event.event_id || !event.task_id || !event.actor || !allowedTypes.has(event.event_type)) {
+    throw new CompletionJournalError('Journal event identity is incomplete', 'CORRUPT');
+  }
+  if (!Number.isInteger(event.task_revision) || event.task_revision < 0) {
+    throw new CompletionJournalError('Journal event revision is invalid', 'CORRUPT');
+  }
+  if (!Number.isFinite(Date.parse(event.occurred_at))) {
+    throw new CompletionJournalError('Journal event timestamp is invalid', 'CORRUPT');
+  }
+  if (!/^[a-f0-9]{64}$/i.test(event.details_digest)) {
+    throw new CompletionJournalError('Journal event digest is invalid', 'CORRUPT');
+  }
+}
+
+function validateEnvelope(value: unknown): JournalEnvelope {
+  if (!isRecord(value) || value.format_version !== FORMAT_VERSION ||
+      !Number.isSafeInteger(value.journal_revision) || (value.journal_revision as number) < 0 ||
+      !(value.previous_snapshot_sha256 === null ||
+        (typeof value.previous_snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.previous_snapshot_sha256))) ||
+      !isRecord(value.tasks) || !isRecord(value.idempotency_index) || !Array.isArray(value.events) ||
+      typeof value.snapshot_sha256 !== 'string' ||
+      (value.journal_revision as number) !== (value.events as unknown[]).length ||
+      ((value.journal_revision as number) === 0 ? value.previous_snapshot_sha256 !== null : value.previous_snapshot_sha256 === null)) {
+    throw new CompletionJournalError('Journal envelope shape or version is invalid', 'CORRUPT');
+  }
+
+  const body: SnapshotBody = {
+    format_version: value.format_version as number,
+    journal_revision: value.journal_revision as number,
+    previous_snapshot_sha256: value.previous_snapshot_sha256 as string | null,
+    tasks: value.tasks as Record<string, CompletionTask>,
+    idempotency_index: value.idempotency_index as Record<string, string>,
+    events: value.events as CompletionTaskEvent[],
+  };
+  if (digest(body) !== value.snapshot_sha256) {
+    throw new CompletionJournalError('Journal snapshot checksum mismatch', 'CORRUPT');
+  }
+  if (body.events.length > MAX_EVENTS) {
+    throw new CompletionJournalError('Journal event limit exceeded', 'LIMIT');
+  }
+
+  const expectedIndex: Record<string, string> = Object.create(null) as Record<string, string>;
+  const latestRevision = new Map<string, number>();
+  const seenEvents = new Set<string>();
+  for (const [taskId, task] of Object.entries(body.tasks)) {
+    try {
+      assertCompletionTaskInvariant(task);
+    } catch (error) {
+      throw new CompletionJournalError(
+        `Invalid task ${taskId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'CORRUPT'
+      );
+    }
+    if (task.task_id !== taskId || Object.hasOwn(expectedIndex, task.idempotency_key)) {
+      throw new CompletionJournalError('Task identity or idempotency index is inconsistent', 'CORRUPT');
+    }
+    expectedIndex[task.idempotency_key] = taskId;
+  }
+  if (canonical(expectedIndex) !== canonical(body.idempotency_index)) {
+    throw new CompletionJournalError('Journal idempotency index mismatch', 'CORRUPT');
+  }
+  for (const event of body.events) {
+    validateEvent(event);
+    if (seenEvents.has(event.event_id) || !Object.hasOwn(body.tasks, event.task_id)) {
+      throw new CompletionJournalError('Duplicate event ID or event without task', 'CORRUPT');
+    }
+    seenEvents.add(event.event_id);
+    const previous = latestRevision.get(event.task_id);
+    if (previous === undefined ? event.event_type !== 'created' || event.task_revision !== 0
+      : event.task_revision !== previous + 1) {
+      throw new CompletionJournalError('Task event revisions are not contiguous', 'CORRUPT');
+    }
+    latestRevision.set(event.task_id, event.task_revision);
+  }
+  for (const [taskId, task] of Object.entries(body.tasks)) {
+    if (latestRevision.get(taskId) !== task.revision) {
+      throw new CompletionJournalError('Task state has no matching latest event', 'CORRUPT');
+    }
+  }
+  return value as unknown as JournalEnvelope;
+}
+
+function makeEnvelope(body: SnapshotBody): JournalEnvelope {
+  return { ...body, snapshot_sha256: digest(body) };
+}
+
+function isNotFound(error: unknown): boolean {
+  return isRecord(error) && error.code === 'ENOENT';
+}
+
+/**
+ * File-backed adapter for development/test environments on local filesystems.
+ * Lock files are never reclaimed automatically: a crash may require Owner-reviewed
+ * removal after verifying the recorded token and that no writer remains.
+ */
+export class FileCompletionAgentJournal implements CompletionAgentStore {
+  private readonly journalPath: string;
+  private readonly lockPath: string;
+  private readonly io: typeof fs;
+
+  constructor(journalPath: string, io: typeof fs = fs) {
+    this.io = io;
+    this.journalPath = path.resolve(journalPath);
+    this.lockPath = `${this.journalPath}.lock`;
+  }
+
+);
+    const now = Date.now();
+    const candidates: OrphanTempCandidate[] = [];
+    const directory = this.io.opendirSync(directoryPath);
+    let inspected = 0;
+    try {
+      for (;;) {
+        const entry = directory.readSync();
+        if (entry === null) break;
+        inspected += 1;
+        if (inspected > 4096) {
+          throw new CompletionJournalError('Orphan-temp directory scan exceeded its 4096-entry bound', 'LIMIT');
+        }
+        if (!pattern.test(entry.name)) continue;
+        const candidatePath = path.join(directoryPath, entry.name);
+        let stat: fs.Stats;
+        try { stat = this.io.lstatSync(candidatePath); } catch { continue; }
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        const ageMs = now - stat.mtimeMs;
+        if (ageMs < minimumAgeMs) continue;
+        candidates.push({
+          path: candidatePath,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+          ageMs,
+        });
+        if (candidates.length > maximumCandidates) {
+          throw new CompletionJournalError('Orphan-temp candidate count exceeded its configured bound', 'LIMIT');
+        }
+      }
+    } finally {
+      directory.closeSync();
+    }
+    return candidates.sort((a, b) => b.ageMs - a.ageMs);
   }
 
   private empty(): JournalEnvelope {
