@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import test, { type TestContext } from "node:test";
 import { readSyntheticLinuxProcessIdentity, inspectSyntheticPair, recoverSyntheticState, seedSyntheticState, withSyntheticCommitLock } from "./helpers/syntheticProcessSafeStateCommit.mjs";
 
 const helperPath = path.resolve("tests/helpers/syntheticProcessSafeStateCommit.mjs");
-const linuxOnly = (t: test.TestContext) => {
+const linuxOnly = (t: TestContext) => {
   if (process.platform !== "linux") { t.skip("synthetic process identity prototype requires Linux procfs"); return false; }
   return true;
 };
