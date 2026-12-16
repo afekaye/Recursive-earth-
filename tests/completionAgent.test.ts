@@ -60,13 +60,17 @@ test('lease renewal and checkpoint writes require the current unexpired owner to
   assert.throws(() => saveCompletionCheckpoint(checkpointed, 'worker-a', 'wrong-token', 2, digest, '2026-12-16T00:01:03.000Z'), /ownership mismatch/);
 });
 
-test('success requires checkpoint and any required Owner approval', () => {
+test('success requires a checkpoint and a pre-persisted Owner approval reference', () => {
   const claimed = claimCompletionTask(base, 'worker-a', 'token-a', '2026-12-16T00:01:00.000Z', 30_000);
   assert.throws(() => finishCompletionTask(claimed, 'worker-a', 'token-a', '2026-12-16T00:01:01.000Z'), /checkpoint/);
   const checkpointed = saveCompletionCheckpoint(claimed, 'worker-a', 'token-a', 1, digest, '2026-12-16T00:01:01.000Z');
   const gated = { ...checkpointed, owner_approval_required: true };
   assert.throws(() => finishCompletionTask(gated, 'worker-a', 'token-a', '2026-12-16T00:01:02.000Z'), /Owner approval/);
-  const done = finishCompletionTask(gated, 'worker-a', 'token-a', '2026-12-16T00:01:02.000Z', 'owner-approval-42');
+
+  // The worker transition accepts no approval argument. The reference must already
+  // have been persisted by a separate Owner-authenticated and audited operation.
+  const ownerApproved = { ...gated, owner_approval_reference: 'owner-approval-42' };
+  const done = finishCompletionTask(ownerApproved, 'worker-a', 'token-a', '2026-12-16T00:01:02.000Z');
   assert.equal(done.status, 'succeeded');
   assert.equal(done.lease, null);
   assert.equal(done.owner_approval_reference, 'owner-approval-42');
