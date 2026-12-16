@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import {
   claimCompletionTask,
   saveCompletionCheckpoint,
@@ -182,6 +184,70 @@ test('worker commits cannot manufacture or change Owner approval', async () => {
       ),
       (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+
+test('independent processes serialize concurrent idempotent task creation', async () => {
+  const f = fixture();
+  const gatePath = path.join(f.directory, 'start-gate');
+  const moduleUrl = pathToFileURL(path.resolve('server/completionAgentJournal.ts')).href;
+  const taskJson = JSON.stringify(base);
+  const eventJson = JSON.stringify(event(base, 'created', 'event-cross-process'));
+  const childSource = `
+    import fs from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { FileCompletionAgentJournal, CompletionJournalError } from ${JSON.stringify(moduleUrl)};
+    const [journalPath, gatePath, taskRaw, eventRaw] = process.argv.slice(1);
+    const task = JSON.parse(taskRaw);
+    const event = JSON.parse(eventRaw);
+    const journal = new FileCompletionAgentJournal(journalPath);
+    const deadline = Date.now() + 10000;
+    while (!fs.existsSync(gatePath) && Date.now() < deadline) await delay(5);
+    if (!fs.existsSync(gatePath)) throw new Error('parent did not release start gate');
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        const result = await journal.createIfAbsent(task, event);
+        process.stdout.write(JSON.stringify({ result }));
+        process.exit(0);
+      } catch (error) {
+        if (error instanceof CompletionJournalError && error.code === 'BUSY') {
+          await delay(10);
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error('journal remained busy beyond bounded retry window');
+  `;
+  const launch = () => new Promise<{ result: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childSource,
+      f.journalPath, gatePath, taskJson, eventJson], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code !== 0) return reject(new Error(`journal child exited ${code}: ${stderr}`));
+      try { resolve(JSON.parse(stdout) as { result: string }); }
+      catch { reject(new Error(`journal child returned invalid output: ${stdout}; ${stderr}`)); }
+    });
+  });
+
+  try {
+    const first = launch();
+    const second = launch();
+    fs.writeFileSync(gatePath, 'go');
+    const results = await Promise.all([first, second]);
+    assert.deepEqual(results.map((item) => item.result).sort(), ['created', 'duplicate']);
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8'));
+    assert.equal(snapshot.journal_revision, 1);
+    assert.equal(snapshot.events.length, 1);
+    assert.equal(snapshot.events[0].event_id, 'event-cross-process');
+    assert.equal(Object.keys(snapshot.tasks).length, 1);
   } finally {
     f.cleanup();
   }
