@@ -119,6 +119,14 @@ test("PINNED-FS-04: opening through a pre-existing symlinked ancestor fails clos
       openPinnedDirectory(throughAlias),
       /pinned_fs_symlink_or_non_directory_component/
     );
+    await assert.rejects(
+      openPinnedDirectory(`${root}/real-parent/../real-parent/archive`),
+      /pinned_fs_invalid_path_component/
+    );
+    await assert.rejects(
+      openPinnedDirectory("relative/archive"),
+      /pinned_fs_invalid_absolute_path/
+    );
     const pinned = await openPinnedDirectory(archive);
     try {
       const marker = await pinned.openRead("marker.txt");
