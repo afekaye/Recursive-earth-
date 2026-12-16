@@ -283,8 +283,8 @@ test('partial snapshot write failure preserves the prior committed journal', asy
     const openFailure = new FileCompletionAgentJournal(f.journalPath, io);
     await assert.rejects(openFailure.commit(
       base.task_id, 0,
-      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
-      { ...event(base, 'leased', 'event-fault-open'), task_revision: 1 }
+      claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000),
+      event(claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000), 'leased', 'event-fault-open')
     ));
     assert.deepEqual(fs.readFileSync(f.journalPath), before);
     assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
@@ -313,8 +313,8 @@ test('partial snapshot write failure preserves the prior committed journal', asy
     tempWrites = 0;
     await assert.rejects(new FileCompletionAgentJournal(f.journalPath, partialIo).commit(
       base.task_id, 0,
-      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
-      { ...event(base, 'leased', 'event-fault-partial'), task_revision: 1 }
+      claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000),
+      event(claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000), 'leased', 'event-fault-partial')
     ));
     assert.deepEqual(fs.readFileSync(f.journalPath), before);
     assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
@@ -347,8 +347,8 @@ test('snapshot fsync and rename failures preserve the old authoritative revision
     }) as typeof fs;
     await assert.rejects(new FileCompletionAgentJournal(f.journalPath, fsyncIo).commit(
       base.task_id, 0,
-      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
-      { ...event(base, 'leased', 'event-fault-fsync'), task_revision: 1 }
+      claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000),
+      event(claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000), 'leased', 'event-fault-fsync')
     ));
     assert.deepEqual(fs.readFileSync(f.journalPath), before);
 
@@ -361,8 +361,8 @@ test('snapshot fsync and rename failures preserve the old authoritative revision
     }) as typeof fs;
     await assert.rejects(new FileCompletionAgentJournal(f.journalPath, renameIo).commit(
       base.task_id, 0,
-      { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
-      { ...event(base, 'leased', 'event-fault-rename'), task_revision: 1 }
+      claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000),
+      event(claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000), 'leased', 'event-fault-rename')
     ));
     assert.deepEqual(fs.readFileSync(f.journalPath), before);
     assert.equal(fs.existsSync(`${f.journalPath}.lock`), false);
@@ -394,8 +394,8 @@ test('directory fsync failure is reported as uncertain after readable rename com
     await assert.rejects(
       new FileCompletionAgentJournal(f.journalPath, io).commit(
         base.task_id, 0,
-        { ...base, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' },
-        { ...event(base, 'leased', 'event-fault-dir-sync'), task_revision: 1 }
+        claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000),
+        event(claimCompletionTask(base, 'fault-worker', 'fault-lease', '2026-12-16T00:01:00.000Z', 30_000), 'leased', 'event-fault-dir-sync')
       ),
       (error: unknown) => error instanceof CompletionJournalError && error.code === 'COMMIT_UNCERTAIN'
     );
