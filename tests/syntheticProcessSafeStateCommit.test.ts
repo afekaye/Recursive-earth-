@@ -162,3 +162,89 @@ test("generation overflow is rejected before journal or state files are changed"
   assert.equal(await access(path.join(f.root,".state-commit.journal")).then(()=>true,()=>false),false);
  }finally{await f.close()}
 });
+
+test("SIGKILL during lock initialization never publishes an ownerless canonical lock",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();let p;try{
+  const marker=path.join(f.root,"child.staged");
+  const code="import {pathToFileURL} from 'node:url';const m=await import(pathToFileURL(process.argv[1]));await m.withSyntheticCommitLock(process.argv[2],async()=>{}, {fault:async phase=>{if(phase==='afterLockOwnerStaged'){await import('node:fs/promises').then(fs=>fs.writeFile(process.argv[3],'staged'));await new Promise(()=>{})}}});";
+  p=child(code,[helperPath,f.root,marker]);let staged=false;
+  for(let i=0;i<300&&!staged;i++){try{await access(marker);staged=true}catch{}if(!staged)await delay(10)}
+  assert.equal(staged,true,"child completed durable staging before the publication boundary");
+  p.kill("SIGKILL");await output(p);p=undefined;
+  await assert.rejects(access(path.join(f.root,".state-commit.lock")),{code:"ENOENT"});
+  const committed=await commitSyntheticState(f.root,f.initial.digest,{count:11},{timeoutMs:500,pollMs:5});
+  assert.equal(committed.status,"committed");
+  const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+ }finally{if(p)p.kill("SIGKILL");await f.close()}
+});
+
+test("SIGKILL after atomic lock claim publication is recovered using durable owner identity",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();let p;try{
+  const marker=path.join(f.root,"child.published");
+  const code="import {pathToFileURL} from 'node:url';const m=await import(pathToFileURL(process.argv[1]));await m.withSyntheticCommitLock(process.argv[2],async()=>{}, {fault:async phase=>{if(phase==='afterLockClaimPublished'){await import('node:fs/promises').then(fs=>fs.writeFile(process.argv[3],'published'));await new Promise(()=>{})}}});";
+  p=child(code,[helperPath,f.root,marker]);let published=false;
+  for(let i=0;i<300&&!published;i++){try{await access(marker);published=true}catch{}if(!published)await delay(10)}
+  assert.equal(published,true,"child atomically published its complete owner record");
+  const owner=JSON.parse(await readFile(path.join(f.root,".state-commit.lock"),"utf8"));
+  assert.equal(owner.version,1);assert.equal(owner.pid,p.pid);
+  p.kill("SIGKILL");await output(p);p=undefined;
+  const committed=await commitSyntheticState(f.root,f.initial.digest,{count:12},{timeoutMs:500,pollMs:5});
+  assert.equal(committed.status,"committed");
+  const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+ }finally{if(p)p.kill("SIGKILL");await f.close()}
+});
+
+test("post-publication exceptions release only this process claim at every cleanup boundary",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ for(const phase of ["afterLockClaimPublished","afterLockStagingUnlink","beforeLockDirectorySync"]){
+  const f=await fixture();try{
+   await assert.rejects(withSyntheticCommitLock(f.root,async()=>undefined,{fault:(seen: string)=>{if(seen===phase)throw Error("injected_"+phase)}}),new RegExp("injected_"+phase));
+   await assert.rejects(access(path.join(f.root,".state-commit.lock")),{code:"ENOENT"});
+   const committed=await commitSyntheticState(f.root,f.initial.digest,{count:13},{timeoutMs:500,pollMs:5});
+   assert.equal(committed.status,"committed");
+   const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.primary.digest,pair.lastGood.digest);
+  }finally{await f.close()}
+ }
+});
+
+test("restart reconciles the fully synced mirror pair when interrupted before journal removal",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:14},{fault:(p: string)=>{if(p==="afterDirectorySync")throw Error("injected_after_directory_sync")}}),/injected_after_directory_sync/);
+  const interrupted=await inspectSyntheticPair(f.root);
+  assert.equal(interrupted.primary.generation,1);
+  assert.equal(interrupted.lastGood.generation,1);
+  assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);
+  assert.equal(interrupted.journalPresent,true);
+  const recovered=await recoverSyntheticState(f.root);
+  assert.equal(recovered.generation,1);
+  assert.deepEqual(recovered.state,{count:14});
+  const after=await inspectSyntheticPair(f.root);
+  assert.equal(after.journalPresent,false);
+  assert.equal(after.primary.digest,after.lastGood.digest);
+  const repeated=await recoverSyntheticState(f.root);
+  assert.equal(repeated.digest,recovered.digest);
+ }finally{await f.close()}
+});
+
+test("recovery is repeatable when interrupted after mirror directory sync before journal removal",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:15},{fault:(p: string)=>{if(p==="afterDirectorySync")throw Error("injected_commit_after_directory_sync")}}),/injected_commit_after_directory_sync/);
+  await assert.rejects(recoverSyntheticState(f.root,{fault:(p: string)=>{if(p==="afterRecoveryDirectorySync")throw Error("injected_recovery_after_directory_sync")}}),/injected_recovery_after_directory_sync/);
+  const interrupted=await inspectSyntheticPair(f.root);
+  assert.equal(interrupted.primary.generation,1);
+  assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);
+  assert.equal(interrupted.journalPresent,true);
+  const recovered=await recoverSyntheticState(f.root);
+  assert.equal(recovered.generation,1);
+  assert.deepEqual(recovered.state,{count:15});
+  const after=await inspectSyntheticPair(f.root);
+  assert.equal(after.journalPresent,false);
+  assert.equal(after.primary.digest,after.lastGood.digest);
+  const repeated=await recoverSyntheticState(f.root);
+  assert.equal(repeated.digest,recovered.digest);
+ }finally{await f.close()}
+});

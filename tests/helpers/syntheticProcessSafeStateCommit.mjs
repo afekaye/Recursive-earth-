@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 const hash = b => createHash("sha256").update(b).digest("hex");
@@ -24,31 +24,57 @@ async function exists(p){try{await stat(p);return true}catch(e){if(e.code==="ENO
 async function syncDir(root){const h=await open(root,constants.O_RDONLY|(constants.O_DIRECTORY??0));try{await h.sync()}finally{await h.close()}}
 async function writeNew(p,b){const h=await open(p,"wx",0o600);try{await h.writeFile(b);await h.sync()}finally{await h.close()}}
 async function replace(root,name,b){const tmp=path.join(root,"."+name+"."+randomUUID()+".tmp");await writeNew(tmp,b);await rename(tmp,path.join(root,name))}
-async function readOwner(lockDir){
- try{const b=await readFile(path.join(lockDir,"owner.json"));if(b.length>4096)throw Error("lock_owner_oversized");const o=JSON.parse(b);
+async function readOwner(lockPath){
+ try{const b=await readFile(lockPath);if(b.length>4096)throw Error("lock_owner_oversized");const o=JSON.parse(b);
  if(o.version!==1||typeof o.token!=="string"||!Number.isInteger(o.pid)||typeof o.bootId!=="string"||typeof o.startTicks!=="string")throw Error("lock_owner_invalid");return o;
  }catch(e){if(e.code==="ENOENT")throw Error("synthetic_lock_owner_missing_fail_closed");throw e}
 }
 async function recoverAbandoned(root,options={}){
- const dir=path.join(root,names.lock), marker=path.join(root,names.recovery);let owner;
- try{owner=await readOwner(dir)}catch{throw Error("synthetic_lock_ambiguous_owner_fail_closed")}
+ const lockPath=path.join(root,names.lock), marker=path.join(root,names.recovery);let owner;
+ try{owner=await readOwner(lockPath)}catch{throw Error("synthetic_lock_ambiguous_owner_fail_closed")}
  try{await mkdir(marker)}catch(e){if(e.code==="EEXIST")throw Error("synthetic_lock_recovery_marker_present_fail_closed");throw e}
-  await options.fault?.("afterRecoveryMarkerCreate");
+ await options.fault?.("afterRecoveryMarkerCreate");
  try{
-  const again=await readOwner(dir);
+  const again=await readOwner(lockPath);
   if(again.token!==owner.token||again.pid!==owner.pid||again.bootId!==owner.bootId||again.startTicks!==owner.startTicks)throw Error("synthetic_lock_owner_changed_fail_closed");
   let live=false;try{const seen=await identity(owner.pid);live=seen.bootId===owner.bootId&&seen.startTicks===owner.startTicks&&seen.state!=="Z"&&seen.state!=="X"}catch(e){if(e.code!=="ESYNTHETIC_PROCESS_NOT_FOUND")throw e}
   if(live)throw Error("synthetic_lock_owner_still_live_fail_closed");
-  await rm(dir,{recursive:true});await syncDir(root);
+  await rm(lockPath);await syncDir(root);
  }finally{await rm(marker,{recursive:true,force:true});await syncDir(root)}
 }
 export async function withSyntheticCommitLock(root,work,options={}){
- linux();const dir=path.join(root,names.lock),token=randomUUID(),me=await identity(process.pid),deadline=Date.now()+(options.timeoutMs??2500);let acquired=false;
+ linux();const lockPath=path.join(root,names.lock),token=randomUUID(),staging=path.join(root,names.lock+".init-"+token),me=await identity(process.pid),deadline=Date.now()+(options.timeoutMs??2500);let acquired=false;
  while(!acquired){
-  try{await mkdir(dir);acquired=true;await options.fault?.("afterLockDirectoryCreate");await writeNew(path.join(dir,"owner.json"),Buffer.from(JSON.stringify({version:1,token,...me})));await syncDir(root)}
-  catch(e){if(acquired){await rm(dir,{recursive:true,force:true});throw e}if(e.code!=="EEXIST")throw e;if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())))}
+  let staged=false;
+  try{
+   await writeNew(staging,Buffer.from(JSON.stringify({version:1,token,...me})));staged=true;
+   await options.fault?.("afterLockOwnerStaged");
+   try{
+    await link(staging,lockPath);acquired=true;await options.fault?.("afterLockClaimPublished");
+   }catch(e){
+    if(e.code!=="EEXIST")throw e;
+    await rm(staging,{force:true});staged=false;
+    if(Date.now()>=deadline){await recoverAbandoned(root,options);continue}
+    await delay(Math.min(options.pollMs??10,Math.max(1,deadline-Date.now())));
+   }
+   if(acquired){await rm(staging);staged=false;await options.fault?.("afterLockStagingUnlink");await options.fault?.("beforeLockDirectorySync");await syncDir(root)}
+  }catch(e){
+   let cleanupError;
+   if(acquired){
+    try{
+     const owner=await readOwner(lockPath);
+     if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");
+     await rm(lockPath);await syncDir(root);acquired=false;
+    }catch(error){cleanupError=error}
+   }
+   if(staged){
+    try{await rm(staging,{force:true})}catch(error){cleanupError??=error}
+   }
+   if(cleanupError)throw new AggregateError([e,cleanupError],"synthetic_lock_acquisition_cleanup_uncertain_fail_closed");
+   throw e;
+  }
  }
- try{return await work()}finally{const owner=await readOwner(dir);if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");await rm(dir,{recursive:true});await syncDir(root)}
+ try{return await work()}finally{const owner=await readOwner(lockPath);if(owner.token!==token)throw Error("synthetic_lock_ownership_changed_fail_closed");await rm(lockPath);await syncDir(root)}
 }
 function encode(generation,state){const core={version:1,generation,state};return Buffer.from(JSON.stringify({...core,digest:hash(Buffer.from(JSON.stringify(core)))}))}
 function decode(bytes){let v;try{v=JSON.parse(bytes.toString("utf8"))}catch{throw Error("synthetic_state_invalid_fail_closed")}if(!v||typeof v!=="object"||Array.isArray(v)||v.version!==1||!Number.isSafeInteger(v.generation)||v.generation<0||!v.state||typeof v.state!=="object"||typeof v.digest!=="string")throw Error("synthetic_state_invalid_fail_closed");const core={version:v.version,generation:v.generation,state:v.state};if(hash(Buffer.from(JSON.stringify(core)))!==v.digest)throw Error("synthetic_state_digest_invalid_fail_closed");return v}
@@ -68,7 +94,7 @@ async function recoverJournal(root,fault){
  if(hash(current)===j.nextHash){await fault?.("beforeRecoveryLastGood");await replace(root,names.last,next)}
  else if(hash(current)===j.oldHash){await fault?.("beforeRecoveryRollback");await replace(root,names.primary,oldP);await replace(root,names.last,oldL)}
  else throw Error("synthetic_recovery_ambiguous_fail_closed");
- await syncDir(root);await rm(jp);await syncDir(root);
+ await syncDir(root);await fault?.("afterRecoveryDirectorySync");await rm(jp);await syncDir(root);
 }
 export async function seedSyntheticState(root,state={count:0}){
  await mkdir(root,{recursive:true});const b=encode(0,state);await writeNew(path.join(root,names.primary),b);await writeNew(path.join(root,names.last),b);await syncDir(root);return decode(b);
