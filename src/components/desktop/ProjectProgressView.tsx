@@ -1,7 +1,7 @@
 import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = '6e460a9008d5e4d65b439f341ea813345c54b562';
+const PR230_HEAD = '174eedc995bcfd8e9c8369571c75b6d16581905a';
 
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
