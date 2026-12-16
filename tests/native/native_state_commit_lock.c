@@ -158,7 +158,7 @@ int re_state_lock_acquire(int dirfd, unsigned wait_ms, re_state_lock **out) {
 
   re_state_lock *lock=calloc(1,sizeof(*lock));
   if (!lock) { (void)flock(fd,LOCK_UN); close(fd); return ENOMEM; }
-  lock->dirfd=dup(dirfd);
+  lock->dirfd=fcntl(dirfd,F_DUPFD_CLOEXEC,0);
   if (lock->dirfd<0) { int e=errno; free(lock); (void)flock(fd,LOCK_UN); close(fd); return e; }
   lock->fd=fd; lock->device=st.st_dev; lock->inode=st.st_ino; lock->generation=generation;
   *out=lock;
