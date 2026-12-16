@@ -13,7 +13,7 @@ The existing app and its identity remain authoritative. The new module performs 
 - A claim requires a worker identity and opaque lease token. Lease duration is bounded to 1–900 seconds.
 - Lease renewal, checkpointing, success, and failure require the current owner/token pair and an unexpired lease.
 - Checkpoint sequence advances exactly one step and stores a SHA-256 state digest.
-- Success requires a checkpoint; tasks marked as requiring Owner approval additionally require an approval reference.
+- Success requires a checkpoint; tasks marked as requiring Owner approval additionally require an approval reference already persisted by a separate Owner-authenticated and audited operation. The worker completion transition cannot accept an approval reference.
 - Failure releases the lease but preserves the last checkpoint.
 
 ## Durable adapter contract
@@ -32,7 +32,7 @@ The interface is not a claim that such an adapter exists. No durable backend has
 
 - No scheduled or continuous worker is started by this change.
 - No GitHub write token, Supabase service-role credential, or external provider secret is required.
-- Owner approval remains a separate gate; worker identity is not Owner authority.
+- Owner approval remains a separate gate; worker identity is not Owner authority. The worker completion function accepts no approval reference. A future Owner-only approval endpoint must authenticate the Owner session, append an audit event, and atomically persist the approval reference before a worker can complete the task.
 - No task may authorize production migration, deployment, permission changes, protected-root or `re_descendants` mutation, external sharing, physical quantum hardware, or RECOIN financial operations.
 - No automatic PR merge or production deployment is permitted.
 
