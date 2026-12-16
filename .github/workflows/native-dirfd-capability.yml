@@ -100,6 +100,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile
+      - name: Verify stable-inode flock is available on Linux
+        run: flock --version
+      - name: Exercise synthetic stable-inode transaction and restart matrix
+        run: bun run tsx --test tests/syntheticProcessSafeStateCommit.test.ts
       - name: Exercise synthetic archive facade through native capabilities
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
