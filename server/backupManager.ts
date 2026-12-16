@@ -30,6 +30,38 @@ export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
+/** Read a regular archive without following a final-component symbolic link. */
+function readRegularFileNoFollow(filePath: string): Buffer {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    throw new Error('Safe no-follow archive opening is unavailable on this platform.');
+  }
+
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      throw new Error('Backup archive is not a regular file.');
+    }
+    const contents = fs.readFileSync(fd);
+    const after = fs.fstatSync(fd);
+    if (
+      !after.isFile() ||
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      contents.length !== after.size
+    ) {
+      throw new Error('Backup archive changed while being read.');
+    }
+    return contents;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function hashFileSha256Sync(filePath: string): string {
   const hash = crypto.createHash('sha256');
   const fd = fs.openSync(filePath, 'r');
@@ -367,10 +399,10 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
   return manifests.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-export function verifyBackupRestorability(
+function verifyBackupRestorabilityInternal(
   backupId: string,
   backupDir: string
-): BackupVerificationReport {
+): { report: BackupVerificationReport; parsedState: unknown | null } {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
   const errors: string[] = [];
@@ -390,6 +422,7 @@ export function verifyBackupRestorability(
   if (!SAFE_BACKUP_ID_REGEX.test(backupId)) {
     errors.push('Invalid backup ID format.');
     return {
+      report: {
       backup_id: backupId,
       verified_at: verifiedAt,
       valid_and_recoverable: false,
@@ -405,6 +438,8 @@ export function verifyBackupRestorability(
       reconstructed_counts: null,
       checks: [{ name: 'backup_id', passed: false, detail: 'Rejected unsafe backup identifier.' }],
       errors,
+      },
+      parsedState: null,
     };
   }
 
@@ -438,21 +473,30 @@ export function verifyBackupRestorability(
 
   let gzBuf: Buffer | null = null;
   if (manifest) {
-    const safeArchiveName = path.basename(manifest.archive_filename);
-    const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
-      const msg = `Archive file ${manifest.archive_filename} not found.`;
+    const expectedArchiveName = `${backupId}.json.gz`;
+    const archiveName = manifest.archive_filename;
+    const archivePath = path.join(backupDir, expectedArchiveName);
+    if (archiveName !== expectedArchiveName) {
+      const msg = 'Manifest archive filename does not match the canonical backup filename.';
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
     } else {
-      archiveExists = true;
-      checks.push({
-        name: 'archive_exists',
-        passed: true,
-        detail: `Archive ${safeArchiveName} present on disk.`,
-      });
+      try {
+        gzBuf = readRegularFileNoFollow(archivePath);
+        archiveExists = true;
+        checks.push({
+          name: 'archive_exists',
+          passed: true,
+          detail: `Regular archive ${expectedArchiveName} opened without following symbolic links.`,
+        });
+      } catch (err) {
+        const msg = `Unable to safely open backup archive: ${err instanceof Error ? err.message : 'unknown error'}`;
+        errors.push(msg);
+        checks.push({ name: 'archive_exists', passed: false, detail: msg });
+      }
+    }
 
-      gzBuf = fs.readFileSync(archivePath);
+    if (gzBuf) {
       const actualArchiveSha = sha256Hex(gzBuf);
       if (actualArchiveSha === manifest.archive_sha256) {
         archiveChecksumOk = true;
@@ -642,7 +686,14 @@ export function verifyBackupRestorability(
     }
   }
 
-  return report;
+  return { report, parsedState: validAndRecoverable ? parsedState : null };
+}
+
+export function verifyBackupRestorability(
+  backupId: string,
+  backupDir: string
+): BackupVerificationReport {
+  return verifyBackupRestorabilityInternal(backupId, backupDir).report;
 }
 
 export function readVerifiedBackupState<T>(
@@ -650,14 +701,10 @@ export function readVerifiedBackupState<T>(
   backupDir: string,
   validateState: (obj: unknown) => obj is T
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir);
-  if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  const verified = verifyBackupRestorabilityInternal(backupId, backupDir);
+  if (!verified.report.valid_and_recoverable || verified.parsedState === null) return null;
+  if (!validateState(verified.parsedState)) return null;
+  return { state: verified.parsedState, report: verified.report };
 }
 
 export function recoverStateFromBackups<T>(params: {
