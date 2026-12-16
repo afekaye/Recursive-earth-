@@ -125,7 +125,7 @@ for (const crashPoint of ['after-temp-fsync', 'after-rename'] as const) {
       assert.equal(restored.revision, crashPoint === 'after-temp-fsync' ? 0 : 1);
       assert.equal(restored.status, crashPoint === 'after-temp-fsync' ? 'queued' : 'leased');
       assert.equal(snapshot.events.at(-1).task_revision, restored.revision);
-      assert.equal(fs.existsSync(`${f.journalPath}.tmp.`), false);
+      assert.equal(fs.readdirSync(f.directory).some((name) => name.includes('.tmp.')), false);
       // A killed writer may leave its exclusive lock behind. Recovery is deliberately
       // not automatic: the read-only reopen must work while mutation remains blocked.
       assert.equal(fs.existsSync(`${f.journalPath}.lock`), true);
