@@ -123,17 +123,17 @@ Do not authorize production integration if any of the following remain:
 
 Review status: `NOT REVIEWED — REVIEWER REQUIRED`.
 
-
 ## 7. Exact review target refresh — 2026-12-16
 
-The current PR #230 head has advanced. The reviewer must inspect this exact commit, not the earlier revision referenced elsewhere in this packet:
+The PR head advanced from `6a56092605f390698b3a914fd1282e48638b2782` to `a6d930c5bc03c819772e890f9bd62f60dd9e52e6`. The latter commit changes this review packet only (32 insertions; no source or test changes). The reviewer should inspect the latest PR head and the source baseline below.
 
-- Exact PR head: `6a56092605f390698b3a914fd1282e48638b2782`
-- Main baseline: `334de7caccfa906218dd23c9cd58f4ea2849d126`
-- PR state: OPEN / DRAFT / UNMERGED.
-- Exact-head workflow `49917173195`: `typecheck-and-build` passed.
-- Exact-head workflow `49917173726`: persistence/authorization tests, server/test TypeScript validation and canonical application/server TypeScript validation passed; production build was still in progress when this packet was refreshed. Do not record this workflow as fully passed until its final result is confirmed.
-- GitHub PR review submissions at refresh: zero. No reviewer identity is recorded.
+- Source/design review target: `a6d930c5bc03c819772e890f9bd62f60dd9e52e6`.
+- Main baseline: `334de7caccfa906218dd23c9cd58f4ea2849d126`.
+- PR state at refresh: OPEN / DRAFT / UNMERGED.
+- Workflow `49917308692`: `typecheck-and-build` passed.
+- Workflow `49917308735`: all four jobs passed — persistence/authorization tests, server/test TypeScript validation, canonical application/server TypeScript validation, and production build.
+- The preceding commit `6a56092605f390698b3a914fd1282e48638b2782` also passed exact-head CI: workflow `49917173195` (`typecheck-and-build`) and workflow `49917173726` (4/4 jobs).
+- No independent GitHub review approval or reviewer identity has been recorded.
 
 Additional current review targets include:
 - `docs/COMPLETION_AGENT_BACKUP_RESOURCE_REVIEW.md`
@@ -144,13 +144,17 @@ Additional current review targets include:
 - `server/backupManager.ts`, `server/completionAgent.ts`, `server/completionAgentJournal.ts`
 - `tests/backupManagerFaultInjection.test.ts` and the completion-agent journal/task test suite.
 
-The backup resource review is still a source-review record, not a live backup inventory. Parent-directory anchoring and immutable manifest generations remain unresolved. Linux, macOS and Windows remain NOT QUALIFIED by the platform matrix. A representative backup fixture and retained-backup size inventory have not been supplied or inspected.
+The backup resource review remains a source-review record, not a live backup inventory. Parent-directory anchoring and immutable manifest generations remain unresolved. Linux, macOS and Windows remain NOT QUALIFIED by the platform matrix. A representative backup fixture and retained-backup size inventory have not been supplied or inspected.
 
 Reviewer instructions:
-1. Check out exact head `6a56092605f390698b3a914fd1282e48638b2782` and baseline `334de7caccfa906218dd23c9cd58f4ea2849d126`.
+1. Check out the latest PR #230 head and baseline `334de7caccfa906218dd23c9cd58f4ea2849d126`.
 2. Independently inspect the implementation and tests listed above, plus the current authentication and persistence paths.
 3. Re-run relevant tests or clearly identify any that cannot be reproduced.
 4. Return attributable findings, evidence, severity, exploitability, remediation, residual risks and release recommendation.
 5. Do not treat this packet, CI success, or the author's own review as independent approval.
 
 Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
+
+## 8. Packet update boundary
+
+This update corrects the prior refresh record, which was written while the production-build job for `a6d930c5bc03c819772e890f9bd62f60dd9e52e6` was still running. That workflow subsequently completed successfully. This packet update is documentation-only; it does not change the source/design review findings or authorize production integration. Re-read the PR head before beginning an independent review, because this documentation commit itself will advance the branch.
