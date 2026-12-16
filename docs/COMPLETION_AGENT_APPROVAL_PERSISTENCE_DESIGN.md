@@ -1,0 +1,142 @@
+# Completion-agent Owner approval persistence design (Agent 1)
+
+Status: source-grounded design-only gate. This document makes no code, schema, authentication, database, permission, production-route, deployment, or runtime change. It does not authorize use of Supabase as the approval authority. The completion journal remains development/test-only.
+
+## 1. Source baseline reviewed
+
+Reviewed on 2026-12-16 against main `334de7caccfa906218dd23c9cd58f4ea2849d126`:
+
+- `server.ts` defines `requireAuth` and `requireOwner`. The Recursive Earth signed-session branch verifies the signed token, checks `store.isSessionRevoked(payload.sid)`, resolves the local user, then sets `req.authUser` and `req.sessionId`.
+- The Supabase fallback calls `verifySupabaseAccessToken(token)`, resolves the local user by verified email, and sets `req.sessionId = sb_<authUserId>`. It does not call `store.isSessionRevoked(req.sessionId)` in the reviewed path.
+- `server/supabaseSync.ts` implements `verifySupabaseAccessToken` by calling Supabase Auth `auth.getUser(token)` and returns only `authUserId` and normalized email. It does not return a verified per-session identifier.
+- `server/store.ts` persists revoked session IDs in `revoked_session_ids`. `revokeSession` appends an ID and calls `persistToDisk()`.
+- `server/store.ts`'s `persistToDisk` serializes the in-memory state and writes the primary state file and then the `.last-good` file with separate atomic file writes. It catches persistence errors, stores `lastPersistError`, and returns no success/failure result.
+- `recordAudit` mutates the in-memory audit list, applies retention, calls `persistToDisk()`, starts `syncAuditLogToSupabase(full)` without awaiting it, and returns the audit entry. It does not provide a transaction result proving that both the audit entry and another state mutation committed together.
+- The completion journal adapter is separate development/test infrastructure. It is not the production `RecursiveEarthStore`, and it is not wired to production authentication or routes.
+
+These findings mean that existing `requireAuth` + `requireOwner` are necessary authorization foundations, but the current Supabase fallback and current store write methods are not sufficient evidence for a high-impact, durable, atomic Owner approval operation.
+
+## 2. Authentication decision before any approval endpoint
+
+### Safe initial policy
+
+Until Supabase fallback revocation semantics are deliberately implemented and tested, high-impact completion approvals must accept only a verified Recursive Earth signed Owner session whose exact `sid` passes the local revocation check. This restriction belongs in a dedicated approval authorization guard, not as an undocumented assumption about every caller of `requireAuth`.
+
+The guard must independently verify:
+1. the signed token is valid and unexpired;
+2. its exact session ID is not locally revoked;
+3. the local user exists, is the configured Original Owner, and is not suspended;
+4. Owner identity is resolved from server-side state, never from request fields;
+5. fresh step-up proof is valid for the approval action, exact task, exact task revision, exact payload digest, exact policy version, and current session;
+6. the approval preview has not expired or been consumed, and all bound digests/revisions still match.
+
+Do not accept a client-supplied role, actor ID, email, session ID, approval ID, step-up result, or audit record as authority.
+
+### Supabase fallback is not yet session-scoped
+
+The current helper returns a Supabase Auth user ID, not a per-session ID. The current `sb_<authUserId>` value is therefore user-scoped rather than demonstrably session-scoped. Simply adding a local revoked-list check against this value would make one fallback logout potentially invalidate every fallback access token represented by the same user ID. That may be a deliberate global-user revocation policy, but it is not equivalent to revoking one login session and must not be introduced accidentally.
+
+Before enabling Supabase fallback for approvals, choose and test one explicit policy:
+- derive a per-session identifier from claims that are cryptographically verified and whose semantics are confirmed against the deployed Supabase Auth configuration; or
+- explicitly define fallback revocation as global per-user revocation and ensure logout, refresh, concurrent sessions, and reauthentication behave accordingly; or
+- disallow Supabase fallback for approval actions and retain the signed-session-only guard.
+
+Do not decode an unverified JWT and treat its claims as trusted. Do not infer revocation from successful `auth.getUser(token)` alone. Verify refresh-token rotation, sign-out, global sign-out, password reset, user suspension/deletion, and already-issued access-token behavior with tests against the actual configured Supabase Auth semantics before changing this policy.
+
+## 3. Why the existing store cannot be the approval transaction
+
+The current store's persistence method has no durable commit result and writes primary and `.last-good` as separate file replacements. A failure between those writes can leave the two files at different generations. The method catches errors rather than propagating a commit result to its caller.
+
+The current audit method also persists separately and starts remote audit synchronization asynchronously. A caller cannot infer from a returned audit object that the state mutation and audit event were committed atomically, nor that the remote sync succeeded.
+
+Therefore:
+- Do not implement approval by mutating an approval field, calling `recordAudit`, and returning success.
+- Do not treat a successful method return from current `persistToDisk` callers as durable-commit evidence.
+- Do not use a fire-and-forget Supabase audit projection as the approval transaction.
+- Do not write an approval only into the development journal and represent it as production authority.
+- Do not retrofit these semantics into the general-purpose store as an incidental change in this PR.
+
+A production approval adapter needs an explicit commit contract: committed, rejected/conflict, failed-before-commit, or commit-uncertain. It must be possible to read back the committed transaction by idempotency key after a timeout or process crash.
+
+## 4. Required transactional record model
+
+The selected production adapter must commit the following as one atomic transaction or one recoverable, fenced generation:
+- immutable task identity and payload digest;
+- expected task revision and resulting task revision;
+- approval decision (approve/reject/revoke) and decision status;
+- Owner principal ID and verified session reference (never raw bearer token);
+- step-up proof reference and verification metadata (never reusable proof secret);
+- policy version and exact approval scope;
+- idempotency key and canonical request digest;
+- matching task lifecycle event;
+- audit outbox receipt with stable event ID and canonical digest;
+- transaction/generation ID and server-assigned timestamp.
+
+Approval scope must bind at least task ID, task type/schema, payload digest, task revision, action, policy version, and any explicit side-effect scope. A change to any bound value invalidates the approval. Approval cannot be copied to another task, revision, payload, handler version, or action.
+
+Use strict compare-and-swap on the task revision and approval state. Concurrent approvals, revocation, task mutation, or policy changes must produce one winner or an explicit conflict; never last-write-wins.
+
+### Approval state machine
+
+Use explicit non-authorizing intermediate states:
+- `prepared`: read-only preview created; no authority granted.
+- `pending_audit_anchor`: approval decision and audit outbox committed locally, but independent audit anchoring is not yet confirmed; workers must treat this as not approved.
+- `active`: exact approval and its audit receipt are durably committed and the required independent audit anchor has been verified.
+- `rejected`: immutable rejection decision; no execution authority.
+- `revoked`: immutable revocation event; no further execution authority.
+- `expired`: approval expired by server policy; no execution authority.
+- `uncertain`: commit outcome cannot be established; workers fail closed pending reconciliation.
+
+If the independent audit sink is unavailable, leave the approval pending and block the protected side effect. Do not silently downgrade to local-only approval. The audit outbox and approval decision must be in the same authoritative transaction; a separate delivery process may anchor the outbox event, then activate the approval through a second audited compare-and-swap transition.
+
+## 5. Durable adapter options and selection gates
+
+Evaluate adapters without provisioning or changing any production service:
+
+1. **Transactional relational adapter**: a database transaction can atomically update task, approval, lifecycle event, idempotency record, and audit outbox. Before selection, establish actual project ownership, RLS/privilege boundaries, identity mapping, backup/restore, migration approval, availability, and read-back semantics. Supabase must remain a replaceable provider and must not become project authority. No schema migration or cloud write is authorized by this design.
+2. **Single-generation local durable adapter**: a reviewed generation store may atomically activate one complete snapshot containing tasks, approvals, events, idempotency records, and audit outbox. It needs a proven cross-process fence, crash recovery, directory durability qualification, immutable evidence, and per-OS testing. The current development journal is not automatically qualified for this role.
+3. **Existing RecursiveEarthStore extension**: not acceptable as-is. It would require a separately designed transaction API, explicit persistence outcomes, primary/last-good generation coordination, locking/fencing, durable audit outbox, failure injection, and compatibility testing. Do not assume the existing two-file writes form one transaction.
+
+The choice must be recorded with a threat model, operational ownership, failure model, restore procedure, and portability/export plan. No provider is selected by this document.
+
+## 6. Idempotency, uncertain commits and recovery
+
+- Idempotency key is generated by the trusted client or server under a documented scope and is bound to the canonical request digest.
+- Same key + same digest returns the original decision/transaction result.
+- Same key + different digest is a conflict and security event.
+- On timeout or lost response, the caller queries the authoritative store by idempotency key; it must not issue a new approval key and retry blindly.
+- A commit-uncertain result blocks worker execution and requires read-only reconciliation against the transaction ID, approval ID, task revision, event ID and audit outbox digest.
+- Recovery must preserve before/after bytes and append receipts; no automatic rollback or lock reclamation.
+- Revocation is a new durable event and cannot erase the original approval. Worker authorization must re-check current approval state at the point of each protected side effect, not only at initial claim.
+
+## 7. Required acceptance tests
+
+1. Signed Owner session: valid, expired, malformed, wrong-signature and locally revoked session outcomes.
+2. Supabase fallback: prove current fallback behavior; prove no approval accepted through fallback under signed-session-only policy.
+3. Supabase session semantics: concurrent sessions, one-session logout, global logout, refresh rotation, password reset, account suspension/deletion, and access-token expiry; no unverified claim is trusted.
+4. Owner authority: missing local Owner, suspended Owner, non-Owner roles, client-supplied Owner fields, and role changes during preview all reject.
+5. Step-up: missing, expired, replayed, wrong-session, wrong-task, wrong-payload, wrong-revision, wrong-policy and wrong-action proofs all reject.
+6. Scope binding: approval for payload A cannot authorize payload B, a later revision, another handler version, or another side effect.
+7. Concurrency: two approvals, approval-vs-revocation, approval-vs-task-update, and approval-vs-policy-change have one deterministic winner or conflict.
+8. Atomicity: inject failure before and after every write boundary for task, approval, event, idempotency, outbox, audit anchor and activation.
+9. Crash recovery: restart before commit, after commit before response, after outbox delivery, and during activation; reconcile exactly one durable outcome.
+10. Idempotency: same key/same digest returns same result; same key/different digest conflicts; timeout lookup does not duplicate approval.
+11. Audit outage: approval remains non-active and no protected worker side effect can run until anchoring completes.
+12. Audit integrity: event ordering, canonical digest, duplicate delivery, tampering, missing anchor, retention and restore are independently verified.
+13. Persistence failure: adapter reports failed or uncertain explicitly; no success response is possible without required read-back.
+14. Worker isolation: worker cannot create, approve, reject, revoke, edit or activate Owner approval; revoked/expired/pending/uncertain approval blocks side effects.
+15. Portability: export/import and backup/restore preserve approval, event, idempotency and audit evidence without replay or rollback.
+16. Independent security review covers authentication, session revocation, step-up, transaction boundaries, outbox, replay, recovery and worker enforcement.
+
+## 8. Implementation sequence and blockers
+
+1. Keep approval routes unimplemented.
+2. Complete the signed-session-only approval guard design and tests; separately resolve whether Supabase fallback should be session-scoped or globally revoked.
+3. Define and independently review the durable adapter contract and commit outcomes.
+4. Define audit outbox, independent anchor, key ownership/rotation/recovery and outage behavior.
+5. Implement isolated adapter tests with injected failures before connecting any production store.
+6. Obtain explicit Owner approval for the selected production integration, schema changes (if any), routes, and rollout.
+7. Implement behind disabled-by-default configuration; run security review and Linux/macOS/Windows qualification.
+8. Only after verified evidence, consider enabling any approval route or worker side effect.
+
+Current blockers: no production approval adapter; no verified per-session identifier from the Supabase helper; no transaction-returning commit API in the existing store; no independent audit anchor for approval decisions; no production route or worker. This is a source-grounded design, not implementation or a claim that these blockers have been fixed.
