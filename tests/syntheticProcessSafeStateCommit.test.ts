@@ -228,3 +228,23 @@ test("restart reconciles the fully synced mirror pair when interrupted before jo
   assert.equal(repeated.digest,recovered.digest);
  }finally{await f.close()}
 });
+
+test("recovery is repeatable when interrupted after mirror directory sync before journal removal",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  await assert.rejects(commitSyntheticState(f.root,f.initial.digest,{count:15},{fault:(p: string)=>{if(p==="afterDirectorySync")throw Error("injected_commit_after_directory_sync")}}),/injected_commit_after_directory_sync/);
+  await assert.rejects(recoverSyntheticState(f.root,{fault:(p: string)=>{if(p==="afterRecoveryDirectorySync")throw Error("injected_recovery_after_directory_sync")}}),/injected_recovery_after_directory_sync/);
+  const interrupted=await inspectSyntheticPair(f.root);
+  assert.equal(interrupted.primary.generation,1);
+  assert.equal(interrupted.primary.digest,interrupted.lastGood.digest);
+  assert.equal(interrupted.journalPresent,true);
+  const recovered=await recoverSyntheticState(f.root);
+  assert.equal(recovered.generation,1);
+  assert.deepEqual(recovered.state,{count:15});
+  const after=await inspectSyntheticPair(f.root);
+  assert.equal(after.journalPresent,false);
+  assert.equal(after.primary.digest,after.lastGood.digest);
+  const repeated=await recoverSyntheticState(f.root);
+  assert.equal(repeated.digest,recovered.digest);
+ }finally{await f.close()}
+});
