@@ -69,7 +69,10 @@ static int re_read_generation(int fd, uint64_t *generation) {
   uint64_t a=0,b=0;
   int va=re_slot_valid(bytes,&a), vb=re_slot_valid(bytes+RE_SLOT_BYTES,&b);
   if (!va && !vb) return EBADMSG;
-  if (va && vb && a == b && memcmp(bytes,bytes+RE_SLOT_BYTES,RE_SLOT_BYTES)!=0) return EBADMSG;
+  if (va && vb) {
+    /* Two valid alternating slots must represent consecutive acquisitions. */
+    if (a == b || (a > b ? a - b : b - a) != 1U) return EBADMSG;
+  }
   *generation = va && vb ? (a > b ? a : b) : (va ? a : b);
   return 0;
 }
