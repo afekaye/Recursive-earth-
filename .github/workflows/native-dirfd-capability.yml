@@ -106,6 +106,11 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_test.c -o /tmp/native_state_commit_lock_test
       - name: Exercise native stable-inode lock lifecycle
         run: /tmp/native_state_commit_lock_test
+      - name: Compile native stable-inode lock syscall fault harness
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_fault_test.c -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=pread -Wl,--wrap=pwrite -Wl,--wrap=ftruncate -Wl,--wrap=fsync -Wl,--wrap=flock -Wl,--wrap=fcntl -Wl,--wrap=calloc -Wl,--wrap=close -o /tmp/native_state_commit_lock_fault_test
+      - name: Exercise native stable-inode lock syscall faults
+        run: /tmp/native_state_commit_lock_fault_test
       - name: Exercise synthetic native stable-inode transaction matrix
         env:
           RE_NATIVE_STATE_LOCK_HELPER: /tmp/native_state_commit_lock_holder
