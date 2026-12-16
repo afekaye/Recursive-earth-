@@ -91,16 +91,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validateEvent(event: CompletionTaskEvent): void {
   const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
-  if (!event || !event.event_id || !event.task_id || !event.actor || !allowedTypes.has(event.event_type)) {
-    throw new CompletionJournalError('Journal event identity is incomplete', 'CORRUPT');
+  const boundedIdentity = (value: unknown): value is string =>
+    typeof value === 'string' && value.length >= 1 && value.length <= 256 &&
+    value.trim() === value && !/[\\u0000-\\u001f\\u007f]/.test(value);
+  if (!event || !boundedIdentity(event.event_id) || !boundedIdentity(event.task_id) ||
+      typeof event.actor !== 'string' || event.actor.length < 1 || event.actor.length > 128 ||
+      event.actor.trim() !== event.actor || /[\\u0000-\\u001f\\u007f]/.test(event.actor) ||
+      !allowedTypes.has(event.event_type)) {
+    throw new CompletionJournalError('Journal event identity or actor is invalid', 'CORRUPT');
   }
   if (!Number.isInteger(event.task_revision) || event.task_revision < 0) {
     throw new CompletionJournalError('Journal event revision is invalid', 'CORRUPT');
   }
-  if (!Number.isFinite(Date.parse(event.occurred_at))) {
+  if (typeof event.occurred_at !== 'string' || !Number.isFinite(Date.parse(event.occurred_at))) {
     throw new CompletionJournalError('Journal event timestamp is invalid', 'CORRUPT');
   }
-  if (!/^[a-f0-9]{64}$/i.test(event.details_digest)) {
+  if (typeof event.details_digest !== 'string' || !/^[a-f0-9]{64}$/i.test(event.details_digest)) {
     throw new CompletionJournalError('Journal event digest is invalid', 'CORRUPT');
   }
 }
@@ -134,6 +140,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
 
   const expectedIndex: Record<string, string> = Object.create(null) as Record<string, string>;
   const latestRevision = new Map<string, number>();
+  const latestEventAt = new Map<string, number>();
   const seenEvents = new Set<string>();
   for (const [taskId, task] of Object.entries(body.tasks)) {
     try {
@@ -163,11 +170,23 @@ function validateEnvelope(value: unknown): JournalEnvelope {
       : event.task_revision !== previous + 1) {
       throw new CompletionJournalError('Task event revisions are not contiguous', 'CORRUPT');
     }
+    const occurredAt = Date.parse(event.occurred_at);
+    const previousAt = latestEventAt.get(event.task_id);
+    if (previousAt !== undefined && occurredAt < previousAt) {
+      throw new CompletionJournalError('Task event timestamps move backwards', 'CORRUPT');
+    }
+    if (previous === undefined && event.occurred_at !== body.tasks[event.task_id].created_at) {
+      throw new CompletionJournalError('Creation event timestamp does not match task creation', 'CORRUPT');
+    }
+    latestEventAt.set(event.task_id, occurredAt);
     latestRevision.set(event.task_id, event.task_revision);
   }
   for (const [taskId, task] of Object.entries(body.tasks)) {
     if (latestRevision.get(taskId) !== task.revision) {
       throw new CompletionJournalError('Task state has no matching latest event', 'CORRUPT');
+    }
+    if (latestEventAt.get(taskId) !== Date.parse(task.updated_at)) {
+      throw new CompletionJournalError('Latest event timestamp does not match task state', 'CORRUPT');
     }
   }
   return value as unknown as JournalEnvelope;
@@ -493,6 +512,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError('New task or creation event violates journal invariants', 'INVALID');
       }
       validateEvent(event);
+      if (event.occurred_at !== task.created_at) {
+        throw new CompletionJournalError('Creation event timestamp must match task creation', 'INVALID');
+      }
       if (current.events.some((existing) => existing.event_id === event.event_id)) {
         throw new CompletionJournalError('Event ID already exists', 'INVALID');
       }
@@ -531,6 +553,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError('Task update or event violates compare-and-swap invariants', 'INVALID');
       }
       validateEvent(event);
+      if (event.occurred_at !== nextTask.updated_at) {
+        throw new CompletionJournalError('Event timestamp must match the task transition timestamp', 'INVALID');
+      }
       // The adapter is a trust boundary too: callers may invoke commit() without
       // using the pure transition helpers, so enforce transition monotonicity here.
       if (Date.parse(nextTask.updated_at) < Date.parse(existing.updated_at)) {
