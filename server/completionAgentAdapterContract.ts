@@ -121,6 +121,12 @@ export function validateRawJsonBytes(
  */
 export function assertNoDuplicateJsonMemberNames(jsonText: string, limits?: RawJsonValidationLimits): void {
   if (typeof jsonText !== 'string') throw new TypeError('JSON input must be a string');
+  const effective = { ...DEFAULT_RAW_JSON_LIMITS, ...limits };
+  for (const [name, value] of Object.entries(effective)) {
+    if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`Invalid JSON ${name} limit`);
+  }
+  let totalMembers = 0;
+  let totalTokens = 0;
   let offset = 0;
   const fail = (message: string): never => {
     throw new SyntaxError(`${message} at offset ${offset}`);
@@ -169,7 +175,9 @@ export function assertNoDuplicateJsonMemberNames(jsonText: string, limits?: RawJ
     return fail('Unterminated JSON string');
   };
   const parseValue = (depth: number): void => {
-    if (depth > 256) return fail('JSON nesting limit exceeded');
+    if (depth > effective.maxDepth) return fail('JSON nesting limit exceeded');
+    totalTokens += 1;
+    if (totalTokens > effective.maxTokens) return fail('JSON token budget exceeded');
     skipWhitespace();
     const current = jsonText[offset];
     if (current === '"') {
@@ -187,6 +195,10 @@ export function assertNoDuplicateJsonMemberNames(jsonText: string, limits?: RawJ
       while (true) {
         skipWhitespace();
         const name = parseString();
+        totalMembers += 1;
+        totalTokens += 1;
+        if (totalMembers > effective.maxMembers) return fail('JSON aggregate member budget exceeded');
+        if (totalTokens > effective.maxTokens) return fail('JSON token budget exceeded');
         if (names.has(name)) return fail('Duplicate JSON object member name');
         names.add(name);
         skipWhitespace();
