@@ -217,8 +217,45 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     if (this.io.existsSync(this.lockPath)) return [];
 
     const directoryPath = path.dirname(this.journalPath);
-    const prefix = `${path.basename(this.journalPath)}.tmp.`;
-    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\  private empty(): JournalEnvelope {');
+    const prefix = path.basename(this.journalPath) + '.tmp.';
+    const now = Date.now();
+    const candidates: OrphanTempCandidate[] = [];
+    const directory = this.io.opendirSync(directoryPath);
+    let inspected = 0;
+    try {
+      for (;;) {
+        const entry = directory.readSync();
+        if (entry === null) break;
+        inspected += 1;
+        if (inspected > 4096) {
+          throw new CompletionJournalError('Orphan-temp directory scan exceeded its 4096-entry bound', 'LIMIT');
+        }
+        if (!entry.name.startsWith(prefix)) continue;
+        const suffix = entry.name.slice(prefix.length);
+        if (!/^[0-9]+\\.[a-f0-9]{24}$/.test(suffix)) continue;
+        const candidatePath = path.join(directoryPath, entry.name);
+        let stat: fs.Stats;
+        try { stat = this.io.lstatSync(candidatePath); } catch { continue; }
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        const ageMs = now - stat.mtimeMs;
+        if (ageMs < minimumAgeMs) continue;
+        candidates.push({
+          path: candidatePath,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+          ageMs,
+        });
+        if (candidates.length > maximumCandidates) {
+          throw new CompletionJournalError('Orphan-temp candidate count exceeded its configured bound', 'LIMIT');
+        }
+      }
+    } finally {
+      directory.closeSync();
+    }
+    return candidates.sort((a, b) => b.ageMs - a.ageMs);
+  }
+
+  private empty(): JournalEnvelope {');
     const pattern = new RegExp(`^${escapedPrefix}([0-9]+)\\.([a-f0-9]{24})/**
  * Development-only durable snapshot adapter for the Recursive Earth completion agent.
  *
