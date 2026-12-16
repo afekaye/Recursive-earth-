@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
+import canonicalizeOracle from './fixtures/canonicalize-5.1.0.js';
 import { assertCompletionTaskInvariant, type CompletionTask, type CompletionTaskEvent } from '../server/completionAgent';
 import {
   type AdapterCommitReceipt,
@@ -553,4 +554,44 @@ test('strict raw JSON guard accepts distinct scoped names and valid JSON syntax'
   ));
   assert.throws(() => assertNoDuplicateJsonMemberNames('{"x":1,}'), /Expected JSON string/);
   assert.throws(() => assertNoDuplicateJsonMemberNames('{"x":1} trailing'), /Unexpected trailing JSON content/);
+});
+
+
+test('canonical JSON matches independent erdtman/canonicalize 5.1.0 RFC 8785 oracle', () => {
+  const vectors: unknown[] = [
+    null,
+    true,
+    false,
+    0,
+    -0,
+    1e-7,
+    1e-6,
+    1e20,
+    1e21,
+    Number.MIN_VALUE,
+    Number.MAX_VALUE,
+    333333333.33333329,
+    '€$\\u000f\\nA\'B"\\\\/',
+    '\\u00e9',
+    'e\\u0301',
+    {
+      '€': 'Euro Sign',
+      '\\r': 'Carriage Return',
+      'דּ': 'Hebrew Letter Dalet With Dagesh',
+      '1': 'One',
+      '😀': 'Emoji: Grinning Face',
+      '\\u0080': 'Control',
+      'ö': 'Latin Small Letter O With Diaeresis',
+    },
+    {
+      nested: [{ z: 1, a: [true, null, 'x'] }, { '10': 10, '2': 2 }],
+      punctuation: '\\b\\t\\n\\f\\r\\u0000\\u001f',
+    },
+  ];
+
+  for (const vector of vectors) {
+    const jsonValue = JSON.parse(JSON.stringify(vector)) as unknown;
+    assert.equal(canonicalJson(jsonValue), canonicalizeOracle(jsonValue as object),
+      `independent oracle mismatch for ${JSON.stringify(vector)}`);
+  }
 });
