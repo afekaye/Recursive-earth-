@@ -176,3 +176,21 @@ The live PR #230 branch advanced beyond the prior packet target. The previous se
 The reviewer must fetch the PR's new live head after this documentation update and inspect that exact commit, rather than treating `df301c35822b9aa444771248c626242e9db64055` as the final review target. The review remains blocked on an independently selected and attributable reviewer. Do not grant repository access, disclose private project data, or contact a reviewer on the Owner's behalf without explicit Owner authorization.
 
 Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
+
+
+## 10. Exact review target refresh — 2026-12-16 (backup generation design)
+
+The PR #230 branch advanced with a documentation-only backup generation design.
+
+- Exact branch head containing the new design document: `050b8230cf8d77fc594dcbbd0b508d5c4844cd39`.
+- New design document: `docs/COMPLETION_AGENT_BACKUP_GENERATION_DESIGN.md`.
+- Main baseline remains: `334de7caccfa906218dd23c9cd58f4ea2849d126`.
+- The document defines a design/acceptance contract for trusted directory capabilities, descriptor-relative traversal, immutable manifest generations, activation records, anti-rollback, hard-link policy, bounded streaming/resource budgets, crash recovery and OS/filesystem qualification.
+- No backup code, restore behavior, production state, archive, permission or deployment was changed.
+- The new document is design-only. Parent-directory anchoring remains unimplemented; manifest generations remain unimplemented; hard-link rejection remains proposed; peak-memory budget remains unproven; all OS/filesystem combinations remain not qualified.
+- Exact-head CI for this new commit was not yet available when this packet refresh was authored. Re-run and record CI on the final packet commit before treating the branch as verified.
+- Independent security review remains NOT PERFORMED; GitHub review submissions remain zero at the last review refresh.
+
+The reviewer must inspect the latest live PR head after this packet update, including the new backup generation design and its relationship to `server/backupManager.ts`, backup resource review, path identity review and journal/restore designs. This packet update itself advances the branch and does not constitute independent approval.
+
+Review status remains: `NOT REVIEWED — REVIEWER REQUIRED`.
