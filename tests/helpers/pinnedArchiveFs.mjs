@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import path from "node:path";
 import { lstat, open, mkdir, rename, unlink, readdir, link } from "node:fs/promises";
 
 /**
