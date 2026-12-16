@@ -26,6 +26,12 @@ const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 const MAX_MANUAL_BACKUPS = 50;
 const MAX_PREOP_BACKUPS = 80;
 
+// Local backup verification uses the same 128 MiB decompressed-state ceiling
+// already enforced for encrypted imports. Allow 1 MiB of gzip framing/overhead
+// above that ceiling for incompressible payloads.
+export const MAX_LOCAL_BACKUP_STATE_BYTES = 128 * 1024 * 1024;
+export const MAX_LOCAL_BACKUP_ARCHIVE_BYTES = MAX_LOCAL_BACKUP_STATE_BYTES + 1024 * 1024;
+
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
@@ -43,7 +49,24 @@ function readRegularFileNoFollow(filePath: string): Buffer {
     if (!before.isFile()) {
       throw new Error('Backup archive is not a regular file.');
     }
-    const contents = fs.readFileSync(fd);
+    if (before.size < 0 || before.size > MAX_LOCAL_BACKUP_ARCHIVE_BYTES) {
+      throw new Error(`Backup archive exceeds the ${MAX_LOCAL_BACKUP_ARCHIVE_BYTES}-byte compressed limit.`);
+    }
+
+    // Read in bounded chunks. A one-shot readFileSync(fd) could allocate beyond
+    // the limit if a concurrently writable file grows after the initial fstat.
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_LOCAL_BACKUP_ARCHIVE_BYTES) {
+        throw new Error(`Backup archive exceeds the ${MAX_LOCAL_BACKUP_ARCHIVE_BYTES}-byte compressed limit.`);
+      }
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+    const contents = Buffer.concat(chunks, totalBytes);
     const after = fs.fstatSync(fd);
     if (
       !after.isFile() ||
@@ -351,7 +374,13 @@ export function createBackupBundle(params: {
 
   const rawJson = JSON.stringify(state, null, 2);
   const rawBuf = Buffer.from(rawJson, 'utf-8');
+  if (rawBuf.length > MAX_LOCAL_BACKUP_STATE_BYTES) {
+    throw new Error(`Local backup state exceeds the ${MAX_LOCAL_BACKUP_STATE_BYTES}-byte decompressed limit.`);
+  }
   const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+  if (gzBuf.length > MAX_LOCAL_BACKUP_ARCHIVE_BYTES) {
+    throw new Error(`Local backup archive exceeds the ${MAX_LOCAL_BACKUP_ARCHIVE_BYTES}-byte compressed limit.`);
+  }
 
   const manifest: BackupManifest = {
     id,
@@ -516,7 +545,7 @@ function verifyBackupRestorabilityInternal(
   let rawBuf: Buffer | null = null;
   if (gzBuf && archiveChecksumOk) {
     try {
-      rawBuf = zlib.gunzipSync(gzBuf);
+      rawBuf = zlib.gunzipSync(gzBuf, { maxOutputLength: MAX_LOCAL_BACKUP_STATE_BYTES });
       decompressOk = true;
       checks.push({
         name: 'gzip_decompress',
@@ -524,7 +553,7 @@ function verifyBackupRestorabilityInternal(
         detail: `Decompressed ${gzBuf.length} bytes to ${rawBuf.length} bytes.`,
       });
     } catch (err) {
-      const msg = `Gzip decompression failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+      const msg = `Gzip decompression failed or exceeded the ${MAX_LOCAL_BACKUP_STATE_BYTES}-byte state limit: ${err instanceof Error ? err.message : 'unknown error'}`;
       errors.push(msg);
       checks.push({ name: 'gzip_decompress', passed: false, detail: msg });
     }
