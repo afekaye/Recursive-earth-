@@ -18,6 +18,8 @@ enum fault_op { F_NONE, F_FSTAT, F_FSTATAT, F_PREAD, F_PWRITE, F_FTRUNCATE,
 static enum fault_op armed = F_NONE;
 static unsigned skip_calls = 0;
 static int fault_errno = EIO;
+static unsigned pread_wrap_hits = 0, pread64_wrap_hits = 0;
+static unsigned pwrite_wrap_hits = 0, pwrite64_wrap_hits = 0;
 
 static int inject(enum fault_op op) {
   if (armed != op) return 0;
@@ -42,6 +44,7 @@ int __wrap_fstatat(int fd, const char *path, struct stat *st, int flags) {
 }
 ssize_t __real_pread(int, void *, size_t, off_t);
 ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t off) {
+  pread_wrap_hits++;
   if (inject(F_PREAD)) return -1;
   return __real_pread(fd, buf, n, off);
 }
@@ -50,16 +53,19 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t off) {
    silently miss the implementation's actual syscall entry point. */
 ssize_t __real_pread64(int, void *, size_t, off64_t);
 ssize_t __wrap_pread64(int fd, void *buf, size_t n, off64_t off) {
+  pread64_wrap_hits++;
   if (inject(F_PREAD)) return -1;
   return __real_pread64(fd, buf, n, off);
 }
 ssize_t __real_pwrite(int, const void *, size_t, off_t);
 ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t off) {
+  pwrite_wrap_hits++;
   if (inject(F_PWRITE)) return -1;
   return __real_pwrite(fd, buf, n, off);
 }
 ssize_t __real_pwrite64(int, const void *, size_t, off64_t);
 ssize_t __wrap_pwrite64(int fd, const void *buf, size_t n, off64_t off) {
+  pwrite64_wrap_hits++;
   if (inject(F_PWRITE)) return -1;
   return __real_pwrite64(fd, buf, n, off);
 }
@@ -109,7 +115,7 @@ static void assert_acquire_fails(int dirfd, enum fault_op op, unsigned skip, int
   re_state_lock *lock=(re_state_lock *)(uintptr_t)1;
   arm(op,skip,error);
   int rc=re_state_lock_acquire(dirfd,1000,&lock);
-  if (rc!=expected) { fprintf(stderr,"fault mismatch op=%d skip=%u got=%d expected=%d\\n",(int)op,skip,rc,expected); abort(); }
+  if (rc!=expected) { fprintf(stderr,"fault mismatch op=%d skip=%u got=%d expected=%d pread=%u pread64=%u pwrite=%u pwrite64=%u\\n",(int)op,skip,rc,expected,pread_wrap_hits,pread64_wrap_hits,pwrite_wrap_hits,pwrite64_wrap_hits); abort(); }
   assert(lock==NULL);
   assert(armed==F_NONE);
   re_state_lock *after=NULL;
