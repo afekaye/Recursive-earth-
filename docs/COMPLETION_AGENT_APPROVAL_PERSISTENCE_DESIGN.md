@@ -227,3 +227,48 @@ The correction must cover both the shared Owner middleware and this custom archi
 ### Scope note on current repository evidence
 
 The main-branch tree currently contains no checked-in representative backup archives or backup-state fixtures. Therefore the new PR #232 parser caps have not been calibrated against a real project backup fixture in this review. The 64 MiB raw envelope, 48 MiB ciphertext and 128 MiB plaintext ceilings in `server/backupManager.ts` are existing distinct constraints; they must not be collapsed into the raw JSON parser limit. Use owner-authorized sanitized representative fixtures or a generated schema-faithful fixture before selecting aggregate member/token defaults for production.
+
+
+## 11. Concrete local-store revocation journal design
+
+The current store is a JSON snapshot with primary and last-good files. Its existing write sequence is not a transaction spanning both files. A revocation written to the primary snapshot but not the last-good snapshot can be lost later if recovery falls back to the older last-good image. Merely changing `persistToDisk()` to return a boolean would not close that rollback path.
+
+### Proposed isolated design
+
+Use a dedicated append-only revocation journal as the authoritative deny source, separate from the replaceable state snapshot:
+
+- Each record contains schema version, monotonically increasing sequence, unique revocation event ID, idempotency key, exact session ID (or a keyed digest if the chosen lookup model supports it), timestamp, actor/reason metadata, previous-record digest and current-record digest.
+- Append one canonical, bounded record using a stable open file descriptor; complete the write, fsync the journal descriptor, and fsync the parent directory when the journal is first created. Do not unlink/recreate the lock or journal inode during normal operation.
+- Serialize writers through a stable coordination mechanism. The first implementation must explicitly declare and enforce its process model; an in-process promise queue alone is not cross-process safety. If more than one server process can write the store, use a reviewed cross-process lock or transactional database adapter before enabling this design.
+- After fsync, read back the exact record and verify sequence, event ID and digest. Only then return `committed` with a receipt. A duplicate idempotency key with the same digest returns the original receipt; a different digest conflicts.
+- If a write or acknowledgement fails after append may have started, return `commit_uncertain`, retain a local deny overlay for that session, and reconcile by the same idempotency key. Never retry with a fresh key until authoritative lookup proves the first operation did not commit.
+- On startup, validate and replay the journal before serving authenticated requests. A malformed, truncated, discontinuous or unverifiable journal must fail closed for high-impact Owner authorization; it must never be silently discarded or replaced by a snapshot.
+- Apply journal tombstones over the primary snapshot, last-good recovery image, backup import, export/import and restore. A restored snapshot may add revocations but may never remove or roll back a committed tombstone or sequence.
+- Keep individual session revocation distinct from account-wide revocation. Do not encode account-wide semantics using the synthetic `sb_<authUserId>` key.
+
+### Outcome semantics
+
+- `committed`: exact durable record read back and verified after fsync; receipt includes event ID, sequence, digest and idempotency key.
+- `conflict`: idempotency key or sequence conflicts with existing authoritative state; no new record is appended.
+- `failed_before_commit`: the implementation proves no append was started and no durable state changed.
+- `commit_uncertain`: append may have reached durable storage, but the operation cannot prove its final outcome. Deny the affected session locally and reconcile before permitting privileged work.
+
+The local session is considered revoked at the journal's durable commit point. The authentication middleware must consult the replayed journal (or a cache whose invalidation is synchronously tied to the committed generation) on every privileged request.
+
+### Failure-injection matrix
+
+Inject termination/failure:
+1. Before opening journal.
+2. After open, before first byte.
+3. During partial record write.
+4. After complete write, before fsync.
+5. After fsync, before read-back.
+6. During read-back.
+7. After read-back, before HTTP response.
+8. During startup replay with truncated final record, invalid digest, sequence gap or duplicate event.
+9. During primary snapshot write, last-good write and recovery fallback.
+10. During backup export/import and restore with a newer journal generation than the snapshot.
+
+For each point, prove the outcome is one of committed/conflict/failed-before-commit/commit-uncertain, no false success is emitted, retries are idempotent, and no restart/restore path resurrects a revoked session.
+
+This is a proposed design, not an implementation. It must be reviewed independently and authorized before touching `server/store.ts`, authentication middleware, backup/restore or production persistence.
