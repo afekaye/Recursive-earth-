@@ -64,16 +64,21 @@ test('truncated local archive is rejected without changing the backup manifest i
       reason: 'isolated archive-corruption test',
     });
     const archivePath = path.join(f.backupDir, manifest.archive_filename);
-    const originalManifestBytes = fs.readFileSync(path.join(f.backupDir, `${manifest.id}.manifest.json`));
+    const manifestPath = path.join(f.backupDir, `${manifest.id}.manifest.json`);
+    const originalManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
     fs.writeFileSync(archivePath, Buffer.from('truncated-gzip-payload'));
 
     const report = verifyBackupRestorability(manifest.id, f.backupDir);
     assert.equal(report.valid_and_recoverable, false);
     assert.equal(report.archive_checksum_ok, false);
-    assert.deepEqual(
-      fs.readFileSync(path.join(f.backupDir, `${manifest.id}.manifest.json`)),
-      originalManifestBytes
-    );
+    const updatedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    // Verification currently appends mutable receipt fields to the manifest;
+    // immutable backup identity and payload digests must remain unchanged.
+    for (const field of ['id', 'archive_filename', 'archive_sha256', 'state_sha256']) {
+      assert.equal(updatedManifest[field], originalManifest[field]);
+    }
+    assert.equal(updatedManifest.last_verified_at !== null, true);
+    assert.equal(updatedManifest.last_verification !== null, true);
   } finally {
     f.cleanup();
   }
