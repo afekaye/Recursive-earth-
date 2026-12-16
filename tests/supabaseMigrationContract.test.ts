@@ -127,3 +127,33 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('bridge schema readiness verifies security posture and contract constraints', () => {
+  assert.match(proposedSql, /recursive_earth_sync_events_outcome_check/);
+  assert.match(proposedSql, /outcome in \('allowed', 'denied', 'recorded'\)/);
+  assert.match(proposedSql, /relrowsecurity/);
+  assert.match(proposedSql, /PRIMARY_KEY_MISMATCH/);
+  assert.match(proposedSql, /CHECK_MISSING_OR_MISMATCHED/);
+  assert.match(proposedSql, /SERVICE_ROLE_GRANTS_MISMATCH/);
+  assert.match(proposedSql, /CLIENT_PRIVILEGE_PRESENT/);
+  assert.match(proposedSql, /SECURITY_DEFINER_OR_EMPTY_SEARCH_PATH_MISMATCH/);
+  assert.match(proposedSql, /EXECUTE_GRANTS_MISMATCH/);
+  assert.match(proposedSql, /has_function_privilege/);
+  assert.match(proposedSql, /has_table_privilege/);
+  for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) {
+    assert.ok(proposedSql.includes("'" + privilege + "'"), 'readiness must inspect ' + privilege + ' grants');
+  }
+  assert.match(proposedSql, /if pg_catalog\.to_regprocedure\('public\.resolve_recursive_earth_sync_identity\(uuid\)'\) is not null then/);
+});
+
+
+test('bridge readiness validates every CHECK expression rather than trusting constraint names', () => {
+  assert.match(proposedSql, /pg_catalog\.pg_get_expr\(c\.conbin, c\.conrelid\)/);
+  assert.match(proposedSql, /CHECK_MISSING_OR_MISMATCHED/);
+  for (const field of ['record_type', 'payload', 'schema_version', 'record_version', 'severity', 'outcome', 'details']) {
+    assert.ok(proposedSql.includes("('" + field + "',"), 'expression contract missing for ' + field);
+  }
+  assert.match(proposedSql, /pg_catalog\.regexp_replace\(pg_catalog\.lower\(pg_catalog\.pg_get_expr/);
+  assert.doesNotMatch(proposedSql, /c\.conname = 'recursive_earth_sync_events_outcome_check'[\s\S]{0,250}into contract_ok/);
+});
