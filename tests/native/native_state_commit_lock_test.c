@@ -39,6 +39,39 @@ static void fixture_slot(unsigned char *slot,uint64_t generation) {
   fixture_put_u32(slot+12,fixture_crc32(slot,12));
 }
 
+static int find_retained_dirfd(int original) {
+  struct stat root, candidate;
+  assert(fstat(original, &root) == 0);
+  for (int fd = 0; fd < 256; ++fd) {
+    if (fd == original) continue;
+    if (fstat(fd, &candidate) == 0 &&
+        candidate.st_dev == root.st_dev && candidate.st_ino == root.st_ino)
+      return fd;
+  }
+  return -1;
+}
+
+static void test_retained_directory_fd_is_close_on_exec(const char *root) {
+  int dir = open_root(root); assert(dir >= 0);
+  re_state_lock *lock = NULL;
+  assert(re_state_lock_acquire(dir, 1000, &lock) == 0);
+  int retained = find_retained_dirfd(dir);
+  assert(retained >= 0);
+  pid_t child = fork(); assert(child >= 0);
+  if (child == 0) {
+    char fd_text[32];
+    (void)snprintf(fd_text, sizeof(fd_text), "%d", retained);
+    execl("/proc/self/exe", "native_state_commit_lock_test",
+          "--expect-fd-closed", fd_text, (char *)NULL);
+    _exit(127);
+  }
+  int status = 0;
+  assert(waitpid(child, &status, 0) == child &&
+         WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  assert(re_state_lock_release(lock) == 0);
+  close(dir);
+}
+
 static void test_generation_and_timeout(const char *root) {
   int dir=open_root(root); assert(dir>=0);
   re_state_lock *a=NULL,*b=NULL; uint64_t generation=0;
@@ -148,9 +181,15 @@ static void test_independent_process_serialization_and_kernel_release(const char
   close(dir);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "--expect-fd-closed") == 0) {
+    int fd = atoi(argv[2]);
+    errno = 0;
+    return (fcntl(fd, F_GETFD) == -1 && errno == EBADF) ? 0 : 41;
+  }
   char root[]="/tmp/re-state-lock-XXXXXX";
   assert(mkdtemp(root)!=NULL);
+  test_retained_directory_fd_is_close_on_exec(root);
   test_generation_and_timeout(root);
   test_symlink_rejected(root);
   test_non_adjacent_valid_generation_slots_fail_closed(root);
@@ -160,6 +199,6 @@ int main(void) {
   int cleanup_dir=open_root(root); assert(cleanup_dir>=0);
   assert(unlinkat(cleanup_dir,LOCK_NAME,0)==0); close(cleanup_dir);
   assert(rmdir(root)==0);
-  puts("PASS: isolated stable-inode lock, fencing generation, contention, symlink rejection, inode substitution, process serialization and kernel crash release");
+  puts("PASS: isolated stable-inode lock, close-on-exec directory capability, fencing generation, contention, symlink rejection, inode substitution, process serialization and kernel crash release");
   return 0;
 }
