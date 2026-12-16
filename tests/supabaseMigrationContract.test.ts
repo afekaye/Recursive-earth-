@@ -127,3 +127,17 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('Supabase audit actor FK remains null unless canonical identity is server-verified', () => {
+  const bridgeStart = bridgeSource.indexOf('export async function appendSyncEvent(');
+  const bridgeEnd = bridgeSource.indexOf('export async function readSyncRecords(', bridgeStart);
+  const appendFn = bridgeSource.slice(bridgeStart, bridgeEnd);
+  assert.match(appendFn, /actor_identity_id:\s*null/);
+  const syncStart = syncSource.indexOf('export async function syncAuditLogToSupabase(');
+  const syncEnd = syncSource.indexOf('export interface HydratedSupabaseSnapshot', syncStart);
+  const auditSync = syncSource.slice(syncStart, syncEnd);
+  assert.match(auditSync, /actor_identity_resolution:\s*'unresolved_local_id_only'/);
+  assert.match(auditSync, /actor_local_id:\s*entry\.actor_id/);
+  assert.doesNotMatch(auditSync, /actor_identity_id:\s*entry\.actor_id/);
+});
