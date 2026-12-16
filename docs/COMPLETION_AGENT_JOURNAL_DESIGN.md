@@ -159,3 +159,17 @@ Exact-head verification for `0fcf74fef4933b17bd6034d398af79ef5ebf1bb9`:
 - Test output: 117 tests, 115 passed, 0 failed, 2 skipped.
 
 These injected cases validate application-level error reporting and readable snapshot outcomes on the CI filesystem. They do not establish hardware/power-loss behavior or a safe automated lock-recovery procedure.
+
+
+## Competing-claim and revision-race verification — 2026-12-16
+
+Two new independent-process tests exercise concurrent mutations against the same local journal:
+- Same task, same expected revision: two workers construct competing lease claims from revision 0. Exactly one commit succeeds and the other receives a compare-and-swap conflict. The final journal contains one task revision increment and exactly one matching `leased` event.
+- Different tasks, same journal: two workers concurrently claim distinct queued tasks. Both commits succeed; both task revisions and both corresponding events are present, with no lost update.
+
+Exact tested code head: `0d8d688c19e712bf3ff62c1d33f87008ad71c501`.
+- Workflow `49890187098`: all four jobs succeeded (persistence/authorization tests, production build, server/test TypeScript validation, canonical application/server TypeScript validation).
+- Test output: 119 tests, 117 passed, 0 failed, 2 skipped.
+- Workflow `49890186790`: typecheck, focused server/registry validation, hardening regression tests, and production build completed successfully; final job cleanup was still running at time of evidence capture.
+
+These tests validate the adapter's local-filesystem lock/CAS behavior for the exercised independent-process races. They do not establish network-filesystem or multi-host locking guarantees, power-loss durability, production integration, or safe stale-lock reclamation. Backup/restore coordination, compaction, authenticated Owner operations, and independent review remain open.
