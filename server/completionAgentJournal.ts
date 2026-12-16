@@ -268,16 +268,39 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   private read(): JournalEnvelope {
     let raw: string;
+    let fd: number | null = null;
     try {
-      const stat = this.io.statSync(this.journalPath);
+      // Open once, then inspect and read that same descriptor. A path-level
+      // stat followed by readFile(path) can validate one inode and read another.
+      fd = this.io.openSync(this.journalPath, 'r');
+      const stat = this.io.fstatSync(fd);
       if (!stat.isFile() || stat.size > MAX_JOURNAL_BYTES) {
         throw new CompletionJournalError('Journal file exceeds the supported size or is not a file', 'LIMIT');
       }
-      raw = this.io.readFileSync(this.journalPath, 'utf8');
+
+      // Enforce the limit while reading as well: the file can grow after fstat.
+      // The extra byte distinguishes an exactly-at-limit file from an oversized one.
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      while (totalBytes <= MAX_JOURNAL_BYTES) {
+        const remaining = MAX_JOURNAL_BYTES + 1 - totalBytes;
+        if (remaining <= 0) break;
+        const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+        const bytesRead = this.io.readSync(fd, chunk, 0, chunk.length, totalBytes);
+        if (bytesRead === 0) break;
+        chunks.push(chunk.subarray(0, bytesRead));
+        totalBytes += bytesRead;
+        if (totalBytes > MAX_JOURNAL_BYTES) {
+          throw new CompletionJournalError('Journal file grew beyond the supported size while being read', 'LIMIT');
+        }
+      }
+      raw = Buffer.concat(chunks, totalBytes).toString('utf8');
     } catch (error) {
       if (isNotFound(error)) return this.empty();
       if (error instanceof CompletionJournalError) throw error;
       throw error;
+    } finally {
+      if (fd !== null) this.io.closeSync(fd);
     }
     let parsed: unknown;
     try {
