@@ -22,9 +22,54 @@ import type {
   UcreCreationDna,
 } from '../src/types/recursiveEarth.ts';
 
-const SAFE_BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
+const SAFE_BACKUP_ID_REGEX =
+  /^bk_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_(?:manual_owner|pre_checkpoint_restore|pre_supabase_sync|pre_creation_lifecycle|pre_policy_update|pre_user_governance|pre_sector_update|pre_owner_claim|pre_recoin_policy|pre_startup_migration|pre_encrypted_import_restore)_[a-f0-9]{6}$/;
+const VALID_BACKUP_TRIGGERS = new Set<BackupTriggerKind>([
+  'manual_owner',
+  'pre_checkpoint_restore',
+  'pre_supabase_sync',
+  'pre_creation_lifecycle',
+  'pre_policy_update',
+  'pre_user_governance',
+  'pre_sector_update',
+  'pre_owner_claim',
+  'pre_recoin_policy',
+  'pre_startup_migration',
+  'pre_encrypted_import_restore',
+]);
 const MAX_MANUAL_BACKUPS = 50;
 const MAX_PREOP_BACKUPS = 80;
+
+function isSafeBackupId(id: unknown): id is string {
+  return typeof id === 'string' && SAFE_BACKUP_ID_REGEX.test(id);
+}
+
+function isPathContainedByDirectory(directory: string, candidate: string): boolean {
+  const root = path.resolve(directory);
+  const resolved = path.resolve(candidate);
+  const relative = path.relative(root, resolved);
+  return relative !== '' && relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative);
+}
+
+function isValidBackupManifestForRetention(
+  value: unknown,
+  manifestFilename: string
+): value is BackupManifest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const manifest = value as Partial<BackupManifest>;
+  if (
+    !isSafeBackupId(manifest.id) ||
+    !VALID_BACKUP_TRIGGERS.has(manifest.trigger as BackupTriggerKind) ||
+    typeof manifest.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(manifest.created_at)) ||
+    manifestFilename !== `${manifest.id}.manifest.json` ||
+    manifest.archive_filename !== `${manifest.id}.json.gz`
+  ) return false;
+
+  return true;
+}
 
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -277,13 +322,25 @@ function pruneBackups(backupDir: string): void {
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
 
   const removeManifest = (m: BackupManifest) => {
+    // Revalidate immediately before deletion. Never use an untrusted filename
+    // from a manifest to construct a deletion path.
+    if (
+      !isSafeBackupId(m.id) ||
+      !VALID_BACKUP_TRIGGERS.has(m.trigger) ||
+      m.archive_filename !== `${m.id}.json.gz`
+    ) return;
+
     try {
-      const archivePath = path.join(backupDir, m.archive_filename);
-      const manifestPath = path.join(backupDir, `${m.id}.manifest.json`);
+      const archivePath = path.resolve(backupDir, `${m.id}.json.gz`);
+      const manifestPath = path.resolve(backupDir, `${m.id}.manifest.json`);
+      if (
+        !isPathContainedByDirectory(backupDir, archivePath) ||
+        !isPathContainedByDirectory(backupDir, manifestPath)
+      ) return;
       if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
       if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
     } catch {
-      // Retention cleanup is best-effort
+      // Retention cleanup is best-effort; failed deletion preserves evidence.
     }
   };
 
@@ -355,8 +412,9 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
     try {
       const parsed = JSON.parse(
         fs.readFileSync(path.join(backupDir, name), 'utf-8')
-      ) as BackupManifest;
-      if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
+      ) as unknown;
+      // Invalid sidecars are deliberately left untouched for forensic recovery.
+      if (isValidBackupManifestForRetention(parsed, name)) {
         manifests.push(parsed);
       }
     } catch {
@@ -415,13 +473,12 @@ export function verifyBackupRestorability(
     }
     const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
     if (
-      !parsedManifest ||
+      !isValidBackupManifestForRetention(parsedManifest, `${backupId}.manifest.json`) ||
       parsedManifest.id !== backupId ||
-      !parsedManifest.archive_filename ||
       !parsedManifest.archive_sha256 ||
       !parsedManifest.state_sha256
     ) {
-      throw new Error('Manifest sidecar is missing required checksum or archive fields.');
+      throw new Error('Manifest sidecar is invalid or its archive filename does not match its backup ID.');
     }
     manifest = parsedManifest;
     manifestOk = true;
@@ -438,9 +495,13 @@ export function verifyBackupRestorability(
 
   let gzBuf: Buffer | null = null;
   if (manifest) {
-    const safeArchiveName = path.basename(manifest.archive_filename);
-    const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
+    const safeArchiveName = `${manifest.id}.json.gz`;
+    const archivePath = path.resolve(backupDir, safeArchiveName);
+    if (
+      manifest.archive_filename !== safeArchiveName ||
+      !isPathContainedByDirectory(backupDir, archivePath) ||
+      !fs.existsSync(archivePath)
+    ) {
       const msg = `Archive file ${manifest.archive_filename} not found.`;
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
