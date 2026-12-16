@@ -40,6 +40,33 @@ Before local archives are trusted for automated recovery:
 - Unsupported no-follow semantics fail closed or use an explicitly reviewed platform-specific safe alternative.
 - All tests use isolated temporary directories, preserve outside-target bytes, and assert that no unexpected file is deleted or modified.
 
+## Implementation update — partial code fix landed
+
+Implemented in `server/backupManager.ts` and tested in `tests/backupManagerFaultInjection.test.ts`:
+
+- The manifest archive filename must equal the canonical `${backupId}.json.gz`.
+- The archive is opened with `O_NOFOLLOW`; if that flag is unavailable, verification fails closed.
+- The opened descriptor must identify a regular file.
+- Descriptor metadata (device, inode, size, modification time and change time) is compared before and after reading, and the read length must match the final descriptor size.
+- The verifier hashes and decompresses the bytes read from that descriptor.
+- `readVerifiedBackupState()` now consumes the parsed state produced by that same verification operation. It no longer reopens the archive pathname after verification.
+- Regression tests cover a canonical archive path replaced with a symlink to a valid outside archive, a directory at the canonical archive path, and a non-canonical traversal filename.
+
+Exact-head CI passed on `6ccd59e4787d8ee24cc87d96ef0070d82a16ec70`:
+- Workflow `49913672482`: four jobs succeeded.
+- Workflow `49913672492`: typecheck-and-build succeeded.
+- Total: five successful jobs.
+
+### Remaining limitations — not qualified as complete
+
+- The archive is still read into memory without a local compressed-size ceiling; decompression still uses `gunzipSync` without a local output ceiling. Resource-exhaustion hardening remains open.
+- `O_NOFOLLOW` protects the final archive path component, not a symlinked backup-directory parent. Parent-directory anchoring and descriptor-relative path resolution remain unimplemented.
+- A hard link to an outside inode is still a regular file and is not rejected by this change.
+- Before/after metadata comparison narrows mutation races but is not a cryptographic filesystem snapshot guarantee against a privileged concurrent writer.
+- The manifest itself is still read and later updated by pathname; immutable manifest generations and safe manifest file identity remain separate work.
+- Windows and macOS behavior has not been independently qualified. Unsupported no-follow semantics fail closed; no cross-platform guarantee is claimed.
+- No full backup/restore atomicity, state+journal pairing, retention evidence holds, or production recovery readiness is established.
+
 ## Acceptance evidence
 
 - Exact source commit and platform/filesystem recorded.
