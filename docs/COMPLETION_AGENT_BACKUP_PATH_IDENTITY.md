@@ -97,15 +97,3 @@ Regression tests cover a sparse archive above the compressed ceiling and a gzip 
 - Total: five successful jobs across both workflows.
 
 These CI results establish successful execution of the configured checks on that exact source head; they do not establish retained-backup compatibility, filesystem durability, parent-directory anchoring, or platform qualification. No historical archive was modified or migrated.
-
-At branch commit `531abfb0f75da16347aee72153ce03eb6af640cd`, local backup creation and verification now share explicit resource ceilings:
-
-- Maximum decompressed local state: 128 MiB. This deliberately aligns with the existing encrypted-import plaintext ceiling (`MAX_IMPORT_PLAINTEXT_BYTES`).
-- Maximum compressed local archive: 129 MiB, allowing 1 MiB above the state ceiling for gzip framing/overhead and incompressible payloads.
-- Local archive reads check the opened descriptor size before reading and then read in bounded 64 KiB chunks with a cumulative byte ceiling. This also prevents a concurrently growing regular file from causing an unbounded one-shot `readFileSync(fd)` allocation.
-- Local decompression uses Node's `maxOutputLength` with the 128 MiB ceiling.
-- New backup creation rejects a serialized state or gzip archive above the same limits before publishing either file.
-
-This is an explicit compatibility boundary: a local backup whose serialized state exceeds 128 MiB is now rejected at creation, and a legacy local archive above 129 MiB or expanding beyond 128 MiB is not accepted by this verifier. Before treating this as release-ready, inventory actual retained backup sizes and representative maximum-size states. The encrypted import ceiling is a defensible existing project limit, not evidence that all historical local backups fit it.
-
-Regression tests added for a sparse archive above the compressed ceiling and a gzip payload expanding one byte beyond the decompressed ceiling. Exact-head CI and test output are pending. No historical archive was modified or migrated.
