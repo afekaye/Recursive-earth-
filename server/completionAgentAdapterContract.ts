@@ -5,6 +5,7 @@
  * selects no provider, and is not wired to RecursiveEarthStore or production routes.
  */
 import type { CompletionTask, CompletionTaskEvent } from './completionAgent';
+import { TextDecoder } from 'node:util';
 
 export interface AdapterReadBackReceipt {
   task_id: string;
@@ -65,8 +66,6 @@ export interface CompletionAgentTransactionalAdapter {
   reconcileTransaction(transactionId: string): Promise<AdapterReconciliation>;
 }
 
-
-import { TextDecoder } from 'node:util';
 
 export interface RawJsonValidationLimits {
   maxDepth?: number;
