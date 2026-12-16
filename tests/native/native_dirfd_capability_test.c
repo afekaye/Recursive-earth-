@@ -123,10 +123,38 @@ int main(void) {
   /* Demonstrate the exact limit of basename unlink: after a name is inspected,
      another same-UID actor can replace it and unlink(name) removes the replacement. */
   char identity_path[300], identity_saved[300];
-  /* Quarantine API refuses a changed source name and leaves the replacement untouched. */
+  /* First exercise the positive path: pin, quarantine, verify, sync, then
+     remove only inside the broker-owned private quarantine namespace. */
+  re_file *safe_identity = NULL;
+  check(re_dir_create_exclusive(dir, "cleanup-safe.tmp", 0600, &file), "create cleanup candidate");
+  check(re_file_close(file), "close cleanup candidate");
+  check(re_file_destroy(file), "destroy cleanup candidate");
+  check(re_dir_open_read(dir, "cleanup-safe.tmp", &safe_identity), "pin cleanup candidate");
+  check(re_dir_publish_file_between(dir, "cleanup-safe.tmp", safe_identity,
+                                    quarantine_dir, "cleanup-safe.quarantine", 1),
+        "move verified cleanup candidate into quarantine");
+  check(re_dir_assert_file_identity(quarantine_dir, "cleanup-safe.quarantine", safe_identity),
+        "verify quarantined candidate identity");
+  check(re_dir_sync(dir), "sync source quarantine rename");
+  check(re_dir_sync(quarantine_dir), "sync quarantine rename");
+  check(re_dir_unlink(quarantine_dir, "cleanup-safe.quarantine"),
+        "delete verified object inside exclusive quarantine namespace");
+  check(re_dir_sync(quarantine_dir), "sync quarantine deletion");
+  check(re_file_close(safe_identity), "close safe cleanup identity");
+  check(re_file_destroy(safe_identity), "destroy safe cleanup identity");
+
+  /* A substituted source name is rejected; neither the replacement nor the
+     previously inspected inode is deleted by the quarantine attempt. */
   char substitute_saved[320];
   snprintf(identity_path, sizeof(identity_path), "%s/cleanup-substitute.tmp", archive);
   snprintf(substitute_saved, sizeof(substitute_saved), "%s/cleanup-substitute-original.saved", archive);
+  check(re_dir_create_exclusive(dir, "cleanup-substitute.tmp", 0600, &file),
+        "create cleanup substitution original");
+  check(re_file_close(file), "close cleanup substitution original");
+  check(re_file_destroy(file), "destroy cleanup substitution original");
+  re_file *substitution_identity = NULL;
+  check(re_dir_open_read(dir, "cleanup-substitute.tmp", &substitution_identity),
+        "pin cleanup substitution original");
   if (rename(identity_path, substitute_saved) != 0) fail("move inspected cleanup candidate", errno);
   int substitute_fd = open(identity_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
   if (substitute_fd < 0) fail("create replacement cleanup occupant", errno);
