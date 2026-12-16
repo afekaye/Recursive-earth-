@@ -93,10 +93,10 @@ function validateEvent(event: CompletionTaskEvent): void {
   const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
   const boundedIdentity = (value: unknown): value is string =>
     typeof value === 'string' && value.length >= 1 && value.length <= 256 &&
-    value.trim() === value && !/[\\u0000-\\u001f\\u007f]/.test(value);
+    value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
   if (!event || !boundedIdentity(event.event_id) || !boundedIdentity(event.task_id) ||
       typeof event.actor !== 'string' || event.actor.length < 1 || event.actor.length > 128 ||
-      event.actor.trim() !== event.actor || /[\\u0000-\\u001f\\u007f]/.test(event.actor) ||
+      event.actor.trim() !== event.actor || /[\u0000-\u001f\u007f]/.test(event.actor) ||
       !allowedTypes.has(event.event_type)) {
     throw new CompletionJournalError('Journal event identity or actor is invalid', 'CORRUPT');
   }
