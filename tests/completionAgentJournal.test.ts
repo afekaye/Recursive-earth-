@@ -578,3 +578,74 @@ test('snapshot read enforces the byte limit if the opened file grows after fstat
     f.cleanup();
   }
 });
+
+
+test('journal rejects unbounded or control-character event actors', async () => {
+  const f = fixture();
+  try {
+    const oversizedActor = { ...event(base, 'created', 'event-actor-long'), actor: 'a'.repeat(129) };
+    await assert.rejects(
+      f.journal.createIfAbsent(base, oversizedActor),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
+    );
+    const controlActor = { ...event(base, 'created', 'event-actor-control'), actor: 'worker\\nforged' };
+    await assert.rejects(
+      f.journal.createIfAbsent(base, controlActor),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
+    );
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('journal requires creation and transition events to match task timestamps', async () => {
+  const f = fixture();
+  try {
+    const mismatchedCreate = {
+      ...event(base, 'created', 'event-create-time-mismatch'),
+      occurred_at: '2026-12-16T00:00:01.000Z',
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(base, mismatchedCreate),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-create-time-valid'));
+
+    const leased = claimCompletionTask(base, 'worker-a', 'lease-a', '2026-12-16T00:01:00.000Z', 30_000);
+    const mismatchedTransition = {
+      ...event(leased, 'leased', 'event-lease-time-mismatch'),
+      occurred_at: '2026-12-16T00:01:01.000Z',
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 0, leased, mismatchedTransition),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.revision, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('terminal task transition is rejected at or after the lease expiry instant', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-terminal-expiry-create'));
+    const leased = claimCompletionTask(base, 'worker-a', 'lease-a', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(base.task_id, 0, leased, event(leased, 'leased', 'event-terminal-expiry-lease'));
+    const expiredTerminal = {
+      ...leased,
+      status: 'failed' as const,
+      revision: 2,
+      updated_at: '2026-12-16T00:01:30.000Z',
+      lease: null,
+    };
+    await assert.rejects(
+      f.journal.commit(base.task_id, 1, expiredTerminal, event(expiredTerminal, 'failed', 'event-terminal-expired')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.status, 'leased');
+  } finally {
+    f.cleanup();
+  }
+});
