@@ -127,3 +127,21 @@ test('startup performs readiness inspection only and no diagnostic writes', () =
   assert.ok(start >= 0 && end > start, 'Startup diagnostics block must exist');
   assert.doesNotMatch(startup, /verifySupabaseReadWrite\(|verifySupabaseRlsProtection\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('remote profile hydration cannot create users or alter local authority', () => {
+  const storeSource = read('server/store.ts');
+  const start = storeSource.indexOf('// 1. Profiles: cloud projections are never an authority source');
+  const end = storeSource.indexOf('// 2. Policies:', start);
+  const profileMerge = storeSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(profileMerge, /localUserById\.get\(p\.id\)/);
+  assert.match(profileMerge, /if \(!existing\)/);
+  assert.match(profileMerge, /no locally provisioned profile has this stable ID/);
+  assert.match(profileMerge, /existing\.role !== p\.role/);
+  assert.match(profileMerge, /existing\.clearance_tier !== p\.clearance_tier/);
+  assert.match(profileMerge, /JSON\.stringify\(existing\.permissions\) !== JSON\.stringify\(p\.permissions\)/);
+  assert.match(profileMerge, /Rejected remote role, clearance, or permission changes/);
+  assert.doesNotMatch(profileMerge, /next\.users\.push/);
+  assert.doesNotMatch(profileMerge, /Object\.assign\(existing, p/);
+});

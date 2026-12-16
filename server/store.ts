@@ -1404,79 +1404,70 @@ export function mergeHydratedStateSafely(
     conflictsThisPass.push(created);
   };
 
-  // 1. Profiles: never downgrade Owner role and never let stale remote overwrite newer local profiles
+  // 1. Profiles: cloud projections are never an authority source for identity,
+  // role, clearance, or permissions. Match only by stable local profile ID.
   const localUserById = new Map(next.users.map((u) => [u.id, u]));
   for (const p of remote.profiles || []) {
-    const existing =
-      localUserById.get(p.id) ||
-      next.users.find((u) => u.email.toLowerCase() === String(p.email || '').toLowerCase());
+    const existing = localUserById.get(p.id);
     if (!existing) {
-      next.users.push({ ...p, password_hash: null });
-      localUserById.set(p.id, next.users[next.users.length - 1]);
-      mergedCounts.profiles++;
+      rejectedRemoteCounts.profiles++;
+      recordConflict({
+        entity_type: 'user',
+        entity_id: p.id,
+        entity_label: p.email,
+        conflict_kind: 'divergent_branch_preserved',
+        reason: 'Rejected remote profile because no locally provisioned profile has this stable ID.',
+        local_summary: { status: 'not_found' },
+        remote_summary: { role: p.role, email: p.email, updated_at: p.updated_at },
+        local_snapshot: null,
+        remote_snapshot: p,
+      });
       continue;
     }
 
     const localMs = parseMs(existing.updated_at);
     const remoteMs = parseMs(p.updated_at);
-    const mergedPerms = {
-      ...existing.permissions,
-      ...(p.permissions || {}),
-    };
+    const identityMismatch = existing.email.toLowerCase() !== p.email.toLowerCase();
+    const authorityMismatch =
+      existing.role !== p.role ||
+      existing.clearance_tier !== p.clearance_tier ||
+      JSON.stringify(existing.permissions) !== JSON.stringify(p.permissions);
 
-    if (existing.role === 'owner' && p.role !== 'owner') {
+    if (identityMismatch || authorityMismatch) {
       rejectedRemoteCounts.profiles++;
       recordConflict({
         entity_type: 'user',
         entity_id: existing.id,
         entity_label: existing.email,
         conflict_kind: 'divergent_branch_preserved',
-        reason: 'Rejected remote profile update attempting to alter Original Owner role.',
-        local_summary: { role: existing.role, updated_at: existing.updated_at },
-        remote_summary: { role: p.role, updated_at: p.updated_at },
+        reason: identityMismatch
+          ? 'Rejected remote profile with a stable-ID/email identity mismatch.'
+          : 'Rejected remote role, clearance, or permission changes; local Owner-governed authority remains canonical.',
+        local_summary: {
+          role: existing.role,
+          clearance_tier: existing.clearance_tier,
+          permissions: existing.permissions,
+          email: existing.email,
+          updated_at: existing.updated_at,
+        },
+        remote_summary: {
+          role: p.role,
+          clearance_tier: p.clearance_tier,
+          permissions: p.permissions,
+          email: p.email,
+          updated_at: p.updated_at,
+        },
         local_snapshot: { ...existing, password_hash: undefined },
         remote_snapshot: p,
       });
       continue;
     }
 
-    const differs =
-      existing.role !== p.role ||
-      existing.clearance_tier !== p.clearance_tier ||
-      existing.display_name !== p.display_name ||
-      JSON.stringify(existing.permissions) !== JSON.stringify(mergedPerms);
-
-    if (remoteMs < localMs && differs) {
-      rejectedRemoteCounts.profiles++;
-      recordConflict({
-        entity_type: 'user',
-        entity_id: existing.id,
-        entity_label: existing.email,
-        conflict_kind: 'stale_remote_rejected',
-        reason: `Remote profile update (${p.updated_at}) is older than local profile (${existing.updated_at}).`,
-        local_summary: { role: existing.role, clearance_tier: existing.clearance_tier, updated_at: existing.updated_at },
-        remote_summary: { role: p.role, clearance_tier: p.clearance_tier, updated_at: p.updated_at },
-        local_snapshot: { ...existing, password_hash: undefined },
-        remote_snapshot: p,
-      });
-    } else if (remoteMs === localMs && (existing.role !== p.role || existing.clearance_tier !== p.clearance_tier)) {
-      rejectedRemoteCounts.profiles++;
-      recordConflict({
-        entity_type: 'user',
-        entity_id: existing.id,
-        entity_label: existing.email,
-        conflict_kind: 'divergent_branch_preserved',
-        reason: 'Remote and local profiles share updated_at timestamp with conflicting role or clearance.',
-        local_summary: { role: existing.role, clearance_tier: existing.clearance_tier, updated_at: existing.updated_at },
-        remote_summary: { role: p.role, clearance_tier: p.clearance_tier, updated_at: p.updated_at },
-        local_snapshot: { ...existing, password_hash: undefined },
-        remote_snapshot: p,
-      });
-    } else if (remoteMs > localMs) {
-      Object.assign(existing, p, {
-        password_hash: existing.password_hash,
-        permissions: mergedPerms,
-      });
+    // Only a non-authoritative display label may hydrate, and only from a newer
+    // projection. Preserve every local authentication/governance field.
+    if (remoteMs > localMs && existing.display_name !== p.display_name) {
+      existing.display_name = p.display_name;
+      existing.updated_at = p.updated_at;
       mergedCounts.profiles++;
     }
   }
