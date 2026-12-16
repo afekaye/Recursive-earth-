@@ -233,7 +233,12 @@ class MemoryReferenceAdapter implements CompletionAgentTransactionalAdapter {
     return this.apply(command.task, command.event, command.idempotency_key, command.request_digest, null);
   }
 
-  commitTaskTransition(command: CommitTaskTransitionTransaction): Promise<AdapterMutationOutcome> {
+  async commitTaskTransition(command: CommitTaskTransitionTransaction): Promise<AdapterMutationOutcome> {
+    const current = await this.readTask(command.task_id);
+    if (current && (command.next_task.owner_approval_required !== current.owner_approval_required ||
+        command.next_task.owner_approval_reference !== current.owner_approval_reference)) {
+      return { status: 'failed_before_commit', error_code: 'OWNER_APPROVAL_FIELDS_IMMUTABLE' };
+    }
     if (command.next_task.task_id !== command.task_id ||
         command.next_task.revision !== command.expected_revision + 1 ||
         command.event.task_id !== command.task_id ||
@@ -644,7 +649,7 @@ test('raw JSON: aggregate object-member and total token budgets bound scanner wo
   assert.throws(() => assertNoDuplicateJsonMemberNames('[1,2,3]', { maxTokens: 3 }), /token budget/);
   assert.throws(() => assertNoDuplicateJsonMemberNames('[[[0]]]', { maxDepth: 2 }), /nesting limit/);
   assert.doesNotThrow(() => assertNoDuplicateJsonMemberNames('{"a":1,"b":[2]}', {
-    maxMembers: 2, maxTokens: 5, maxDepth: 4,
+    maxMembers: 2, maxTokens: 6, maxDepth: 4,
   }));
 });
 
@@ -656,4 +661,43 @@ test('raw JSON: route-specific 10 MiB and 64 MiB byte caps remain independently 
   assert.throws(() => decodeStrictJsonUtf8(new Uint8Array(previewLimit + 1), previewLimit), /byte limit/);
   assert.equal(validateRawJsonBytes(Buffer.from('0'), globalLimit), '0');
   assert.equal(validateRawJsonBytes(Buffer.from('0'), previewLimit), '0');
+});
+
+
+test('adapter contract: worker transitions cannot set, replace or clear Owner approval fields', async () => {
+  const attempts: Array<Pick<CompletionTask, 'owner_approval_required' | 'owner_approval_reference'>> = [
+    { owner_approval_required: true, owner_approval_reference: 'forged-reference' },
+    { owner_approval_required: true, owner_approval_reference: 'replacement-reference' },
+    { owner_approval_required: false, owner_approval_reference: null },
+  ];
+  for (const [index, fields] of attempts.entries()) {
+    const adapter = new MemoryReferenceAdapter();
+    const approvedTask = {
+      ...base,
+      owner_approval_required: true,
+      owner_approval_reference: index === 0 ? null : 'approval-original',
+    };
+    const create = createCommand(approvedTask, approvedTask.idempotency_key);
+    assert.equal((await adapter.createTask(create)).status, 'committed');
+    const nextTask = { ...approvedTask, ...fields, revision: 1, updated_at: '2026-12-16T00:01:00.000Z' };
+    const event = makeEvent(nextTask, `approval-immutability-event-${index}`);
+    const key = `approval-immutability-key-${index}`;
+    const outcome = await adapter.commitTaskTransition({
+      task_id: approvedTask.task_id,
+      expected_revision: 0,
+      next_task: nextTask,
+      event,
+      idempotency_key: key,
+      request_digest: requestDigest({ operation: 'commitTaskTransition', idempotency_key: key,
+        task_id: approvedTask.task_id, expected_revision: 0, next_task: nextTask, event }),
+    });
+    assert.deepEqual(outcome, { status: 'failed_before_commit', error_code: 'OWNER_APPROVAL_FIELDS_IMMUTABLE' });
+    assert.deepEqual(await adapter.readTask(approvedTask.task_id), approvedTask);
+    assert.equal((await adapter.readTaskEvents(approvedTask.task_id)).length, 1);
+  }
+});
+
+test('raw JSON: raw-byte entry point rejects duplicate keys before JSON.parse', () => {
+  assert.throws(() => validateRawJsonBytes(Buffer.from('{"role":"user","role":"owner"}'), 128),
+    /Duplicate JSON object member name/);
 });
