@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { access, mkdtemp, rm, writeFile, mkdir, readFile } from "node:fs/promises";
@@ -20,7 +21,11 @@ test("independent processes serialize; stale-base CAS prevents lost updates",asy
   const [ra,rb]=await Promise.all([output(a),output(b)]);assert.equal(ra.code,0,ra.err);assert.equal(rb.code,0,rb.err);
   assert.deepEqual([JSON.parse(ra.out.trim()).status,JSON.parse(rb.out.trim()).status].sort(),["committed","conflict"]);
   const pair=await inspectSyntheticPair(f.root);assert.equal(pair.primary.generation,1);assert.equal(pair.lastGood.digest,pair.primary.digest);
+  const primaryBefore=await readFile(path.join(f.root,"state.json"));
+  const lastBefore=await readFile(path.join(f.root,"state.json.last-good"));
   const stale=await commitSyntheticState(f.root,f.initial.digest,{count:99});assert.equal(stale.status,"conflict");assert.equal((await loadSyntheticState(f.root)).generation,1);
+  assert.deepEqual(await readFile(path.join(f.root,"state.json")),primaryBefore);
+  assert.deepEqual(await readFile(path.join(f.root,"state.json.last-good")),lastBefore);
  }finally{await f.close()}
 });
 test("restart completes commit interrupted after primary replacement",async t=>{
@@ -127,5 +132,33 @@ test("recovery refuses to overwrite an unknown current last-good image",async t=
   assert.equal((await loadSyntheticState(f.root)).generation,1);
   await assert.doesNotReject(access(path.join(f.root,".state-commit.journal")));
   assert.equal(await readFile(last,"utf8"),"unexpected-external-image");
+ }finally{await f.close()}
+});
+
+test("ownerless lock directory from interrupted initialization fails closed and is preserved",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  const lockDir=path.join(f.root,".state-commit.lock");
+  await mkdir(lockDir);
+  await assert.rejects(withSyntheticCommitLock(f.root,async()=>undefined,{timeoutMs:25,pollMs:5}),/synthetic_lock_ambiguous_owner_fail_closed/);
+  assert.equal(await access(lockDir).then(()=>true,()=>false),true);
+  assert.equal(await access(path.join(lockDir,"owner.json")).then(()=>true,()=>false),false);
+ }finally{await f.close()}
+});
+
+test("generation overflow is rejected before journal or state files are changed",async t=>{
+ if(process.platform!=="linux"){t.skip("prototype lock requires Linux procfs identity");return}
+ const f=await fixture();try{
+  const generation=Number.MAX_SAFE_INTEGER;
+  const core={version:1,generation,state:{count:0}};
+  const digest=createHash("sha256").update(Buffer.from(JSON.stringify(core))).digest("hex");
+  const bytes=Buffer.from(JSON.stringify({...core,digest}));
+  const primary=path.join(f.root,"state.json"),last=path.join(f.root,"state.json.last-good");
+  await writeFile(primary,bytes);await writeFile(last,bytes);
+  const beforePrimary=await readFile(primary),beforeLast=await readFile(last);
+  await assert.rejects(commitSyntheticState(f.root,digest,{count:1}),/synthetic_generation_overflow_fail_closed/);
+  assert.deepEqual(await readFile(primary),beforePrimary);
+  assert.deepEqual(await readFile(last),beforeLast);
+  assert.equal(await access(path.join(f.root,".state-commit.journal")).then(()=>true,()=>false),false);
  }finally{await f.close()}
 });
