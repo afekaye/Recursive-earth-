@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <sys/prctl.h>
 #include <sys/file.h>
+#include <dirent.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -184,10 +185,27 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
       if(n!=1 || command!='P')_exit(43);
       int probe=openat(dir,LOCK_NAME,O_RDWR|O_CLOEXEC|O_NOFOLLOW);
       if(probe<0)_exit(44);
+      struct stat probe_st;
+      if(fstat(probe,&probe_st)<0)_exit(45);
+      int inherited_matches=0;
+      DIR *fds=opendir("/proc/self/fd");
+      if(!fds)_exit(46);
+      struct dirent *entry;
+      while((entry=readdir(fds))!=NULL) {
+        char *end=NULL;
+        long candidate=strtol(entry->d_name,&end,10);
+        if(!end || *end!='\\0' || candidate<0 || candidate>INT_MAX)continue;
+        struct stat candidate_st;
+        if(fstat((int)candidate,&candidate_st)==0 &&
+           candidate_st.st_dev==probe_st.st_dev &&
+           candidate_st.st_ino==probe_st.st_ino)inherited_matches++;
+      }
+      closedir(fds);
       int probe_rc=flock(probe,LOCK_EX|LOCK_NB)==0 ? 0 : errno;
       if(probe_rc==0) (void)flock(probe,LOCK_UN);
       close(probe);
-      if(write(probe_pipe[1],&probe_rc,sizeof(probe_rc))!=(ssize_t)sizeof(probe_rc))_exit(45);
+      int probe_result[2]={probe_rc,inherited_matches};
+      if(write(probe_pipe[1],probe_result,sizeof(probe_result))!=(ssize_t)sizeof(probe_result))_exit(47);
       do { n=read(release_pipe[0],&command,1); } while(n<0 && errno==EINTR);
       if(n!=1 || command!='X')_exit(46);
       _exit(0);
@@ -212,8 +230,13 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
 
   /* Ask the surviving child to probe with a fresh open file description. */
   assert(write(release_pipe[1],"P",1)==1);
-  int probe_rc=-1;
-  assert(read(probe_pipe[0],&probe_rc,sizeof(probe_rc))==(ssize_t)sizeof(probe_rc));
+  int probe_result[2]={-1,-1};
+  assert(read(probe_pipe[0],probe_result,sizeof(probe_result))==(ssize_t)sizeof(probe_result));
+  int probe_rc=probe_result[0], inherited_matches=probe_result[1];
+  if (probe_rc!=EWOULDBLOCK && probe_rc!=EAGAIN) {
+    fprintf(stderr,"child fresh-open flock rc=%d (%s), matching lock-file descriptors=%d\\n",
+            probe_rc, probe_rc ? strerror(probe_rc) : "acquired", inherited_matches);
+  }
   assert(probe_rc==EWOULDBLOCK || probe_rc==EAGAIN);
 
   re_state_lock *contender=NULL;
