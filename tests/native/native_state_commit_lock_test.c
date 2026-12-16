@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -156,6 +157,9 @@ static void test_independent_process_serialization_and_kernel_release(const char
  * final descriptor. This is distinct from the explicit LOCK_UN path above.
  */
 static void test_parent_death_child_retains_inherited_lock(const char *root) {
+  int was_subreaper=0;
+  assert(prctl(PR_GET_CHILD_SUBREAPER,&was_subreaper)==0);
+  assert(prctl(PR_SET_CHILD_SUBREAPER,1)==0);
   int dir=open_root(root); assert(dir>=0);
   int ready_pipe[2], release_pipe[2];
   assert(pipe(ready_pipe)==0 && pipe(release_pipe)==0);
