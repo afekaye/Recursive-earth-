@@ -140,3 +140,36 @@ The choice must be recorded with a threat model, operational ownership, failure 
 8. Only after verified evidence, consider enabling any approval route or worker side effect.
 
 Current blockers: no production approval adapter; no verified per-session identifier from the Supabase helper; no transaction-returning commit API in the existing store; no independent audit anchor for approval decisions; no production route or worker. This is a source-grounded design, not implementation or a claim that these blockers have been fixed.
+
+
+## 9. Explicit session-revocation and Owner-field enforcement contract
+
+### Durable session revocation
+
+The existing `RecursiveEarthStore.revokeSession(sid)` and `persistToDisk()` methods are not an acceptable durable authorization boundary as currently implemented: the revocation method returns no outcome, while persistence may be blocked or may catch a write error and return normally. An in-memory revocation entry is not proof that the denial will survive restart.
+
+A future authoritative revocation operation must:
+- return exactly one explicit result: `committed`, `conflict`, `failed_before_commit`, or `commit_uncertain`;
+- on `committed`, include a stable transaction/revocation ID, monotonic generation, and read-back receipt proving the exact session tombstone and audit-outbox event;
+- atomically commit the revocation tombstone, idempotency record and audit outbox, or use a separately qualified fenced-generation protocol;
+- treat timeout, process termination, write exception and lost acknowledgement as uncertain unless authoritative read-back proves otherwise;
+- reconcile uncertainty by stable transaction/idempotency key before retrying; never retry with a fresh key blindly;
+- fail closed for high-impact authorization whenever revocation status or durable commit cannot be established;
+- preserve revocation tombstones and monotonic generations across backup, restore and export/import; restore must not resurrect revoked sessions;
+- make revocation effective at the authoritative commit linearization point, with no positive authorization cache allowed to outlive that point.
+
+The existing `persistToDisk()` must not be represented as a transaction or changed incidentally to imply these guarantees. Any production implementation requires a separate design, failure-injection tests and explicit Owner authorization.
+
+### Worker transition cannot mutate Owner approval
+
+The worker-facing task transition boundary must not accept an unrestricted `CompletionTask` replacement that allows a worker to set, replace, clear or toggle `owner_approval_required` or `owner_approval_reference`.
+
+Required enforcement:
+1. Define worker transition input types that omit both Owner approval fields; do not expose a generic patch or arbitrary task replacement to workers.
+2. In the authoritative adapter transaction, load the current task under the same revision/CAS boundary and preserve the two Owner approval fields from authoritative stored state.
+3. Reject any legacy or untyped command whose proposed approval fields differ from the stored values, before any task, event, idempotency or outbox mutation.
+4. Provide separate Owner-only operations for preparing, committing and revoking approval. They must resolve the approval record from authoritative storage and bind task ID, task type/schema, payload digest, task revision, action, policy version, expiry, revocation state and side-effect scope at commit time.
+5. A non-empty approval reference is only a pointer, never proof of approval. Worker completion must re-read the authoritative approval state and require an active, unexpired, unrevoked decision matching the exact task revision and action at the protected side-effect boundary.
+6. Tests must prove worker attempts to set, replace, clear and toggle approval fields fail without changing task, event, idempotency or audit state; expired, revoked, mismatched and pending approvals must not authorize completion.
+
+The current PR #232 memory adapter now contains a test-only reference guard for the set/replace/clear cases. It is volatile test infrastructure only and does not implement production authorization or durable storage. Independent review remains outstanding.
