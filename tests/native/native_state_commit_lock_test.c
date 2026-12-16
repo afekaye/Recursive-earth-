@@ -171,7 +171,8 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
     if(inherited_child<0)_exit(41);
     if(inherited_child==0) {
       close(ready_pipe[0]);
-      if(write(ready_pipe[1],"H",1)!=1)_exit(42);
+      pid_t self=getpid();
+      if(write(ready_pipe[1],&self,sizeof(self))!=(ssize_t)sizeof(self))_exit(42);
       char release=0;
       ssize_t n;
       do { n=read(release_pipe[0],&release,1); } while(n<0 && errno==EINTR);
@@ -184,36 +185,41 @@ static void test_parent_death_child_retains_inherited_lock(const char *root) {
     close(release_pipe[0]);
     int status=0;
     if(waitpid(inherited_child,&status,0)!=inherited_child)_exit(44);
-    _exit(45); /* Controller is expected to kill this owner first. */
+    _exit(45);
   }
 
   close(ready_pipe[1]);
   close(release_pipe[0]);
   struct pollfd ready={.fd=ready_pipe[0],.events=POLLIN};
   assert(poll(&ready,1,3000)==1);
-  char marker=0;
-  assert(read(ready_pipe[0],&marker,1)==1 && marker=='H');
+  pid_t inherited_child=0;
+  assert(read(ready_pipe[0],&inherited_child,sizeof(inherited_child))==(ssize_t)sizeof(inherited_child));
+  assert(inherited_child>0);
 
-  /* The owner dies, but its forked child still owns an inherited lock fd. */
+  /* The owner dies, but independently verify its inherited-fd child survives. */
   assert(kill(owner,SIGKILL)==0);
   int owner_status=0;
   assert(waitpid(owner,&owner_status,0)==owner);
   assert(WIFSIGNALED(owner_status) && WTERMSIG(owner_status)==SIGKILL);
+  assert(kill(inherited_child,0)==0);
 
   re_state_lock *contender=NULL;
-  assert(re_state_lock_acquire(dir,60,&contender)==ETIMEDOUT);
-  assert(contender==NULL);
+  int acquire_rc=re_state_lock_acquire(dir,100,&contender);
+  assert(acquire_rc==ETIMEDOUT && contender==NULL);
+  assert(kill(inherited_child,0)==0);
 
   /* Let the inherited child exit; descriptor closure releases the kernel lock. */
   assert(write(release_pipe[1],"X",1)==1);
   close(release_pipe[1]);
   close(ready_pipe[0]);
 
+  int child_status=0;
+  assert(waitpid(inherited_child,&child_status,0)==inherited_child);
+  assert(WIFEXITED(child_status) && WEXITSTATUS(child_status)==0);
   assert(re_state_lock_acquire(dir,2000,&contender)==0);
   assert(re_state_lock_release(contender)==0);
   close(dir);
 }
-
 
 static void test_directory_capability_is_close_on_exec(const char *root) {
   int dir=open_root(root); assert(dir>=0);
