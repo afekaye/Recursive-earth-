@@ -60,6 +60,18 @@ test("journal writer accepts the largest encodable image and rejects the next by
   }}),/boundary_capture/);
   assert.equal(observedSize,exactSize,"published PREPARED journal must match independently computed encoded size");
   assert.equal(observedSize<=limit,true);
+
+  // JSON permits trailing whitespace. Use it to exercise the parser's exact
+  // byte ceiling independently of the writer's Base64 size increments.
+  const journalPath=path.join(f.root,".state-commit.journal");
+  const captured=await readFile(journalPath);
+  assert.equal(captured.length,exactSize);
+  const exactLimitJournal=Buffer.concat([captured,Buffer.alloc(limit-captured.length,0x20)]);
+  assert.equal(exactLimitJournal.length,limit);
+  await import("node:fs/promises").then(fs=>fs.writeFile(journalPath,Buffer.concat([exactLimitJournal,Buffer.from(" ")])));
+  await assert.rejects(recoverSyntheticState(f.root),/synthetic_journal_oversized_fail_closed/);
+  assert.equal((await inspectSyntheticPair(f.root)).journalPresent,true,"over-limit recovery evidence must be retained");
+  await import("node:fs/promises").then(fs=>fs.writeFile(journalPath,exactLimitJournal));
   const rolledBack=await recoverSyntheticState(f.root);
   assert.equal(rolledBack.generation,0);
   assert.equal((await inspectSyntheticPair(f.root)).journalPresent,false);
