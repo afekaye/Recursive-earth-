@@ -2,9 +2,10 @@ import { constants } from "node:fs";
 import { lstat, open, mkdir, rename, unlink, readdir, link } from "node:fs/promises";
 
 /**
- * Linux/procfs-only test adapter. It pins one already-open directory and
- * resolves all child operations through that descriptor. It is not imported
- * by application/production code and does not pin the directory's ancestors.
+ * Linux/procfs-only test adapter. It validates and pins the complete directory
+ * chain from the filesystem root, then resolves child operations through the
+ * final descriptor. It is not imported by application/production code and
+ * does not replace a production openat2/dirfd implementation.
  */
 const SAFE_CHILD = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/;
 const PINNED_DIRECTORY_STATES = new WeakMap();
