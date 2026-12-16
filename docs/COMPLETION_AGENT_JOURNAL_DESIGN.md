@@ -108,3 +108,10 @@ Important limitations:
 - Owner approval fields are immutable through the worker-facing generic commit operation. A separate authenticated Owner operation is still required.
 
 The adapter is development/test infrastructure only until the supported filesystem matrix, crash/fault-injection coverage, backup/restore coordination, and independent review are complete.
+
+
+## Verification update — cross-process serialization
+
+The current test suite now launches two independent Node processes against the same journal path. Both wait on a shared start gate and submit the same task and idempotency key. Busy-lock responses are retried within a bounded test window. Acceptance requires exactly one `created`, one `duplicate`, one stored task, one creation event, and journal revision 1.
+
+This verifies the tested local-filesystem process race for identical task creation. It does not establish behavior on network filesystems, multiple hosts, power-loss durability, or production deployment. Competing different-task claims, filesystem fault injection, and termination/restart testing remain open.
