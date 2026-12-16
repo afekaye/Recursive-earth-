@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import {
   createBackupBundle,
   listBackupManifests,
+  MAX_LOCAL_BACKUP_ARCHIVE_BYTES,
+  MAX_LOCAL_BACKUP_STATE_BYTES,
   readVerifiedBackupState,
   verifyBackupRestorability,
 } from '../server/backupManager';
@@ -258,6 +262,63 @@ test('verified backup state remains bound to opened archive bytes if its pathnam
     assert.equal(fs.readFileSync(archivePath, 'utf8'), 'replacement after verification read');
   } finally {
     fs.renameSync = originalRename;
+    f.cleanup();
+  }
+});
+
+test('local backup verifier rejects an archive larger than the compressed-byte ceiling before reading it', () => {
+  const f = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'compressed archive size ceiling test',
+    });
+    const archivePath = path.join(f.backupDir, manifest.archive_filename);
+    fs.truncateSync(archivePath, MAX_LOCAL_BACKUP_ARCHIVE_BYTES + 1);
+
+    const report = verifyBackupRestorability(manifest.id, f.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('compressed limit')));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('local backup verifier rejects a gzip expansion beyond the decompressed-state ceiling', () => {
+  const f = fixture();
+  try {
+    const manifest = createBackupBundle({
+      state: minimalState,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@example.invalid',
+      backupDir: f.backupDir,
+      reason: 'decompression output ceiling test',
+    });
+    const archivePath = path.join(f.backupDir, manifest.archive_filename);
+    const manifestPath = path.join(f.backupDir, `${manifest.id}.manifest.json`);
+    const oversizedState = Buffer.alloc(MAX_LOCAL_BACKUP_STATE_BYTES + 1, 0x41);
+    const gzipBytes = zlib.gzipSync(oversizedState);
+    fs.writeFileSync(archivePath, gzipBytes);
+
+    const updatedManifest = {
+      ...JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
+      raw_bytes: oversizedState.length,
+      compressed_bytes: gzipBytes.length,
+      state_sha256: crypto.createHash('sha256').update(oversizedState).digest('hex'),
+      archive_sha256: crypto.createHash('sha256').update(gzipBytes).digest('hex'),
+    };
+    fs.writeFileSync(manifestPath, JSON.stringify(updatedManifest, null, 2));
+
+    const report = verifyBackupRestorability(manifest.id, f.backupDir);
+    assert.equal(report.archive_checksum_ok, true);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.decompress_ok, false);
+    assert.ok(report.errors.some((message) => message.includes('128-byte') || message.includes('134217728-byte')));
+  } finally {
     f.cleanup();
   }
 });
