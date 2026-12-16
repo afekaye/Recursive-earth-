@@ -168,8 +168,9 @@ int main(void) {
   if (lstat(identity_path, &replacement_stat) != 0 || !S_ISREG(replacement_stat.st_mode)) {
     fail("unexpected replacement must remain at source name", errno ? errno : EIO);
   }
+  snprintf(cleanup, sizeof(cleanup), "%s/must-not-delete.quarantine", archive);
   errno = 0;
-  if (lstat((snprintf(cleanup, sizeof(cleanup), "%s/must-not-delete.quarantine", archive), cleanup), &replacement_stat) == 0 || errno != ENOENT) {
+  if (lstat(cleanup, &replacement_stat) == 0 || errno != ENOENT) {
     fail("mismatched source must not be published into quarantine", EIO);
   }
   check(re_dir_unlink(dir, "cleanup-substitute.tmp"), "remove test replacement under private test ownership");
