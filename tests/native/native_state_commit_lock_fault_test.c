@@ -45,10 +45,23 @@ ssize_t __wrap_pread(int fd, void *buf, size_t n, off_t off) {
   if (inject(F_PREAD)) return -1;
   return __real_pread(fd, buf, n, off);
 }
+/* Some 64-bit libc/toolchain combinations redirect large-file calls to
+   pread64/pwrite64; wrap both symbol spellings so fault injection cannot
+   silently miss the implementation's actual syscall entry point. */
+ssize_t __real_pread64(int, void *, size_t, off64_t);
+ssize_t __wrap_pread64(int fd, void *buf, size_t n, off64_t off) {
+  if (inject(F_PREAD)) return -1;
+  return __real_pread64(fd, buf, n, off);
+}
 ssize_t __real_pwrite(int, const void *, size_t, off_t);
 ssize_t __wrap_pwrite(int fd, const void *buf, size_t n, off_t off) {
   if (inject(F_PWRITE)) return -1;
   return __real_pwrite(fd, buf, n, off);
+}
+ssize_t __real_pwrite64(int, const void *, size_t, off64_t);
+ssize_t __wrap_pwrite64(int fd, const void *buf, size_t n, off64_t off) {
+  if (inject(F_PWRITE)) return -1;
+  return __real_pwrite64(fd, buf, n, off);
 }
 int __real_ftruncate(int, off_t);
 int __wrap_ftruncate(int fd, off_t length) {
