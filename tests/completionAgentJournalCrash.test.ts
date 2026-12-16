@@ -59,7 +59,6 @@ function runCrash(journalPath: string, crashPoint: 'after-temp-fsync' | 'after-r
   const source = `
     import fs from 'node:fs';
     import { FileCompletionAgentJournal } from ${JSON.stringify(moduleUrl)};
-    import { claimCompletionTask } from ${JSON.stringify(pathToFileURL(path.resolve('server/completionAgent.ts')).href)};
     const [journalPath, crashPoint, taskRaw, eventRaw] = process.argv.slice(1);
     const task = JSON.parse(taskRaw);
     const event = JSON.parse(eventRaw);
@@ -72,8 +71,9 @@ function runCrash(journalPath: string, crashPoint: 'after-temp-fsync' | 'after-r
           return fd;
         };
         if (property === 'fsyncSync') return (fd) => {
+          const result = target.fsyncSync(fd);
           if (crashPoint === 'after-temp-fsync' && fd === tempFd) process.exit(73);
-          return target.fsyncSync(fd);
+          return result;
         };
         if (property === 'renameSync') return (from, to) => {
           const result = target.renameSync(from, to);
