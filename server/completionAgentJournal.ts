@@ -74,7 +74,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function validateEvent(event: CompletionTaskEvent): void {
-  if (!event || !event.event_id || !event.task_id || !event.actor) {
+  const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
+  if (!event || !event.event_id || !event.task_id || !event.actor || !allowedTypes.has(event.event_type)) {
     throw new CompletionJournalError('Journal event identity is incomplete', 'CORRUPT');
   }
   if (!Number.isInteger(event.task_revision) || event.task_revision < 0) {
@@ -113,7 +114,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     throw new CompletionJournalError('Journal event limit exceeded', 'LIMIT');
   }
 
-  const expectedIndex: Record<string, string> = {};
+  const expectedIndex: Record<string, string> = Object.create(null) as Record<string, string>;
   const latestRevision = new Map<string, number>();
   const seenEvents = new Set<string>();
   for (const [taskId, task] of Object.entries(body.tasks)) {
@@ -125,7 +126,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
         'CORRUPT'
       );
     }
-    if (task.task_id !== taskId || expectedIndex[task.idempotency_key]) {
+    if (task.task_id !== taskId || Object.hasOwn(expectedIndex, task.idempotency_key)) {
       throw new CompletionJournalError('Task identity or idempotency index is inconsistent', 'CORRUPT');
     }
     expectedIndex[task.idempotency_key] = taskId;
@@ -229,7 +230,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       }));
       let offset = 0;
       while (offset < record.length) {
-        offset += fs.writeSync(fd, record, offset, record.length - offset);
+        const written = fs.writeSync(fd, record, offset, record.length - offset);
+        if (written <= 0) throw new Error('Journal lock write made no progress');
+        offset += written;
       }
       fs.fsyncSync(fd);
     } catch (error) {
@@ -270,7 +273,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       const bytes = Buffer.from(serialized, 'utf8');
       let offset = 0;
       while (offset < bytes.length) {
-        offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        if (written <= 0) throw new Error('Journal snapshot write made no progress');
+        offset += written;
       }
       fs.fsyncSync(fd);
       fs.closeSync(fd);
@@ -357,7 +362,13 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   async createIfAbsent(task: CompletionTask, event: CompletionTaskEvent): Promise<'created' | 'duplicate'> {
     return this.transact((current) => {
-      if (current.idempotency_index[task.idempotency_key]) return { result: 'duplicate' as const };
+      if (Object.hasOwn(current.idempotency_index, task.idempotency_key)) {
+        const prior = current.tasks[current.idempotency_index[task.idempotency_key]];
+        if (!prior || prior.payload_digest !== task.payload_digest || prior.task_type !== task.task_type) {
+          throw new CompletionJournalError('Idempotency key was reused with a different task payload', 'CONFLICT');
+        }
+        return { result: 'duplicate' as const };
+      }
       try { assertCompletionTaskInvariant(task); } catch (error) {
         throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
       }
@@ -395,12 +406,23 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
       }
       if (nextTask.task_id !== taskId || nextTask.idempotency_key !== existing.idempotency_key ||
+          nextTask.task_type !== existing.task_type || nextTask.payload_digest !== existing.payload_digest ||
+          nextTask.created_at !== existing.created_at ||
+          nextTask.owner_approval_required !== existing.owner_approval_required ||
+          nextTask.owner_approval_reference !== existing.owner_approval_reference ||
           nextTask.revision !== expectedRevision + 1 || event.task_id !== taskId ||
           event.task_revision !== nextTask.revision || event.event_type === 'created' ||
           current.events.some((item) => item.event_id === event.event_id)) {
         throw new CompletionJournalError('Task update or event violates compare-and-swap invariants', 'INVALID');
       }
       validateEvent(event);
+      const expectedStatus: Record<string, CompletionTask['status']> = {
+        leased: 'leased', lease_renewed: 'leased', checkpoint_saved: 'leased',
+        succeeded: 'succeeded', failed: 'failed',
+      };
+      if (expectedStatus[event.event_type] !== nextTask.status) {
+        throw new CompletionJournalError('Event type does not match the resulting task status', 'INVALID');
+      }
       const body: SnapshotBody = {
         format_version: FORMAT_VERSION,
         journal_revision: current.journal_revision + 1,
