@@ -1,6 +1,6 @@
 # Completion-agent journal design gate (Agent 1)
 
-Status: design decision and acceptance plan only. This document does not implement a journal, acquire locks, start a worker, or change runtime persistence.
+Status: design, development adapter, and test evidence. The adapter and its injected failure tests are development/test-only; this document does not authorize production integration, start a worker, or change existing runtime persistence.
 
 ## Decision
 
@@ -88,9 +88,9 @@ No production state, Supabase schema, deployment, permission, protected root, re
 ## Current status
 
 - Design decision: documented.
-- Runtime journal: not implemented.
-- Cross-process lock: not implemented.
-- Fault-injection harness: not implemented.
+- Development runtime journal: implemented in `server/completionAgentJournal.ts`; production integration remains unimplemented.
+- Local-filesystem cross-process exclusive-create lock: implemented and tested for identical concurrent creation; multi-host/network-filesystem support is not established.
+- Injected filesystem failure tests: implemented for temp-file open, partial write, snapshot fsync, rename, and directory fsync uncertain-commit handling.
 - Backup/restore integration: not implemented.
 - Production readiness: not established.
 
@@ -115,3 +115,17 @@ The adapter is development/test infrastructure only until the supported filesyst
 The current test suite now launches two independent Node processes against the same journal path. Both wait on a shared start gate and submit the same task and idempotency key. Busy-lock responses are retried within a bounded test window. Acceptance requires exactly one `created`, one `duplicate`, one stored task, one creation event, and journal revision 1.
 
 This verifies the tested local-filesystem process race for identical task creation. It does not establish behavior on network filesystems, multiple hosts, power-loss durability, or production deployment. Competing different-task claims, filesystem fault injection, and termination/restart testing remain open.
+
+
+## Filesystem fault-injection update — Agent 1
+
+The development adapter accepts an injectable filesystem-operation object (defaulting to Node's `fs`). This seam is limited to the adapter instance and permits deterministic failure tests without monkey-patching the process-global filesystem module.
+
+Tests now inject:
+- temporary snapshot open failure;
+- partial snapshot write followed by I/O failure;
+- snapshot file-fsync failure;
+- atomic rename failure;
+- containing-directory fsync failure after rename.
+
+For pre-rename failures, tests require the previously committed journal bytes to remain unchanged, the lock to be released, and temporary files to be cleaned. For directory-fsync failure after rename, the test requires an explicit `COMMIT_UNCERTAIN` result and verifies that reopening finds the newly renamed, checksummed revision. These tests establish application-level behavior under the injected errors; they do not simulate power loss, storage-controller caches, kernel crashes, or all filesystem implementations.
