@@ -230,3 +230,67 @@ Stop and remain fail-closed if any state writer bypasses the coordinator, any lo
 - Production data, database, permissions, deployment, RECOIN transactions and release: unchanged.
 
 The next safe engineering step is G0: a read-only, line-referenced inventory of all production state-write paths and every process that can invoke them. Only after that inventory can the architecture be selected without leaving an unguarded writer.
+
+
+## Appendix A — G0 read-only writer-path inventory (initial pass)
+
+Inspection ref: PR branch head `5b47dd6d85e35422013b79476af88a2cda737708`, 2026-12-17. This is a source-level inventory pass, not a complete process/descriptor inventory or proof of complete mediation.
+
+### A.1 Canonical store persistence
+
+File: `server/store.ts`  
+Blob: `ededb958088820f6deb29f840bba774e6b6aa446`  
+Length: 10,243 lines.
+
+A literal source scan found:
+- 70 call expressions to `persistToDisk(`, plus one private implementation at line 2641.
+- The calls span startup migration/recovery, Owner/session/governance, descendants, channels/probes, preferences, hydration, audit/security, RECOIN, game/social/OS profiles, creation lifecycle, UCRE, negative challenge, value assets, Atomic Earth and encrypted backup restore.
+- The 70 call locations in this exact blob are: 2502, 2571, 2624, 2633, 2832, 3031, 3119, 3241, 3294, 3358, 3398, 3754, 3825, 3970, 3988, 4007, 4248, 4777, 4854, 4975, 4998, 5020, 5040, 5060, 5085, 5134, 5156, 5224, 5357, 5381, 5422, 5611, 5766, 5799, 5892, 5951, 5984, 6097, 6241, 6370, 6428, 6746, 6914, 7079, 7176, 7223, 7323, 7397, 7433, 7506, 7540, 7613, 7664, 7691, 7773, 7846, 7875, 8232, 8545, 8714, 8826, 9084, 9130, 9219, 9396, 9491, 9552, 9595, 9630, 10102.
+- The current implementation returns a boolean. Most call sites branch on false; the audit path at 5381 tracks the result through `lastRecordAuditPersisted`, and offline reconciliation at 8545 explicitly rolls back in-memory state when false. This is better than the earlier inspected main snapshot, but a boolean does not distinguish NOT_COMMITTED from INDETERMINATE after a failed rollback.
+- `persistToDisk` snapshots existing primary and last-good bytes, atomically replaces primary and last-good, and attempts exact-byte rollback if a write fails. If rollback itself fails, it sets `persistenceBlockedOnCorruption`. This is useful local fail-closed behavior, but the source does not yet establish a supervised process boundary or a durable cross-process writer-admission gate.
+- The method performs pathname-based `lstatSync/readFileSync/atomicWriteFile/unlinkSync/openSync/fsyncSync/closeSync` operations. It is not using the PR's native descriptor lock capability.
+- Additional direct filesystem mutation paths in this file include startup shadow-last-good creation (2509), rollback restoration/removal (2668–2680), encrypted restore promotion and rollback (10136–10197), staged-import cleanup (9767, 9780, 9948, 10231). These require separate classification: some are canonical state writes, some are recovery writes, and some are temporary cleanup.
+
+### A.2 Backup, quarantine and backup-index authority
+
+File: `server/backupManager.ts`  
+Blob: `b420d720f13b20aa68db49a12640de5738d00770`  
+Length: 1,850 lines.
+
+A literal source scan found direct filesystem mutation helpers and call paths for:
+- `atomicWriteFile` (line 50), including parent directory creation, temporary-file creation, rename publication, directory fsync and temporary cleanup;
+- corrupt-primary quarantine (224–255), including rename, replacement write and source unlink;
+- backup pruning (290 onward), including archive/manifest removal;
+- backup bundle creation and manifest publication (318–390);
+- restore/verification metadata updates (593, 703);
+- encrypted/staged import and cleanup (1301–1383);
+- audit archive chunk/index publication (1579–1667);
+- displaced archive/manifest publication (1787–1840).
+
+These operations are outside the `RecursiveEarthStore.persistToDisk()` method. They are invoked by store workflows, but their file mutations are not all routed through the same persistence primitive. The production supervisor design must classify backup data separately from canonical primary state while still coordinating backup/restore operations with the state writer and preventing concurrent restore/prune/quarantine races.
+
+### A.3 Server routes and receipt archive modules
+
+- `server.ts` (blob `83908316007741c4a65bb362af9b3b69ad784efd`, 3,319 lines) had no matches for the initial direct Node filesystem mutation scan. It invokes store operations, including `store.confirmEncryptedBackupRestore()` at line 1887. This scan does not prove that every route is mediated; route-to-store call mapping remains required.
+- `server/receiptArchive/nativeReceiptArchive.cjs` (blob `1002a749ad67fa02ebc0d6733f40ca6270cfe3c7`) exposes a capability-based archive engine; the inspected module does not directly call ordinary path-based write APIs in the initial scan.
+- `server/receiptArchive/nativeReceiptOutboxDrainer.ts` (blob `c87de91ac8c7abfdfe20a5f37c77dd9683adfd22`) and `receiptOutbox.ts` (blob `a4caa0151291951ccb7842ac6f91add01415df9c`) use injected persistence ports/contracts. They do not themselves implement the production store CAS/acknowledgement commit.
+- `server/supabaseSync.ts` (blob `1bf604911f37536ef8a26e29f62cb3457dc7edce`) and other inspected server modules had no matches in the same narrow direct-filesystem scan. Remote sync is not a substitute for local writer admission or local commit proof.
+
+### A.4 Initial G0 conclusion
+
+The current code has at least two distinct filesystem mutation surfaces that must be included in the authority map:
+1. canonical store persistence/recovery in `server/store.ts`;
+2. backup/quarantine/manifest/audit-archive writes in `server/backupManager.ts`.
+
+The receipt archive is a separate capability-based subsystem with an injected outbox persistence contract, but its runtime lifecycle and production caller wiring remain deliberately incomplete.
+
+**No complete mediation claim is made.** The next G0 tasks are:
+- enumerate every runtime entry point, worker, child process and scheduled/background task that can instantiate or call the store;
+- map all route and internal callers to the 70 persistence callsites and backup-manager mutation functions;
+- classify each file mutation as canonical state, recovery, backup, audit archive, outbox, or temporary cleanup;
+- prove whether multiple server processes can target the same data directory;
+- identify all descriptor inheritance and descriptor-transfer paths;
+- inspect startup/shutdown/restart policy and determine whether a successor can start before recovery;
+- design a single shared admission point or a separately approved migration to one supervised commit authority.
+
+Until those steps are complete, the production writer-gate contract remains a design target and LOCK-06 remains OPEN.
