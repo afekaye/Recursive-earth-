@@ -1,0 +1,10 @@
+Third-party test fixture attribution
+
+Package: canonicalize 5.1.0
+Project: https://github.com/erdtman/canonicalize
+Source file: lib/canonicalize.js
+Upstream tag: v5.1.0
+Upstream Git blob: 700a51183c0bbd57c8fb2a0e08a9c2cee7c381c3
+License: Apache License 2.0 (full text in CANONICALIZE-APACHE-2.0.txt)
+Purpose: independent test-only RFC 8785 canonicalization oracle.
+The fixture is not imported by application/runtime code.
