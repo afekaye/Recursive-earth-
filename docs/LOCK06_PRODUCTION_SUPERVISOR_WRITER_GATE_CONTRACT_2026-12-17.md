@@ -781,3 +781,72 @@ Fire-and-forget calls are not part of the local filesystem transaction and their
 - Define one transaction envelope for primary state, last-good, backup manifests/bundles, audit archives, quarantine, restore staging, displaced archives and durable outbox.
 - Add failure injection at every publication/rename/fsync/cleanup/remote-ack boundary.
 - Obtain Owner-approved deployment evidence before deciding process multiplicity, shared storage, filesystem semantics, service identity, cgroup containment, and actual descriptor inheritance.
+
+
+### A.24 Imported-helper effect trace and outbox adapter gap
+
+This appendix follows the imported persistence/archive helpers and receipt-outbox modules at the same exact source head. It distinguishes pure transformation logic from effectful ports and from missing production integration.
+
+#### A.24.1 Audit and persistence helper call chain
+
+Source review of `server/store.ts` confirms this helper chain:
+
+- `recordAuditDurably` → `recordAudit` → `enforceAuditRetentionWithArchival` → imported `archiveOverflowAuditEntries`.
+- `recordAudit` then invokes `persistToDisk`.
+- `persistToDisk` serializes the state snapshot, writes primary state and `.last-good` through imported `atomicWriteFile`, and on failure attempts exact-file restoration through the same atomic writer.
+- `restoreStateAfterFailedPersistence` restores in-memory state and itself re-enters audit/persistence handling; it is not a pure rollback helper.
+- `createPreOperationBackup` calls imported `createBackupBundle`, then records a durable audit receipt. The backup artifact can therefore be published before its separate audit commit succeeds.
+- Startup migration/recovery calls `createBackupBundle` and `atomicWriteFile` before the HTTP listener is ready.
+
+**Effect conclusion:** a single store-state write is not the full transaction. Audit archive publication, backup bundle/manifest publication, primary state, last-good, and rollback/diagnostic persistence are separate effect surfaces. The caller must preserve an explicit operation receipt and reconcile orphaned artifacts after partial failure. A lock that protects only the primary state file does not serialize every effect.
+
+#### A.24.2 Receipt outbox pure logic and drainer orchestration
+
+Exact source modules:
+- `server/receiptArchive/receiptOutbox.ts` blob `a4caa0151291951ccb7842ac6f91add01415df9c`.
+- `server/receiptArchive/nativeReceiptOutboxDrainer.ts` blob `c87de91ac8c7abfdfe20a5f37c77dd9683adfd22`.
+
+Observed properties:
+
+1. The pure outbox module validates bounded entries (maximum 512), transaction identity, actor, fingerprint, base revision, endpoint, method, canonical timestamp and outcome.
+2. Enqueue is idempotent only for the same transaction identity; identity conflicts and capacity overflow fail closed.
+3. Listing returns copied entry objects; archive conversion returns a separate record.
+4. Acknowledgement requires exact archive receipt readback, computes a SHA-256 receipt digest, and returns a new outbox plus acknowledgement record.
+5. The drainer revalidates the authoritative receipt ledger, re-reads pending state before each append, appends idempotently, independently reads the archive record back, and only then calls an injected atomic acknowledgement-commit port.
+6. The persistence port contract explicitly requires compare-and-commit of pending entry removal plus acknowledgement evidence in one durable commit. It must not be implemented as separate writes.
+7. The drainer's `tail` promise serializes calls only within one JavaScript drainer instance. It is not a cross-process mutex or a substitute for the shared native writer gate.
+8. The drainer explicitly does not load a native addon, open filesystem paths, start a service, or mutate `RecursiveEarthStore`. Archive and persistence ports must be supplied by a separately qualified adapter.
+
+**Integration gap:** these modules define a strong pure protocol and an injected orchestration boundary, but this source review does not establish a production archive port, production persistence adapter, service lifecycle, cross-process scheduling, or a committed outbox state transition in the canonical store. Do not describe the drainer as deployed or active.
+
+#### A.24.3 Required outbox acceptance matrix
+
+The adapter and drainer qualification must inject failures at every boundary:
+
+| Boundary | Required expected result |
+|---|---|
+| Before local transaction commit | Neither authoritative receipt nor pending outbox entry appears. |
+| Local commit succeeds, response is lost | Retry finds same transaction identity and does not duplicate the domain operation. |
+| Outbox capacity reached | Domain transaction fails before commit or records a separately specified durable deferred-delivery state; never silently drops the receipt. |
+| Archive append fails before publication | Pending entry remains; retry is safe. |
+| Archive append publishes but acknowledgement is lost | Pending entry remains; retry append returns replay; independent readback validates exact identity. |
+| Archive readback missing or mismatched | Pending entry remains; no acknowledgement commit. |
+| Crash after readback, before acknowledgement commit | Pending entry remains; replay/readback on restart is idempotent. |
+| Acknowledgement compare-and-commit conflict | Do not remove a changed entry; reconcile from a fresh authoritative snapshot. |
+| Acknowledgement commit succeeds, response is lost | Retry recognizes exact durable acknowledgement evidence and returns already-committed; no duplicate removal. |
+| Two drainers in one process | Instance serialization and persistence compare-and-commit prevent conflicting acknowledgement. |
+| Two independent processes | Shared native writer gate or database transaction serializes acknowledgement; in-memory promise tail is insufficient. |
+| Archive service unavailable/restarted | Local committed receipt and pending outbox survive; service restart cannot erase or prematurely acknowledge them. |
+| Disk full, fsync/rename/close error | Preserve pending receipt or mark ownership/durability unknown and fail closed; do not report successful acknowledgement. |
+| Remote provider timeout after remote commit | Retry uses stable idempotency identity and verifies remote readback before acknowledging. |
+
+#### A.24.4 Acceptance boundary and status
+
+- Pure outbox transformations: source-present; this appendix does not claim independent execution or new test results.
+- Drainer orchestration: source-present with injected ports and instance-local serialization.
+- Canonical store integration: not established by this review.
+- Production archive/persistence adapters: not established.
+- Cross-process drainer coordination: not established.
+- Owner-approved deployment, filesystem, service identity and process-tree evidence: still absent.
+
+LOCK-06 remains OPEN. The next safe implementation scope is isolated adapter contract tests and failure-injection tests using temporary test directories and fake archive/persistence ports. Do not connect the adapter to production store paths, Supabase, deployment, or permissions without explicit Owner authorization.
