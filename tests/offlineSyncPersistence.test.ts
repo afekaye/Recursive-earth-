@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listOfflineMutations, loadOfflineSnapshot, saveOfflineSnapshot, sortOfflineMutations } from '../src/lib/offlineSync';
+import {
+  listOfflineMutations,
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+  sortOfflineMutations,
+  validateOfflineReconciliationResponse,
+} from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
 test('offline snapshot persistence reports unavailable browser storage instead of claiming success', async () => {
@@ -51,4 +57,73 @@ test('offline queue entries are replayed in creation order, not random IndexedDB
   ] as OfflineMutation[];
 
   assert.deepEqual(sortOfflineMutations(queued).map((item) => item.id), ['earlier', 'later']);
+});
+
+
+function offlineMutationFixture(id: string, transaction_id = id): OfflineMutation {
+  return {
+    id,
+    transaction_id,
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: id },
+    created_at: '2026-12-17T00:00:00.000Z',
+    label: id,
+  };
+}
+
+test('offline reconciliation accepts exactly one valid result for every submitted mutation', () => {
+  const submitted = [
+    offlineMutationFixture('queue-a', 'transaction-a'),
+    offlineMutationFixture('queue-b', 'transaction-b'),
+  ];
+  const response = validateOfflineReconciliationResponse({
+    current_revision: 12,
+    results: [
+      { id: 'queue-b', transaction_id: 'transaction-b', status: 'conflict_review', message: 'Review required.', current_revision: 12 },
+      { id: 'queue-a', transaction_id: 'transaction-a', status: 'applied', message: 'Applied.', current_revision: 11 },
+    ],
+  }, submitted);
+
+  assert.ok(response);
+  assert.equal(response.results.length, 2);
+  assert.equal(response.current_revision, 12);
+});
+
+test('offline reconciliation rejects incomplete, duplicate, unknown and malformed results before acknowledgement', () => {
+  const submitted = [
+    offlineMutationFixture('queue-a', 'transaction-a'),
+    offlineMutationFixture('queue-b', 'transaction-b'),
+  ];
+  const validA = { id: 'queue-a', transaction_id: 'transaction-a', status: 'applied', message: 'Applied.', current_revision: 2 };
+  const validB = { id: 'queue-b', transaction_id: 'transaction-b', status: 'error', message: 'Retry.', current_revision: 2 };
+
+  assert.equal(validateOfflineReconciliationResponse({ current_revision: 2, results: [validA] }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({ current_revision: 2, results: [validA, validA] }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({
+    current_revision: 2,
+    results: [validA, { ...validB, id: 'not-submitted' }],
+  }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({
+    current_revision: 2,
+    results: [validA, { ...validB, status: 'unknown_status' }],
+  }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({
+    current_revision: 2,
+    results: [validA, { ...validB, transaction_id: 'wrong-transaction' }],
+  }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({ current_revision: -1, results: [validA, validB] }, submitted), null);
+  assert.equal(validateOfflineReconciliationResponse({ results: [validA, validB] }, submitted), null);
+});
+
+test('offline reconciliation validates empty batches and rejects duplicate submitted queue identities', () => {
+  assert.deepEqual(
+    validateOfflineReconciliationResponse({ current_revision: 0, results: [] }, []),
+    { current_revision: 0, results: [] },
+  );
+  const duplicate = [offlineMutationFixture('same-id'), offlineMutationFixture('same-id')];
+  assert.equal(
+    validateOfflineReconciliationResponse({ current_revision: 1, results: [] }, duplicate),
+    null,
+  );
 });
