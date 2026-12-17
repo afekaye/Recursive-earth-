@@ -188,20 +188,204 @@ test('fresh-process recovery commits audit, displaced archive and state across p
   }
 });
 
-for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
-  test(`fresh-process recovery rolls forward after process termination at ${crashPhase}`, () => {
+test('recovery refuses a replaced cross-directory target inode and preserves journal evidence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-directory-inode-mismatch-'));
+  const auditPath = path.join(root, 'audit');
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const child = spawnSync(
+    'bun',
+    ['run', path.join(process.cwd(), 'tests/fixtures/nativeCrossDirectoryTransactionCrashChild.ts')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RE_CROSS_DIRECTORY_TRANSACTION_ROOT: root,
+        RE_CROSS_DIRECTORY_TRANSACTION_CRASH_PHASE: 'after_target_published',
+      },
+    },
+  );
+  assert.equal(child.status, 86, `child must terminate with durable recovery evidence: ${child.stderr}`);
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const journalBefore = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  assert.ok(journalBefore.directory_identities.audit);
+  assert.ok(journalBefore.directory_identities.displaced);
+
+  fs.renameSync(auditPath, path.join(root, 'audit-original'));
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  const rootDirectory = addon.openTrusted(root);
+  const replacementAuditDirectory = rootDirectory.openChild('audit');
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+        audit: replacementAuditDirectory,
+        displaced: displacedDirectory,
+      }).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('inode identity changed')),
+    );
+    assert.equal(fs.existsSync(journalPath), true, 'mismatched target identity must preserve the transaction journal');
+    assert.equal(fs.existsSync(path.join(auditPath, 'audit_chunk_recovered.json')), false,
+      'recovery must not publish into the replacement directory');
+    assert.equal(fs.readFileSync(path.join(root, 'audit-original', 'audit_chunk_recovered.json'), 'utf8'),
+      '{"entries":[{"id":"audit-1"}]}', 'already-published evidence in the original inode must remain preserved');
+  } finally {
+    replacementAuditDirectory.close();
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy format-1 transaction journal is preserved and never replayed without inode bindings', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-journal-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const legacyJournal = Buffer.from(JSON.stringify({ format_version: 1, transaction_id: 'legacy' }));
+  fs.writeFileSync(journalPath, legacyJournal, { mode: 0o600 });
+  const directory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(directory).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('Legacy transaction journal')),
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), legacyJournal,
+      'legacy journal bytes must remain untouched for owner-directed reconciliation');
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+for (const crashPhase of ['after_target_renamed', 'after_target_directory_synced', 'after_source_directory_synced'] as const) {
+  test(`cross-directory fresh-process recovery handles termination at ${crashPhase}`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-directory-boundary-crash-'));
+    const auditPath = path.join(root, 'audit');
+    const displacedPath = path.join(root, 'displaced');
+    fs.mkdirSync(auditPath, { mode: 0o700 });
+    fs.mkdirSync(displacedPath, { mode: 0o700 });
+    const child = spawnSync(
+      'bun',
+      ['run', path.join(process.cwd(), 'tests/fixtures/nativeCrossDirectoryTransactionCrashChild.ts')],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RE_CROSS_DIRECTORY_TRANSACTION_ROOT: root,
+          RE_CROSS_DIRECTORY_TRANSACTION_CRASH_PHASE: crashPhase,
+        },
+      },
+    );
+    assert.equal(child.status, 86, `child must terminate at cross-directory boundary ${crashPhase}: ${child.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), true,
+      'durable intent must remain until all targets are verified');
+    assert.equal(
+      fs.readFileSync(path.join(auditPath, 'audit_chunk_recovered.json'), 'utf8'),
+      '{"entries":[{"id":"audit-1"}]}',
+      'the first target rename must remain visible in its original directory inode',
+    );
+
+    const rootDirectory = addon.openTrusted(root);
+    const auditDirectory = rootDirectory.openChild('audit');
+    const displacedDirectory = rootDirectory.openChild('displaced');
+    try {
+      new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+        audit: auditDirectory,
+        displaced: displacedDirectory,
+      }).recover();
+      assert.equal(fs.readFileSync(path.join(displacedPath, 'dcp_recovered.manifest.json'), 'utf8'),
+        '{"id":"dcp_recovered"}');
+      assert.equal(fs.readFileSync(path.join(auditPath, 'audit-index.json'), 'utf8'),
+        '{"chunks":["audit_chunk_recovered.json"]}');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'recursive-earth-state.json'), 'utf8')).generation, 2);
+      assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+    } finally {
+      auditDirectory.close();
+      displacedDirectory.close();
+      rootDirectory.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const crashIndex of [0, 2]) {
+  for (const crashPhase of ['after_stage_created', 'after_stage_write', 'after_stage_file_sync', 'after_stage_closed'] as const) {
+    test(`pre-intent crash at ${crashPhase} (stage ${crashIndex}) preserves state and orphan stage evidence`, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-pre-intent-crash-'));
+      const previous = Buffer.from('{"generation":1}');
+      fs.writeFileSync(path.join(root, 'recursive-earth-state.json'), previous);
+      fs.writeFileSync(path.join(root, 'recursive-earth-state.json.last-good'), previous);
+      const child = spawnSync(
+        'bun',
+        ['run', path.join(process.cwd(), 'tests/fixtures/nativeStoreTransactionCrashChild.ts')],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            RE_STORE_TRANSACTION_CRASH_ROOT: root,
+            RE_STORE_TRANSACTION_CRASH_PHASE: crashPhase,
+            RE_STORE_TRANSACTION_CRASH_INDEX: String(crashIndex),
+          },
+        },
+      );
+      assert.equal(child.status, 86, `child must terminate at ${crashPhase} stage ${crashIndex}: ${child.stderr}`);
+      assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json')), previous);
+      assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json.last-good')), previous);
+      assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false,
+        'pre-intent failures must not publish a transaction journal');
+      assert.ok(fs.readdirSync(root).some(name => name.startsWith('.re-store-stage-')),
+        'unreferenced stage evidence is preserved for later owner-directed inspection');
+      const directory = addon.openTrusted(root);
+      try {
+        new NativeStoreTransactionCoordinator(directory).recover();
+        assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json')), previous);
+      } finally {
+        directory.close();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+const durableCrashPhases: Array<{ phase: string; index?: number }> = [
+  { phase: 'after_journal_published' },
+  { phase: 'after_intent_directory_synced' },
+  { phase: 'after_intent_durable' },
+  { phase: 'after_target_renamed', index: 0 },
+  { phase: 'after_target_directory_synced', index: 0 },
+  { phase: 'after_target_published', index: 0 },
+  { phase: 'after_targets_root_synced' },
+  { phase: 'after_targets_synced' },
+  { phase: 'after_target_verified', index: 0 },
+  { phase: 'after_journal_unlinked' },
+  { phase: 'after_journal_directory_synced' },
+  { phase: 'after_journal_removed' },
+];
+
+for (const { phase: crashPhase, index: crashIndex } of durableCrashPhases) {
+  test(`fresh-process recovery handles process termination at ${crashPhase}`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-crash-'));
-    fs.writeFileSync(path.join(root, 'recursive-earth-state.json'), '{"generation":1}');
-    fs.writeFileSync(path.join(root, 'recursive-earth-state.json.last-good'), '{"generation":1}');
+    const previous = Buffer.from('{"generation":1}');
+    fs.writeFileSync(path.join(root, 'recursive-earth-state.json'), previous);
+    fs.writeFileSync(path.join(root, 'recursive-earth-state.json.last-good'), previous);
     const child = spawnSync(
       'bun',
       ['run', path.join(process.cwd(), 'tests/fixtures/nativeStoreTransactionCrashChild.ts')],
       {
         encoding: 'utf8',
-        env: { ...process.env, RE_STORE_TRANSACTION_CRASH_ROOT: root, RE_STORE_TRANSACTION_CRASH_PHASE: crashPhase },
+        env: {
+          ...process.env,
+          RE_STORE_TRANSACTION_CRASH_ROOT: root,
+          RE_STORE_TRANSACTION_CRASH_PHASE: crashPhase,
+          ...(crashIndex === undefined ? {} : { RE_STORE_TRANSACTION_CRASH_INDEX: String(crashIndex) }),
+        },
       },
     );
-    assert.equal(child.status, 86, `child must terminate at the injected crash boundary: ${child.stderr}`);
+    assert.equal(child.status, 86, `child must terminate at ${crashPhase}: ${child.stderr}`);
 
     const directory = addon.openTrusted(root);
     try {

@@ -5,15 +5,28 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = 're-store-transaction.json';
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
 const MAX_TRANSACTION_BYTES = 512 * 1024 * 1024;
 
 export type NativeStoreTransactionPhase =
+  | 'after_stage_created'
+  | 'after_stage_write'
+  | 'after_stage_file_sync'
+  | 'after_stage_closed'
+  | 'after_journal_published'
+  | 'after_intent_directory_synced'
   | 'after_intent_durable'
+  | 'after_target_renamed'
+  | 'after_target_directory_synced'
+  | 'after_source_directory_synced'
   | 'after_target_published'
+  | 'after_targets_root_synced'
   | 'after_targets_synced'
+  | 'after_target_verified'
+  | 'after_journal_unlinked'
+  | 'after_journal_directory_synced'
   | 'after_journal_removed';
 
 export interface NativeStoreTransactionEntry {
@@ -21,6 +34,8 @@ export interface NativeStoreTransactionEntry {
   bytes: Buffer;
   directory?: string;
 }
+
+interface JournalDirectoryIdentity { dev: string; ino: string; }
 
 interface JournalEntry {
   directory_id: string;
@@ -35,6 +50,7 @@ interface TransactionJournal {
   transaction_id: string;
   created_at: string;
   entries: JournalEntry[];
+  directory_identities: Record<string, JournalDirectoryIdentity>;
   journal_sha256: string;
 }
 
@@ -87,9 +103,16 @@ function readBounded(directory: NativeReceiptDirectoryCapability, name: string, 
   }
 }
 
-function writeStage(directory: NativeReceiptDirectoryCapability, name: string, bytes: Buffer): void {
+function writeStage(
+  directory: NativeReceiptDirectoryCapability,
+  name: string,
+  bytes: Buffer,
+  onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
+  index?: number,
+): void {
   const file = directory.createExclusive(name, 0o600);
   try {
+    onPhase?.('after_stage_created', index);
     let offset = 0;
     while (offset < bytes.length) {
       const written = file.write(bytes.subarray(offset));
@@ -97,10 +120,13 @@ function writeStage(directory: NativeReceiptDirectoryCapability, name: string, b
         throw new Error('Transaction stage write returned an invalid byte count');
       }
       offset += written;
+      onPhase?.('after_stage_write', index);
     }
     file.sync();
+    onPhase?.('after_stage_file_sync', index);
   } finally {
     file.close();
+    onPhase?.('after_stage_closed', index);
   }
 }
 
@@ -109,10 +135,14 @@ function validateJournal(value: unknown): TransactionJournal {
     throw new NativeStoreTransactionError('Store transaction journal is not an object', 'CORRUPT');
   }
   const item = value as Partial<TransactionJournal>;
+  if (item.format_version === 1) {
+    throw new NativeStoreTransactionError('Legacy transaction journal has no persistent directory inode bindings; preserve it for owner-directed reconciliation and do not replay automatically', 'UNCERTAIN');
+  }
   if (item.format_version !== FORMAT_VERSION ||
       typeof item.transaction_id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
       typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) ||
-      !Array.isArray(item.entries) || item.entries.length < 1 || item.entries.length > 8) {
+      !Array.isArray(item.entries) || item.entries.length < 1 || item.entries.length > 8 ||
+      !item.directory_identities || typeof item.directory_identities !== 'object' || Array.isArray(item.directory_identities)) {
     throw new NativeStoreTransactionError('Store transaction journal header is invalid', 'CORRUPT');
   }
   const { journal_sha256, ...journalBody } = item;
@@ -126,7 +156,8 @@ function validateJournal(value: unknown): TransactionJournal {
     if (!entry || typeof entry !== 'object') {
       throw new NativeStoreTransactionError('Store transaction journal entry is invalid', 'CORRUPT');
     }
-    if (typeof entry.directory_id !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(entry.directory_id)) {
+    if (typeof entry.directory_id !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(entry.directory_id) ||
+        !Object.prototype.hasOwnProperty.call(item.directory_identities, entry.directory_id)) {
       throw new NativeStoreTransactionError('Store transaction journal directory binding is invalid', 'CORRUPT');
     }
     assertComponent(entry.name);
@@ -141,6 +172,16 @@ function validateJournal(value: unknown): TransactionJournal {
     }
     names.add(entry.name);
     stageNames.add(entry.stage_name);
+  }
+  if (!Object.prototype.hasOwnProperty.call(item.directory_identities, 'store')) {
+    throw new NativeStoreTransactionError('Store transaction journal omits its root directory identity', 'CORRUPT');
+  }
+  for (const [directoryId, identity] of Object.entries(item.directory_identities)) {
+    if (!/^[a-z][a-z0-9_-]{0,31}$/.test(directoryId) || !identity ||
+        typeof identity.dev !== 'string' || !/^[0-9]{1,20}$/.test(identity.dev) ||
+        typeof identity.ino !== 'string' || !/^[0-9]{1,20}$/.test(identity.ino)) {
+      throw new NativeStoreTransactionError('Store transaction journal directory identity is invalid', 'CORRUPT');
+    }
   }
   return item as TransactionJournal;
 }
@@ -170,6 +211,27 @@ export class NativeStoreTransactionCoordinator {
       throw new NativeStoreTransactionError(`Transaction references unavailable directory ${directoryId}`, 'CORRUPT');
     }
     return this.targetDirectories[directoryId];
+  }
+
+  private captureDirectoryIdentities(entries: Array<{ directory?: string }>): Record<string, JournalDirectoryIdentity> {
+    const identities: Record<string, JournalDirectoryIdentity> = Object.create(null);
+    identities.store = this.directory.identity();
+    for (const entry of entries) {
+      const directoryId = entry.directory ?? 'store';
+      if (!Object.prototype.hasOwnProperty.call(identities, directoryId)) {
+        identities[directoryId] = this.getTargetDirectory(directoryId).identity();
+      }
+    }
+    return identities;
+  }
+
+  private assertJournalDirectoryIdentities(journal: TransactionJournal): void {
+    for (const [directoryId, expected] of Object.entries(journal.directory_identities)) {
+      const actual = this.getTargetDirectory(directoryId).identity();
+      if (actual.dev !== expected.dev || actual.ino !== expected.ino) {
+        throw new NativeStoreTransactionError(`Transaction directory ${directoryId} inode identity changed across restart; recovery is blocked and evidence is preserved`, 'UNCERTAIN');
+      }
+    }
   }
 
   private syncTargetDirectories(entries: JournalEntry[]): void {
@@ -242,7 +304,7 @@ export class NativeStoreTransactionCoordinator {
       }));
 
       for (let index = 0; index < pendingEntries.length; index += 1) {
-        writeStage(this.directory, journalEntries[index].stage_name, pendingEntries[index].bytes);
+        writeStage(this.directory, journalEntries[index].stage_name, pendingEntries[index].bytes, this.onPhase, index);
       }
 
       const journalBody = {
@@ -250,6 +312,7 @@ export class NativeStoreTransactionCoordinator {
         transaction_id: transactionId,
         created_at: new Date().toISOString(),
         entries: journalEntries,
+        directory_identities: this.captureDirectoryIdentities(pendingEntries),
       };
       const journal: TransactionJournal = {
         ...journalBody,
@@ -260,27 +323,32 @@ export class NativeStoreTransactionCoordinator {
         throw new NativeStoreTransactionError('Store transaction journal exceeds its size limit', 'LIMIT');
       }
       const journalStage = `.re-store-stage-${transactionId}-${pendingEntries.length}`;
-      writeStage(this.directory, journalStage, journalBytes);
+      writeStage(this.directory, journalStage, journalBytes, this.onPhase, pendingEntries.length);
       this.publishStage(journalStage, JOURNAL_NAME, this.directory, false);
+      this.onPhase?.('after_journal_published');
       // Publication makes the intent visible. From this point onward, even a
       // failed directory fsync is an uncertain outcome: retain the lock and
       // let fresh-process recovery decide whether the journal survived.
       intentDurable = true;
       this.directory.sync();
+      this.onPhase?.('after_intent_directory_synced');
       this.onPhase?.('after_intent_durable');
 
       for (let index = 0; index < journalEntries.length; index += 1) {
-        this.publishEntryIfNeeded(journalEntries[index]);
+        this.publishEntryIfNeeded(journalEntries[index], index);
         this.onPhase?.('after_target_published', index);
       }
       this.syncTargetDirectories(journalEntries);
       // Sync target directories before the journal directory so a cross-dir
       // rename cannot become durable at the source before its destination.
       this.directory.sync();
+      this.onPhase?.('after_targets_root_synced');
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
       this.directory.unlink(JOURNAL_NAME);
+      this.onPhase?.('after_journal_unlinked');
       this.directory.sync();
+      this.onPhase?.('after_journal_directory_synced');
       this.onPhase?.('after_journal_removed');
       this.release();
       return transactionId;
@@ -324,7 +392,7 @@ export class NativeStoreTransactionCoordinator {
     }
   }
 
-  private publishEntryIfNeeded(entry: JournalEntry): void {
+  private publishEntryIfNeeded(entry: JournalEntry, index?: number): void {
     const targetDirectory = this.getTargetDirectory(entry.directory_id);
     const current = readBounded(targetDirectory, entry.name, MAX_FILE_BYTES);
     if (current && current.length === entry.byte_length && sha256(current) === entry.sha256) return;
@@ -337,12 +405,18 @@ export class NativeStoreTransactionCoordinator {
       );
     }
     this.publishStage(entry.stage_name, entry.name, targetDirectory, false);
+    this.onPhase?.('after_target_renamed', index);
     targetDirectory.sync();
-    if (targetDirectory !== this.directory) this.directory.sync();
+    this.onPhase?.('after_target_directory_synced', index);
+    if (targetDirectory !== this.directory) {
+      this.directory.sync();
+      this.onPhase?.('after_source_directory_synced', index);
+    }
   }
 
   private verifyTargets(entries: JournalEntry[]): void {
-    for (const entry of entries) {
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
       const targetDirectory = this.getTargetDirectory(entry.directory_id);
       const current = readBounded(targetDirectory, entry.name, MAX_FILE_BYTES);
       if (!current || current.length !== entry.byte_length || sha256(current) !== entry.sha256) {
@@ -351,6 +425,7 @@ export class NativeStoreTransactionCoordinator {
           'UNCERTAIN',
         );
       }
+      this.onPhase?.('after_target_verified', index);
     }
   }
 
@@ -364,11 +439,17 @@ export class NativeStoreTransactionCoordinator {
       throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT');
     }
     const journal = validateJournal(parsed);
-    for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+    this.assertJournalDirectoryIdentities(journal);
+    for (let index = 0; index < journal.entries.length; index += 1) {
+      this.publishEntryIfNeeded(journal.entries[index], index);
+    }
     this.syncTargetDirectories(journal.entries);
     this.directory.sync();
     this.verifyTargets(journal.entries);
     this.directory.unlink(JOURNAL_NAME);
+    this.onPhase?.('after_journal_unlinked');
     this.directory.sync();
+    this.onPhase?.('after_journal_directory_synced');
+    this.onPhase?.('after_journal_removed');
   }
 }

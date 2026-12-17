@@ -23,6 +23,7 @@ const file: NativeReceiptFileCapability = {
 };
 let directory: NativeReceiptDirectoryCapability;
 directory = {
+  identity: () => ({ dev: '1', ino: '2' }),
   assertPrivate: () => undefined,
   lockExclusive: () => undefined,
   assertLocked: () => undefined,

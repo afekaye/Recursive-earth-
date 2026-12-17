@@ -457,6 +457,17 @@ int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected) {
   dir_release(dir);
   return rc;
 }
+int re_dir_get_identity(re_dir *dir, re_dir_identity *identity) {
+  if (!identity) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  struct stat current;
+  if (fstat(fd, &current) != 0) rc = errno;
+  else if (!S_ISDIR(current.st_mode)) rc = ENOTDIR;
+  else { identity->dev = (uint64_t)current.st_dev; identity->ino = (uint64_t)current.st_ino; }
+  dir_release(dir);
+  return rc;
+}
 int re_file_assert_identity(re_file *file, const re_entry_identity *expected) {
   if (!expected) return EINVAL;
   int fd, rc = file_acquire(file, &fd);
