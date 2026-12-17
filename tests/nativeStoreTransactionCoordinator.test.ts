@@ -188,6 +188,78 @@ test('fresh-process recovery commits audit, displaced archive and state across p
   }
 });
 
+test('recovery refuses a replaced cross-directory target inode and preserves journal evidence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-directory-inode-mismatch-'));
+  const auditPath = path.join(root, 'audit');
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const child = spawnSync(
+    'bun',
+    ['run', path.join(process.cwd(), 'tests/fixtures/nativeCrossDirectoryTransactionCrashChild.ts')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RE_CROSS_DIRECTORY_TRANSACTION_ROOT: root,
+        RE_CROSS_DIRECTORY_TRANSACTION_CRASH_PHASE: 'after_target_published',
+      },
+    },
+  );
+  assert.equal(child.status, 86, `child must terminate with durable recovery evidence: ${child.stderr}`);
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const journalBefore = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  assert.ok(journalBefore.directory_identities.audit);
+  assert.ok(journalBefore.directory_identities.displaced);
+
+  fs.renameSync(auditPath, path.join(root, 'audit-original'));
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  const rootDirectory = addon.openTrusted(root);
+  const replacementAuditDirectory = rootDirectory.openChild('audit');
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+        audit: replacementAuditDirectory,
+        displaced: displacedDirectory,
+      }).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('inode identity changed')),
+    );
+    assert.equal(fs.existsSync(journalPath), true, 'mismatched target identity must preserve the transaction journal');
+    assert.equal(fs.existsSync(path.join(auditPath, 'audit_chunk_recovered.json')), false,
+      'recovery must not publish into the replacement directory');
+    assert.equal(fs.existsSync(path.join(root, 'audit-original', 'audit_chunk_recovered.json')), false);
+  } finally {
+    replacementAuditDirectory.close();
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy format-1 transaction journal is preserved and never replayed without inode bindings', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-journal-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const legacyJournal = Buffer.from(JSON.stringify({ format_version: 1, transaction_id: 'legacy' }));
+  fs.writeFileSync(journalPath, legacyJournal, { mode: 0o600 });
+  const directory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(directory).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('Legacy transaction journal')),
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), legacyJournal,
+      'legacy journal bytes must remain untouched for owner-directed reconciliation');
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
   test(`fresh-process recovery rolls forward after process termination at ${crashPhase}`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-crash-'));
@@ -203,6 +275,11 @@ for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
     );
     assert.equal(child.status, 86, `child must terminate at the injected crash boundary: ${child.stderr}`);
 
+    const journal = JSON.parse(fs.readFileSync(path.join(root, 're-store-transaction.json'), 'utf8'));
+    assert.equal(journal.format_version, 2);
+    assert.ok(journal.directory_identities.store);
+    assert.equal(typeof journal.directory_identities.store.dev, 'string');
+    assert.equal(typeof journal.directory_identities.store.ino, 'string');
     const directory = addon.openTrusted(root);
     try {
       new NativeStoreTransactionCoordinator(directory).recover();
