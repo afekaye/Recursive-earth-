@@ -1996,13 +1996,20 @@ export class RecursiveEarthStore {
   }
 
   private loadFromDisk(): RecursiveEarthState {
-    if (fs.existsSync(this.dataFile)) {
+    // Production reads use the retained directory descriptor. Resolve the file once
+    // through that capability so a pathname swap cannot redirect startup state.
+    const primarySnapshot = this.nativeStoreDirectory
+      ? this.readNativeStoreFile(path.basename(this.dataFile))
+      : null;
+    if (primarySnapshot ? primarySnapshot.existed : fs.existsSync(this.dataFile)) {
       let parseFailureReason: string | null = null;
       let raw = '';
       let parsedCandidate: unknown = null;
 
       try {
-        raw = fs.readFileSync(this.dataFile, 'utf-8');
+        raw = primarySnapshot
+          ? primarySnapshot.bytes!.toString('utf-8')
+          : fs.readFileSync(this.dataFile, 'utf-8');
         if (!raw.trim()) {
           parseFailureReason = 'Primary state file is empty.';
         } else {
@@ -2480,6 +2487,11 @@ export class RecursiveEarthStore {
           }
 
         if (dirty) {
+          if (this.nativeStoreDirectory) {
+            throw new Error(
+              'Descriptor-pinned startup migration backup is unavailable; refusing pathname-based backup creation.'
+            );
+          }
           try {
             const preMig = createBackupBundle({
               state: preMigrationSnapshot,
@@ -2522,7 +2534,9 @@ export class RecursiveEarthStore {
               `Startup migration could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
             );
           }
-        } else if (!fs.existsSync(this.lastGoodFile)) {
+        } else if (!(this.nativeStoreDirectory
+          ? this.readNativeStoreFile(path.basename(this.lastGoodFile)).existed
+          : fs.existsSync(this.lastGoodFile))) {
           try {
             if (this.nativeStoreDirectory) {
               this.publishNativeStoreFile(path.basename(this.lastGoodFile), Buffer.from(raw));
@@ -2539,7 +2553,16 @@ export class RecursiveEarthStore {
       }
 
       // Primary state file exists but is unreadable, truncated, or structurally corrupt.
-      // Quarantine it and NEVER blindly overwrite disk with createInitialState().
+      // Until descriptor-pinned quarantine and backup recovery are integrated, production
+      // must stop here rather than falling back to pathname-based recovery.
+      if (this.nativeStoreDirectory) {
+        this.persistenceBlockedOnCorruption = true;
+        this.lastPersistError =
+          'Descriptor-pinned startup recovery is unavailable; refusing pathname-based quarantine or backup recovery.';
+        throw new Error(this.lastPersistError);
+      }
+      // Non-native development mode retains the legacy quarantine/recovery path.
+      // NEVER blindly overwrite disk with createInitialState().
       let quarantined: ReturnType<typeof quarantineCorruptFile> = null;
       try {
         quarantined = quarantineCorruptFile(
