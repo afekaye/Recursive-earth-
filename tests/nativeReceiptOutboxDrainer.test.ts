@@ -26,10 +26,15 @@ class FakeArchive {
   records = new Map<string, ReceiptArchiveReceipt>();
   appendCalls = 0;
   failAfterCommitOnce = false;
+  failBeforeCommitOnce = false;
   readbackOverride?: (receipt: ReceiptArchiveReceipt | undefined) => ReceiptArchiveReceipt | undefined;
 
   async append(receipt: ReceiptArchiveReceipt): Promise<"committed" | "replayed"> {
     this.appendCalls++;
+    if (this.failBeforeCommitOnce) {
+      this.failBeforeCommitOnce = false;
+      throw new Error("simulated_append_failure_before_publication");
+    }
     const existing = this.records.get(receipt.txId);
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(receipt)) throw new Error("conflict_review");
@@ -54,6 +59,7 @@ class FakePersistence implements ReceiptOutboxDrainPersistence {
   acknowledgements = new Map<string, string>();
   commits: ReceiptOutboxAcknowledgementCommit[] = [];
   forceConflict = false;
+  failAfterCommitOnce = false;
 
   constructor(outbox: ReceiptOutboxState) {
     this.snapshot = { receipt_outbox: outbox, offline_tx_receipts: { ...Object.fromEntries(
@@ -87,6 +93,10 @@ class FakePersistence implements ReceiptOutboxDrainPersistence {
       receipt_outbox: structuredClone(commit.next_outbox)
     };
     this.acknowledgements.set(commit.tx_id, commit.acknowledgement.archive_receipt_sha256);
+    if (this.failAfterCommitOnce) {
+      this.failAfterCommitOnce = false;
+      throw new Error("simulated_lost_acknowledgement_commit_response");
+    }
     return "committed" as const;
   }
 }
@@ -214,4 +224,47 @@ test("drain limit is bounded and zero performs no archive operations", async () 
   assert.equal((await drainer.drain({ limit: 0 })).considered, 0);
   await assert.rejects(drainer.drain({ limit: 513 }), /receipt_outbox_drain_limit_invalid/);
   assert.equal(archive.appendCalls, 0);
+});
+
+
+test("append failure before publication preserves pending receipt for retry", async () => {
+  const archive = new FakeArchive();
+  archive.failBeforeCommitOnce = true;
+  const persistence = new FakePersistence(outbox());
+  const drainer = new NativeReceiptOutboxDrainer(archive, persistence);
+
+  await assert.rejects(drainer.drain(), /simulated_append_failure_before_publication/);
+  assert.equal(archive.records.size, 0);
+  assert.equal(Object.keys(persistence.snapshot.receipt_outbox ?? {}).length, 1);
+  assert.equal(persistence.commits.length, 0);
+
+  const retry = await drainer.drain();
+  assert.equal(retry.acknowledged, 1);
+  assert.equal(archive.records.size, 1);
+  assert.deepEqual(persistence.snapshot.receipt_outbox, {});
+});
+
+test("lost acknowledgement-commit response leaves durable ack authoritative after drainer restart", async () => {
+  const archive = new FakeArchive();
+  const persistence = new FakePersistence(outbox());
+  persistence.failAfterCommitOnce = true;
+  const firstProcess = new NativeReceiptOutboxDrainer(archive, persistence);
+
+  await assert.rejects(firstProcess.drain(), /simulated_lost_acknowledgement_commit_response/);
+  assert.deepEqual(persistence.snapshot.receipt_outbox, {});
+  const durableAcknowledgement = persistence.acknowledgements.get("tx-1");
+  assert.match(durableAcknowledgement ?? "", /^[a-f0-9]{64}$/);
+
+  // Reconstruct the adapter state as a new process would after reading durable storage.
+  const restartedPersistence = new FakePersistence({});
+  restartedPersistence.snapshot = structuredClone(persistence.snapshot);
+  restartedPersistence.acknowledgements = new Map(persistence.acknowledgements);
+  const restartedDrainer = new NativeReceiptOutboxDrainer(archive, restartedPersistence);
+  const retry = await restartedDrainer.drain();
+
+  assert.equal(retry.considered, 0);
+  assert.equal(retry.acknowledged, 0);
+  assert.equal(archive.appendCalls, 1);
+  assert.equal(restartedPersistence.acknowledgements.get("tx-1"), durableAcknowledgement);
+  assert.deepEqual(restartedPersistence.snapshot.receipt_outbox, {});
 });
