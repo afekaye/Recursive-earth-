@@ -189,6 +189,23 @@ test('cached ecosystem snapshots require matching account identity and core coll
   assert.equal(validateCachedEcosystemSnapshot({ ...valid, ecosystem_checkpoints: {} }, 'owner-a'), false);
   assert.equal(validateCachedEcosystemSnapshot({ ...valid, sync_revision: -1 }, 'owner-a'), false);
   assert.equal(validateCachedEcosystemSnapshot({ ...valid, economy_overview: { wallets: [] } }, 'owner-a'), false);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...valid,
+    desktop_preferences: {
+      theme: 'sovereign-obsidian',
+      pinned_app_ids: ['app:overview'],
+      desktop_shortcut_ids: [],
+      recent_app_ids: [],
+      favorite_app_ids: [],
+      compact_dock: false,
+      show_desktop_clock_widget: true,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    },
+  }, 'owner-a'), true);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...valid,
+    desktop_preferences: { theme: 'sovereign-obsidian', pinned_app_ids: 'not-an-array' },
+  }, 'owner-a'), false);
 });
 
 test('cached ecosystem snapshots reject malformed nested economy and atomic recovery groups', () => {
