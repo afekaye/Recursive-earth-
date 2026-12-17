@@ -110,6 +110,7 @@ function ownerFixture(overrides: { session?: boolean; stepUp?: boolean; currentO
     },
   };
   const tx: OwnerApprovalTransaction = {
+    async assertOwnerSessionCurrent() { return true; },
     async getTask() { return t; },
     async findByIdempotencyKey() { return null; },
     async commitDecisionAtomically(input) {
