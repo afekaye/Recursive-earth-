@@ -598,3 +598,33 @@ The helper itself (1934–1975) creates the backup bundle first, then calls `rec
 **Residual transaction issue:** backup artifact publication and its durable audit record are two separate side effects. If bundle publication succeeds but the audit commit fails, the protected mutation is correctly aborted, but the newly created backup artifact may remain without a committed audit receipt. It must be reconciled as an orphan or retained with a verifiable manifest/receipt; it must not be silently pruned. The backup artifact + manifest + audit receipt + subsequent protected state commit need an explicit operation transaction/recovery model.
 
 **Disposition:** all 10 current protected callers fail closed on a missing backup manifest. This closes the narrow source-review question “does a protected caller ignore a null pre-operation backup result?” for this source blob only. It does not close archive/backup atomicity, concurrency, or LOCK-06.
+
+
+### A.20 Read-route to lazy-writer joins and authorization ordering
+
+The exact current `server.ts` and `server/store.ts` sources were joined for the seven lazy-initializing methods identified in A.9. This pass distinguishes a pure HTTP GET from the actual store behavior: several GET paths can initialize canonical in-memory state without calling `persistToDisk()`.
+
+| Store method | Exact route/caller join | Lazy write and risk |
+|---|---|---|
+| `getAntiRePolicy` | Global rate-limit middleware at `server.ts:445`; native runtime status at 907; AI extraction guard at 1435 | If absent, writes `createDefaultAntiRePolicy()` to `this.state` without persistence. Middleware may perform this initialization on ordinary requests before the endpoint handler. |
+| `getEcosystemConfigs` | `server.ts:1290`; nested in `getDualEcosystemSnapshot` used by overview at 682 | Initializes default ecosystem configs in memory without persistence. |
+| `getRecoinState` | `server.ts:711` in ecosystem overview; RECOIN state GET at 2473; additional response reads at 2363 and 2480 | Calls `ensureWallet`, which may initialize policy/ledger and append a wallet. This is canonical RECOIN state mutation from a read-shaped call. |
+| `getSponsorshipSnapshot` | `server.ts:683` in ecosystem overview; sponsorship snapshot route at 2799 | Initializes launch governance and sponsorship records in memory without persistence. |
+| `getCurrentDescendantSyncRevision` | `server.ts:717` in ecosystem overview; response helpers at 1944 and 2435 | Initializes `sync_revisions` in memory without persistence. |
+| `listUcreRecords` | `server.ts:712` in ecosystem overview; UCRE GET at 2876 | For an empty/missing list, seeds UCRE records in canonical memory without persistence. |
+| `getAtomicEarthOverview` | `server.ts:715` in ecosystem overview; Atomic Earth GET at 3102 | Seeds projects and digital twins before computing the `denied` result. At the overview callsite this can mutate state even for an actor later given empty/denied output. The dedicated Atomic Earth route checks access before calling this method, but the overview route invokes it directly. |
+
+**Confirmed behavior:** these initializers mutate `this.state` but do not themselves call `persistToDisk()`. A GET or middleware guard can therefore create a process-local state shape that is not yet durable. A later unrelated writer may persist that state incidentally; absent such a write, restart discards it. In a multi-instance deployment, different instances may independently initialize different defaults. This is not evidence of an observed production data loss, but it is a concrete mismatch between read-shaped API semantics and canonical mutation.
+
+**Authorization-order issue:** `getAtomicEarthOverview(actor)` initializes `atomic_projects` and `digital_twins` before evaluating `hasAtomicEarthAccess(actor)`. The dedicated route prechecks access, but the aggregate ecosystem overview calls the method without that precheck. The method returns empty arrays when denied, yet the seed mutation has already occurred in memory. Authorization must precede any canonical initialization, or initialization must be a separate Owner-authorized committed command.
+
+**Design disposition (not implemented):**
+
+1. Replace implicit getter initialization with pure projection getters over an immutable default view, or explicit `ensure…Initialized` commands returning a committed `StoreResult`.
+2. Do not persist initialization as a side effect of GET, middleware, status or overview calls.
+3. Move Atomic Earth access decision before any initialization, and test denied actors against a byte-for-byte unchanged state snapshot.
+4. Add route-level tests proving each GET/middleware path leaves canonical state digest and generation unchanged when the relevant state is absent.
+5. Test two independent store instances to ensure no assumption that process-local defaults are a shared committed state.
+6. Include these initialization paths in the eventual writer-gate call graph, even though they currently have no direct `persistToDisk()` call.
+
+**G0 status:** seven lazy methods are now joined to their observed server callsites; the full set of nested route/middleware call graphs and all branch effects remains incomplete. LOCK-06 remains OPEN.
