@@ -2095,12 +2095,14 @@ function prepareNativeAuditOverflowArtifacts(
 
 export function archiveOverflowAuditEntries(
   auditArchiveDir: string,
-  overflowEntries: AuditLogEntry[]
+  overflowEntries: AuditLogEntry[],
+  options?: { deferPublication?: boolean; nativeDirectory?: NativeReceiptDirectoryCapability },
 ): {
   ok: boolean;
   newArchivedCount: number;
   totalArchivedCount: number;
   chunkId?: string;
+  artifacts?: Array<{ name: string; bytes: Buffer }>;
   error?: string;
 } {
   if (!Array.isArray(overflowEntries) || overflowEntries.length === 0) {
@@ -2110,6 +2112,18 @@ export function archiveOverflowAuditEntries(
       newArchivedCount: 0,
       totalArchivedCount: summary.archived_entries_total,
     };
+  }
+
+  if (options?.deferPublication) {
+    if (!options.nativeDirectory) {
+      return {
+        ok: false,
+        newArchivedCount: 0,
+        totalArchivedCount: 0,
+        error: 'Descriptor-pinned audit archive directory is required for deferred publication.',
+      };
+    }
+    return prepareNativeAuditOverflowArtifacts(overflowEntries, options.nativeDirectory);
   }
 
   try {
