@@ -7,6 +7,7 @@ import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptRoot,
+  openNativeReceiptStoreDirectory,
 } from '../server/receiptArchive/nativeAddonLoader.ts';
 
 test('production native addon loads and performs descriptor-relative async file lifecycle', async () => {
@@ -247,6 +248,31 @@ test('native store blocks subsequent commits when rollback durability is uncerta
     else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
     if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
     else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('production native root opener rejects pre-existing symlinked ancestors', () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-ancestor-'));
+  const realParent = path.join(root, 'real-parent');
+  const aliasParent = path.join(root, 'alias-parent');
+  const privateStore = path.join(realParent, 'store');
+  fs.mkdirSync(privateStore, { recursive: true, mode: 0o700 });
+  fs.chmodSync(realParent, 0o700);
+  fs.chmodSync(privateStore, 0o700);
+  fs.symlinkSync(realParent, aliasParent, 'dir');
+  try {
+    const addon = loadNativeReceiptDescriptorAddon();
+    assert.throws(
+      () => openNativeReceiptStoreDirectory(addon, path.join(aliasParent, 'store')),
+      /Native descriptor|open trusted|too many levels|symbolic link|ELOOP/i,
+      'native openat2 traversal must reject a symlink at an ancestor component',
+    );
+    const trusted = openNativeReceiptStoreDirectory(addon, privateStore);
+    trusted.close();
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
