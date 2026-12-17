@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - agent2/production-addon-loader-store-capability-20261217
 
 permissions:
   contents: read
