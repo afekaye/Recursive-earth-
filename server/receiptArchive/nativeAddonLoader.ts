@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import type { NativeReceiptDescriptorAddon } from './nativeCapability.ts';
+import type { NativeReceiptDescriptorAddon, NativeReceiptDirectoryCapability } from './nativeCapability.ts';
 import {
   isNativeReceiptDescriptorAddon,
   assertNativeReceiptDirectoryCapability,
@@ -100,6 +100,32 @@ export async function openNativeReceiptRoot(
     await root.closeAsync().catch(() => undefined);
     throw new NativeReceiptAddonLoadError(
       'Native descriptor root failed capability or private-directory validation.',
+      { cause: error },
+    );
+  }
+}
+
+
+/**
+ * Open a retained store directory descriptor. openTrustedAsync validates every
+ * path component as root/service-owned and non-writable by untrusted users;
+ * unlike archive roots, an existing state directory need not be mode 0700.
+ */
+export function openNativeReceiptStoreDirectory(
+  addon: NativeReceiptDescriptorAddon,
+  absoluteTrustedDirectory: string,
+): NativeReceiptDirectoryCapability {
+  if (!path.isAbsolute(absoluteTrustedDirectory)) {
+    throw new NativeReceiptAddonLoadError('Store directory must be an absolute path.');
+  }
+  const directory = addon.openTrusted(path.normalize(absoluteTrustedDirectory));
+  try {
+    assertNativeReceiptDirectoryCapability(directory);
+    return directory;
+  } catch (error) {
+    directory.close();
+    throw new NativeReceiptAddonLoadError(
+      'Native store directory failed descriptor capability validation.',
       { cause: error },
     );
   }
