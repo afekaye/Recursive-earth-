@@ -119,6 +119,7 @@ function withDirectoryFsyncFailure<T>(
   const originalFsync = fs.fsyncSync;
   const expectedDirectory = fs.statSync(targetDirectory);
   let injected = false;
+  const injectedDirectorySyncs = new Set<number>();
   let directorySyncCount = 0;
   try {
     (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd: number) => {
@@ -128,8 +129,9 @@ function withDirectoryFsyncFailure<T>(
         const shouldFail = typeof failOnDirectorySync === 'number'
           ? directorySyncCount === failOnDirectorySync
           : failOnDirectorySync.includes(directorySyncCount);
-        if (!injected && shouldFail) {
+        if (shouldFail && !injectedDirectorySyncs.has(directorySyncCount)) {
           injected = true;
+          injectedDirectorySyncs.add(directorySyncCount);
           const error = new Error('Injected post-rename directory fsync failure') as NodeJS.ErrnoException;
           error.code = 'EBADF';
           throw error;
