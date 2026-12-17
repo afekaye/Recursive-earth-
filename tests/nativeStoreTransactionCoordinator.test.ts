@@ -227,6 +227,16 @@ test('Owner-authorized displaced archive orphan reconciliation commits manifest 
     const archiveBytes = fs.readFileSync(archivePath);
     fs.unlinkSync(manifestPath);
 
+    const nonOwner = store.reconcileDisplacedCheckpointArchiveOrphans(
+      { ...owner, role: 'restricted' },
+      'RECONCILE DISPLACED CHECKPOINT ARCHIVES',
+    );
+    assert.equal(nonOwner.status_code, 403);
+    const unconfirmed = store.reconcileDisplacedCheckpointArchiveOrphans(owner, 'not the confirmation phrase');
+    assert.equal(unconfirmed.status_code, 400);
+    assert.equal(fs.existsSync(manifestPath), false,
+      'unauthorized or unconfirmed calls must not create recovery manifests');
+
     const result = store.reconcileDisplacedCheckpointArchiveOrphans(
       owner,
       'RECONCILE DISPLACED CHECKPOINT ARCHIVES',
