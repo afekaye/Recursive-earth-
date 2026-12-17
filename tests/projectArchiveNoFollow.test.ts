@@ -14,7 +14,8 @@ function identity(filePath: string) {
   return { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
 }
 
-test('descriptor-pinned archive reader returns bytes from the collected regular-file inode', () => {
+test('descriptor-pinned archive reader returns bytes from the collected regular-file inode', t => {
+  if (typeof fs.constants.O_NOFOLLOW !== 'number') { t.skip('O_NOFOLLOW unavailable on this platform'); return; }
   const f = fixture();
   try {
     const file = path.join(f.root, 'payload.bin');
@@ -36,7 +37,8 @@ test('descriptor-pinned archive reader rejects final-component symlink substitut
   } finally { f.close(); }
 });
 
-test('descriptor-pinned archive reader rejects pathname replacement by another inode', () => {
+test('descriptor-pinned archive reader rejects pathname replacement by another inode', t => {
+  if (typeof fs.constants.O_NOFOLLOW !== 'number') { t.skip('O_NOFOLLOW unavailable on this platform'); return; }
   const f = fixture();
   try {
     const file = path.join(f.root, 'payload.bin');
@@ -49,7 +51,8 @@ test('descriptor-pinned archive reader rejects pathname replacement by another i
   } finally { f.close(); }
 });
 
-test('descriptor-pinned archive reader rejects mutation during the descriptor read', () => {
+test('descriptor-pinned archive reader rejects mutation during the descriptor read', t => {
+  if (typeof fs.constants.O_NOFOLLOW !== 'number') { t.skip('O_NOFOLLOW unavailable on this platform'); return; }
   const f = fixture();
   const file = path.join(f.root, 'payload.bin');
   const original = fs.readSync;
