@@ -2719,6 +2719,9 @@ export class RecursiveEarthStore {
         }
         chunks.push(chunk);
       }
+      // Confirm the directory entry still names the inode that was opened. This
+      // rejects rename/replacement races during the bounded descriptor read.
+      directory.assertEntryIdentity(name, file);
       return { existed: true, bytes: Buffer.concat(chunks, total) };
     } finally {
       file.close();
