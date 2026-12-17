@@ -19,18 +19,19 @@ export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: stri
 
 /**
  * Canonicalize only strict JSON data properties. Inspect descriptors rather than reading
- * properties so accessors are rejected without invoking user code. Reject every own key
+ * properties so accessors are rejected without invoking user code. Reject shared references,
+ * cycles, and every own key
  * that JSON would otherwise silently omit (symbols, non-enumerables and array extras).
  */
-function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
+function canonicalJson(value: unknown, seen = new Set<object>()): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || Object.is(value, -0)) throw new Error('Payload numbers must be finite JSON numbers and not negative zero.');
     return JSON.stringify(value);
   }
   if (typeof value !== 'object') throw new Error('Payload must contain only JSON-compatible values.');
-  if (ancestors.has(value)) throw new Error('Payload must not contain cycles.');
-  ancestors.add(value);
+  if (seen.has(value)) throw new Error('Payload must not contain cycles or shared references.');
+  seen.add(value);
   try {
     if (Array.isArray(value)) {
       if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
@@ -45,7 +46,7 @@ function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
         if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
           throw new Error('Payload arrays must be dense data-property arrays.');
         }
-        items.push(canonicalJson(descriptor.value, ancestors));
+        items.push(canonicalJson(descriptor.value, seen));
       }
       if (keys.length !== expected.size || keys.some(key => !expected.has(key))) {
         throw new Error('Payload arrays must not contain symbol or extra properties.');
@@ -67,7 +68,6 @@ function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
     });
     return `{${fields.join(',')}}`;
   } finally {
-    ancestors.delete(value);
   }
 }
 function sha256(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex'); }
