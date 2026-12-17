@@ -504,6 +504,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     if (!this.nativeDirectory || !this.nativeLockHeld) {
       throw new CompletionJournalError('Native directory-inode journal lock is not held', 'LOCK_RELEASE_FAILED');
     }
+    try { this.nativeDirectory.assertLocked(); } catch {
+      throw new CompletionJournalError('Native directory-inode journal lock was lost before publication', 'LOCK_RELEASE_FAILED');
+    }
   }
 
   private writeNative(next: JournalEnvelope): void {
