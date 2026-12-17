@@ -37,6 +37,9 @@ struct re_dir {
   unsigned active;
   int fd;
   int lock_fd;
+#ifdef RE_TESTING
+  int test_unlock_error;
+#endif
   int close_error;
 };
 
@@ -174,6 +177,14 @@ int re_dir_unlock(re_dir *dir) {
    * to report an unlocked descriptor as a held lock.
    */
   int lock_fd = dir->lock_fd;
+#ifdef RE_TESTING
+  if (dir->test_unlock_error != 0) {
+    rc = dir->test_unlock_error;
+    dir->test_unlock_error = 0;
+    pthread_mutex_unlock(&dir->mutex);
+    return rc;
+  }
+#endif
   if (flock(lock_fd, LOCK_UN) != 0) {
     rc = errno;
     pthread_mutex_unlock(&dir->mutex);
@@ -188,6 +199,19 @@ int re_dir_unlock(re_dir *dir) {
   if (close(lock_fd) != 0) return errno;
   return 0;
 }
+
+#ifdef RE_TESTING
+int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
+  if (!dir || error_code <= 0) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->lock_fd < 0) rc = ENOLCK;
+  else dir->test_unlock_error = error_code;
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+#endif
 
 int re_dir_assert_private(re_dir *dir) {
   int fd = -1;
