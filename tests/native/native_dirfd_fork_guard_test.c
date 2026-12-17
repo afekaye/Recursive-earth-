@@ -47,7 +47,6 @@ int main(void) {
   pid_t owner = fork();
   require(owner >= 0, "fork lock-owning process");
   if (owner == 0) {
-    close(owner_to_worker[0]);
     close(worker_to_harness[0]);
 
     re_dir *parent = NULL;
@@ -110,6 +109,7 @@ int main(void) {
       _exit(result.failures == 0 ? 0 : 20);
     }
 
+    close(owner_to_worker[0]);
     close(worker_to_owner[1]);
     close(worker_to_harness[1]);
     char ready = 0;
