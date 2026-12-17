@@ -171,7 +171,7 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
     if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId')) {
       const receiptId = value.serverReceiptId;
       if (typeof receiptId !== 'string' || !receiptId.trim() || receiptIds.has(receiptId)) invalid();
-      receiptIds.add(receiptId);
+      receiptIds.add(receiptId as string);
     }
     if (!nonEmptyString(value.id) || !nonEmptyString(value.ownerUserId) || !nonEmptyString(value.transactionId) ||
         !['descendant_create', 'descendant_evolve', 'recoin_transfer'].includes(String(value.operation)) ||
