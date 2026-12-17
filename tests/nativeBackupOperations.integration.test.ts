@@ -312,3 +312,21 @@ test('native backup publication removes its staging file when the staged file fs
     f.close();
   }
 });
+
+
+test('native backup reads continue across the Node-API 16 MiB per-read ceiling without truncation', () => {
+  const f = openFixture();
+  try {
+    const payload = Buffer.alloc(16 * 1024 * 1024 + 257, 0x5a);
+    publishNativeBackupFile(f.source, 'large-backup.bin', payload);
+    const actual = readNativeBackupFile(f.source, 'large-backup.bin', payload.length);
+    assert.equal(actual.length, payload.length);
+    assert.deepEqual(actual, payload);
+    assert.throws(
+      () => readNativeBackupFile(f.source, 'large-backup.bin', payload.length - 1),
+      /native_backup_read_exceeds_configured_limit/,
+    );
+  } finally {
+    f.close();
+  }
+});
