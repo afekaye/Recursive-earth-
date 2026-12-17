@@ -66,6 +66,16 @@ export function validateCachedEcosystemSnapshot(value: unknown, expectedUserId: 
     'desktop_preferences', 'telemetry', 'ecosystem_configs', 'launch_governance',
   ];
   if (optionalObjects.some((key) => snapshot[key] !== undefined && !isRecord(snapshot[key]))) return false;
+  if (snapshot.desktop_preferences !== undefined) {
+    const preferences = snapshot.desktop_preferences as Record<string, unknown>;
+    const stringArrays = ['pinned_app_ids', 'desktop_shortcut_ids', 'recent_app_ids', 'favorite_app_ids'];
+    if (stringArrays.some((key) => !Array.isArray(preferences[key]) ||
+        (preferences[key] as unknown[]).some((item) => typeof item !== 'string'))) return false;
+    if (typeof preferences.theme !== 'string' || !preferences.theme.trim() ||
+        typeof preferences.compact_dock !== 'boolean' ||
+        typeof preferences.show_desktop_clock_widget !== 'boolean' ||
+        typeof preferences.updated_at !== 'string' || !preferences.updated_at.trim()) return false;
+  }
   if (snapshot.sync_revision !== undefined &&
       (!Number.isSafeInteger(snapshot.sync_revision) || (snapshot.sync_revision as number) < 0)) return false;
 
