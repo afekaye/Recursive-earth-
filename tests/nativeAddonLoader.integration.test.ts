@@ -312,3 +312,69 @@ test('production startup refuses pathname-based quarantine and recovery when pri
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('native startup reader rejects directory-entry replacement during a pinned file read', async () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-read-race-'));
+  fs.chmodSync(root, 0o700);
+  const displacedPath = path.join(root, 'state.displaced.json');
+  const primaryPath = path.join(root, 'state.json');
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+  process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(root, 'singleton-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(root, 'singleton-backups');
+  let directory: NativeReceiptDirectoryCapability | undefined;
+  try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
+    const store = new RecursiveEarthStore({
+      dataFile: primaryPath,
+      backupRoot: path.join(root, 'backups'),
+    });
+    const internals = store as unknown as {
+      nativeStoreDirectory: NativeReceiptDirectoryCapability;
+      readNativeStoreFile: (name: string) => { existed: boolean; bytes?: Buffer };
+    };
+    directory = internals.nativeStoreDirectory;
+    const originalBytes = fs.readFileSync(primaryPath);
+    const originalOpenRead = directory.openRead.bind(directory);
+    let replaced = false;
+    directory.openRead = (name: string) => {
+      const pinned = originalOpenRead(name);
+      if (name !== 'state.json') return pinned;
+      const originalRead = pinned.read.bind(pinned);
+      pinned.read = (maxBytes: number) => {
+        const bytes = originalRead(maxBytes);
+        if (!replaced && bytes.length > 0) {
+          replaced = true;
+          fs.renameSync(primaryPath, displacedPath);
+          fs.writeFileSync(primaryPath, Buffer.from('attacker replacement'), { mode: 0o600 });
+        }
+        return bytes;
+      };
+      return pinned;
+    };
+
+    assert.throws(
+      () => internals.readNativeStoreFile('state.json'),
+      (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ESTALE',
+      'a changed directory entry must not be accepted as the source of startup state',
+    );
+    assert.equal(replaced, true, 'the deterministic replacement race must execute');
+    assert.deepEqual(fs.readFileSync(displacedPath), originalBytes,
+      'the descriptor continues reading the originally opened inode');
+    assert.equal(fs.readFileSync(primaryPath, 'utf-8'), 'attacker replacement',
+      'the test replacement remains distinct from the pinned original');
+  } finally {
+    if (directory) directory.close();
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
