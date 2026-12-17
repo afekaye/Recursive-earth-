@@ -147,7 +147,8 @@ test('journal lock contention fails closed and never reclaims an existing lock',
     assert.equal(fs.existsSync(f.journalPath), false);
   } finally {
     f.cleanup();
-  }});
+  }
+});
 
 test('corrupt snapshots are preserved and never replaced by an empty journal', async () => {
   const f = fixture();
@@ -296,7 +297,8 @@ test('partial snapshot write failure preserves the prior committed journal', asy
           const fd = target.openSync(filePath, flags, mode);
           if (String(filePath).includes('.tmp.')) tempFd = fd;
           return fd;
-        };        if (property === 'writeSync') return (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number) => {
+        };
+        if (property === 'writeSync') return (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number) => {
           if (fd === tempFd) {
             tempWrites += 1;
             if (tempWrites === 1) return target.writeSync(fd, buffer, offset, Math.max(1, length - 1));
@@ -445,7 +447,8 @@ test('journal adapter rejects lease renewal that changes worker ownership', asyn
       },
     };
     await assert.rejects(
-      f.journal.commit(base.task_id, 1, forged, event(forged, 'lease_renewed', 'event-renewal-forged')),      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+      f.journal.commit(base.task_id, 1, forged, event(forged, 'lease_renewed', 'event-renewal-forged')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
     );
     assert.equal((await f.journal.getTask(base.task_id))?.lease?.token, 'lease-a');
   } finally {
@@ -595,6 +598,7 @@ test('journal rejects unbounded or control-character event actors', async () => 
     f.cleanup();
   }
 });
+
 test('journal requires creation and transition events to match task timestamps', async () => {
   const f = fixture();
   try {
@@ -736,4 +740,3 @@ test('journal adapter rejects checkpoints at and after the lease expiry instant'
     f.cleanup();
   }
 });
-
