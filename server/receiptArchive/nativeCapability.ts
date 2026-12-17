@@ -14,6 +14,7 @@ export interface NativeReceiptDirectoryCapability {
   openChild(name: string): NativeReceiptDirectoryCapability;
   mkdir(name: string, mode?: number): void;
   openRead(name: string): NativeReceiptFileCapability;
+  assertEntryIdentity(name: string, pinnedFile: NativeReceiptFileCapability): void;
   createExclusive(name: string, mode?: number): NativeReceiptFileCapability;
   publish(stagedName: string, destinationName: string, noReplace: boolean): void;
   unlink(name: string): void;
@@ -39,7 +40,7 @@ export interface NativeReceiptDescriptorAddon {
 }
 
 const DIRECTORY_METHODS = [
-  "assertPrivate", "openChild", "mkdir", "openRead", "createExclusive",
+  "assertPrivate", "openChild", "mkdir", "openRead", "assertEntryIdentity", "createExclusive",
   "publish", "unlink", "rmdir", "list", "sync", "close",
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
