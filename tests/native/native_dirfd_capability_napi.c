@@ -125,6 +125,57 @@ static napi_value open_trusted(napi_env env, napi_callback_info info) {
   return rc ? throw_errno(env, rc, "openTrusted") : wrap_dir(env, dir);
 }
 
+static int read_archive_entry_identity(napi_env env, napi_value value, re_archive_entry_identity *out) {
+  napi_value field;
+  double dev, ino, size, mtime_sec, ctime_sec;
+  uint32_t mode, mtime_nsec, ctime_nsec;
+  if (napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
+      napi_get_named_property(env, value, "ino", &field) != napi_ok || napi_get_value_double(env, field, &ino) != napi_ok ||
+      napi_get_named_property(env, value, "size", &field) != napi_ok || napi_get_value_double(env, field, &size) != napi_ok ||
+      napi_get_named_property(env, value, "mode", &field) != napi_ok || napi_get_value_uint32(env, field, &mode) != napi_ok ||
+      napi_get_named_property(env, value, "mtimeSec", &field) != napi_ok || napi_get_value_double(env, field, &mtime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "mtimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &mtime_nsec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeSec", &field) != napi_ok || napi_get_value_double(env, field, &ctime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &ctime_nsec) != napi_ok ||
+      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_sec) || !isfinite(ctime_sec) ||
+      dev < 0 || ino < 0 || size < 0 || floor(dev) != dev || floor(ino) != ino || floor(size) != size ||
+      floor(mtime_sec) != mtime_sec || floor(ctime_sec) != ctime_sec ||
+      dev > 9007199254740991.0 || ino > 9007199254740991.0 || size > 9007199254740991.0 ||
+      mtime_nsec >= 1000000000U || ctime_nsec >= 1000000000U) return EINVAL;
+  out->dev = (uint64_t)dev; out->ino = (uint64_t)ino; out->size = (int64_t)size; out->mode = mode;
+  out->mtime_sec = (int64_t)mtime_sec; out->mtime_nsec = mtime_nsec;
+  out->ctime_sec = (int64_t)ctime_sec; out->ctime_nsec = ctime_nsec;
+  return 0;
+}
+
+static napi_value dir_open_child_archive(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *parent = NULL; napi_unwrap(env, self, (void **)&parent);
+  if (!parent || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openChildArchive requires a name and expected entry metadata."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  re_archive_entry_identity expected;
+  if (!rc) rc = read_archive_entry_identity(env, argv[1], &expected);
+  re_dir *child = NULL;
+  if (!rc) rc = re_dir_open_child_archive(parent, name, &expected, &child);
+  free(name);
+  return rc ? throw_errno(env, rc, "openChildArchive") : wrap_dir(env, child);
+}
+
+static napi_value dir_open_read_archive(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *parent = NULL; napi_unwrap(env, self, (void **)&parent);
+  if (!parent || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openReadArchive requires a name and expected entry metadata."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  re_archive_entry_identity expected;
+  if (!rc) rc = read_archive_entry_identity(env, argv[1], &expected);
+  re_file *file = NULL;
+  if (!rc) rc = re_dir_open_read_archive(parent, name, &expected, &file);
+  free(name);
+  return rc ? throw_errno(env, rc, "openReadArchive") : wrap_file(env, file);
+}
+
 static napi_value dir_open_child(napi_env env, napi_callback_info info) {
   size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
   re_dir *parent = NULL; napi_unwrap(env, self, (void **)&parent);
@@ -300,6 +351,10 @@ static napi_value dir_list_entries(napi_env env, napi_callback_info info) {
     napi_set_named_property(env, item, "mtimeMs", value);
     napi_create_double(env, (double)st->st_ctim.tv_sec * 1000.0 + (double)st->st_ctim.tv_nsec / 1000000.0, &value);
     napi_set_named_property(env, item, "ctimeMs", value);
+    napi_create_double(env, (double)st->st_mtim.tv_sec, &value); napi_set_named_property(env, item, "mtimeSec", value);
+    napi_create_uint32(env, (uint32_t)st->st_mtim.tv_nsec, &value); napi_set_named_property(env, item, "mtimeNsec", value);
+    napi_create_double(env, (double)st->st_ctim.tv_sec, &value); napi_set_named_property(env, item, "ctimeSec", value);
+    napi_create_uint32(env, (uint32_t)st->st_ctim.tv_nsec, &value); napi_set_named_property(env, item, "ctimeNsec", value);
     napi_set_element(env, result, (uint32_t)i, item);
   }
   re_dir_entries_free(entries, count);
@@ -826,6 +881,8 @@ static napi_value init(napi_env env, napi_value exports) {
     {"assertChildIdentity", 0, dir_assert_child_identity, 0, 0, 0, napi_default, 0},
     {"listEntries", 0, dir_list_entries, 0, 0, 0, napi_default, 0},
     {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
+    {"openChildArchive", 0, dir_open_child_archive, 0, 0, 0, napi_default, 0},
+    {"openReadArchive", 0, dir_open_read_archive, 0, 0, 0, napi_default, 0},
     {"openChildAsync", 0, dir_open_child_async, 0, 0, 0, napi_default, 0},
     {"mkdir", 0, dir_mkdir, 0, 0, 0, napi_default, 0},
     {"mkdirAsync", 0, dir_mkdir_async, 0, 0, 0, napi_default, 0},
