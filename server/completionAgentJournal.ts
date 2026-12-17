@@ -514,29 +514,47 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   async createIfAbsent(task: CompletionTask, event: CompletionTaskEvent): Promise<'created' | 'duplicate'> {
     return this.transact((current) => {
-      if (!task.task_id || task.task_id.length > 256 || ['__proto__', 'constructor', 'prototype'].includes(task.task_id) ||
-          !task.idempotency_key || task.idempotency_key.length > 256 ||
+      // Validate the complete candidate before consulting the idempotency index.
+      // A duplicate key must never turn malformed or approval-bearing input into a
+      // successful replay response.
+      if (!task || typeof task.task_id !== 'string' || !task.task_id.trim() ||
+          task.task_id.length > 256 || ['__proto__', 'constructor', 'prototype'].includes(task.task_id) ||
+          typeof task.idempotency_key !== 'string' || !task.idempotency_key.trim() ||
+          task.idempotency_key.length > 256 ||
           ['__proto__', 'constructor', 'prototype'].includes(task.idempotency_key)) {
         throw new CompletionJournalError('Task and idempotency identifiers are invalid', 'INVALID');
-      }
-      if (Object.hasOwn(current.idempotency_index, task.idempotency_key)) {
-        const prior = current.tasks[current.idempotency_index[task.idempotency_key]];
-        if (!prior || prior.payload_digest !== task.payload_digest || prior.task_type !== task.task_type) {
-          throw new CompletionJournalError('Idempotency key was reused with a different task payload', 'CONFLICT');
-        }
-        return { result: 'duplicate' as const };
       }
       try { assertCompletionTaskInvariant(task); } catch (error) {
         throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
       }
       if (task.status !== 'queued' || task.revision !== 0 || task.lease !== null ||
-          current.tasks[task.task_id] || event.task_id !== task.task_id ||
-          event.task_revision !== 0 || event.event_type !== 'created') {
-        throw new CompletionJournalError('New task or creation event violates journal invariants', 'INVALID');
+          task.owner_approval_reference !== null || current.tasks[task.task_id] ||
+          event.task_id !== task.task_id || event.task_revision !== 0 || event.event_type !== 'created') {
+        throw new CompletionJournalError(
+          'New task must be queued, unleased, unapproved, and paired with its creation event',
+          'INVALID'
+        );
       }
       validateEvent(event);
       if (event.occurred_at !== task.created_at) {
         throw new CompletionJournalError('Creation event timestamp must match task creation', 'INVALID');
+      }
+
+      if (Object.hasOwn(current.idempotency_index, task.idempotency_key)) {
+        const prior = current.tasks[current.idempotency_index[task.idempotency_key]];
+        // These are all task-defining and security-relevant fields currently
+        // represented by the v1 task schema. A future schema must extend this
+        // identity comparison whenever it adds execution scope or policy fields.
+        if (!prior || prior.payload_digest !== task.payload_digest ||
+            prior.task_type !== task.task_type ||
+            prior.owner_approval_required !== task.owner_approval_required ||
+            prior.owner_approval_reference !== task.owner_approval_reference) {
+          throw new CompletionJournalError(
+            'Idempotency key was reused with a different task or approval policy',
+            'CONFLICT'
+          );
+        }
+        return { result: 'duplicate' as const };
       }
       if (current.events.some((existing) => existing.event_id === event.event_id)) {
         throw new CompletionJournalError('Event ID already exists', 'INVALID');
