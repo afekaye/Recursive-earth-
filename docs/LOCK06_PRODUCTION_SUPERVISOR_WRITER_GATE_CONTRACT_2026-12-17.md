@@ -636,3 +636,42 @@ A closer exact-source inspection of `getRecoinState(actor)` (store lines 6774–
 Correction to A.18: `getRecoinState` itself does **not** call `ensureWallet`; `ensureWallet` is a separate mutating helper used by award/issuance flows. It initializes wallet records or appends a wallet and calls `getRecoinState()` for policy allocation. Keep the two effects distinct in the call graph.
 
 **Required test:** for a denied actor and missing RECOIN policy/ledger, call the aggregate overview and assert both the response is appropriately restricted and the canonical state digest/generation remains unchanged. Then test an authorized explicit initialization command commits policy/ledger/wallet defaults atomically.
+
+### A.21 Alias escape and effect classification for lazy getters
+
+A direct body/return-value review of the seven lazy methods and their immediate nested callers adds an alias dimension to A.20. A read-shaped method can both initialize canonical state and expose mutable references to it. This is a source-level capability finding; the review does not claim an HTTP JSON serializer mutates the store.
+
+| Method | Canonical effect | Returned reference / alias exposure | Other effect classification |
+|---|---|---|---|
+| `getAntiRePolicy` | Initializes `state.anti_re_policy` when absent; no direct persist | Returns the canonical policy object itself | No direct filesystem or remote call in getter |
+| `getEcosystemConfigs` | Initializes `state.ecosystem_configs` when absent; no direct persist | Returns the canonical configs object; nested face objects are mutable | `getDualEcosystemSnapshot` embeds this same reference |
+| `getRecoinState` | Initializes policy and ledger before actor authorization; no direct persist | Returns canonical policy object; returns a new ledger array containing the existing ledger-entry object references | Computes balances locally; no direct filesystem/remote call in getter. Separate `ensureWallet` mutates wallet collection |
+| `getSponsorshipSnapshot` | Initializes launch governance and sponsorship array when absent; no direct persist | Returns canonical governance object and canonical sponsorship array | `getDualEcosystemSnapshot`/overview carry these references into the response object |
+| `getCurrentDescendantSyncRevision` | Initializes `sync_revisions` when absent; no direct persist | Returns a primitive number | No direct filesystem or remote call in getter |
+| `listUcreRecords` | Seeds canonical UCRE array when empty/missing; no direct persist | Owner receives canonical array; non-owner receives a new filtered array, but its record objects are shared references | Calls `listDescendantsForUser` for non-owner filtering; no direct filesystem/remote call identified in this path |
+| `getAtomicEarthOverview` | Seeds canonical projects and twins before authorization; no direct persist | Returns canonical project/twin arrays for Owner; non-Owner gets filtered arrays with shared record objects. Reinvestment arrays are likewise returned or filtered | Creates seed value locally; no direct filesystem/remote call in getter |
+
+**Alias consequences for writer-gate design:**
+
+1. A mutex around method entry/exit is insufficient if a caller can retain a mutable object/array and mutate it after the gate is released. Returned canonical state must be immutable/read-only by construction or deep-cloned into DTOs.
+2. Freezing only the outer object is insufficient: nested face configs, ledger entries, UCRE records, project/twin records and arrays require recursive immutability or detached copies.
+3. The owner UCRE path returns the canonical array itself. Other filtered paths still share record objects; filtering is not detachment.
+4. The RECOIN ledger uses `slice(0, 80)`, which detaches the array but not its entry objects. Policy is returned directly.
+5. In-process alias escape is separate from multi-process coordination. A process-local writer gate cannot prevent mutation through a previously returned alias, and a native file lock cannot by itself prevent an in-memory alias mutation that bypasses the gate.
+
+**Required tests before a production writer-gate design is accepted:**
+
+- For every getter above, snapshot the canonical state digest, call the getter, attempt mutation of the returned outer object, nested objects, arrays and records, then assert the store's canonical digest/generation is unchanged.
+- Verify that Owner and non-Owner UCRE/Atomic projections are detached; verify nested child records cannot mutate canonical state.
+- Verify aggregate overview serialization does not change state and no direct references escape the service boundary.
+- Run a retained-reference test: obtain projection, release request/gate, perform unrelated committed write, mutate the old projection, and prove no state change.
+- Test two independent store instances separately; immutable DTOs do not substitute for shared durable writer coordination.
+
+**Effect taxonomy used in this appendix:**
+- **Canonical:** persisted state model, including lazily initialized defaults, policy, wallets, ledgers, UCRE, projects/twins and revision state.
+- **Derived:** indexes/seals/projections computed from canonical records; may be rebuildable but must be generation-consistent.
+- **Cache/ephemeral:** process-local counters/timestamps such as `channelRequestTimestamps`; persistence and cross-instance semantics require explicit classification.
+- **Filesystem:** primary state, `.last-good`, backup manifests/bundles, archive chunks/indexes, quarantine, restore staging and receipts.
+- **Remote:** Supabase audit/snapshot/sync side effects. A fire-and-forget call is still an external side effect and must be included in the transaction/reconciliation model; it is not made atomic by local persistence.
+
+**G0 status:** alias-escape analysis is now added for the seven lazy getters. It is not a complete alias/escape proof for all 174 previously counted mutation expressions, all store exports, or imported helper modules.
