@@ -127,9 +127,10 @@ test('native quarantine reports uncertain commit after post-rename directory-syn
   }
 });
 
-test('native backup publication survives descriptor close and process-style reopen', () => {
+test('native backup publication survives descriptor close and process-style reopen', async () => {
   const f = openFixture();
   const payload = Buffer.from('restart-recovery-payload');
+  const rootPath = f.rootPath;
   try {
     publishNativeBackupFile(f.source, 'restart.json.gz', payload);
     f.source.close();
@@ -137,20 +138,18 @@ test('native backup publication survives descriptor close and process-style reop
     f.root.close();
 
     const addon = loadNativeReceiptDescriptorAddon();
-    const reopened = openNativeReceiptRoot(addon, f.rootPath);
-    return reopened.then(root => {
+    const reopened = await openNativeReceiptRoot(addon, rootPath);
+    try {
+      const source = await reopened.openChildAsync('source');
       try {
-        const source = root.openChild('source');
-        try {
-          assert.deepEqual(readNativeBackupFile(source, 'restart.json.gz', 1024), payload);
-        } finally {
-          source.close();
-        }
+        assert.deepEqual(readNativeBackupFile(source, 'restart.json.gz', 1024), payload);
       } finally {
-        root.close();
+        source.close();
       }
-    });
+    } finally {
+      reopened.close();
+    }
   } finally {
-    fs.rmSync(f.rootPath, { recursive: true, force: true });
+    fs.rmSync(rootPath, { recursive: true, force: true });
   }
 });
