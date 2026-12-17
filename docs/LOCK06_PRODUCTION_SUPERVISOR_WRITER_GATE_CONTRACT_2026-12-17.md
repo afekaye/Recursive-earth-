@@ -422,3 +422,42 @@ Examples confirmed by source:
 The remaining `store.*` route calls are candidates for read-only classification, but are **not certified pure reads** by this name-based join. They require inspection for nested calls, lazy initialization, filesystem reads with metadata writes, collection mutation, and audit side effects. In particular, methods such as `getBackupStatusSnapshot`, `listArchivedAuditLogs`, `verifyBackupById`, and methods that call other store getters must be reviewed by body rather than name.
 
 This classification does not include non-`store.*` writes in middleware, imported helper modules, the backup manager, external Supabase clients, process-level code, or filesystem writes hidden behind dependency-injected ports. It is not yet complete mediation evidence.
+
+
+### A.12 Store-to-backup-manager and archive side-effect edges
+
+The store-to-helper scan at this exact head identifies the following concrete edges:
+
+| Store path | Helper / filesystem effect | Source location |
+|---|---|---:|
+| `loadFromDisk` | `createBackupBundle` before startup migration | store.ts:2466 |
+| `loadFromDisk` | `quarantineCorruptFile` then backup recovery | store.ts:2523, 2532, 2599 |
+| `loadFromDisk` | shadow `.last-good` publication via `atomicWriteFile` | store.ts:2509 |
+| `persistToDisk` rollback | restore or remove primary / last-good using atomic write, unlink, directory fsync | store.ts:2668–2681 |
+| `persistToDisk` commit | primary and last-good replacement | store.ts:2699–2702 |
+| Audit retention | `archiveOverflowAuditEntries` publishes archive chunks/index before trimming active audit history | store.ts:1879–1903 |
+| Store construction | abandoned staging directory cleanup before listener starts | store.ts:1873–1876 |
+| Pre-operation backup helper | `createBackupBundle` plus durable audit receipt | store.ts:1934–1977 |
+| Checkpoint restore | pre-operation backup and `archiveDisplacedCheckpointRecords` | store.ts:6620–6654 |
+| RECOIN policy update | pre-operation backup before policy mutation | store.ts:6824 onward |
+| Creation lifecycle update | pre-operation backup before lifecycle mutation | store.ts:8166 onward |
+| Encrypted restore | pre-restore backup; then primary write, verification, .last-good promotion and exact-byte rollback | store.ts:10030 onward; 10102–10210 |
+| Staged import preview/cancel | decrypt to staging, prune expired staging, and recursive stage-directory removal | store.ts:9762–9790, 9864–9873, 9943–9954 |
+
+The `createPreOperationBackup` helper has ten operational callsites (in addition to its declaration): Owner claim, user governance, policy, sector, hydration, checkpoint restore, RECOIN policy, creation lifecycle and encrypted restore paths (see the source callsites at lines 2814, 3075, 3202, 3266, 3378, 5474, 6620, 6824, 8166 and 10030). These operations are not all independent of state commit: backup publication and its audit receipt are separate filesystem/state effects that must be serialized and reconciled as a unit.
+
+The audit path is especially important: `recordAudit` calls `enforceAuditRetentionWithArchival` before `persistToDisk`; retention can publish archive chunks/index through `archiveOverflowAuditEntries` before the active state write succeeds. Therefore a failed primary-state commit can leave a newly published audit archive artifact even if the in-memory state is rolled back. This is a cross-surface transaction/recovery case for the supervisor and store coordinator; it is not resolved merely by locking the primary state file.
+
+The displaced checkpoint archive is another independent write surface: forced checkpoint restore publishes displaced records through `archiveDisplacedCheckpointRecords` before the state mutation commit. Its archive receipt, state commit and rollback need an explicit transaction/recovery contract.
+
+### A.13 G0 boundary and remaining work after helper-edge tracing
+
+The inventory now covers direct store persistence callsites, read-shaped lazy initializers, HTTP store-call intersections, and the principal store-to-backup/archive helper edges. It still does **not** establish:
+- every nested method invocation or every in-memory mutation through collection/object references;
+- all direct filesystem calls in every imported module and test/production helper, including path aliases and dependency-injected implementations;
+- whether archive, backup, quarantine and staging roots are on the same filesystem or share an OS authority boundary;
+- whether multiple server instances or external workers can access the same data root;
+- the real host's service unit, cgroup membership, restart policy, or ability to stop all holders;
+- any lock-descriptor inheritance/duplication/SCM_RIGHTS transfer from a production process.
+
+G0 remains incomplete. A correct next artifact is a complete authority graph with nodes for process identities, state/backup/archive roots, store entry points, native lock descriptors, helper ports and restart actors, with each edge backed by source or deployment evidence. Do not start a production supervisor implementation until the actual deployment owner supplies/approves the target service boundary and the full writer graph is independently reviewed.
