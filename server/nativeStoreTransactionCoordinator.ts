@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = 're-store-transaction.json';
-const FORMAT_VERSION = 3;
+const FORMAT_VERSION = 4;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
 const MAX_TRANSACTION_BYTES = 512 * 1024 * 1024;
@@ -49,6 +50,7 @@ interface TransactionJournal {
   format_version: number;
   transaction_id: string;
   created_at: string;
+  boot_id: string;
   entries: JournalEntry[];
   directory_identities: Record<string, JournalDirectoryIdentity>;
   journal_sha256: string;
@@ -61,6 +63,22 @@ export class NativeStoreTransactionError extends Error {
     super(message, options);
     this.name = 'NativeStoreTransactionError';
     this.code = code;
+  }
+}
+
+function currentBootId(): string {
+  try {
+    const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim().toLowerCase();
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(bootId)) {
+      throw new Error('boot_id_format_invalid');
+    }
+    return bootId;
+  } catch (error) {
+    throw new NativeStoreTransactionError(
+      'Kernel boot identity is unavailable; transaction commit/recovery is uncertain and must fail closed',
+      'UNCERTAIN',
+      { cause: error },
+    );
   }
 }
 
@@ -135,12 +153,13 @@ function validateJournal(value: unknown): TransactionJournal {
     throw new NativeStoreTransactionError('Store transaction journal is not an object', 'CORRUPT');
   }
   const item = value as Partial<TransactionJournal>;
-  if (item.format_version === 1 || item.format_version === 2) {
+  if (item.format_version === 1 || item.format_version === 2 || item.format_version === 3) {
     throw new NativeStoreTransactionError('Legacy transaction journal has no persistent mount identity binding; preserve it for owner-directed reconciliation and do not replay automatically', 'UNCERTAIN');
   }
   if (item.format_version !== FORMAT_VERSION ||
       typeof item.transaction_id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
       typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) ||
+      typeof item.boot_id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(item.boot_id) ||
       !Array.isArray(item.entries) || item.entries.length < 1 || item.entries.length > 8 ||
       !item.directory_identities || typeof item.directory_identities !== 'object' || Array.isArray(item.directory_identities)) {
     throw new NativeStoreTransactionError('Store transaction journal header is invalid', 'CORRUPT');
@@ -333,6 +352,7 @@ export class NativeStoreTransactionCoordinator {
         format_version: FORMAT_VERSION,
         transaction_id: transactionId,
         created_at: new Date().toISOString(),
+        boot_id: currentBootId(),
         entries: journalEntries,
         directory_identities: this.captureDirectoryIdentities(pendingEntries),
       };
@@ -461,6 +481,9 @@ export class NativeStoreTransactionCoordinator {
       throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT');
     }
     const journal = validateJournal(parsed);
+    if (journal.boot_id !== currentBootId()) {
+      throw new NativeStoreTransactionError('Transaction journal belongs to a different kernel boot; recovery is UNCERTAIN and all evidence is preserved', 'UNCERTAIN');
+    }
     this.assertJournalDirectoryIdentities(journal);
     for (let index = 0; index < journal.entries.length; index += 1) {
       this.publishEntryIfNeeded(journal.entries[index], index);
