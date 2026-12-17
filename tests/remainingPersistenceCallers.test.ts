@@ -125,9 +125,9 @@ function withDirectoryFsyncFailure<T>(
       const stat = fs.fstatSync(fd);
       if (stat.isDirectory() && stat.dev === expectedDirectory.dev && stat.ino === expectedDirectory.ino) {
         directorySyncCount += 1;
-        const shouldFail = Array.isArray(failOnDirectorySync)
-          ? failOnDirectorySync.includes(directorySyncCount)
-          : directorySyncCount === failOnDirectorySync;
+        const shouldFail = typeof failOnDirectorySync === 'number'
+          ? directorySyncCount === failOnDirectorySync
+          : failOnDirectorySync.includes(directorySyncCount);
         if (!injected && shouldFail) {
           injected = true;
           const error = new Error('Injected post-rename directory fsync failure') as NodeJS.ErrnoException;
