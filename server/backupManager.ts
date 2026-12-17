@@ -474,23 +474,51 @@ export function hasValidBackupStructure(state: unknown): {
 export function quarantineCorruptFile(
   dataFile: string,
   quarantineDir: string,
-  reason: string
+  reason: string,
+  native?: {
+    sourceDirectory: NativeReceiptDirectoryCapability;
+    quarantineDirectory: NativeReceiptDirectoryCapability;
+  }
 ): QuarantinedFileInfo | null {
+  const sourceName = path.basename(dataFile);
+  if (native) {
+    const entries = native.sourceDirectory.list();
+    if (!entries.includes(sourceName)) return null;
+    const rawBuf = readNativeBackupFile(native.sourceDirectory, sourceName, MAX_BACKUP_PLAINTEXT_BYTES);
+    const now = new Date().toISOString();
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const filename = `state-corrupt-${now.replace(/[:.]/g, '-')}-${suffix}.json`;
+    quarantineNativeBackupFile(native.sourceDirectory, sourceName, native.quarantineDirectory, filename);
+    const info: QuarantinedFileInfo = {
+      filename,
+      quarantined_at: now,
+      reason,
+      size_bytes: rawBuf.length,
+      sha256: sha256Hex(rawBuf),
+    };
+    publishNativeBackupFile(
+      native.quarantineDirectory,
+      `${filename}.meta.json`,
+      Buffer.from(JSON.stringify({ ...info, original_path: dataFile }, null, 2)),
+      0o600,
+      true,
+    );
+    return info;
+  }
+
   if (!fs.existsSync(dataFile)) return null;
   fs.mkdirSync(quarantineDir, { recursive: true });
   const now = new Date().toISOString();
-  const safeTs = now.replace(/[:.]/g, '-');
   const suffix = crypto.randomBytes(3).toString('hex');
-  const filename = `state-corrupt-${safeTs}-${suffix}.json`;
+  const filename = `state-corrupt-${now.replace(/[:.]/g, '-')}-${suffix}.json`;
   const destPath = path.join(quarantineDir, filename);
-
   const rawBuf = fs.readFileSync(dataFile);
   const digest = sha256Hex(rawBuf);
 
   try {
     fs.renameSync(dataFile, destPath);
   } catch {
-    // Fallback if rename across mounts fails: copy safely first, then remove corrupt source
+    // Legacy non-native mode only: copy safely first, then remove corrupt source.
     atomicWriteFile(destPath, rawBuf);
     fs.unlinkSync(dataFile);
   }
@@ -509,16 +537,16 @@ export function quarantineCorruptFile(
   return info;
 }
 
-export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo[] {
-  if (!fs.existsSync(quarantineDir)) return [];
-  const entries = fs.readdirSync(quarantineDir);
+export function listQuarantinedFiles(quarantineDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): QuarantinedFileInfo[] {
+  if (!nativeDirectory && !fs.existsSync(quarantineDir)) return [];
+  const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(quarantineDir);
   const results: QuarantinedFileInfo[] = [];
 
   for (const name of entries) {
     if (!name.endsWith('.meta.json')) continue;
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(path.join(quarantineDir, name), 'utf-8')
+        nativeDirectory ? readNativeBackupFile(nativeDirectory, name, 1024 * 1024).toString('utf-8') : fs.readFileSync(path.join(quarantineDir, name), 'utf-8')
       ) as Partial<QuarantinedFileInfo>;
       if (parsed && typeof parsed.filename === 'string') {
         results.push({
