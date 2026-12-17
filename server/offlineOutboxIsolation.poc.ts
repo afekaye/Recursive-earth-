@@ -9,7 +9,7 @@ export type OfflineOutboxEntry = {
   financialIntent?: { unit: 'RECOIN'; amount: number; destinationWalletId: string; state: 'draft_only' | 'settled'; confirmedBalanceDelta: 0 };
   serverReceiptId?: string;
 };
-export type QuarantinedLegacyEntry = { id: string; sourceId: string | null; identityHash: string; reason: 'legacy_origin_unverifiable'; raw: unknown; quarantinedAt: string };
+export type QuarantinedLegacyEntry = { id: string; sourceId: string | null; sourceRowId?: string; identityHash: string; reason: 'legacy_origin_unverifiable'; raw: unknown; quarantinedAt: string };
 export type OfflineOutboxSnapshot = { schemaVersion: 1; entries: OfflineOutboxEntry[]; quarantinedLegacy: QuarantinedLegacyEntry[] };
 export type OfflineOutboxRequest = { transactionId: string; operation: OfflineOutboxEntry['operation']; endpoint: string; method: OfflineOutboxEntry['method']; payload: Record<string, unknown> };
 export type OfflineQueueResult =
@@ -115,20 +115,28 @@ export function quarantineLegacyOfflineEntries(
   const next = cloneSnapshot(snapshot);
   for (const row of prepared) {
     const id = `legacy:${row.identityHash}`;
+    const sameRawExisting = next.quarantinedLegacy.find(item =>
+      item.sourceId === row.sourceId && sha256(canonicalJson(item.raw)) === row.rawFingerprint
+    );
+    if (sameRawExisting) {
+      if (!row.stableId || sameRawExisting.sourceRowId !== row.stableId) {
+        if (!row.stableId || sameRawExisting.sourceRowId === undefined) {
+          throw new Error('legacy_replay_ambiguous: stable source-row ID required to prove replay');
+        }
+      }
+    }
     const existing = next.quarantinedLegacy.find(item => item.id === id);
     if (existing) {
       const existingFingerprint = sha256(canonicalJson(existing.raw));
-      if (existing.identityHash !== row.identityHash || existingFingerprint !== row.rawFingerprint || existing.sourceId !== row.sourceId) {
+      if (existing.identityHash !== row.identityHash || existingFingerprint !== row.rawFingerprint || existing.sourceId !== row.sourceId || existing.sourceRowId !== row.stableId) {
         throw new Error('legacy_quarantine_identity_collision');
-      }
-      if (!row.stableId) {
-        throw new Error('legacy_replay_ambiguous: stable source-row ID required to prove replay');
       }
       continue;
     }
     next.quarantinedLegacy.push({
       id,
       sourceId: row.sourceId,
+      ...(row.stableId ? { sourceRowId: row.stableId } : {}),
       identityHash: row.identityHash,
       reason: 'legacy_origin_unverifiable',
       raw: row.rawCopy,
