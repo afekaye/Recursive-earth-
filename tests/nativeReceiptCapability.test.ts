@@ -25,6 +25,7 @@ directory = {
   openChild: (_name: string) => directory,
   mkdir: (_name: string, _mode?: number) => undefined,
   openRead: (_name: string) => file,
+  assertEntryIdentity: (_name: string, _pinnedFile: NativeReceiptFileCapability) => undefined,
   createExclusive: (_name: string, _mode?: number) => file,
   publish: (_staged: string, _destination: string, _noReplace: boolean) => undefined,
   unlink: (_name: string) => undefined,
