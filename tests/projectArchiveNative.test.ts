@@ -16,12 +16,14 @@ test('project ZIP uses native descriptor-relative enumeration and includes only 
     fs.mkdirSync(path.join(root, 'nested'), { mode: 0o700 });
     fs.writeFileSync(path.join(root, 'alpha.txt'), 'recursive-earth-alpha');
     fs.writeFileSync(path.join(root, 'nested', 'beta.txt'), 'recursive-earth-beta');
+    fs.mkdirSync(path.join(root, 'café'), { mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'café', 'résumé.txt'), 'unicode archive content');
     fs.writeFileSync(path.join(root, '.env.local'), 'must-not-enter-archive');
     fs.symlinkSync('/etc/passwd', path.join(root, 'linked-secret'));
     const result = buildRecursiveEarthProjectZip(root);
-    assert.deepEqual(result.entries, ['alpha.txt', 'nested/beta.txt']);
-    assert.equal(result.fileCount, 2);
-    assert.equal(result.rawBytes, Buffer.byteLength('recursive-earth-alpha') + Buffer.byteLength('recursive-earth-beta'));
+    assert.deepEqual(result.entries, ['alpha.txt', 'café/résumé.txt', 'nested/beta.txt']);
+    assert.equal(result.fileCount, 3);
+    assert.equal(result.rawBytes, Buffer.byteLength('recursive-earth-alpha') + Buffer.byteLength('recursive-earth-beta') + Buffer.byteLength('unicode archive content'));
     assert.equal(result.buffer.readUInt32LE(0), 0x04034b50);
     assert.equal(result.buffer.readUInt32LE(result.buffer.length - 22), 0x06054b50);
     assert.match(result.sha256, /^[a-f0-9]{64}$/);
