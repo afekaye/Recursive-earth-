@@ -34,6 +34,12 @@ function validateInput(input) {
     fail("invalid_intent");
   }
 }
+function bindingDigest(input) {
+  const bindings = (input.artifactBindings ?? []).map(binding => ({
+    role: binding.role, sha256: binding.sha256, size: binding.size
+  })).sort((a, b) => a.role.localeCompare(b.role));
+  return sha256(canonical([input.expectedGeneration ?? null, bindings]));
+}
 function scopeDigest(input) {
   return sha256(canonical([input.principalId, input.operationNamespace, input.idempotencyKey]));
 }
@@ -147,6 +153,9 @@ export async function beginOperation(root, input) {
       operationId: randomUUID(),
       scopeDigest: scope,
       fingerprint: input.fingerprint,
+      expectedGeneration: input.expectedGeneration ?? null,
+      artifactBindings: (input.artifactBindings ?? []).map(binding => ({ role: binding.role, sha256: binding.sha256, size: binding.size })).sort((a, b) => a.role.localeCompare(b.role)),
+      bindingDigest: bindingDigest(input),
       phase: "ACCEPTED",
       createdAt: new Date().toISOString()
     };
