@@ -73,7 +73,7 @@ export function assertCompletionIdentifier(
   maxCodeUnits: number
 ): asserts value is string {
   if (typeof value !== 'string' || value.length < 1 || value.length > maxCodeUnits ||
-      value.trim() !== value || /[\\u0000-\\u001f\\u007f]/.test(value)) {
+      value.trim() !== value || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new Error(`${field} must be a bounded non-empty identifier without boundary whitespace or control characters`);
   }
   let utf8Bytes = 0;
@@ -89,7 +89,7 @@ export function assertCompletionIdentifier(
     } else if (code <= 0x7f) utf8Bytes += 1;
     else if (code <= 0x7ff) utf8Bytes += 2;
     else utf8Bytes += 3;
-    if (utf8Bytes > maxCodeUnits * 4) throw new Error(`${field} exceeds its UTF-8 byte limit`);
+    if (utf8Bytes > maxCodeUnits * 3) throw new Error(`${field} exceeds its UTF-8 byte limit`);
   }
 }
 
