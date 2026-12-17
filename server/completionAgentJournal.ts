@@ -215,6 +215,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
   const expectedIndex: Record<string, string> = Object.create(null) as Record<string, string>;
   const latestRevision = new Map<string, number>();
   const latestEventAt = new Map<string, number>();
+  const latestEventType = new Map<string, CompletionTaskEvent['event_type']>();
   const seenEvents = new Set<string>();
   for (const [taskId, task] of Object.entries(body.tasks)) {
     try {
@@ -240,9 +241,23 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     }
     seenEvents.add(event.event_id);
     const previous = latestRevision.get(event.task_id);
+    const previousType = latestEventType.get(event.task_id);
     if (previous === undefined ? event.event_type !== 'created' || event.task_revision !== 0
-      : event.task_revision !== previous + 1) {
-      throw new CompletionJournalError('Task event revisions are not contiguous', 'CORRUPT');
+      : event.task_revision !== previous + 1 || event.event_type === 'created') {
+      throw new CompletionJournalError('Task event revisions or creation ordering are invalid', 'CORRUPT');
+    }
+    if (previousType !== undefined) {
+      const allowedNext: Record<CompletionTaskEvent['event_type'], CompletionTaskEvent['event_type'][]> = {
+        created: ['leased'],
+        leased: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
+        lease_renewed: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
+        checkpoint_saved: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
+        succeeded: [],
+        failed: [],
+      };
+      if (!allowedNext[previousType].includes(event.event_type)) {
+        throw new CompletionJournalError('Task event sequence contains an invalid lifecycle transition', 'CORRUPT');
+      }
     }
     const occurredAt = Date.parse(event.occurred_at);
     const previousAt = latestEventAt.get(event.task_id);
@@ -254,13 +269,26 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     }
     latestEventAt.set(event.task_id, occurredAt);
     latestRevision.set(event.task_id, event.task_revision);
+    latestEventType.set(event.task_id, event.event_type);
   }
+  const finalStatusByEvent: Record<CompletionTaskEvent['event_type'], CompletionTask['status']> = {
+    created: 'queued',
+    leased: 'leased',
+    lease_renewed: 'leased',
+    checkpoint_saved: 'leased',
+    succeeded: 'succeeded',
+    failed: 'failed',
+  };
   for (const [taskId, task] of Object.entries(body.tasks)) {
     if (latestRevision.get(taskId) !== task.revision) {
       throw new CompletionJournalError('Task state has no matching latest event', 'CORRUPT');
     }
     if (latestEventAt.get(taskId) !== Date.parse(task.updated_at)) {
       throw new CompletionJournalError('Latest event timestamp does not match task state', 'CORRUPT');
+    }
+    const finalEventType = latestEventType.get(taskId);
+    if (!finalEventType || finalStatusByEvent[finalEventType] !== task.status) {
+      throw new CompletionJournalError('Final task status does not match its latest lifecycle event', 'CORRUPT');
     }
   }
   return value as unknown as JournalEnvelope;
