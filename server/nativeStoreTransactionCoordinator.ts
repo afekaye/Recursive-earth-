@@ -299,10 +299,6 @@ export class NativeStoreTransactionCoordinator {
     let intentDurable = false;
     try {
       this.recoverLocked();
-      // All staged files live in the journal directory. Reject a target on a
-      // different device before creating stages or publishing durable intent;
-      // the native rename path retains its own EXDEV guard as a final check.
-      this.assertPublicationDevices(entries);
       const transactionId = crypto.randomUUID();
       // Do not create staged artifacts for destinations that already contain
       // the exact requested generation. This keeps idempotent/no-op commits
@@ -316,6 +312,10 @@ export class NativeStoreTransactionCoordinator {
         this.release();
         return transactionId;
       }
+      // All staged files live in the journal directory. Reject a target on a
+      // different device before creating stages or publishing durable intent;
+      // the native rename path retains its own EXDEV guard as a final check.
+      this.assertPublicationDevices(pendingEntries);
       const journalEntries: JournalEntry[] = pendingEntries.map((entry, index) => ({
         directory_id: entry.directory ?? 'store',
         name: entry.name,
