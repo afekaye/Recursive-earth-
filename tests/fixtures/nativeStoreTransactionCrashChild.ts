@@ -1,0 +1,23 @@
+import { loadNativeReceiptDescriptorAddon } from '../../server/receiptArchive/nativeAddonLoader.ts';
+import {
+  NativeStoreTransactionCoordinator,
+  type NativeStoreTransactionPhase,
+} from '../../server/nativeStoreTransactionCoordinator.ts';
+
+const root = process.env.RE_STORE_TRANSACTION_CRASH_ROOT;
+const crashPhase = process.env.RE_STORE_TRANSACTION_CRASH_PHASE as NativeStoreTransactionPhase | undefined;
+if (!root || !crashPhase) throw new Error('Crash fixture requires an explicit root and phase.');
+
+const directory = loadNativeReceiptDescriptorAddon().openTrusted(root);
+const coordinator = new NativeStoreTransactionCoordinator(directory, (phase, index) => {
+  if (phase === crashPhase && (phase !== 'after_target_published' || index === 0)) {
+    // Deliberately bypass finally blocks to model abrupt process termination.
+    process.exit(86);
+  }
+});
+coordinator.commit([
+  { name: 'recursive-earth-state.json', bytes: Buffer.from('{"generation":2,"verified":true}') },
+  { name: 'recursive-earth-state.json.last-good', bytes: Buffer.from('{"generation":2,"verified":true}') },
+]);
+directory.close();
+process.exit(0);
