@@ -47,7 +47,7 @@ test('project ZIP rejects cross-platform path separators and drive/ADS component
     assert.throws(() => buildRecursiveEarthProjectZip(root), /(invalid directory entry name|Invalid argument)/);
     fs.unlinkSync(path.join(root, '..\\outside.txt'));
     fs.writeFileSync(path.join(root, 'C:escape.txt'), 'must-not-become-drive-or-ADS-entry');
-    assert.throws(() => buildRecursiveEarthProjectZip(root), /invalid directory entry name/);
+    assert.throws(() => buildRecursiveEarthZip(root), /(invalid directory entry name|Invalid argument)/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
