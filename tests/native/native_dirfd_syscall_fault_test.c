@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/openat2.h>
+#include <linux/stat.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +96,15 @@ int __wrap_close(int fd) {
 long __real_syscall(long, ...);
 long __wrap_syscall(long number, ...) {
   va_list ap; va_start(ap, number);
+  if (number == SYS_statx) {
+    int dirfd = va_arg(ap, int);
+    const char *pathname = va_arg(ap, const char *);
+    int flags = va_arg(ap, int);
+    unsigned int mask = va_arg(ap, unsigned int);
+    struct statx *metadata = va_arg(ap, struct statx *);
+    va_end(ap);
+    return __real_syscall(number, dirfd, pathname, flags, mask, metadata);
+  }
   if (number == SYS_renameat2) {
     int oldfd = va_arg(ap, int); const char *oldname = va_arg(ap, const char *);
     int newfd = va_arg(ap, int); const char *newname = va_arg(ap, const char *);
