@@ -274,6 +274,13 @@ export async function loadOfflineSnapshot<T>(key: string): Promise<OfflineSnapsh
 }
 
 export async function enqueueOfflineMutation(mutation: OfflineMutation): Promise<void> {
+  if (
+    !mutation ||
+    typeof mutation.owner_user_id !== 'string' ||
+    !mutation.owner_user_id.trim()
+  ) {
+    throw new Error('Offline mutations must be bound to the authenticated account before they can be queued.');
+  }
   await withOfflineDb((db) =>
     writeStore(db, STORE_QUEUE, (store) => {
       store.put(mutation);
@@ -287,12 +294,64 @@ export function sortOfflineMutations(mutations: OfflineMutation[]): OfflineMutat
   );
 }
 
-export async function listOfflineMutations(): Promise<OfflineMutation[] | null> {
+export interface OfflineMutationQueueReadResult {
+  mutations: OfflineMutation[];
+  blockedLegacyCount: number;
+}
+
+/**
+ * Partition persisted queue rows by the currently authenticated account.
+ * Legacy rows without an owner binding are retained locally but never replayed.
+ */
+export function partitionOfflineMutationsForActor(
+  value: unknown,
+  ownerUserId: string
+): OfflineMutationQueueReadResult | null {
+  if (!ownerUserId.trim() || !Array.isArray(value)) return null;
+
+  const mutations: OfflineMutation[] = [];
+  let blockedLegacyCount = 0;
+  const allowedStatuses = new Set(['pending', 'retry_required', 'conflict_review']);
+
+  for (const candidate of value) {
+    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
+    const record = candidate as Record<string, unknown>;
+    if (typeof record.owner_user_id !== 'string' || !record.owner_user_id.trim()) {
+      blockedLegacyCount++;
+      continue;
+    }
+    if (record.owner_user_id !== ownerUserId) continue;
+
+    if (
+      typeof record.id !== 'string' || !record.id.trim() ||
+      typeof record.endpoint !== 'string' || !record.endpoint.startsWith('/api/') ||
+      !['POST', 'PATCH', 'DELETE'].includes(String(record.method)) ||
+      record.payload === null || typeof record.payload !== 'object' || Array.isArray(record.payload) ||
+      typeof record.created_at !== 'string' || !record.created_at.trim() ||
+      typeof record.label !== 'string' || !record.label.trim() ||
+      (record.transaction_id !== undefined && (typeof record.transaction_id !== 'string' || !record.transaction_id.trim())) ||
+      (record.base_revision !== undefined && (!Number.isSafeInteger(record.base_revision) || (record.base_revision as number) < 0)) ||
+      (record.retry_count !== undefined && (!Number.isSafeInteger(record.retry_count) || (record.retry_count as number) < 0)) ||
+      (record.last_error !== undefined && record.last_error !== null && typeof record.last_error !== 'string') ||
+      (record.status !== undefined && !allowedStatuses.has(String(record.status)))
+    ) return null;
+
+    mutations.push(record as unknown as OfflineMutation);
+  }
+
+  return {
+    mutations: sortOfflineMutations(mutations),
+    blockedLegacyCount,
+  };
+}
+
+export async function listOfflineMutations(ownerUserId: string): Promise<OfflineMutationQueueReadResult | null> {
   try {
-    const mutations = await withOfflineDb((db) =>
-      readStoreValue<OfflineMutation[]>(db, STORE_QUEUE, (store) => store.getAll())
+    if (typeof ownerUserId !== 'string' || !ownerUserId.trim()) return null;
+    const persisted = await withOfflineDb((db) =>
+      readStoreValue<unknown[]>(db, STORE_QUEUE, (store) => store.getAll())
     );
-    return sortOfflineMutations(mutations ?? []);
+    return partitionOfflineMutationsForActor(persisted ?? [], ownerUserId);
   } catch {
     return null;
   }

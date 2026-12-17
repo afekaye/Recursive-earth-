@@ -1155,6 +1155,7 @@ test('offline descendant reconciliation treats primary commit as applied despite
     };
     const mutation = {
       id: 'offline-descendant-1',
+      owner_user_id: owner.id,
       transaction_id: 'offline-descendant-tx-1',
       base_revision: store.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',
@@ -1213,6 +1214,7 @@ test('offline descendant reconciliation rolls back all staged state when the pri
     };
     const mutation = {
       id: 'offline-descendant-failure-1',
+      owner_user_id: owner.id,
       transaction_id: 'offline-descendant-failure-tx-1',
       base_revision: store.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',
@@ -1247,6 +1249,7 @@ test('offline transaction receipts bind actor and canonical payload across resta
     const owner = store.listUsersForOwner().find(user => user.role === 'owner')!;
     const mutation = {
       id: 'offline-fingerprint-1',
+      owner_user_id: owner.id,
       transaction_id: 'offline-fingerprint-tx-1',
       base_revision: store.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',
@@ -1335,6 +1338,7 @@ test('legacy global offline receipts without actor and payload provenance requir
     const beforeDescendants = restarted.listDescendantsForUser(owner).length;
     const mutation = {
       id: 'legacy-replay-1',
+      owner_user_id: owner.id,
       transaction_id: legacyTransactionId,
       base_revision: restarted.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',

@@ -7822,6 +7822,16 @@ export class RecursiveEarthStore {
         });
         continue;
       }
+      if (m.owner_user_id !== actor.id) {
+        results.push({
+          id: m.id,
+          transaction_id: txId,
+          status: 'rejected_unauthorized',
+          message: 'Offline mutation is not bound to the authenticated account. Unassigned or mismatched legacy entries must be reviewed and recreated by their original account before replay.',
+          current_revision: serverRev,
+        });
+        continue;
+      }
       if (
         !['POST', 'PATCH', 'DELETE'].includes(m.method) ||
         !m.payload ||

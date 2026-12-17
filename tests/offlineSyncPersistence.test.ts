@@ -4,6 +4,7 @@ import {
   listOfflineMutations,
   loadOfflineSnapshot,
   saveOfflineSnapshot,
+  partitionOfflineMutationsForActor,
   sortOfflineMutations,
   validateOfflineReconciliationResponse,
 } from '../src/lib/offlineSync';
@@ -25,7 +26,7 @@ test('offline snapshot persistence reports unavailable browser storage instead o
     const loaded = await loadOfflineSnapshot('snapshot-storage-unavailable');
     assert.equal(loaded.status, 'unavailable', 'unavailable storage must be distinguishable from a missing snapshot');
 
-    const queued = await listOfflineMutations();
+    const queued = await listOfflineMutations('offline-test-owner');
     assert.equal(queued, null, 'an unreadable queue must not be mistaken for a genuinely empty queue');
   } finally {
     if (originalDescriptor) {
@@ -63,6 +64,7 @@ test('offline queue entries are replayed in creation order, not random IndexedDB
 function offlineMutationFixture(id: string, transaction_id = id): OfflineMutation {
   return {
     id,
+    owner_user_id: 'offline-test-owner',
     transaction_id,
     endpoint: '/api/descendants',
     method: 'POST',
@@ -126,4 +128,42 @@ test('offline reconciliation validates empty batches and rejects duplicate submi
     validateOfflineReconciliationResponse({ current_revision: 1, results: [] }, duplicate),
     null,
   );
+});
+
+
+test('offline queue partition only returns mutations bound to the active account', () => {
+  const actorA = offlineMutationFixture('actor-a-item', 'actor-a-transaction');
+  const actorB = {
+    ...offlineMutationFixture('actor-b-item', 'actor-b-transaction'),
+    owner_user_id: 'actor-b',
+  };
+  const legacy = {
+    id: 'legacy-unassigned-item',
+    transaction_id: 'legacy-transaction',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'Legacy item' },
+    created_at: '2026-12-17T00:00:00.000Z',
+    label: 'Legacy item',
+  };
+  const persisted = [actorB, legacy, actorA];
+  const partitioned = partitionOfflineMutationsForActor(persisted, 'offline-test-owner');
+
+  assert.ok(partitioned);
+  assert.deepEqual(partitioned.mutations.map((item) => item.id), ['actor-a-item']);
+  assert.equal(partitioned.blockedLegacyCount, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(legacy, 'owner_user_id'), false);
+  assert.equal(persisted.length, 3, 'partitioning must preserve every persisted record');
+});
+
+test('offline queue partition fails closed for malformed records owned by the active account', () => {
+  const malformed = {
+    ...offlineMutationFixture('bad-actor-item'),
+    endpoint: 'not-an-api-route',
+  };
+  assert.equal(
+    partitionOfflineMutationsForActor([malformed], 'offline-test-owner'),
+    null,
+  );
+  assert.equal(partitionOfflineMutationsForActor([], ''), null);
 });

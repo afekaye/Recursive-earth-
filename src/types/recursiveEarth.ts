@@ -377,6 +377,8 @@ export type SyncStatusState =
 
 export interface OfflineMutation {
   id: string;
+  /** Local account binding; server must match it to the authenticated actor. */
+  owner_user_id?: string;
   transaction_id?: string;
   base_revision?: number;
   retry_count?: number;
