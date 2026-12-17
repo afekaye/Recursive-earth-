@@ -851,6 +851,44 @@ const DEFAULT_BACKUP_ROOT = path.resolve(
   process.env.RECURSIVE_EARTH_BACKUP_ROOT || path.join(process.cwd(), 'backups')
 );
 
+/** Open/create a private backup directory strictly beneath the retained store root. */
+function openNativePrivateDirectory(
+  retainedRoot: NativeReceiptDirectoryCapability,
+  retainedRootPath: string,
+  targetPath: string,
+): NativeReceiptDirectoryCapability {
+  const relative = path.relative(retainedRootPath, path.resolve(targetPath));
+  if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+    throw new Error('Native backup directory must be a child of the retained store root.');
+  }
+  const components = relative.split(path.sep);
+  let current = retainedRoot;
+  let ownsCurrent = false;
+  try {
+    for (const component of components) {
+      if (!component || component === '.' || component === '..' || component.includes('/')) {
+        throw new Error('Native backup directory contains an unsafe path component.');
+      }
+      try {
+        current.mkdir(component, 0o700);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      }
+      const child = current.openChild(component);
+      child.assertPrivate();
+      if (ownsCurrent) current.close();
+      current = child;
+      ownsCurrent = true;
+    }
+    return current;
+  } catch (error) {
+    if (ownsCurrent) {
+      try { current.close(); } catch { /* preserve original open failure */ }
+    }
+    throw error;
+  }
+}
+
 function isValidLoadedState(candidate: unknown): candidate is RecursiveEarthState {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
   const parsed = candidate as Partial<RecursiveEarthState>;
@@ -1844,6 +1882,8 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+  private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
   private lastRecordAuditPersisted = true;
@@ -1885,17 +1925,27 @@ export class RecursiveEarthStore {
         )
       : null;
     try {
+      if (this.nativeStoreDirectory) {
+        const retainedRootPath = path.dirname(this.dataFile);
+        this.nativeBackupDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.localBackupDir,
+        );
+        this.nativeQuarantineDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
+        );
+      }
       this.state = this.loadFromDisk();
     } catch (startupError) {
-      if (this.nativeStoreDirectory) {
-        try {
-          this.nativeStoreDirectory.close();
-        } catch (closeError) {
-          throw new AggregateError(
-            [startupError, closeError],
-            'Startup failed and the retained native store descriptor could not be closed safely.',
-          );
-        }
+      const closeErrors: unknown[] = [];
+      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+        if (!directory) continue;
+        try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
+      }
+      if (closeErrors.length) {
+        throw new AggregateError(
+          [startupError, ...closeErrors],
+          'Startup failed and one or more retained native persistence descriptors could not be closed safely.',
+        );
       }
       throw startupError;
     }
