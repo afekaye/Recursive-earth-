@@ -1166,3 +1166,31 @@ Disposition:
 - Offline mutation idempotency: **present but scoped to queued offline transactions**.
 - Backup/audit/state command propagation: **OPEN**.
 - No route, application implementation, deployment, proxy configuration or production behavior changed.
+
+
+## A.31 Native reader-lease initialization race — exact-head verification (2026-12-17)
+
+Reviewed commit `b6f26ae6423e4dd0022cb20e2cb776f6cea21d34` and exact source for:
+- `tests/native/native_receipt_reader_writer_fence_test.cjs`
+- `tests/helpers/nativeReceiptArchive.cjs`
+
+The new test adds a deterministic hook after a reader lease directory is created but before `owner.json` is created. It holds that initialization phase, starts a concurrent writer, checks that the writer has not completed while the lease is incomplete, releases the reader, and then awaits successful completion of both reader and writer. This exercises the initialization window rather than relying only on process scheduling to produce it.
+
+Exact commit CI:
+- Application workflow run `50013910004`: all four jobs completed successfully — server/test TypeScript validation, persistence/authorization tests, canonical application/server TypeScript validation, and production build.
+- Persistence/authorization test log: **379 passed, 0 failed, 0 skipped**.
+- Native Linux descriptor workflow run `50013910078`: `native-dirfd-core` and `systemd-isolation` completed successfully.
+- Native core logs include successful reader/writer lease fencing, process serialization, kernel lock release, crash/recovery and receipt archive qualification.
+- systemd logs include successful dedicated service UID, socket activation, ACL, peer UID rejection, stop/restart replay and cgroup teardown qualification.
+
+Scope qualification:
+- The new test is for `withNativeReadLease` / `withNativeWriterLock` in the isolated `nativeReceiptArchive.cjs` helper. It does not demonstrate that the production Recursive Earth store, backup manager, audit archive, or production supervisor routes all writes through this helper.
+- The test uses an injected `afterLeaseDirectoryCreate` hook to control the race window. The 60 ms assertion window is a test synchronization check; the subsequent awaited writer result ensures an early writer failure is not silently accepted.
+- CI success does not establish deployment, production activation, data migration, or Owner authorization to enable the gate.
+
+Disposition:
+- Reader lease initialization race in isolated helper: **TESTED / CI PASS at this exact head**.
+- Production writer-gate complete mediation: **OPEN**.
+- Durable caller-owned backup/audit/state operation IDs and transaction receipts: **OPEN**.
+- Durable consumption of atomic-write close/cleanup diagnostics: **OPEN**.
+- No production, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release change was made.
