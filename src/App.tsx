@@ -10,6 +10,7 @@ import {
   saveOfflineSnapshot,
   updateOfflineMutation,
   validateOfflineReconciliationResponse,
+  validateCachedEcosystemSnapshot,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -374,13 +375,20 @@ export default function App() {
       let cachedSnapshotLoaded = false;
       if (currentUser) {
         const cached = await loadOfflineSnapshot<EcosystemSnapshot>(`snapshot_${currentUser.id}`);
-        if (cached.status === 'found') {
+        if (cached.status === 'found' && validateCachedEcosystemSnapshot(cached.data, currentUser.id)) {
           cachedSnapshotLoaded = true;
           setSectors(cached.data.sectors);
           setDescendants(cached.data.descendants);
           setQuantumExperiments(cached.data.quantum_experiments);
           setHardwareProfiles(cached.data.hardware_profiles);
           setReCases(cached.data.reverse_engineering_cases);
+          setAuditLogs(cached.data.audit_logs);
+          setTelemetry(cached.data.telemetry || null);
+          if (cached.data.ecosystem_configs) setEcosystemConfigs(cached.data.ecosystem_configs);
+          setSandboxSimulations(cached.data.sandbox_simulations || []);
+          setBalanceReports(cached.data.balance_reports || []);
+          setEcosystemCheckpoints(cached.data.ecosystem_checkpoints || []);
+          setWillSessions(cached.data.will_sessions || []);
           setConnectionChannels(cached.data.connection_channels || []);
           setGameModules(cached.data.game_modules || []);
           setGameSessions(cached.data.game_sessions || []);
@@ -409,7 +417,16 @@ export default function App() {
           if (cached.data.desktop_preferences) {
             setDesktopPreferences(cached.data.desktop_preferences);
           }
+          if (cached.data.launch_governance) setLaunchGovernance(cached.data.launch_governance);
+          if (cached.data.sponsorship_records) setSponsorshipRecords(cached.data.sponsorship_records);
+          if (cached.data.sync_revision !== undefined) setSyncRevision(cached.data.sync_revision);
+          if (cached.data.atomic_overview?.capability_notice) {
+            setAtomicCapabilityNotice(cached.data.atomic_overview.capability_notice);
+          }
           setLastSyncedAt(cached.saved_at);
+          setSyncBanner(`Cloud refresh failed; showing the locally saved snapshot from ${cached.saved_at}. This data may be stale until a successful synchronization.`);
+        } else if (cached.status === 'found') {
+          setSyncBanner('The cached ecosystem snapshot failed identity or structure validation. Stored data was left untouched; reconnect and refresh before using cached state.');
         } else if (cached.status === 'unavailable') {
           setSyncBanner(
             `Offline snapshot could not be read; stored data was left untouched. ${cached.message}`
