@@ -13,6 +13,22 @@ export class NativeBackupCommitUncertainError extends Error {
   }
 }
 
+function readBounded(file: NativeReceiptFileCapability, maxBytes: number): Buffer {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const nativeReadCeiling = 16 * 1024 * 1024;
+  for (;;) {
+    const remainingPlusSentinel = Math.max(1, maxBytes - total + 1);
+    const capacity = Math.min(nativeReadCeiling, remainingPlusSentinel);
+    const chunk = file.read(capacity);
+    if (chunk.length === 0) break;
+    total += chunk.length;
+    if (total > maxBytes) throw new Error('native_backup_read_exceeds_configured_limit');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, total);
+}
+
 function writeAll(file: NativeReceiptFileCapability, bytes: Buffer): void {
   let offset = 0;
   while (offset < bytes.length) {
@@ -73,7 +89,7 @@ export function readNativeBackupFile(
   }
   const pinned = directory.openRead(name);
   try {
-    const bytes = pinned.read(maxBytes);
+    const bytes = readBounded(pinned, maxBytes);
     directory.assertEntryIdentity(name, pinned);
     pinned.assertUnchanged();
     return bytes;
@@ -98,7 +114,7 @@ export function quarantineNativeBackupFile(
   let moved = false;
   let bytes: Buffer;
   try {
-    bytes = pinned.read(maxBytes);
+    bytes = readBounded(pinned, maxBytes);
     sourceDirectory.assertEntryIdentity(sourceName, pinned);
     pinned.assertUnchanged();
     sourceDirectory.publishFileBetween(sourceName, pinned, quarantineDirectory, quarantineName, true);
