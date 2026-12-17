@@ -320,7 +320,11 @@ if sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_tes
   exit 1
 fi
 sudo systemctl stop "$lock_holder_unit"
-[[ "$(sudo systemctl show -p ActiveState --value "$lock_holder_unit")" == inactive ]]
+lock_holder_state="$(sudo systemctl show -p ActiveState --value "$lock_holder_unit")"
+# systemd records TimeoutStopSec escalation as Result=timeout / ActiveState=failed
+# even when KillMode=control-group has successfully removed every process.
+[[ "$lock_holder_state" == inactive || "$lock_holder_state" == failed ]]
+[[ "$(sudo systemctl show -p SubState --value "$lock_holder_unit")" == dead ]]
 sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"
 control_group="$(sudo systemctl show -p ControlGroup --value "$lock_holder_unit")"
 if [[ -n "$control_group" ]]; then
