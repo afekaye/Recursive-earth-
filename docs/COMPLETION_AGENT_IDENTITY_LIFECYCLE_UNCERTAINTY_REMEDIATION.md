@@ -1,0 +1,124 @@
+# Completion-agent identity, lifecycle and recovery remediation (Agent 1)
+
+Status: design contract and regression coverage plan. This document does not add a worker, production route, database schema, external anchor, native lock adapter, recovery endpoint, or production integration.
+
+Reviewed PR #230 base: 334de7caccfa906218dd23c9cd58f4ea2849d126
+Reviewed PR #230 head: 26428b287f120d2907afbd98c1091a69d01d5a0c
+
+## 1. Identifier identity policy (JA-13 / JA-14)
+
+### Decision
+
+Identifiers are opaque, case-sensitive strings. Identity is exact string equality over the supplied JavaScript string value. The system MUST NOT silently trim, lowercase, case-fold, Unicode-normalize (NFC/NFD/NFKC/NFKD), transliterate, or apply confusable-character substitution when comparing or persisting identifiers.
+
+Consequences:
+- A composed identifier such as `caf\u00e9` and a decomposed identifier such as `cafe\u0301` are distinct identities.
+- `Worker-A` and `worker-a` are distinct identities.
+- Visually confusable characters from different scripts remain distinct identities.
+- Reusing the exact same event ID is a conflict, even if the event belongs to another task.
+- Canonical JSON serialization and snapshot hashing preserve the exact identifier representation; they do not define a user-facing normalization policy.
+- Randomly generated ASCII identifiers are recommended for task IDs, idempotency keys, lease tokens and event IDs. Human names/labels must be stored separately from identity keys.
+
+No normalization is performed at lookup, insertion, idempotency comparison, event uniqueness validation, import, export, backup, or restore. A future schema or API that proposes a different policy requires a versioned migration and explicit compatibility review; it must not reinterpret existing keys.
+
+### Validation requirements before broader integration
+
+All identifier fields need one shared, field-specific validator with:
+- explicit maximum UTF-16/code-point/UTF-8 byte bounds, chosen and documented consistently;
+- rejection of empty values, leading/trailing whitespace and prohibited control characters (without silently trimming);
+- rejection of unpaired UTF-16 surrogates so distinct malformed JS strings cannot collapse during downstream UTF-8 encoding;
+- exact equality for uniqueness and lookup;
+- explicit reserved-key handling for object-backed indexes;
+- field-specific character rules where a protocol requires ASCII (for example generated machine IDs), rather than a global Unicode rewrite.
+
+The current task-ID and idempotency-key checks are not yet fully aligned with the event-ID validator on edge whitespace/control characters. This contract does not claim that validation gap is fixed. Before production use, align validation without changing identity semantics and add compatibility tests for legacy persisted IDs.
+
+### Required regression cases
+
+1. NFC and NFD spellings remain distinct for task IDs, idempotency keys and event IDs.
+2. Case variants remain distinct.
+3. Confusable cross-script characters remain distinct.
+4. Exact duplicate task IDs, idempotency keys and event IDs conflict in their respective global scopes.
+5. An event ID already used by another task is rejected.
+6. Whitespace/control and unpaired-surrogate inputs are rejected by the shared validator, without silently changing accepted identifiers.
+7. Canonical serialization, digest, reopen, lookup and export preserve the exact accepted identifier.
+8. A duplicate idempotency request with a changed task policy still conflicts; identity policy must not weaken task-policy comparison.
+
+## 2. Lifecycle event contract
+
+The task status union is not an audit log. Every persisted transition must have exactly one event describing the transition, and task update plus event append must be one atomic compare-and-swap commit.
+
+### Proposed transition table
+
+| Event | Allowed prior state | Resulting state | Required evidence |
+|---|---|---|---|
+| created | absent | queued | immutable task identity, payload digest, retry policy |
+| leased | queued, or leased with expired lease | leased | worker identity, new lease generation/token digest, attempt, expiry |
+| lease_renewed | leased with active matching lease | leased | prior/new expiry, same lease generation, actor |
+| checkpoint_saved | leased with active matching lease | leased | strictly increasing checkpoint sequence and state digest |
+| blocked | queued or leased with valid authority to stop | blocked | reason code, evidence digest, responsible actor; clear lease |
+| retry_scheduled | leased | queued | classified transient failure, next-attempt time, bounded retry policy; clear lease |
+| failed | leased | failed | terminal failure classification and evidence; clear lease |
+| cancelled | queued, leased or blocked, with required authority | cancelled | cancellation actor/authority and reason; clear lease |
+| succeeded | leased with active matching lease | succeeded | final checkpoint digest and any separately verified required Owner approval |
+
+The table is a proposed v2 contract, not current implementation. In particular, `blocked`, `cancelled`, and `retry_scheduled` must not be added as event strings until their transition authority, evidence schema, state invariants, replay rules and tests are implemented together.
+
+### Event and replay invariants
+
+- Event revision equals the resulting task revision; creation is revision zero.
+- Event timestamp equals the task transition timestamp; task timestamps never move backwards.
+- Each event ID is globally unique and immutable.
+- Event type must agree with the actual before/after task state; a caller cannot label an arbitrary state mutation with a plausible event name.
+- A replay is idempotent only when its stable operation identity and immutable payload match. A conflicting replay is rejected, not silently treated as success.
+- Lease renewal does not increment attempt. A new claim/reclaim increments attempt exactly once after a durable claim.
+- Retry scheduling is explicit and persisted. No implicit immediate retry, unbounded retry, or retry based only on worker restart.
+- Terminal states cannot transition without a separately authorized, auditable replay/reopen operation.
+- Snapshot validation must replay the complete event stream (or verify an equivalent authenticated transition chain) and prove the final task state, revision, lease, attempt and checkpoint agree with that history. Shape checks and timestamp monotonicity alone are insufficient.
+- Owner approval is a separate authenticated authority record. A worker-supplied event or task field cannot manufacture approval.
+
+### Sensitive-operation boundary
+
+Automatic retries and replay must remain disabled for RECOIN movements, deployment, permissions, migrations, external sharing, protected roots, descendants and other irreversible or privileged side effects. Such work requires a separate idempotency contract, explicit authorization and reconciliation of ambiguous provider outcomes before resubmission.
+
+## 3. Durable uncertainty fencing
+
+The current file journal's live-process lock retention is not a post-crash fence. A process crash can release operating-system resources while leaving the commit outcome uncertain.
+
+Required architecture:
+1. Before the journal activation point, persist a PREPARED intent to a separately qualified anti-rollback anchor.
+2. Bind it to installation identity, journal identity, operation/idempotency key, expected prior generation, candidate generation, sequence and digests.
+3. Publish the journal generation using a separately qualified atomic activation protocol.
+4. Read back and verify the exact active generation.
+5. Append a COMMITTED receipt to the independent anchor.
+6. If any outcome after PREPARED is ambiguous, preserve an unresolved marker and block every writer and protected side effect.
+7. On restart, perform read-only reconciliation first. Missing/unavailable/malformed/stale/forked anchor state means RECOVERY_REQUIRED, not permission to proceed.
+8. Clear the fence only through a serialized, one-time Owner-approved recovery receipt bound to the exact marker, anchor high-water, evidence bundle and target generation.
+
+### Prototype boundary
+
+A useful next prototype is a pure state-machine/reference model with injected anchor outcomes (accepted, rejected, timeout-after-accept, stale read, fork, unavailable, rollback) and crash points between every protocol step. It can verify state transitions and fail-closed decisions without touching the live journal or selecting a provider.
+
+This prototype must not be described as durable storage, anti-rollback protection, or production fencing. A real anchor implementation cannot be selected until its independent failure/rollback domain, CAS semantics, durability acknowledgement, portability, Owner control and recovery are reviewed.
+
+## 4. Lock-race disposition
+
+The current pathname-based lock release and failed-acquisition cleanup races remain open. Inode-check-then-unlink is not an adequate repair.
+
+No native primitive is selected until the Owner confirms the intended deployment OS/version, runtime, filesystem/mount type, storage location, service identity and threat boundary. The prototype must hold a persistent lock object through a handle-bound OS primitive, never unlink the lock object during normal release, and prove directory ownership/ACL protection. Independent-process and permission-boundary tests are mandatory.
+
+Linux, macOS, Windows, network filesystems, synced folders, containers and removable media remain unqualified until separately tested. No stale-lock reclamation or automatic takeover is permitted.
+
+## 5. Current verified disposition
+
+At reviewed head 26428b287f120d2907afbd98c1091a69d01d5a0c:
+- Exact-head CI was observed passing 5/5 jobs.
+- Task/event identifiers are not yet governed by a single complete validator.
+- Unicode canonical-equivalent strings are currently distinct under exact string comparison; this document makes that behavior an explicit proposed contract, not a claim of complete validation.
+- Current event types still omit blocked, cancelled and retry-scheduled transitions.
+- Full lifecycle replay validation is not established by the inspected source.
+- No independent anti-rollback anchor, durable uncertainty marker, recovery operation or production writer gate is implemented.
+- Pathname lock races remain unresolved; no OS/filesystem is qualified.
+- No independent security review has been completed.
+
+All production, database, permission, deployment, RECOIN, protected-root and descendant boundaries remain unchanged.
