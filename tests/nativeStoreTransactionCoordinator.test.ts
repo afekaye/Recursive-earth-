@@ -23,6 +23,13 @@ test('native store coordinator publishes primary and last-good as one recoverabl
     assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json')), bytes);
     assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json.last-good')), bytes);
     assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+    const afterFirstCommit = fs.readdirSync(root).sort();
+    coordinator.commit([
+      { name: 'recursive-earth-state.json', bytes },
+      { name: 'recursive-earth-state.json.last-good', bytes },
+    ]);
+    assert.deepEqual(fs.readdirSync(root).sort(), afterFirstCommit,
+      'idempotent commits must not leave unreferenced stage artifacts');
   } finally {
     directory.close();
     fs.rmSync(root, { recursive: true, force: true });
