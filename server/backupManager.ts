@@ -1044,17 +1044,24 @@ export function recoverStateFromBackups<T>(params: {
   backupDir: string;
   validateState: (obj: unknown) => obj is T;
   nativeDirectory?: NativeReceiptDirectoryCapability;
+  nativeStoreDirectory?: NativeReceiptDirectoryCapability;
 }): {
   recoveredState: T;
   source: 'last_good' | 'backup_archive';
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const { lastGoodFile, backupDir, validateState, nativeDirectory } = params;
+  const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory } = params;
 
-  if (fs.existsSync(lastGoodFile)) {
+  const lastGoodName = path.basename(lastGoodFile);
+  const lastGoodExists = nativeStoreDirectory
+    ? nativeStoreDirectory.list().includes(lastGoodName)
+    : fs.existsSync(lastGoodFile);
+  if (lastGoodExists) {
     try {
-      const raw = fs.readFileSync(lastGoodFile, 'utf-8');
+      const raw = nativeStoreDirectory
+        ? readNativeBackupFile(nativeStoreDirectory, lastGoodName, MAX_BACKUP_PLAINTEXT_BYTES).toString('utf-8')
+        : fs.readFileSync(lastGoodFile, 'utf-8');
       const parsed = JSON.parse(raw) as unknown;
       const struct = hasValidBackupStructure(parsed);
       if (struct.ok && validateState(parsed)) {
