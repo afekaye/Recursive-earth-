@@ -117,7 +117,7 @@ function canonical(value: unknown): string {
             throw new Error('Journal arrays cannot contain holes or accessors');
           }
           if (index > 0) append(parts, ',');
-          append(parts, encode(descriptor.value, depth + 1));
+          parts.push(encode(descriptor.value, depth + 1));
         }
         append(parts, ']');
         return parts.join('');
@@ -143,7 +143,7 @@ function canonical(value: unknown): string {
         const encodedKey = JSON.stringify(key);
         append(parts, encodedKey);
         append(parts, ':');
-        append(parts, encode(descriptor.value, depth + 1));
+        parts.push(encode(descriptor.value, depth + 1));
       }
       append(parts, '}');
       return parts.join('');
@@ -584,6 +584,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   async createIfAbsent(task: CompletionTask, event: CompletionTaskEvent): Promise<'created' | 'duplicate'> {
     return this.transact((current) => {
+      // Inspect descriptors before reading candidate fields: getters, toJSON hooks,
+      // custom prototypes and other non-JSON values must never influence a commit.
+      canonical({ task, event });
       // Validate the complete candidate before consulting the idempotency index.
       // A duplicate key must never turn malformed or approval-bearing input into a
       // successful replay response.
