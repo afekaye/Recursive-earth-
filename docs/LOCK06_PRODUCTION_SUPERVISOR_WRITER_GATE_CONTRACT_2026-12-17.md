@@ -399,3 +399,26 @@ This is a method/callsite classification, not yet a complete mutation graph. It 
 - non-HTTP internal callers, process multiplicity and the actual deployment supervisor remain unverified.
 
 No source/runtime implementation was changed during this inventory. The next step is to trace each of the 53 domain writers and 6 mixed methods through nested helpers, identify every state mutation and side-effecting collection operation, then map route and internal callers. LOCK-06 remains OPEN; complete mediation is not established.
+
+
+### A.11 HTTP route-to-store classification: writer and side-effecting calls
+
+Exact source: `server.ts`, blob `83908316007741c4a65bb362af9b3b69ad784efd`, 3,319 lines.
+
+The earlier 219-call scan resolves to 116 distinct `store.<method>()` names. Joining those names to the exact store-method classification above gives:
+
+- **74 route call expressions across 56 methods** that directly call `persistToDisk()` in their store implementation. This includes mixed method `getActiveActorIsolation` (four callsites) and `recordSecurityIncident` (13 callsites, including the global request filter and unmatched-API handler). These are not 74 distinct transactions; routes may make multiple calls per request.
+- **16 calls across seven read-shaped, lazy-initializing methods:** `getAntiRePolicy` (3), `getEcosystemConfigs` (1), `getRecoinState` (4), `getSponsorshipSnapshot` (2), `getCurrentDescendantSyncRevision` (3), `listUcreRecords` (2), and `getAtomicEarthOverview` (1). Their in-memory initialization means the HTTP GET/route call graph is not purely read-only.
+- **18 calls across seven indirect/backup lifecycle methods:** `hydrateAndSyncSupabase` (2), `recordAuditDurably` (11), `createManualBackup` (1), `exportEncryptedBackup` (1), `previewEncryptedBackupImport` (1), `cancelStagedEncryptedImport` (1), and `verifyBackupById` (1). These must be treated as side-effecting even where they do not contain a direct `persistToDisk()` expression.
+
+Examples confirmed by source:
+- Startup calls `hydrateAndSyncSupabase()` before `app.listen()` when Supabase is configured (server.ts:3299); the method creates a pre-sync backup and calls `commitHydratedState()` for the local merge.
+- Owner sync route calls the same method and then `recordAuditDurably()` (server.ts:1731–1754).
+- Manual backup calls `createBackupBundle()` and then durable audit (store.ts:9674–9715).
+- Backup verification calls `verifyBackupRestorability()` and durable audit (store.ts:9717–9757).
+- Encrypted import preview decrypts/validates into a staging directory, prunes expired staged imports, and tracks a stage in memory (store.ts:9842 onward); cancel removes the staged directory (store.ts:9943–9954); confirmation performs primary state commit, disk verification, .last-good promotion and rollback (store.ts:9956 onward).
+- `recordAuditDurably()` calls `recordAudit()`, which performs the actual state persistence (store.ts:5371–5412).
+
+The remaining `store.*` route calls are candidates for read-only classification, but are **not certified pure reads** by this name-based join. They require inspection for nested calls, lazy initialization, filesystem reads with metadata writes, collection mutation, and audit side effects. In particular, methods such as `getBackupStatusSnapshot`, `listArchivedAuditLogs`, `verifyBackupById`, and methods that call other store getters must be reviewed by body rather than name.
+
+This classification does not include non-`store.*` writes in middleware, imported helper modules, the backup manager, external Supabase clients, process-level code, or filesystem writes hidden behind dependency-injected ports. It is not yet complete mediation evidence.
