@@ -7,7 +7,7 @@ import { RecursiveEarthStore } from '../server/store';
 import { RecoinTransferProtocolPoc, createRecoinTransferSnapshot, verifyRecoinTransferSnapshot } from '../server/recoinTransferProtocol.poc';
 import { createRecoinTransferFileCommitAdapter } from '../server/recoinTransferFileStore.poc';
 import { applyDurableOfflineServerReceipt, createOfflineOutboxSnapshot, enqueueForAuthenticatedActor, listOfflineOutboxForActor, prepareOfflineReplay, quarantineLegacyOfflineEntries } from '../server/offlineOutboxIsolation.poc';
-import type { OfflineOutboxSnapshot } from '../server/offlineOutboxIsolation.poc';
+import type { DurableOfflineServerReceipt, OfflineOutboxSnapshot } from '../server/offlineOutboxIsolation.poc';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
 function atomicInput(title: string) {
@@ -2882,4 +2882,94 @@ test('offline snapshot semantic integrity recomputes entry hashes, identifiers a
   const forgedIntent = JSON.parse(JSON.stringify(recoin.snapshot)) as OfflineOutboxSnapshot;
   forgedIntent.entries[0].financialIntent!.amount = 99;
   assert.throws(() => listOfflineOutboxForActor(forgedIntent, 'semantic-owner'), /offline_snapshot_invalid/);
+});
+
+
+test('durable receipt validation rejects proxies and accessors before caller-controlled traps execute', () => {
+  const queued = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'receipt-owner', {
+    transactionId: 'hostile-receipt-transaction-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'receipt fixture' },
+  });
+  assert.ok(queued.ok && queued.snapshot);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected receipt fixture.');
+  const pending = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'receipt-owner');
+  assert.ok(pending.ok && pending.snapshot);
+  if (!pending.ok || !pending.snapshot) throw new Error('Expected replay fixture.');
+  let trapCalls = 0;
+  const handler: ProxyHandler<object> = {
+    get() { trapCalls++; return 'spoofed'; },
+    getPrototypeOf() { trapCalls++; return Object.prototype; },
+    ownKeys() { trapCalls++; return ['receiptId', 'ownerUserId', 'transactionId', 'payloadHash', 'status', 'durable']; },
+    getOwnPropertyDescriptor() { trapCalls++; return { configurable: true, enumerable: true, value: 'spoofed' }; },
+  };
+  const proxy = new Proxy({}, handler) as DurableOfflineServerReceipt;
+  const revoked = Proxy.revocable({}, handler);
+  revoked.revoke();
+  let getterCalls = 0;
+  const accessor = {
+    receiptId: 'accessor-receipt',
+    ownerUserId: 'receipt-owner',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed' as const,
+    durable: true as const,
+  };
+  Object.defineProperty(accessor, 'receiptId', {
+    enumerable: true,
+    get() { getterCalls++; return 'must-not-run'; },
+  });
+  const validShape = {
+    receiptId: 'receipt-hostile-001',
+    ownerUserId: 'receipt-owner',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed' as const,
+    durable: true as const,
+  };
+  for (const hostile of [proxy, revoked.proxy as DurableOfflineServerReceipt, accessor as DurableOfflineServerReceipt]) {
+    const result = applyDurableOfflineServerReceipt(pending.snapshot, queued.entry.id, 'receipt-owner', hostile);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.code, 'receipt_invalid');
+  }
+  assert.equal(trapCalls, 0, 'receipt Proxies must be rejected before traps execute');
+  assert.equal(getterCalls, 0, 'receipt accessors must be rejected without invocation');
+  const accepted = applyDurableOfflineServerReceipt(pending.snapshot, queued.entry.id, 'receipt-owner', validShape);
+  assert.ok(accepted.ok);
+});
+
+test('offline snapshot validation rejects duplicate entry and quarantine identities and receipt IDs', () => {
+  const first = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'duplicate-owner', {
+    transactionId: 'duplicate-identity-transaction-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'first' },
+  });
+  assert.ok(first.ok && first.snapshot);
+  if (!first.ok || !first.snapshot) throw new Error('Expected first duplicate fixture.');
+  const duplicateEntry = JSON.parse(JSON.stringify(first.snapshot)) as OfflineOutboxSnapshot;
+  duplicateEntry.entries.push({ ...duplicateEntry.entries[0] });
+  assert.throws(() => listOfflineOutboxForActor(duplicateEntry, 'duplicate-owner'), /offline_snapshot_invalid/);
+
+  const legacy = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [{ id: 'duplicate-legacy', payload: 1 }]);
+  const duplicateLegacy = JSON.parse(JSON.stringify(legacy)) as OfflineOutboxSnapshot;
+  duplicateLegacy.quarantinedLegacy.push({ ...duplicateLegacy.quarantinedLegacy[0] });
+  assert.throws(() => listOfflineOutboxForActor(duplicateLegacy, 'duplicate-owner'), /offline_snapshot_invalid/);
+
+  const second = enqueueForAuthenticatedActor(first.snapshot, 'duplicate-owner', {
+    transactionId: 'duplicate-identity-transaction-002',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'second' },
+  });
+  assert.ok(second.ok && second.snapshot);
+  if (!second.ok || !second.snapshot) throw new Error('Expected second duplicate fixture.');
+  const reusedReceipt = JSON.parse(JSON.stringify(second.snapshot)) as OfflineOutboxSnapshot;
+  reusedReceipt.entries[0].serverReceiptId = 'shared-receipt-id';
+  reusedReceipt.entries[1].serverReceiptId = 'shared-receipt-id';
+  assert.throws(() => listOfflineOutboxForActor(reusedReceipt, 'duplicate-owner'), /offline_snapshot_invalid/);
 });
