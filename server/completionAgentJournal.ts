@@ -553,7 +553,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     }
   }
 
-  private transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T } | Promise<{ next?: JournalEnvelope; result: T }>): Promise<T> {
+  private async transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T } | Promise<{ next?: JournalEnvelope; result: T }>): Promise<T> {
     const token = this.acquireLock();
     let result!: T;
     let operationError: unknown;
@@ -701,7 +701,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     proof: unknown,
     eventId: string,
   ): Promise<'committed' | 'conflict'> {
-    if (!this.verifyOwnerApproval) {
+    const verifier = this.verifyOwnerApproval;
+    if (!verifier) {
       throw new CompletionJournalError('Owner approval verifier is not configured; refusing approval', 'INVALID');
     }
     return this.transact(async (current) => {
@@ -713,7 +714,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       }
       let verified;
       try {
-        verified = await this.verifyOwnerApproval(proof, existing);
+        verified = await verifier(proof, existing);
       } catch {
         throw new CompletionJournalError('Owner approval proof verification failed', 'INVALID');
       }
