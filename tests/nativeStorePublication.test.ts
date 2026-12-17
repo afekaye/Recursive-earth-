@@ -136,7 +136,7 @@ test('native store publication keeps the pinned descriptor open through rename a
 
 test('native store publication preserves stage evidence when directory sync fails', () => {
   const f = fixture({ failSync: true });
-  assert.throws(() => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.from('payload'), f.readBack), /injected directory sync failure/);
+  assert.throws(() => publishNativeStoreSnapshot(f.directory, f.targetDirectory, 'state.json', Buffer.from('payload'), f.readBack), /injected directory sync failure/);
   assert.equal(f.files.has('state.json'), true, 'rename may have happened before the durability error');
   assert.equal(f.events.includes('directory.unlink'), false);
   assert.equal(f.events[f.events.length - 1], 'pinned.close');
@@ -145,7 +145,7 @@ test('native store publication preserves stage evidence when directory sync fail
 test('native store publication rejects a mismatched read-back digest', () => {
   const f = fixture({ corruptReadBack: true });
   assert.throws(
-    () => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.from('expected'), f.readBack),
+    () => publishNativeStoreSnapshot(f.directory, f.targetDirectory, 'state.json', Buffer.from('expected'), f.readBack),
     (error: unknown) => error instanceof NativeStorePublicationError && /digest verification/.test(error.message),
   );
   assert.equal(f.files.has('state.json'), true, 'published evidence is not deleted after verification failure');
@@ -153,7 +153,7 @@ test('native store publication rejects a mismatched read-back digest', () => {
 
 test('native store publication does not delete stage evidence after read-back failure', () => {
   const f = fixture({ failReadBack: true });
-  assert.throws(() => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.from('payload'), f.readBack), /injected read-back failure/);
+  assert.throws(() => publishNativeStoreSnapshot(f.directory, f.targetDirectory, 'state.json', Buffer.from('payload'), f.readBack), /injected read-back failure/);
   assert.equal(f.files.has('state.json'), true);
   assert.equal(f.events.includes('directory.unlink'), false);
 });
@@ -161,7 +161,7 @@ test('native store publication does not delete stage evidence after read-back fa
 test('native store publication enforces the bounded snapshot size before creating a stage', () => {
   const f = fixture();
   assert.throws(
-    () => publishNativeStoreSnapshot(f.directory, 'state.json', ({ length: 128 * 1024 * 1024 + 1 } as unknown as Buffer), f.readBack),
+    () => publishNativeStoreSnapshot(f.directory, f.targetDirectory, 'state.json', ({ length: 128 * 1024 * 1024 + 1 } as unknown as Buffer), f.readBack),
     NativeStorePublicationError,
   );
   assert.equal(f.events.includes('directory.createExclusive'), false);
