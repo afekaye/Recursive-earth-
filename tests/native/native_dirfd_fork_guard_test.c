@@ -39,7 +39,6 @@ int main(void) {
     close(owner_to_worker[0]);
     close(worker_to_owner[0]);
     close(worker_to_harness[0]);
-    close(worker_to_harness[1]);
 
     re_dir *parent = NULL;
     re_file *pinned_file = NULL;
@@ -88,6 +87,7 @@ int main(void) {
         if (re_dir_close(child_owned) != 0) failures++;
         if (re_dir_destroy(child_owned) != 0) failures++;
       }
+      if (failures != 0) fprintf(stderr, "fork worker capability failures=%d\\n", failures);
       char result = failures == 0 ? 'P' : 'F';
       (void)write_byte(worker_to_harness[1], result);
       close(worker_to_harness[1]);
@@ -100,6 +100,7 @@ int main(void) {
     char ready = 0;
     if (read_byte(worker_to_owner[0], &ready) != 0 || ready != 'R') _exit(14);
     close(worker_to_owner[0]);
+    close(worker_to_harness[1]);
 
     /* Deliberately exit without calling unlock/close: process teardown releases owner references. */
     _exit(0);
