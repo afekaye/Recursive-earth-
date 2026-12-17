@@ -10,6 +10,11 @@ import {
 } from "../server/receiptArchive/nativeCapability.ts";
 
 const file: NativeReceiptFileCapability = {
+  read: (_maxBytes: number) => Buffer.alloc(0),
+  assertUnchanged: () => undefined,
+  write: (_bytes: Buffer) => 0,
+  sync: () => undefined,
+  close: () => undefined,
   readAsync: async (_maxBytes: number) => Buffer.alloc(0),
   writeAsync: async (_bytes: Buffer) => 0,
   syncAsync: async () => undefined,
@@ -18,6 +23,18 @@ const file: NativeReceiptFileCapability = {
 let directory: NativeReceiptDirectoryCapability;
 directory = {
   assertPrivate: () => undefined,
+  openChild: (_name: string) => directory,
+  mkdir: (_name: string, _mode?: number) => undefined,
+  openRead: (_name: string) => file,
+  assertEntryIdentity: (_name: string, _pinnedFile: NativeReceiptFileCapability) => undefined,
+  createExclusive: (_name: string, _mode?: number) => file,
+  publish: (_staged: string, _destination: string, _noReplace: boolean) => undefined,
+  publishFileBetween: (_source: string, _pinned: NativeReceiptFileCapability, _target: NativeReceiptDirectoryCapability, _name: string, _noReplace?: boolean) => undefined,
+  unlink: (_name: string) => undefined,
+  rmdir: (_name: string) => undefined,
+  list: () => [],
+  sync: () => undefined,
+  close: () => undefined,
   openChildAsync: async (_name: string) => directory,
   mkdirAsync: async (_name: string, _mode?: number) => undefined,
   openReadAsync: async (_name: string) => file,
@@ -43,7 +60,10 @@ test("native receipt directory capability requires the complete descriptor-relat
   assert.throws(() => assertNativeReceiptDirectoryCapability(incomplete), /native_archive_descriptor_capability_incomplete/);
 });
 
-test("native descriptor addon is explicitly identified by openTrustedAsync", () => {
-  assert.equal(isNativeReceiptDescriptorAddon({ openTrustedAsync: async () => directory }), true);
-  assert.equal(isNativeReceiptDescriptorAddon({ openTrusted: () => directory }), false);
+test("native descriptor addon requires both synchronous store and asynchronous archive openers", () => {
+  assert.equal(isNativeReceiptDescriptorAddon({
+    openTrusted: () => directory,
+    openTrustedAsync: async () => directory
+  }), true);
+  assert.equal(isNativeReceiptDescriptorAddon({ openTrustedAsync: async () => directory }), false);
 });

@@ -85,6 +85,14 @@ import {
   type ReceiptOutboxState,
 } from './receiptArchive/receiptOutbox.ts';
 import {
+  loadNativeReceiptDescriptorAddon,
+  openNativeReceiptStoreDirectory,
+} from './receiptArchive/nativeAddonLoader.ts';
+import type {
+  NativeReceiptDirectoryCapability,
+  NativeReceiptFileCapability,
+} from './receiptArchive/nativeCapability.ts';
+import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
   SecurityAnomalyMonitor,
@@ -842,6 +850,52 @@ const DATA_FILE = path.resolve(
 const DEFAULT_BACKUP_ROOT = path.resolve(
   process.env.RECURSIVE_EARTH_BACKUP_ROOT || path.join(process.cwd(), 'backups')
 );
+
+/** Open/create a private backup directory strictly beneath the retained store root. */
+function openNativePrivateDirectory(
+  retainedRoot: NativeReceiptDirectoryCapability,
+  retainedRootPath: string,
+  targetPath: string,
+): NativeReceiptDirectoryCapability {
+  const relative = path.relative(retainedRootPath, path.resolve(targetPath));
+  if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+    throw new Error('Native backup directory must be a child of the retained store root.');
+  }
+  const components = relative.split(path.sep);
+  let current = retainedRoot;
+  const owned: NativeReceiptDirectoryCapability[] = [];
+  try {
+    for (const component of components) {
+      if (!component || component === '.' || component === '..' || component.includes('/')) {
+        throw new Error('Native backup directory contains an unsafe path component.');
+      }
+      try {
+        current.mkdir(component, 0o700);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      }
+      const child = current.openChild(component);
+      owned.push(child);
+      child.assertPrivate();
+      if (current !== retainedRoot) {
+        current.close();
+        const previousIndex = owned.indexOf(current);
+        if (previousIndex >= 0) owned.splice(previousIndex, 1);
+      }
+      current = child;
+    }
+    return current;
+  } catch (error) {
+    const closeErrors: unknown[] = [];
+    for (const directory of owned.reverse()) {
+      try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
+    }
+    if (closeErrors.length) {
+      throw new AggregateError([error, ...closeErrors], 'Native backup directory opening failed and a retained descriptor could not be closed.');
+    }
+    throw error;
+  }
+}
 
 function isValidLoadedState(candidate: unknown): candidate is RecursiveEarthState {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
@@ -1834,6 +1888,10 @@ export class RecursiveEarthStore {
   private readonly importStagingDir: string;
   private readonly auditArchiveDir: string;
   private readonly displacedCheckpointDir: string;
+  /** Retained descriptor root used for all production primary/.last-good commits. */
+  private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+  private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
   private lastRecordAuditPersisted = true;
@@ -1866,7 +1924,39 @@ export class RecursiveEarthStore {
     this.importStagingDir = path.join(backupRoot, 'staging');
     this.auditArchiveDir = path.join(backupRoot, 'audit-archive');
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
-    this.state = this.loadFromDisk();
+    const nativePersistenceRequired =
+      process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim());
+    this.nativeStoreDirectory = nativePersistenceRequired
+      ? openNativeReceiptStoreDirectory(
+          loadNativeReceiptDescriptorAddon(),
+          path.dirname(this.dataFile),
+        )
+      : null;
+    try {
+      if (this.nativeStoreDirectory) {
+        const retainedRootPath = path.dirname(this.dataFile);
+        this.nativeBackupDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.localBackupDir,
+        );
+        this.nativeQuarantineDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
+        );
+      }
+      this.state = this.loadFromDisk();
+    } catch (startupError) {
+      const closeErrors: unknown[] = [];
+      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+        if (!directory) continue;
+        try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
+      }
+      if (closeErrors.length) {
+        throw new AggregateError(
+          [startupError, ...closeErrors],
+          'Startup failed and one or more retained native persistence descriptors could not be closed safely.',
+        );
+      }
+      throw startupError;
+    }
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
@@ -1942,6 +2032,7 @@ export class RecursiveEarthStore {
         trigger,
         actorEmail,
         backupDir: this.localBackupDir,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
         reason: `Automatic pre-operation safety backup before ${actionDescription}.`,
         preOperationAction: actionDescription,
       });
@@ -1978,13 +2069,20 @@ export class RecursiveEarthStore {
   }
 
   private loadFromDisk(): RecursiveEarthState {
-    if (fs.existsSync(this.dataFile)) {
+    // Production reads use the retained directory descriptor. Resolve the file once
+    // through that capability so a pathname swap cannot redirect startup state.
+    const primarySnapshot = this.nativeStoreDirectory
+      ? this.readNativeStoreFile(path.basename(this.dataFile))
+      : null;
+    if (primarySnapshot ? primarySnapshot.existed : fs.existsSync(this.dataFile)) {
       let parseFailureReason: string | null = null;
       let raw = '';
       let parsedCandidate: unknown = null;
 
       try {
-        raw = fs.readFileSync(this.dataFile, 'utf-8');
+        raw = primarySnapshot
+          ? primarySnapshot.bytes!.toString('utf-8')
+          : fs.readFileSync(this.dataFile, 'utf-8');
         if (!raw.trim()) {
           parseFailureReason = 'Primary state file is empty.';
         } else {
@@ -2468,6 +2566,7 @@ export class RecursiveEarthStore {
               trigger: 'pre_startup_migration',
               actorEmail: parsed.owner_email || resolveValidOwnerEmail(),
               backupDir: this.localBackupDir,
+              nativeDirectory: this.nativeBackupDirectory ?? undefined,
               reason: 'Automatic pre-operation safety backup before startup schema backfill.',
               preOperationAction: 'loadFromDisk:startup_backfill',
             });
@@ -2504,9 +2603,15 @@ export class RecursiveEarthStore {
               `Startup migration could not be committed to durable storage: ${this.lastPersistError || 'unknown persistence failure'}`
             );
           }
-        } else if (!fs.existsSync(this.lastGoodFile)) {
+        } else if (!(this.nativeStoreDirectory
+          ? this.readNativeStoreFile(path.basename(this.lastGoodFile)).existed
+          : fs.existsSync(this.lastGoodFile))) {
           try {
-            atomicWriteFile(this.lastGoodFile, raw);
+            if (this.nativeStoreDirectory) {
+              this.publishNativeStoreFile(path.basename(this.lastGoodFile), Buffer.from(raw));
+            } else {
+              atomicWriteFile(this.lastGoodFile, raw);
+            }
             this.lastPersistAt = new Date().toISOString();
           } catch (err) {
             this.lastPersistError =
@@ -2517,22 +2622,37 @@ export class RecursiveEarthStore {
       }
 
       // Primary state file exists but is unreadable, truncated, or structurally corrupt.
-      // Quarantine it and NEVER blindly overwrite disk with createInitialState().
+      // Native mode quarantines the exact pinned inode and recovers only through
+      // retained store/backup directory descriptors; no pathname fallback is permitted.
+      // Non-native development mode retains the legacy quarantine/recovery path.
+      // NEVER blindly overwrite disk with createInitialState().
       let quarantined: ReturnType<typeof quarantineCorruptFile> = null;
       try {
         quarantined = quarantineCorruptFile(
           this.dataFile,
           this.quarantineDir,
-          parseFailureReason || 'Primary state file corruption detected during startup.'
+          parseFailureReason || 'Primary state file corruption detected during startup.',
+          this.nativeStoreDirectory && this.nativeQuarantineDirectory
+            ? { sourceDirectory: this.nativeStoreDirectory, quarantineDirectory: this.nativeQuarantineDirectory }
+            : undefined,
         );
       } catch (qErr) {
         this.lastPersistError = `Corruption quarantine failed: ${qErr instanceof Error ? qErr.message : 'unknown error'}`;
+        if (this.nativeStoreDirectory) {
+          this.persistenceBlockedOnCorruption = true;
+          throw new Error(
+            'Descriptor-pinned corruption quarantine failed or has uncertain durability; startup recovery is blocked pending Owner inspection.',
+            { cause: qErr },
+          );
+        }
       }
 
       const recovered = recoverStateFromBackups<RecursiveEarthState>({
         lastGoodFile: this.lastGoodFile,
         backupDir: this.localBackupDir,
         validateState: isValidLoadedState,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
+        nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
       });
 
       if (recovered) {
@@ -2600,6 +2720,8 @@ export class RecursiveEarthStore {
       lastGoodFile: this.lastGoodFile,
       backupDir: this.localBackupDir,
       validateState: isValidLoadedState,
+      nativeDirectory: this.nativeBackupDirectory ?? undefined,
+      nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
     });
     if (recoveredMissing) {
       const recState = recoveredMissing.recoveredState;
@@ -2638,6 +2760,149 @@ export class RecursiveEarthStore {
     return fresh;
   }
 
+  private readNativeStoreFile(name: string): { existed: boolean; bytes?: Buffer } {
+    const directory = this.nativeStoreDirectory!;
+    let file: NativeReceiptFileCapability;
+    try {
+      file = directory.openRead(name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { existed: false };
+      throw error;
+    }
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const chunk = file.read(1024 * 1024);
+        if (chunk.length === 0) break;
+        total += chunk.length;
+        if (total > 128 * 1024 * 1024) {
+          throw new Error('Native store snapshot exceeds the 128 MiB safety limit.');
+        }
+        chunks.push(chunk);
+      }
+      // Confirm the opened inode's size and high-resolution timestamps still
+      // match its open-time snapshot, rejecting concurrent in-place mutation.
+      file.assertUnchanged();
+      // Confirm the directory entry still names the inode that was opened.
+      // This separately rejects rename/replacement races during the read.
+      directory.assertEntryIdentity(name, file);
+      return { existed: true, bytes: Buffer.concat(chunks, total) };
+    } finally {
+      file.close();
+    }
+  }
+
+  private publishNativeStoreFile(name: string, bytes: Buffer): void {
+    const directory = this.nativeStoreDirectory!;
+    if (bytes.length > 128 * 1024 * 1024) {
+      throw new Error('Native store write exceeds the 128 MiB safety limit.');
+    }
+    const stageName = `.${name}.${crypto.randomUUID()}.stage`;
+    let file: NativeReceiptFileCapability | null = null;
+    try {
+      file = directory.createExclusive(stageName, 0o600);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = file.write(bytes.subarray(offset));
+        if (!Number.isInteger(written) || written <= 0 || written > bytes.length - offset) {
+          throw new Error('Native store write returned an invalid byte count.');
+        }
+        offset += written;
+      }
+      file.sync();
+      file.close();
+      file = null;
+      directory.publish(stageName, name, false);
+      directory.sync();
+    } finally {
+      if (file) {
+        try { file.close(); } catch { /* preserve the primary transaction error */ }
+      }
+      try { directory.unlink(stageName); } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          // A failed staging cleanup is surfaced by the next inventory/recovery pass.
+        }
+      }
+    }
+  }
+
+  private removeNativeStoreFile(name: string): void {
+    try {
+      this.nativeStoreDirectory!.unlink(name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+    }
+    this.nativeStoreDirectory!.sync();
+  }
+
+  private restoreNativeStoreFile(name: string, snapshot: { existed: boolean; bytes?: Buffer }): void {
+    if (snapshot.existed) this.publishNativeStoreFile(name, snapshot.bytes!);
+    else this.removeNativeStoreFile(name);
+  }
+
+  private persistToDiskWithNative(
+    targetState: RecursiveEarthState,
+    options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean },
+  ): boolean {
+    const primaryName = path.basename(this.dataFile);
+    const lastGoodName = path.basename(this.lastGoodFile);
+    let primarySnapshot: { existed: boolean; bytes?: Buffer } | null = null;
+    let lastGoodSnapshot: { existed: boolean; bytes?: Buffer } | null = null;
+    let primaryWriteAttempted = false;
+    let lastGoodWriteAttempted = false;
+
+    try {
+      primarySnapshot = this.readNativeStoreFile(primaryName);
+      if (!options?.skipLastGood) lastGoodSnapshot = this.readNativeStoreFile(lastGoodName);
+      const serialized = Buffer.from(JSON.stringify(targetState, null, 2));
+      primaryWriteAttempted = true;
+      this.publishNativeStoreFile(primaryName, serialized);
+      if (!options?.skipLastGood) {
+        lastGoodWriteAttempted = true;
+        this.publishNativeStoreFile(lastGoodName, serialized);
+      }
+      this.lastPersistAt = new Date().toISOString();
+      this.lastPersistError = null;
+      return true;
+    } catch (error) {
+      const originalMessage = error instanceof Error ? error.message : 'Native descriptor persistence failed.';
+      const rollbackErrors: string[] = [];
+      if (primaryWriteAttempted && primarySnapshot) {
+        try { this.restoreNativeStoreFile(primaryName, primarySnapshot); }
+        catch (rollbackError) {
+          rollbackErrors.push(`primary: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      if (lastGoodWriteAttempted && lastGoodSnapshot) {
+        try { this.restoreNativeStoreFile(lastGoodName, lastGoodSnapshot); }
+        catch (rollbackError) {
+          rollbackErrors.push(`last-good: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      if (rollbackErrors.length > 0) this.persistenceBlockedOnCorruption = true;
+      const message = rollbackErrors.length > 0
+        ? `${originalMessage}; descriptor rollback failed (${rollbackErrors.join('; ')}). Persistence is blocked pending recovery.`
+        : `${originalMessage}; original persistence files were restored.`;
+      this.lastPersistError = message;
+      if (this.state) {
+        this.pushAuditNoPersist(this.state, {
+          actor_id: null,
+          actor_email: this.state.owner_email || 'system',
+          event_type: 'PERSISTENCE_WRITE_FAILED',
+          severity: 'critical',
+          resource_type: 'persistence',
+          resource_id: primaryName,
+          outcome: 'denied',
+          details: `Native descriptor state persistence failed: ${message}`,
+        });
+      }
+      console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', message);
+      return false;
+    }
+  }
+
   private persistToDisk(
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
@@ -2646,6 +2911,10 @@ export class RecursiveEarthStore {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
       return false;
+    }
+
+    if (this.nativeStoreDirectory) {
+      return this.persistToDiskWithNative(targetState, options);
     }
 
     type FileSnapshot = { existed: boolean; bytes?: Buffer };
@@ -9661,8 +9930,8 @@ export class RecursiveEarthStore {
       last_persist_error: this.lastPersistError,
       persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
       last_recovery_event: this.lastRecoveryEvent,
-      backups: listBackupManifests(this.localBackupDir),
-      quarantined_files: listQuarantinedFiles(this.quarantineDir),
+      backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
+      quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
       last_encrypted_export_at: this.lastEncryptedExportAt,
       last_encrypted_restore_at: this.lastEncryptedRestoreAt,
       active_staged_imports_count: this.stagedEncryptedImports.size,
@@ -9684,6 +9953,7 @@ export class RecursiveEarthStore {
         trigger: 'manual_owner',
         actorEmail: owner.email,
         backupDir: this.localBackupDir,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
         reason: 'Manual Owner-initiated verified local backup.',
         note: typeof note === 'string' ? note : null,
       });
@@ -9721,7 +9991,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may verify backups.' };
     }
-    const report = verifyBackupRestorability(backupId, this.localBackupDir);
+    const report = verifyBackupRestorability(backupId, this.localBackupDir, this.nativeBackupDirectory ?? undefined);
     let auditPersisted = false;
     if (report.valid_and_recoverable) {
       const audit = this.recordAuditDurably({

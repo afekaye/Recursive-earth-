@@ -44,6 +44,8 @@ struct re_file {
   unsigned active;
   int fd;
   int close_error;
+  struct stat opened_stat;
+  int has_opened_stat;
 };
 
 static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
@@ -236,7 +238,13 @@ int re_dir_open_read(re_dir *parent, const char *name, re_file **out) {
     struct stat st;
     if (fstat(fd, &st) != 0) { rc = errno; close(fd); }
     else if (!S_ISREG(st.st_mode)) { rc = EINVAL; close(fd); }
-    else rc = file_wrap(fd, out);
+    else {
+      rc = file_wrap(fd, out);
+      if (!rc) {
+        (*out)->opened_stat = st;
+        (*out)->has_opened_stat = 1;
+      }
+    }
   }
   dir_release(parent);
   return rc;
@@ -273,6 +281,25 @@ int re_file_read_at(re_file *file, off_t offset, void *buffer, size_t capacity, 
   ssize_t n;
   do { n = pread(fd, buffer, capacity, offset); } while (n < 0 && errno == EINTR);
   if (n < 0) rc = errno; else *bytes_read = (size_t)n;
+  file_release(file);
+  return rc;
+}
+
+int re_file_assert_unchanged(re_file *file) {
+  if (!file) return EINVAL;
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  struct stat current;
+  if (!file->has_opened_stat) rc = EINVAL;
+  else if (fstat(fd, &current) != 0) rc = errno;
+  else if (!S_ISREG(current.st_mode) ||
+      current.st_dev != file->opened_stat.st_dev ||
+      current.st_ino != file->opened_stat.st_ino ||
+      current.st_size != file->opened_stat.st_size ||
+      current.st_mtim.tv_sec != file->opened_stat.st_mtim.tv_sec ||
+      current.st_mtim.tv_nsec != file->opened_stat.st_mtim.tv_nsec ||
+      current.st_ctim.tv_sec != file->opened_stat.st_ctim.tv_sec ||
+      current.st_ctim.tv_nsec != file->opened_stat.st_ctim.tv_nsec) rc = ESTALE;
   file_release(file);
   return rc;
 }

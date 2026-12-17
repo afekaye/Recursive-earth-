@@ -94,11 +94,83 @@ try {
   fs.renameSync(displacedPath, publishedPath);
   await asyncChild.assertEntryIdentity('published.dat', pinnedRead);
   await pinnedRead.closeAsync();
+  // Take a fresh metadata snapshot after the intentional rename/restore race.
+  // Renames legitimately change ctime, so isolate the in-place mutation test.
+  const mutationRead = await asyncChild.openReadAsync('published.dat');
+  assert.equal(typeof mutationRead.assertUnchanged, 'function');
+  mutationRead.assertUnchanged();
+  const mutateFd = fs.openSync(publishedPath, 'r+');
+  try {
+    const mutation = Buffer.alloc(asyncStageBytes.length, 0x42);
+    fs.writeSync(mutateFd, mutation, 0, mutation.length, 0);
+    fs.fsyncSync(mutateFd);
+  } finally { fs.closeSync(mutateFd); }
+  assert.throws(() => mutationRead.assertUnchanged(), { code: 'ESTALE' },
+    'in-place mutation of the pinned inode must be detected even when its pathname is unchanged');
+  await mutationRead.closeAsync();
   await assert.rejects(asyncChildRead.readAsync(1), { code: 'EBADF' });
   await asyncChild.unlinkAsync('published.dat');
   await asyncChild.syncAsync();
   await asyncChild.closeAsync();
   await assert.rejects(asyncChild.listAsync(), { code: 'EBADF' });
+  // Cross-directory quarantine primitive: only move the exact inode that was opened.
+  await asyncRoot.mkdirAsync('quarantine-source');
+  await asyncRoot.mkdirAsync('quarantine-target');
+  const quarantineSource = await asyncRoot.openChildAsync('quarantine-source');
+  const quarantineTarget = await asyncRoot.openChildAsync('quarantine-target');
+  try {
+    const corruptBytes = Buffer.from('pinned corrupt-state evidence');
+    const corruptStage = await quarantineSource.createExclusiveAsync('state-corrupt.json');
+    assert.equal(await corruptStage.writeAsync(corruptBytes), corruptBytes.length);
+    await corruptStage.syncAsync();
+    await corruptStage.closeAsync();
+
+    const corruptPinned = await quarantineSource.openReadAsync('state-corrupt.json');
+    corruptPinned.assertUnchanged();
+    assert.equal(typeof quarantineSource.publishFileBetween, 'function');
+    quarantineSource.publishFileBetween(
+      'state-corrupt.json', corruptPinned, quarantineTarget, 'state-corrupt.json', true
+    );
+    await quarantineSource.syncAsync();
+    await quarantineTarget.syncAsync();
+    await quarantineTarget.assertEntryIdentity('state-corrupt.json', corruptPinned);
+    const quarantinedRead = await quarantineTarget.openReadAsync('state-corrupt.json');
+    assert.deepEqual(await quarantinedRead.readAsync(128), corruptBytes);
+    await quarantinedRead.closeAsync();
+    await corruptPinned.closeAsync();
+
+    // A name replacement after pinning must not move the attacker's replacement.
+    const raceBytes = Buffer.from('original pinned corrupt state');
+    const raceStage = await quarantineSource.createExclusiveAsync('race.json');
+    await raceStage.writeAsync(raceBytes);
+    await raceStage.syncAsync();
+    await raceStage.closeAsync();
+    const racePinned = await quarantineSource.openReadAsync('race.json');
+    racePinned.assertUnchanged();
+    const racePath = path.join(displaced, 'quarantine-source', 'race.json');
+    fs.renameSync(racePath, racePath + '.displaced');
+    fs.writeFileSync(racePath, 'replacement must remain in source', { mode: 0o600 });
+    assert.throws(
+      () => quarantineSource.publishFileBetween(
+        'race.json', racePinned, quarantineTarget, 'race-quarantined.json', true
+      ),
+      { code: 'ESTALE' },
+      'quarantine must fail rather than move a replacement directory entry'
+    );
+    assert.equal(fs.readFileSync(racePath, 'utf8'), 'replacement must remain in source');
+    await assert.rejects(quarantineTarget.openReadAsync('race-quarantined.json'), { code: 'ENOENT' });
+    await racePinned.closeAsync();
+    await quarantineSource.unlinkAsync('race.json');
+    await quarantineSource.unlinkAsync('race.json.displaced');
+    await quarantineTarget.unlinkAsync('state-corrupt.json');
+    await quarantineSource.syncAsync();
+    await quarantineTarget.syncAsync();
+  } finally {
+    await quarantineSource.closeAsync();
+    await quarantineTarget.closeAsync();
+  }
+  await asyncRoot.rmdirAsync('quarantine-source');
+  await asyncRoot.rmdirAsync('quarantine-target');
   await asyncRoot.rmdirAsync('async-child');
   await asyncRoot.closeAsync();
 

@@ -29,6 +29,68 @@ const EXCLUDED_EXACT_FILES = new Set(['.DS_Store', 'Thumbs.db', 'debug.keystore'
 const MAX_ARCHIVE_FILES = 10_000;
 const MAX_ARCHIVE_RAW_BYTES = 128 * 1024 * 1024; // 128 MB safety ceiling
 
+export interface ProjectArchiveFileIdentity {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+}
+
+/**
+ * Read only the inode identified during collection. O_NOFOLLOW is required:
+ * platforms without it fail closed rather than silently following a swapped
+ * final-component symlink. The descriptor is checked before and after the
+ * bounded read; pathname reads are deliberately avoided.
+ */
+export function readRegularFileNoFollow(
+  filePath: string,
+  expected: ProjectArchiveFileIdentity,
+): Buffer {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    throw new Error('Descriptor-pinned project archive reads are unsupported on this platform.');
+  }
+
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() ||
+        before.dev !== expected.dev || before.ino !== expected.ino ||
+        before.size !== expected.size || before.mtimeMs !== expected.mtimeMs ||
+        before.ctimeMs !== expected.ctimeMs ||
+        before.size < 0 || before.size > MAX_ARCHIVE_RAW_BYTES) {
+      throw new Error('Project archive file identity changed or is not a bounded regular file.');
+    }
+
+    const chunks: Buffer[] = [];
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let totalBytes = 0;
+    for (;;) {
+      const bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_ARCHIVE_RAW_BYTES || totalBytes > expected.size) {
+        throw new Error('Project archive file grew beyond its collected size or safety limit.');
+      }
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+
+    const contents = Buffer.concat(chunks, totalBytes);
+    const after = fs.fstatSync(fd);
+    if (!after.isFile() ||
+        before.dev !== after.dev || before.ino !== after.ino ||
+        before.size !== after.size || before.mtimeMs !== after.mtimeMs ||
+        before.ctimeMs !== after.ctimeMs || contents.length !== after.size ||
+        after.dev !== expected.dev || after.ino !== expected.ino) {
+      throw new Error('Project archive file changed while its descriptor was being read.');
+    }
+    return contents;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
@@ -94,7 +156,7 @@ function shouldExcludeFile(name: string, relativePath = ''): boolean {
 function collectProjectFiles(
   projectRoot: string,
   currentDir: string,
-  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }>,
+  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }>,
   state: { totalRawBytes: number }
 ): void {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -134,13 +196,17 @@ function collectProjectFiles(
       absolutePath: absPath,
       mtime: lstat.mtime,
       size: lstat.size,
+      dev: lstat.dev,
+      ino: lstat.ino,
+      mtimeMs: lstat.mtimeMs,
+      ctimeMs: lstat.ctimeMs,
     });
   }
 }
 
 export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
   const projectRoot = path.resolve(rootDir);
-  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }> = [];
+  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }> = [];
   const walkState = { totalRawBytes: 0 };
 
   collectProjectFiles(projectRoot, projectRoot, collected, walkState);
@@ -151,7 +217,7 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   let offset = 0;
 
   for (const item of collected) {
-    const raw = fs.readFileSync(item.absolutePath);
+    const raw = readRegularFileNoFollow(item.absolutePath, item);
     const nameBuf = Buffer.from(item.relativePath, 'utf8');
     const checksum = crc32(raw);
     const { dosTime, dosDate } = toDosDateTime(item.mtime);

@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
+import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
 import type {
   AuditArchiveStatus,
   AuditLogEntry,
@@ -472,23 +474,53 @@ export function hasValidBackupStructure(state: unknown): {
 export function quarantineCorruptFile(
   dataFile: string,
   quarantineDir: string,
-  reason: string
+  reason: string,
+  native?: {
+    sourceDirectory: NativeReceiptDirectoryCapability;
+    quarantineDirectory: NativeReceiptDirectoryCapability;
+  }
 ): QuarantinedFileInfo | null {
+  const sourceName = path.basename(dataFile);
+  if (native) {
+    const entries = native.sourceDirectory.list();
+    if (!entries.includes(sourceName)) return null;
+    const now = new Date().toISOString();
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const filename = `state-corrupt-${now.replace(/[:.]/g, '-')}-${suffix}.json`;
+    const rawBuf = quarantineNativeBackupFile(
+      native.sourceDirectory, sourceName, native.quarantineDirectory, filename,
+      MAX_BACKUP_PLAINTEXT_BYTES,
+    );
+    const info: QuarantinedFileInfo = {
+      filename,
+      quarantined_at: now,
+      reason,
+      size_bytes: rawBuf.length,
+      sha256: sha256Hex(rawBuf),
+    };
+    publishNativeBackupFile(
+      native.quarantineDirectory,
+      `${filename}.meta.json`,
+      Buffer.from(JSON.stringify({ ...info, original_path: dataFile }, null, 2)),
+      0o600,
+      true,
+    );
+    return info;
+  }
+
   if (!fs.existsSync(dataFile)) return null;
   fs.mkdirSync(quarantineDir, { recursive: true });
   const now = new Date().toISOString();
-  const safeTs = now.replace(/[:.]/g, '-');
   const suffix = crypto.randomBytes(3).toString('hex');
-  const filename = `state-corrupt-${safeTs}-${suffix}.json`;
+  const filename = `state-corrupt-${now.replace(/[:.]/g, '-')}-${suffix}.json`;
   const destPath = path.join(quarantineDir, filename);
-
   const rawBuf = fs.readFileSync(dataFile);
   const digest = sha256Hex(rawBuf);
 
   try {
     fs.renameSync(dataFile, destPath);
   } catch {
-    // Fallback if rename across mounts fails: copy safely first, then remove corrupt source
+    // Legacy non-native mode only: copy safely first, then remove corrupt source.
     atomicWriteFile(destPath, rawBuf);
     fs.unlinkSync(dataFile);
   }
@@ -507,16 +539,16 @@ export function quarantineCorruptFile(
   return info;
 }
 
-export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo[] {
-  if (!fs.existsSync(quarantineDir)) return [];
-  const entries = fs.readdirSync(quarantineDir);
+export function listQuarantinedFiles(quarantineDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): QuarantinedFileInfo[] {
+  if (!nativeDirectory && !fs.existsSync(quarantineDir)) return [];
+  const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(quarantineDir);
   const results: QuarantinedFileInfo[] = [];
 
   for (const name of entries) {
     if (!name.endsWith('.meta.json')) continue;
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(path.join(quarantineDir, name), 'utf-8')
+        nativeDirectory ? readNativeBackupFile(nativeDirectory, name, 1024 * 1024).toString('utf-8') : fs.readFileSync(path.join(quarantineDir, name), 'utf-8')
       ) as Partial<QuarantinedFileInfo>;
       if (parsed && typeof parsed.filename === 'string') {
         results.push({
@@ -535,7 +567,10 @@ export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo
   return results.sort((a, b) => (a.quarantined_at < b.quarantined_at ? 1 : -1));
 }
 
-function pruneBackups(backupDir: string): void {
+function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): void {
+  // Native unlink is name-based, not inode-pinned. Preserve every recovery point
+  // until a pinned-unlink primitive is available; never risk deleting a swapped entry.
+  if (nativeDirectory) return;
   const manifests = listBackupManifests(backupDir);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
@@ -552,14 +587,10 @@ function pruneBackups(backupDir: string): void {
   };
 
   if (manuals.length > MAX_MANUAL_BACKUPS) {
-    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) {
-      removeManifest(stale);
-    }
+    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) removeManifest(stale);
   }
   if (preOps.length > MAX_PREOP_BACKUPS) {
-    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) {
-      removeManifest(stale);
-    }
+    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) removeManifest(stale);
   }
 }
 
@@ -571,9 +602,10 @@ export function createBackupBundle(params: {
   reason: string;
   note?: string | null;
   preOperationAction?: string | null;
+  nativeDirectory?: NativeReceiptDirectoryCapability;
 }): BackupManifest {
-  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null } = params;
-  fs.mkdirSync(backupDir, { recursive: true });
+  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null, nativeDirectory } = params;
+  if (!nativeDirectory) fs.mkdirSync(backupDir, { recursive: true });
 
   const now = new Date().toISOString();
   const safeTs = now.replace(/[:.]/g, '-');
@@ -611,12 +643,17 @@ export function createBackupBundle(params: {
 
   const archivePath = path.join(backupDir, archiveFilename);
   const manifestPath = path.join(backupDir, `${id}.manifest.json`);
-  atomicWriteFile(archivePath, gzBuf);
-  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  if (nativeDirectory) {
+    publishNativeBackupFile(nativeDirectory, archiveFilename, gzBuf, 0o600, true);
+    publishNativeBackupFile(nativeDirectory, `${id}.manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 0o600, true);
+  } else {
+    atomicWriteFile(archivePath, gzBuf);
+    atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
 
   // A backup is not publishable and retention must not run until the exact
   // on-disk archive + manifest pair has passed the independent restore verifier.
-  const verification = verifyBackupRestorability(id, backupDir);
+  const verification = verifyBackupRestorability(id, backupDir, nativeDirectory);
   if (!verification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed read-back verification: ${verification.errors.join('; ') || 'unknown verification failure'}`
@@ -625,9 +662,23 @@ export function createBackupBundle(params: {
 
   manifest.last_verified_at = verification.verified_at;
   manifest.last_verification = verification;
-  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  if (nativeDirectory) {
+    // Native mode must keep the final manifest publication inside the retained
+    // directory capability. Replacing by staged descriptor-relative publish
+    // preserves the prior manifest if staging fails and reports uncertain
+    // durability if the rename completed but directory fsync did not.
+    publishNativeBackupFile(
+      nativeDirectory,
+      `${id}.manifest.json`,
+      Buffer.from(JSON.stringify(manifest, null, 2)),
+      0o600,
+      false,
+    );
+  } else {
+    atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
 
-  const publishedVerification = verifyBackupRestorability(id, backupDir);
+  const publishedVerification = verifyBackupRestorability(id, backupDir, nativeDirectory);
   if (!publishedVerification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed post-manifest publication verification: ${publishedVerification.errors.join('; ') || 'unknown verification failure'}`
@@ -635,20 +686,20 @@ export function createBackupBundle(params: {
   }
 
   // Retention is deliberately last: a failed publication cannot prune recovery points.
-  pruneBackups(backupDir);
+  pruneBackups(backupDir, nativeDirectory);
   return manifest;
 }
 
-export function listBackupManifests(backupDir: string): BackupManifest[] {
-  if (!fs.existsSync(backupDir)) return [];
-  const entries = fs.readdirSync(backupDir);
+export function listBackupManifests(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): BackupManifest[] {
+  if (!nativeDirectory && !fs.existsSync(backupDir)) return [];
+  const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(backupDir);
   const manifests: BackupManifest[] = [];
 
   for (const name of entries) {
     if (!name.endsWith('.manifest.json')) continue;
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(path.join(backupDir, name), 'utf-8')
+        nativeDirectory ? readNativeBackupFile(nativeDirectory, name, 1024 * 1024).toString('utf-8') : fs.readFileSync(path.join(backupDir, name), 'utf-8')
       ) as BackupManifest;
       if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
         manifests.push(parsed);
@@ -663,7 +714,8 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
 
 export function verifyBackupRestorability(
   backupId: string,
-  backupDir: string
+  backupDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability
 ): BackupVerificationReport {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
@@ -702,12 +754,13 @@ export function verifyBackupRestorability(
     };
   }
 
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
+  const manifestName = `${backupId}.manifest.json`;
+  const manifestPath = path.join(backupDir, manifestName);
   try {
-    if (!fs.existsSync(manifestPath)) {
+    if (nativeDirectory ? !nativeDirectory.list().includes(manifestName) : !fs.existsSync(manifestPath)) {
       throw new Error('Manifest sidecar file does not exist.');
     }
-    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    const parsedManifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, manifestName, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
     if (
       !parsedManifest ||
       parsedManifest.id !== backupId ||
@@ -746,7 +799,7 @@ export function verifyBackupRestorability(
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
     } else {
       try {
-        gzBuf = readRegularFileNoFollow(archivePath);
+        gzBuf = nativeDirectory ? readNativeBackupFile(nativeDirectory, safeArchiveName, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(archivePath);
         archiveExists = true;
         checks.push({
           name: 'archive_exists',
@@ -951,16 +1004,33 @@ export function verifyBackupRestorability(
     errors,
   };
 
-  if (manifest && fs.existsSync(manifestPath)) {
-    try {
-      const updatedManifest: BackupManifest = {
-        ...manifest,
-        last_verified_at: verifiedAt,
-        last_verification: report,
-      };
-      atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
-    } catch {
-      // Do not fail report return if manifest metadata update cannot persist
+  const manifestEntryExists = manifest && (
+    nativeDirectory
+      ? nativeDirectory.list().includes(manifestName)
+      : fs.existsSync(manifestPath)
+  );
+  if (manifest && manifestEntryExists) {
+    const updatedManifest: BackupManifest = {
+      ...manifest,
+      last_verified_at: verifiedAt,
+      last_verification: report,
+    };
+    if (nativeDirectory) {
+      // Do not silently downgrade native verification metadata persistence to
+      // pathname I/O. A publication/durability error must reach the caller.
+      publishNativeBackupFile(
+        nativeDirectory,
+        manifestName,
+        Buffer.from(JSON.stringify(updatedManifest, null, 2)),
+        0o600,
+        false,
+      );
+    } else {
+      try {
+        atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
+      } catch {
+        // Legacy pathname mode preserves its historical best-effort metadata update.
+      }
     }
   }
 
@@ -970,16 +1040,17 @@ export function verifyBackupRestorability(
 export function readVerifiedBackupState<T>(
   backupId: string,
   backupDir: string,
-  validateState: (obj: unknown) => obj is T
+  validateState: (obj: unknown) => obj is T,
+  nativeDirectory?: NativeReceiptDirectoryCapability
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir);
+  const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory);
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+  const manifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
   if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
   let archiveBytes: Buffer;
   try {
-    archiveBytes = readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+    archiveBytes = nativeDirectory ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
   } catch {
     return null;
   }
@@ -998,17 +1069,25 @@ export function recoverStateFromBackups<T>(params: {
   lastGoodFile: string;
   backupDir: string;
   validateState: (obj: unknown) => obj is T;
+  nativeDirectory?: NativeReceiptDirectoryCapability;
+  nativeStoreDirectory?: NativeReceiptDirectoryCapability;
 }): {
   recoveredState: T;
   source: 'last_good' | 'backup_archive';
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const { lastGoodFile, backupDir, validateState } = params;
+  const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory } = params;
 
-  if (fs.existsSync(lastGoodFile)) {
+  const lastGoodName = path.basename(lastGoodFile);
+  const lastGoodExists = nativeStoreDirectory
+    ? nativeStoreDirectory.list().includes(lastGoodName)
+    : fs.existsSync(lastGoodFile);
+  if (lastGoodExists) {
     try {
-      const raw = fs.readFileSync(lastGoodFile, 'utf-8');
+      const raw = nativeStoreDirectory
+        ? readNativeBackupFile(nativeStoreDirectory, lastGoodName, MAX_BACKUP_PLAINTEXT_BYTES).toString('utf-8')
+        : fs.readFileSync(lastGoodFile, 'utf-8');
       const parsed = JSON.parse(raw) as unknown;
       const struct = hasValidBackupStructure(parsed);
       if (struct.ok && validateState(parsed)) {
@@ -1027,7 +1106,7 @@ export function recoverStateFromBackups<T>(params: {
   const manifests = listBackupManifests(backupDir);
   for (const m of manifests) {
     try {
-      const loaded = readVerifiedBackupState(m.id, backupDir, validateState);
+      const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory);
       if (loaded) {
         return {
           recoveredState: loaded.state,

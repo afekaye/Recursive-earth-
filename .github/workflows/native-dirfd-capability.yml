@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - agent2/production-addon-loader-store-capability-20261217
 
 permissions:
   contents: read
@@ -14,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install Node-API headers
         run: sudo apt-get update -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" && sudo apt-get install -y libnode-dev
       - name: Compile native C lifecycle harness
@@ -62,6 +65,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install project test dependencies
         run: bun install --frozen-lockfile
+      - name: Build the production native addon at its deployment path
+        run: bun run build:native
+      - name: Exercise production addon loader and store transaction rollback matrix
+        env:
+          RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
+        run: bun run tsx --test tests/nativeAddonLoader.integration.test.ts tests/nativeBackupOperations.integration.test.ts
       - name: Compile stable-inode native lock helper and lifecycle tests
         run: |
           cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_holder.c -o /tmp/native_state_commit_lock_holder
@@ -147,6 +156,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Build disposable systemd qualification image
         run: docker build -f tests/native/systemd-qualification.Dockerfile -t recursive-earth-systemd-qualification .
       - name: Start a real systemd manager in an isolated qualification container

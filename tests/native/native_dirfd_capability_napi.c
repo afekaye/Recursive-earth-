@@ -327,6 +327,14 @@ static napi_value file_read(napi_env env, napi_callback_info info) {
   napi_value result; napi_create_buffer_copy(env, count, buffer, NULL, &result); free(buffer); return result;
 }
 
+static napi_value file_assert_unchanged(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
+  int rc = file ? re_file_assert_unchanged(file) : EINVAL;
+  if (rc) return throw_errno(env, rc, "assert file unchanged");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 static napi_value file_sync(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
@@ -741,6 +749,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"read", 0, file_read, 0, 0, 0, napi_default, 0},
     {"readAsync", 0, file_read_async, 0, 0, 0, napi_default, 0},
     {"readAtAsync", 0, file_read_at_async, 0, 0, 0, napi_default, 0},
+    {"assertUnchanged", 0, file_assert_unchanged, 0, 0, 0, napi_default, 0},
     {"sync", 0, file_sync, 0, 0, 0, napi_default, 0},
     {"syncAsync", 0, file_sync_async, 0, 0, 0, napi_default, 0},
     {"close", 0, file_close, 0, 0, 0, napi_default, 0},
