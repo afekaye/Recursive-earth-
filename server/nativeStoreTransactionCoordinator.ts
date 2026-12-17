@@ -128,7 +128,7 @@ function validateJournal(value: unknown): TransactionJournal {
     if (entry.name === JOURNAL_NAME || entry.stage_name === JOURNAL_NAME ||
         entry.name.startsWith('.re-store-stage-') || entry.name === entry.stage_name ||
         names.has(entry.name) || stageNames.has(entry.stage_name) || names.has(entry.stage_name) ||
-        !/^\\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
+        !/^\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
         !Number.isSafeInteger(entry.byte_length) || entry.byte_length < 0 || entry.byte_length > MAX_FILE_BYTES) {
       throw new NativeStoreTransactionError('Store transaction journal entry fields are invalid', 'CORRUPT');
