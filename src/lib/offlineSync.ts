@@ -16,6 +16,100 @@ export type OfflineSnapshotReadResult<T> =
   | { status: 'missing' }
   | { status: 'unavailable'; message: string };
 
+export type OfflineReconciliationStatus =
+  | 'applied'
+  | 'already_applied_idempotent'
+  | 'conflict_review'
+  | 'rejected_unauthorized'
+  | 'error';
+
+export interface OfflineReconciliationResult {
+  id: string;
+  transaction_id: string;
+  status: OfflineReconciliationStatus;
+  message: string;
+  current_revision: number;
+}
+
+export interface OfflineReconciliationResponse {
+  results: OfflineReconciliationResult[];
+  current_revision: number;
+}
+
+/**
+ * Validate the complete server response before the caller acknowledges or deletes
+ * any local queue item. A partial, duplicate, unknown-ID or malformed response must
+ * leave the submitted queue intact for a safe retry.
+ */
+export function validateOfflineReconciliationResponse(
+  value: unknown,
+  submitted: readonly OfflineMutation[]
+): OfflineReconciliationResponse | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const response = value as Record<string, unknown>;
+  if (
+    !Array.isArray(response.results) ||
+    !Number.isSafeInteger(response.current_revision) ||
+    (response.current_revision as number) < 0
+  ) return null;
+
+  const expected = new Map<string, string>();
+  for (const mutation of submitted) {
+    if (
+      !mutation ||
+      typeof mutation.id !== 'string' ||
+      !mutation.id.trim() ||
+      expected.has(mutation.id)
+    ) return null;
+    const transactionId = String(mutation.transaction_id || mutation.id).trim();
+    if (!transactionId || transactionId.length > 200) return null;
+    expected.set(mutation.id, transactionId);
+  }
+
+  if (response.results.length !== expected.size) return null;
+  const seen = new Set<string>();
+  const results: OfflineReconciliationResult[] = [];
+  const allowedStatuses = new Set<OfflineReconciliationStatus>([
+    'applied',
+    'already_applied_idempotent',
+    'conflict_review',
+    'rejected_unauthorized',
+    'error',
+  ]);
+
+  for (const candidate of response.results) {
+    if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
+    const item = candidate as Record<string, unknown>;
+    if (
+      typeof item.id !== 'string' ||
+      !expected.has(item.id) ||
+      seen.has(item.id) ||
+      typeof item.transaction_id !== 'string' ||
+      item.transaction_id !== expected.get(item.id) ||
+      typeof item.status !== 'string' ||
+      !allowedStatuses.has(item.status as OfflineReconciliationStatus) ||
+      typeof item.message !== 'string' ||
+      !Number.isSafeInteger(item.current_revision) ||
+      (item.current_revision as number) < 0
+    ) return null;
+
+    seen.add(item.id);
+    results.push({
+      id: item.id,
+      transaction_id: item.transaction_id,
+      status: item.status as OfflineReconciliationStatus,
+      message: item.message,
+      current_revision: item.current_revision as number,
+    });
+  }
+
+  if (seen.size !== expected.size) return null;
+  return {
+    results,
+    current_revision: response.current_revision as number,
+  };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Browser storage is unavailable.';
 }
