@@ -1256,3 +1256,52 @@ Before any production caller is wired, an isolated prototype must test: same-key
 - Durable consumption of directory-close diagnostics by callers: **OPEN**.
 - Existing offline-mutation, native quarantine and synthetic transaction journals remain scoped to their current test/application paths; they are not evidence that the above cross-domain contract is implemented.
 - This appendix changes documentation only. No application route, store caller, backup/audit behavior, database, permission, protected record, descendant, RECOIN financial operation, deployment, merge or release was changed.
+
+
+## A.33 Isolated operation-intent journal prototype — exact-head application verification (2026-12-17)
+
+Added an isolated test helper and test suite:
+- `tests/helpers/operationIntentJournal.mjs`
+- `tests/operationIntentJournal.test.ts`
+- Added the test file to the existing `package.json` test command.
+
+The prototype reuses the existing synthetic stable-inode native lock helper to serialize journal operations. It is deliberately confined to `tests/helpers`; no production module imports it.
+
+### Prototype behavior
+
+- Authenticated principal identifier, server-owned operation namespace, opaque idempotency key and canonical request fingerprint are validated at the helper boundary. The persisted scope is a SHA-256 digest of principal + namespace + key; the raw idempotency key is not stored.
+- Journal records are JSONL, bounded to 1 MiB total and 32 KiB per record, with monotonically increasing sequence numbers, previous-record digest and SHA-256 checksum over canonical record bytes.
+- Each append is file-synced, closed, and followed by a directory sync. An incomplete trailing record, invalid chain, invalid checksum, oversized journal or capacity exhaustion fails closed and leaves evidence in place.
+- Same scope + same fingerprint returns the existing operation and current phase/receipt. Same scope + changed fingerprint conflicts. A new key with identical payload creates a distinct operation.
+- Allowed phases are monotonic: `ACCEPTED → PREPARED → COMMIT_DECIDED → COMMITTED`, with explicit `ABORTED` and `INDETERMINATE` paths. A committed operation requires a bounded receipt object.
+
+### Exact-head application verification
+
+Code head: `3ff33963fd4774d1997ea7e5c778d6e97692480c`.
+
+Application workflow run `50016926416` completed successfully:
+- Server and test TypeScript validation: passed.
+- Canonical application and server TypeScript validation: passed.
+- Production build: passed.
+- Persistence and authorization tests: passed.
+- The new operation-intent journal suite reported all ten test cases passing, including concurrent duplicate requests, process restart from `COMMIT_DECIDED`, torn-tail/checksum failure, and journal capacity exhaustion.
+
+The preceding commit `3b24dd0a2bc746ed13af90f143dd703898648617` had a TypeScript validation failure in the newly added test file. The type errors were corrected in `3ff3396`; the successful workflow above is for the corrected exact head, not the failed attempt.
+
+### Qualification limits — not production-ready
+
+- This is a synthetic test prototype, not an authenticated HTTP ingress implementation. The helper accepts a principal string from its test caller; it does not authenticate that principal.
+- The journal currently stores scope digest and request fingerprint, but not a separately queryable actor identity, canonicalization-version metadata, artifact-role digest inventory, expected generation, or full request envelope.
+- The receipt is a bounded opaque object; domain-specific backup, audit, restore and primary/`.last-good` result contracts have not been integrated.
+- There is no journal compaction or checkpoint rotation. Capacity exhaustion fails closed; operational lifecycle and retention remain open.
+- The restart test uses a child process that exits after durable `COMMIT_DECIDED`; it does not simulate power loss, storage-controller cache loss, or a SIGKILL at every syscall boundary.
+- Close/cleanup diagnostic retention and caller reconciliation of `reconcileAtomicWrite` remain open.
+- The native descriptor/systemd workflow is a separate qualification suite; its completion does not turn this test helper into a production service.
+
+Disposition:
+- Isolated append/checksum/chain/idempotency prototype: **IMPLEMENTED IN TESTS / APPLICATION CI PASS**.
+- Cross-process serialization: **uses existing isolated native lock helper in tests; production caller coverage not established**.
+- Authenticated request ingress and stable caller-owned IDs: **OPEN**.
+- Backup/audit orphan recovery and primary/`.last-good` shared transaction receipts: **OPEN**.
+- Production LOCK-06 complete mediation: **OPEN**.
+- No application route, production store/backup/audit caller, database, permission, protected record, descendant, RECOIN financial operation, deployment, merge or release was changed.
