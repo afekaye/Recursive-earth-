@@ -923,6 +923,20 @@ int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier) {
   dir_release(dir);
   return rc;
 }
+int re_dir_test_hold_mutex(re_dir *dir, pthread_barrier_t *ready, pthread_barrier_t *release) {
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
+  if (!ready || !release) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  int ready_rc = pthread_barrier_wait(ready);
+  if (ready_rc != 0 && ready_rc != PTHREAD_BARRIER_SERIAL_THREAD) rc = ready_rc;
+  int release_rc = pthread_barrier_wait(release);
+  if (release_rc != 0 && release_rc != PTHREAD_BARRIER_SERIAL_THREAD && !rc) rc = release_rc;
+  int unlock_rc = pthread_mutex_unlock(&dir->mutex);
+  if (unlock_rc && !rc) rc = unlock_rc;
+  return rc;
+}
 #endif
 
 int re_dir_list(re_dir *dir, char ***names, size_t *count) {
