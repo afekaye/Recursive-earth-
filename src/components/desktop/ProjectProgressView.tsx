@@ -49,7 +49,7 @@ export const ProjectProgressView: React.FC = () => (
         <div><dt className="text-slate-400">Agent 2 PR #233 head</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR233_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app + native/systemd CI passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/233" target="_blank" rel="noreferrer">Review PR #233</a></dd></div>
         <div><dt className="text-slate-400">PR #240 · store rollback fault injection</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR240_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 382 tests passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/240" target="_blank" rel="noreferrer">Review PR #240</a></dd></div>
         <div><dt className="text-slate-400">PR #241 · project ZIP descriptor pin</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR241_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 383 tests passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/241" target="_blank" rel="noreferrer">Review PR #241</a></dd></div>
-        <div><dt className="text-slate-400">PR #242 · adapter contract transplant</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR242_HEAD}</dd><dd className="text-amber-200">Open · Draft · Unmerged · exact-head CI queued at snapshot time</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/242" target="_blank" rel="noreferrer">Review PR #242</a></dd></div>
+        <div><dt className="text-slate-400">PR #242 · adapter contract transplant</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR242_HEAD}</dd><dd className="text-amber-200">Open · Draft · Unmerged · app CI 4/4 passed · 180 passed, 0 failed, 2 skipped</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/242" target="_blank" rel="noreferrer">Review PR #242</a></dd></div>
         <div><dt className="text-slate-400">PR #127</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged · stale branch under reconciliation</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/127" target="_blank" rel="noreferrer">Review dashboard source PR</a></dd></div>
       </dl>
     </section>
@@ -70,7 +70,7 @@ export const ProjectProgressView: React.FC = () => (
     </section>
 
     <footer className="border-t border-slate-800 pt-3 text-[11px] leading-5 text-slate-400">
-      Snapshot owner: Recursive Earth Agent 1 continuation. Snapshot as of 17 Dec 2026, 04:12 UTC. PR #234 and PR #239 were closed as superseded by PR #242 and PR #241 respectively; neither was merged. Values are static and must be rechecked before decisions. Re-check linked repository records before making release, merge or production decisions.
+      Snapshot owner: Recursive Earth Agent 1 continuation. Snapshot as of 17 Dec 2026, 04:13 UTC. PR #234 and PR #239 were closed as superseded by PR #242 and PR #241 respectively; neither was merged. Values are static and must be rechecked before decisions. Re-check linked repository records before making release, merge or production decisions.
     </footer>
   </main>
 );
