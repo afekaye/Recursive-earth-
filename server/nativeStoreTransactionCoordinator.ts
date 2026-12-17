@@ -51,7 +51,7 @@ function sha256(bytes: Buffer): string {
 
 function assertComponent(name: string): void {
   if (typeof name !== 'string' || name.length < 1 || name.length > 180 ||
-      name === '.' || name === '..' || /[\\/\\\\:\\u0000-\\u001f\\u007f]/.test(name) ||
+      name === '.' || name === '..' || /[\/\\:\u0000-\u001f\u007f]/.test(name) ||
       !/^[A-Za-z0-9._-]+$/.test(name)) {
     throw new NativeStoreTransactionError('Transaction file name is not a safe single component', 'CORRUPT');
   }
