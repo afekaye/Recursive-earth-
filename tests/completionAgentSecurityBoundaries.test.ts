@@ -30,13 +30,13 @@ function codec() {
     sha256: digest,
   };
 }
-function journalFixture(initial: Uint8Array | null, failSync = false) {
+function journalFixture(initial: Uint8Array | null, failSync = false, failRelease = false) {
   let current = initial;
   let released = 0;
   let published = false;
   const lock: PinnedJournalLock = {
     async assertCurrentIdentity() {},
-    async release() { released++; },
+    async release() { released++; if (failRelease) throw new Error('injected lock release failure'); },
   };
   const directory: PinnedJournalDirectory = {
     descriptorAnchored: true,
@@ -82,6 +82,15 @@ test('descriptor journal transaction detects revision conflict without publishin
 
 test('descriptor journal transaction reports uncertain outcome after rename but failed directory fsync', async () => {
   const f = journalFixture(envelope(1), true);
+  const result = await commitJournalEnvelope(f.directory, codec(), 1, envelope(2));
+  assert.equal(result.status, 'commit_uncertain');
+  assert.equal(f.published, true);
+  assert.equal(f.released, 1);
+});
+
+
+test('descriptor journal transaction keeps post-publication lock-release failure commit-uncertain', async () => {
+  const f = journalFixture(envelope(1), false, true);
   const result = await commitJournalEnvelope(f.directory, codec(), 1, envelope(2));
   assert.equal(result.status, 'commit_uncertain');
   assert.equal(f.published, true);
