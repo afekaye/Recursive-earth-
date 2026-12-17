@@ -149,3 +149,35 @@ test('receipt verification rejects Proxy envelopes without executing traps or ac
   assert.equal(accessorResult.ok, false);
   assert.equal(getterCalls, 0, 'receipt accessors must be rejected without invocation');
 });
+
+
+test('receipt signer rejects Proxy and accessor payloads before executing caller-controlled code', () => {
+  const f = fixture();
+  let trapCalls = 0;
+  const proxy = new Proxy(f.payload, {
+    get() { trapCalls++; return undefined; },
+    getPrototypeOf() { trapCalls++; return Object.prototype; },
+    ownKeys() { trapCalls++; return []; },
+    getOwnPropertyDescriptor() { trapCalls++; return undefined; },
+  });
+  assert.throws(() => signTrustedOfflineReceipt(proxy, {
+    issuer_id: 'recursive-earth-server',
+    key_id: 'ephemeral-test-key-292',
+    private_key: f.pair.privateKey,
+  }), /trusted_receipt_payload_invalid/);
+  assert.equal(trapCalls, 0, 'signer must reject Proxy payloads without invoking traps');
+
+  let getterCalls = 0;
+  const accessor = { ...f.payload };
+  Object.defineProperty(accessor, 'request_fingerprint', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls++; return f.payload.request_fingerprint; },
+  });
+  assert.throws(() => signTrustedOfflineReceipt(accessor, {
+    issuer_id: 'recursive-earth-server',
+    key_id: 'ephemeral-test-key-292',
+    private_key: f.pair.privateKey,
+  }), /trusted_receipt_payload_invalid/);
+  assert.equal(getterCalls, 0, 'signer must reject accessor fields without invoking getters');
+});
