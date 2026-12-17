@@ -464,6 +464,124 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     return validateEnvelope(parsed);
   }
 
+  private readNative(): JournalEnvelope {
+    const directory = this.nativeDirectory;
+    if (!directory) throw new CompletionJournalError('Native journal directory is unavailable', 'INVALID');
+    let file: NativeReceiptFileCapability | null = null;
+    let raw: string;
+    try {
+      file = directory.openRead(this.journalName);
+      directory.assertEntryIdentity(this.journalName, file);
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      while (totalBytes <= MAX_JOURNAL_BYTES) {
+        const chunk = file.read(Math.min(64 * 1024, MAX_JOURNAL_BYTES + 1 - totalBytes));
+        if (chunk.length === 0) break;
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_JOURNAL_BYTES) {
+          throw new CompletionJournalError('Journal file exceeds the supported size while being read', 'LIMIT');
+        }
+        chunks.push(chunk);
+      }
+      file.assertUnchanged();
+      directory.assertEntryIdentity(this.journalName, file);
+      raw = Buffer.concat(chunks, totalBytes).toString('utf8');
+    } catch (error) {
+      if (isNotFound(error)) return this.empty();
+      if (error instanceof CompletionJournalError) throw error;
+      throw error;
+    } finally {
+      if (file) file.close();
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new CompletionJournalError('Journal JSON is corrupt; evidence was preserved', 'CORRUPT');
+    }
+    return validateEnvelope(parsed);
+  }
+
+  private assertNativeLockHeld(): void {
+    const directory = this.nativeDirectory;
+    const lock = this.nativeLock;
+    if (!directory || !lock) {
+      throw new CompletionJournalError('Persistent native journal lock is not held', 'LOCK_RELEASE_FAILED');
+    }
+    directory.assertEntryIdentity(this.lockName, lock);
+  }
+
+  private writeNative(next: JournalEnvelope): void {
+    const directory = this.nativeDirectory;
+    if (!directory) throw new CompletionJournalError('Native journal directory is unavailable', 'INVALID');
+    const serialized = canonical(next);
+    const bytes = Buffer.from(serialized, 'utf8');
+    if (bytes.length > MAX_JOURNAL_BYTES) {
+      throw new CompletionJournalError('Journal snapshot size limit exceeded', 'LIMIT');
+    }
+    const tempName = `${this.journalName}.tmp.${process.pid}.${crypto.randomBytes(12).toString('hex')}`;
+    let staged: NativeReceiptFileCapability | null = null;
+    try {
+      this.assertNativeLockHeld();
+      staged = directory.createExclusive(tempName, 0o600);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = staged.write(bytes.subarray(offset));
+        if (written <= 0) throw new Error('Native journal snapshot write made no progress');
+        offset += written;
+      }
+      staged.sync();
+      staged.close();
+      staged = null;
+    } catch (error) {
+      if (staged) {
+        try { staged.close(); } catch { /* preserve the primary error and staged evidence */ }
+      }
+      // Do not unlink a staged name after a separate identity check. An uncertain
+      // temp is preserved for bounded Owner-reviewed inspection.
+      throw error;
+    }
+
+    try {
+      this.assertNativeLockHeld();
+      directory.publish(tempName, this.journalName, false);
+    } catch (error) {
+      throw error;
+    }
+
+    let directorySyncError: unknown = null;
+    try {
+      directory.sync();
+    } catch (error) {
+      directorySyncError = error;
+    }
+
+    let persisted: JournalEnvelope;
+    try {
+      persisted = this.readNative();
+    } catch (error) {
+      throw new CompletionJournalError(
+        `Snapshot was published through the retained directory, but read-back failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        'COMMIT_UNCERTAIN'
+      );
+    }
+    if (persisted.journal_revision !== next.journal_revision ||
+        persisted.snapshot_sha256 !== next.snapshot_sha256) {
+      throw new CompletionJournalError('Native journal post-publication reconciliation did not match expected revision', 'COMMIT_UNCERTAIN');
+    }
+    try {
+      this.assertNativeLockHeld();
+    } catch {
+      throw new CompletionJournalError('Native journal lock identity changed during publication; commit outcome requires reconciliation', 'COMMIT_UNCERTAIN');
+    }
+    if (directorySyncError) {
+      throw new CompletionJournalError(
+        'Native journal snapshot is readable after publication, but directory sync failed; retry idempotently to reconcile durability',
+        'COMMIT_UNCERTAIN'
+      );
+    }
+  }
+
   private acquireLock(): string {
     if (this.nativeDirectory) {
       const lock = this.nativeDirectory.openLock(this.lockName);
