@@ -1338,3 +1338,19 @@ Disposition:
 - Full native capability-path tests and operation-identity-aware backup/audit recovery: **OPEN**.
 - Production backup/audit orphan recovery: **NOT IMPLEMENTED / OPEN**.
 - No production, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release changes were made.
+
+### A.35 — operation-intent generation and artifact-role bindings (isolated prototype)
+
+The test-only operation-intent journal now carries optional expectedGeneration and a bounded set of artifact bindings. Each artifact binding contains a unique role, SHA-256 digest and byte size. Roles are canonicalized in sorted order; the binding digest is incorporated into the operation's immutable identity. Reusing the same principal/namespace/idempotency key with a changed request fingerprint, expected generation, artifact role, digest or size conflicts rather than replaying. Transitions preserve the original bindings, and journal replay validates the binding digest and unique roles.
+
+The prototype still does not establish authenticated principal derivation, canonical request-envelope versioning, production caller identity, multi-artifact transaction commit, primary/.last-good shared receipt, production backup/audit integration, journal compaction/rotation or production writer-gate mediation. Optional generation/artifact bindings are an experimental test-helper contract only; callers must not treat them as production receipts.
+
+### A.36 — full native archive orphan-inventory capability path
+
+The native archive integration harness now exercises NativeReceiptArchive.inspectOrphans() through the injected compiled native directory capability, rather than only calling the low-level inventory helper. The added cases cover manifest-authoritative referenced/unreferenced classification, preservation of manifest bytes and directory entries, fault injection at verification/list/recheck boundaries, and a manifest change injected between inventory and final recheck. The injected change is rejected as orphan_inventory_manifest_changed; the test restores the original fixture manifest before proceeding. The inventory operation itself remains read-only and does not adopt, rename, unlink or repair candidates.
+
+The first native run exposed a test-fixture isolation mistake: the deliberately retained inventory candidate remained present when a later staging-cleanup assertion expected only its own candidate. The fixture now removes that inventory-only candidate after the read-only assertions. This is a test correction, not a production cleanup change.
+
+The first application run for the journal extension exposed that the initial edit validated generation/artifact fields but did not yet persist them in newly accepted records. That implementation omission was corrected by writing the normalized fields and binding digest into the ACCEPTED payload. Exact-head application and native CI for the corrected branch head are pending; earlier failed runs are not counted as passing evidence.
+
+No production code, application routes, backup manager, store, audit retention, database, deployment, permissions, protected records, descendants, RECOIN or release configuration changed. PR #233 remains OPEN / DRAFT / UNMERGED. LOCK-06 remains OPEN.
