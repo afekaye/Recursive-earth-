@@ -3822,7 +3822,7 @@ test('AT-133: audit chunk published before index failure is not reconciled by th
 });
 
 
-test('AT-134: atomicWriteFile currently treats directory-fsync EBADF as unsupported and reports success', () => {
+test('AT-134: directory-fsync EBADF after rename is surfaced as commit uncertainty', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-ebadf-'));
   const target = path.join(root, 'state.json');
   const originalOpen = fs.openSync;
@@ -3845,7 +3845,12 @@ test('AT-134: atomicWriteFile currently treats directory-fsync EBADF as unsuppor
       return originalFsync(fd);
     }) as typeof fs.fsyncSync;
 
-    assert.doesNotThrow(() => atomicWriteFile(target, '{"phase":"published"}'));
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN'
+    );
     assert.equal(injected, true);
     assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
   } finally {
@@ -3855,7 +3860,7 @@ test('AT-134: atomicWriteFile currently treats directory-fsync EBADF as unsuppor
   }
 });
 
-test('AT-135: atomicWriteFile currently suppresses a directory-descriptor close EBADF after rename', () => {
+test('AT-135: a directory close error after successful fsync does not undo the durability barrier', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-close-ebadf-'));
   const target = path.join(root, 'state.json');
   const originalOpen = fs.openSync;
