@@ -191,7 +191,8 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         value.payloadHash !== payloadHashFor(value.ownerUserId as string, request) ||
         value.idempotencyKeyHash !== idempotencyHashFor(value.ownerUserId as string, value.transactionId as string) ||
         value.id !== `outbox:${value.idempotencyKeyHash}`) invalid();
-    if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId') && !nonEmptyString(value.serverReceiptId)) invalid();
+    const hasServerReceipt = Object.prototype.hasOwnProperty.call(value, 'serverReceiptId');
+    if (hasServerReceipt !== (value.status === 'confirmed')) invalid();
     if (Object.prototype.hasOwnProperty.call(value, 'financialIntent')) {
       const intentValue = value.financialIntent;
       if (!isRecord(intentValue) || !hasOnlyKeys(intentValue,
@@ -203,7 +204,8 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
           !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
           intent.amount !== expectedAmount || !nonEmptyString(intent.destinationWalletId) ||
           intent.destinationWalletId !== expectedDestination ||
-          !['draft_only', 'settled'].includes(String(intent.state)) || intent.confirmedBalanceDelta !== 0) invalid();
+          !['draft_only', 'settled'].includes(String(intent.state)) || intent.confirmedBalanceDelta !== 0 ||
+          (intent.state === 'settled') !== (value.status === 'confirmed')) invalid();
     }
   }
 
@@ -408,6 +410,12 @@ export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot
       safeSnapshot.entries.some(item => item.id !== entryId && item.serverReceiptId === safeReceipt.receiptId) ||
       (entry.serverReceiptId !== undefined && entry.serverReceiptId !== safeReceipt.receiptId)) {
     return { ok: false, code: 'receipt_invalid', message: 'Server receipt is already bound elsewhere or does not match the account, transaction and payload.' };
+  }
+  if (entry.status === 'confirmed' && entry.serverReceiptId === safeReceipt.receiptId) {
+    return { ok: true, entry: cloneEntry(entry), replay: false, snapshot: safeSnapshot };
+  }
+  if (entry.status !== 'awaiting_server') {
+    return { ok: false, code: 'receipt_invalid', message: 'A durable receipt can confirm only an entry awaiting server replay.' };
   }
   const next = safeSnapshot; const nextEntry = next.entries.find(item => item.id === entryId)!;
   nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = safeReceipt.receiptId;
