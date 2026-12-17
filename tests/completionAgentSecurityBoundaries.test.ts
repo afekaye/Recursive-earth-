@@ -127,7 +127,7 @@ function task(): OwnerApprovalTaskSnapshot {
     lease: null, checkpoint: null, owner_approval_required: true, owner_approval_reference: null,
   };
 }
-function ownerFixture(overrides: { session?: boolean; stepUp?: boolean; currentOwner?: boolean; commit?: 'committed' | 'conflict' } = {}) {
+function ownerFixture(overrides: { session?: boolean; stepUp?: boolean; currentOwner?: boolean; txOwnerCurrent?: boolean; commit?: 'committed' | 'conflict' } = {}) {
   const t = task();
   let committed: OwnerApprovalRecord | null = null;
   const authority: OwnerApprovalAuthority = {
@@ -141,7 +141,7 @@ function ownerFixture(overrides: { session?: boolean; stepUp?: boolean; currentO
     },
   };
   const tx: OwnerApprovalTransaction = {
-    async assertOwnerSessionCurrent() { return true; },
+    async assertOwnerAuthorityAndSessionCurrent() { return overrides.txOwnerCurrent !== false; },
     async getTask() { return t; },
     async findByIdempotencyKey() { return null; },
     async commitDecisionAtomically(input) {
@@ -166,6 +166,13 @@ test('Owner approval requires signed Owner session, current Owner record and sco
   assert.deepEqual(await decideCompletionTaskOwnerApproval(noOwner.authority, noOwner.store, request), { ok: false, status: 'unauthorized' });
   const noStepUp = ownerFixture({ stepUp: false });
   assert.deepEqual(await decideCompletionTaskOwnerApproval(noStepUp.authority, noStepUp.store, request), { ok: false, status: 'unauthorized' });
+});
+
+test('Owner approval revalidates Owner entitlement and session inside the transaction', async () => {
+  const f = ownerFixture({ currentOwner: true, txOwnerCurrent: false });
+  const result = await decideCompletionTaskOwnerApproval(f.authority, f.store, request);
+  assert.deepEqual(result, { ok: false, status: 'unauthorized' });
+  assert.equal(f.committed, null);
 });
 
 test('Owner approval atomically supplies decision, task CAS, event and audit outbox to store', async () => {
