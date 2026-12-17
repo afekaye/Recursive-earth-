@@ -1144,3 +1144,60 @@ test('Owner approval rejects stale task revision or mismatched payload scope wit
     f.cleanup();
   }
 });
+
+
+test('Owner step-up references are consumed once in the same atomic journal snapshot', async () => {
+  const f = fixture();
+  try {
+    const first = { ...base, task_id: 'approval-task-first', idempotency_key: 'approval-idem-first', owner_approval_required: true };
+    const second = { ...base, task_id: 'approval-task-second', idempotency_key: 'approval-idem-second', owner_approval_required: true };
+    await f.journal.createIfAbsent(first, event(first, 'created', 'approval-first-created'));
+    await f.journal.createIfAbsent(second, event(second, 'created', 'approval-second-created'));
+
+    async function leaseAndCheckpoint(task: CompletionTask, suffix: string): Promise<void> {
+      const leased = claimCompletionTask(task, 'worker-a', 'lease-' + suffix, '2026-12-16T00:01:00.000Z', 30_000);
+      await f.journal.commit(task.task_id, 0, leased, event(leased, 'leased', 'approval-' + suffix + '-leased'));
+      const checkpointed = saveCompletionCheckpoint(
+        leased, 'worker-a', 'lease-' + suffix, 1, digest, '2026-12-16T00:01:01.000Z'
+      );
+      await f.journal.commit(
+        task.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'approval-' + suffix + '-checkpoint')
+      );
+    }
+    await leaseAndCheckpoint(first, 'first');
+    await leaseAndCheckpoint(second, 'second');
+
+    const verifier = async (_proof: unknown, task: CompletionTask) => ({
+      approval_reference: 'approval-ref-' + task.task_id,
+      actor_id: 'verified-owner-1',
+      session_reference: 'owner-session-ref-1',
+      step_up_reference: 'single-use-step-up-credential',
+      policy_version: 'completion-approval-v1',
+      task_id: task.task_id,
+      task_type: task.task_type,
+      payload_digest: task.payload_digest,
+      task_revision: task.revision,
+      action: 'approve' as const,
+      verified_at: '2026-12-16T00:01:02.000Z',
+    });
+    const ownerJournal = new FileCompletionAgentJournal(f.journalPath, fs, verifier);
+    assert.equal(await ownerJournal.commitOwnerApproval(
+      first.task_id, 2, 'first-proof', 'approval-first-consumed'
+    ), 'committed');
+    await assert.rejects(
+      ownerJournal.commitOwnerApproval(second.task_id, 2, 'replayed-proof', 'approval-second-replay'),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CONFLICT'
+    );
+
+    assert.equal((await ownerJournal.getTask(first.task_id))?.owner_approval_reference, 'approval-ref-' + first.task_id);
+    assert.equal((await ownerJournal.getTask(second.task_id))?.owner_approval_reference, null);
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8'));
+    assert.equal(Object.keys(snapshot.consumed_step_up_references).length, 1);
+    assert.equal(snapshot.consumed_step_up_references[crypto.createHash('sha256')
+      .update(canonicalTest({ step_up_reference: 'single-use-step-up-credential' }), 'utf8').digest('hex')],
+      'approval-first-consumed');
+    assert.equal(JSON.stringify(snapshot).includes('single-use-step-up-credential'), false);
+  } finally {
+    f.cleanup();
+  }
+});
