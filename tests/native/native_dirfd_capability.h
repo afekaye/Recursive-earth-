@@ -24,6 +24,9 @@ int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinne
 int re_file_assert_identity(re_file *file, const re_entry_identity *expected);
 /* Require a service-private directory owned by the effective UID with no group/other access. */
 int re_dir_assert_private(re_dir *dir);
+int re_dir_lock_exclusive(re_dir *dir);
+int re_dir_unlock(re_dir *dir);
+int re_dir_assert_locked(re_dir *dir);
 int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
 int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
 /* Open a persistent lock inode relative to the retained directory and acquire nonblocking exclusive flock. */

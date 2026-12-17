@@ -380,6 +380,30 @@ static napi_value dir_rmdir(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value dir_lock_exclusive(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_lock_exclusive(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory-inode exclusive lock");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_assert_locked(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_assert_locked(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory-inode lock assertion");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_unlock(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  int rc = dir ? re_dir_unlock(dir) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory-inode lock release");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -822,6 +846,9 @@ static napi_value init(napi_env env, napi_value exports) {
   if (!state) { napi_throw_error(env, "ENOMEM", "Unable to allocate addon state."); return NULL; }
   napi_property_descriptor dir_methods[] = {
     {"assertPrivate", 0, dir_assert_private, 0, 0, 0, napi_default, 0},
+    {"lockExclusive", 0, dir_lock_exclusive, 0, 0, 0, napi_default, 0},
+    {"assertLocked", 0, dir_assert_locked, 0, 0, 0, napi_default, 0},
+    {"unlock", 0, dir_unlock, 0, 0, 0, napi_default, 0},
     {"assertIdentity", 0, dir_assert_identity, 0, 0, 0, napi_default, 0},
     {"assertChildIdentity", 0, dir_assert_child_identity, 0, 0, 0, napi_default, 0},
     {"listEntries", 0, dir_list_entries, 0, 0, 0, napi_default, 0},
