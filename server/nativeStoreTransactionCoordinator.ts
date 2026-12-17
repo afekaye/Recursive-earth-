@@ -183,7 +183,18 @@ export class NativeStoreTransactionCoordinator {
     try {
       this.recoverLocked();
       const transactionId = crypto.randomUUID();
-      const journalEntries: JournalEntry[] = entries.map((entry, index) => ({
+      // Do not create staged artifacts for destinations that already contain
+      // the exact requested generation. This keeps idempotent/no-op commits
+      // from accumulating unreferenced stage files.
+      const pendingEntries = entries.filter((entry) => {
+        const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+        return !current || current.length !== entry.bytes.length || sha256(current) !== sha256(entry.bytes);
+      });
+      if (pendingEntries.length === 0) {
+        this.release();
+        return transactionId;
+      }
+      const journalEntries: JournalEntry[] = pendingEntries.map((entry, index) => ({
         name: entry.name,
         stage_name: `.re-store-stage-${transactionId}-${index}`,
         sha256: sha256(entry.bytes),
@@ -208,7 +219,7 @@ export class NativeStoreTransactionCoordinator {
       if (journalBytes.length > MAX_JOURNAL_BYTES) {
         throw new NativeStoreTransactionError('Store transaction journal exceeds its size limit', 'LIMIT');
       }
-      const journalStage = `.re-store-stage-${transactionId}-${entries.length}`;
+      const journalStage = `.re-store-stage-${transactionId}-${pendingEntries.length}`;
       writeStage(this.directory, journalStage, journalBytes);
       this.publishStage(journalStage, JOURNAL_NAME, false);
       // Publication makes the intent visible. From this point onward, even a
