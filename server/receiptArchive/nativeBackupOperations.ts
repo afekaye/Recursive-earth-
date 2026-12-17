@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
@@ -33,7 +34,7 @@ export function publishNativeBackupFile(
   if (!Buffer.isBuffer(bytes) || bytes.length > 128 * 1024 * 1024) {
     throw new Error('native_backup_payload_invalid_or_oversized');
   }
-  const stagedName = `.re-backup-stage-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const stagedName = `.re-backup-stage-${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`;
   let file: NativeReceiptFileCapability | undefined;
   let published = false;
   try {
@@ -100,6 +101,17 @@ export function quarantineNativeBackupFile(
     sourceDirectory.sync();
     quarantineDirectory.sync();
   } catch (error) {
+    if (!moved) {
+      // The native rename may have succeeded before a post-rename identity
+      // check reported an error. Reconcile by comparing the target entry to
+      // the still-pinned inode; never infer success from pathname existence.
+      try {
+        quarantineDirectory.assertEntryIdentity(quarantineName, pinned);
+        moved = true;
+      } catch {
+        // The destination does not identify the pinned source inode.
+      }
+    }
     if (moved) {
       throw new NativeBackupCommitUncertainError(
         `Quarantine move ${sourceName} -> ${quarantineName} occurred but directory durability is uncertain.`,
