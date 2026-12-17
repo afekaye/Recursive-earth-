@@ -117,12 +117,13 @@ function withDirectoryFsyncFailure<T>(
   action: () => T
 ): { result: T; injected: boolean; directorySyncCount: number } {
   const originalFsync = fs.fsyncSync;
+  const expectedDirectory = fs.statSync(targetDirectory);
   let injected = false;
   let directorySyncCount = 0;
   try {
     (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd: number) => {
       const stat = fs.fstatSync(fd);
-      if (stat.isDirectory() && path.resolve(targetDirectory) === path.resolve(targetDirectory)) {
+      if (stat.isDirectory() && stat.dev === expectedDirectory.dev && stat.ino === expectedDirectory.ino) {
         directorySyncCount += 1;
         if (!injected && directorySyncCount === failOnDirectorySync) {
           injected = true;
