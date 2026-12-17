@@ -335,7 +335,7 @@ export class NativeStoreTransactionCoordinator {
       this.onPhase?.('after_intent_durable');
 
       for (let index = 0; index < journalEntries.length; index += 1) {
-        this.publishEntryIfNeeded(journalEntries[index]);
+        this.publishEntryIfNeeded(journalEntries[index], index);
         this.onPhase?.('after_target_published', index);
       }
       this.syncTargetDirectories(journalEntries);
@@ -392,7 +392,7 @@ export class NativeStoreTransactionCoordinator {
     }
   }
 
-  private publishEntryIfNeeded(entry: JournalEntry): void {
+  private publishEntryIfNeeded(entry: JournalEntry, index?: number): void {
     const targetDirectory = this.getTargetDirectory(entry.directory_id);
     const current = readBounded(targetDirectory, entry.name, MAX_FILE_BYTES);
     if (current && current.length === entry.byte_length && sha256(current) === entry.sha256) return;
@@ -405,12 +405,12 @@ export class NativeStoreTransactionCoordinator {
       );
     }
     this.publishStage(entry.stage_name, entry.name, targetDirectory, false);
-    this.onPhase?.('after_target_renamed');
+    this.onPhase?.('after_target_renamed', index);
     targetDirectory.sync();
-    this.onPhase?.('after_target_directory_synced');
+    this.onPhase?.('after_target_directory_synced', index);
     if (targetDirectory !== this.directory) {
       this.directory.sync();
-      this.onPhase?.('after_source_directory_synced');
+      this.onPhase?.('after_source_directory_synced', index);
     }
   }
 
@@ -440,7 +440,9 @@ export class NativeStoreTransactionCoordinator {
     }
     const journal = validateJournal(parsed);
     this.assertJournalDirectoryIdentities(journal);
-    for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+    for (let index = 0; index < journal.entries.length; index += 1) {
+      this.publishEntryIfNeeded(journal.entries[index], index);
+    }
     this.syncTargetDirectories(journal.entries);
     this.directory.sync();
     this.verifyTargets(journal.entries);
