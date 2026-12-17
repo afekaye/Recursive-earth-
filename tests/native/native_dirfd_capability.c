@@ -36,6 +36,10 @@ struct re_dir {
   enum cap_state state;
   unsigned active;
   int fd;
+  int lock_fd;
+#ifdef RE_TESTING
+  int test_unlock_error;
+#endif
   int close_error;
 };
 
@@ -146,6 +150,80 @@ static void dir_release(re_dir *dir) {
   pthread_mutex_unlock(&dir->mutex);
 }
 
+int re_dir_lock_exclusive(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->lock_fd >= 0) rc = EBUSY;
+  else {
+    int lock_fd = openat2_call(dir->fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (lock_fd < 0) rc = errno;
+    else if (flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+      rc = (errno == EWOULDBLOCK || errno == EAGAIN) ? EBUSY : errno;
+      close(lock_fd);
+    } else dir->lock_fd = lock_fd;
+  }
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+
+int re_dir_assert_locked(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->lock_fd < 0) rc = ENOLCK;
+  else {
+    struct stat directory_stat, lock_stat;
+    if (fstat(dir->fd, &directory_stat) != 0 || fstat(dir->lock_fd, &lock_stat) != 0) rc = errno;
+    else if (directory_stat.st_dev != lock_stat.st_dev || directory_stat.st_ino != lock_stat.st_ino) rc = ESTALE;
+  }
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+
+int re_dir_unlock(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->lock_fd < 0) {
+    pthread_mutex_unlock(&dir->mutex);
+    return ENOLCK;
+  }
+  int lock_fd = dir->lock_fd;
+#ifdef RE_TESTING
+  if (dir->test_unlock_error != 0) {
+    rc = dir->test_unlock_error;
+    dir->test_unlock_error = 0;
+    pthread_mutex_unlock(&dir->mutex);
+    return rc;
+  }
+#endif
+  if (flock(lock_fd, LOCK_UN) != 0) {
+    rc = errno;
+    pthread_mutex_unlock(&dir->mutex);
+    return rc;
+  }
+  dir->lock_fd = -1;
+  pthread_mutex_unlock(&dir->mutex);
+  if (close(lock_fd) != 0) return errno;
+  return 0;
+}
+
+#ifdef RE_TESTING
+int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
+  if (!dir || error_code <= 0) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->lock_fd < 0) rc = ENOLCK;
+  else dir->test_unlock_error = error_code;
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+#endif
+
 int re_dir_assert_private(re_dir *dir) {
   int fd = -1;
   int rc = dir_acquire(dir, &fd);
@@ -183,6 +261,7 @@ static int dir_wrap(int fd, re_dir **out) {
   if (rc) { pthread_mutex_destroy(&dir->mutex); close(fd); free(dir); return rc; }
   dir->state = CAP_OPEN;
   dir->fd = fd;
+  dir->lock_fd = -1;
   *out = dir;
   return 0;
 }
@@ -746,8 +825,12 @@ int re_dir_close(re_dir *dir) {
   dir->state = CAP_CLOSING;
   while (dir->active) pthread_cond_wait(&dir->changed, &dir->mutex);
   int fd = dir->fd; dir->fd = -1;
+  int lock_fd = dir->lock_fd; dir->lock_fd = -1;
   pthread_mutex_unlock(&dir->mutex);
-  int close_rc = close(fd), close_error = close_rc == 0 ? 0 : errno;
+  int close_error = 0;
+  if (lock_fd >= 0 && close(lock_fd) != 0) close_error = errno;
+  int close_rc = close(fd);
+  if (close_rc != 0 && !close_error) close_error = errno;
   pthread_mutex_lock(&dir->mutex);
   dir->close_error = close_error; dir->state = CAP_CLOSED;
   pthread_cond_broadcast(&dir->changed);
