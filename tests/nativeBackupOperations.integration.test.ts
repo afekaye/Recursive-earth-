@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createBackupBundle, listBackupManifests, listQuarantinedFiles, quarantineCorruptFile, readVerifiedBackupState, recoverStateFromBackups, verifyBackupRestorability } from '../server/backupManager.ts';
-import { RecursiveEarthStore } from '../server/store.ts';
 import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/nativeCapability.ts';
 import {
   NativeBackupCommitUncertainError,
@@ -157,9 +156,16 @@ test('native backup publication survives descriptor close and process-style reop
 });
 
 
-test('existing backup manager creates, verifies, lists and restores through the retained native backup descriptor', () => {
+test('existing backup manager creates, verifies, lists and restores through the retained native backup descriptor', async () => {
   const f = openFixture();
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+  process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(f.rootPath, 'singleton-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(f.rootPath, 'legacy-path-backups');
   try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
     const store = new RecursiveEarthStore({
       dataFile: path.join(f.rootPath, 'store-state.json'),
       backupRoot: path.join(f.rootPath, 'legacy-path-backups'),
@@ -217,6 +223,12 @@ test('existing backup manager creates, verifies, lists and restores through the 
     handles.nativeBackupDirectory?.close();
     handles.nativeStoreDirectory?.close();
   } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
     f.close();
   }
 });
