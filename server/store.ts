@@ -1891,6 +1891,8 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+  /** Separate retained descriptor for the destination side of same-directory native renames. */
+  private readonly nativeStorePublicationDirectory: NativeReceiptDirectoryCapability | null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
@@ -1927,11 +1929,12 @@ export class RecursiveEarthStore {
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
     const nativePersistenceRequired =
       process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim());
-    this.nativeStoreDirectory = nativePersistenceRequired
-      ? openNativeReceiptStoreDirectory(
-          loadNativeReceiptDescriptorAddon(),
-          path.dirname(this.dataFile),
-        )
+    const nativeAddon = nativePersistenceRequired ? loadNativeReceiptDescriptorAddon() : null;
+    this.nativeStoreDirectory = nativeAddon
+      ? openNativeReceiptStoreDirectory(nativeAddon, path.dirname(this.dataFile))
+      : null;
+    this.nativeStorePublicationDirectory = nativeAddon
+      ? openNativeReceiptStoreDirectory(nativeAddon, path.dirname(this.dataFile))
       : null;
     try {
       if (this.nativeStoreDirectory) {
@@ -1946,7 +1949,7 @@ export class RecursiveEarthStore {
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStorePublicationDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
@@ -2796,8 +2799,12 @@ export class RecursiveEarthStore {
 
   private publishNativeStoreFile(name: string, bytes: Buffer): void {
     const directory = this.nativeStoreDirectory!;
-    publishNativeStoreSnapshot(directory, name, bytes, (publishedName) =>
-      this.readNativeStoreFile(publishedName),
+    publishNativeStoreSnapshot(
+      directory,
+      this.nativeStorePublicationDirectory!,
+      name,
+      bytes,
+      (publishedName) => this.readNativeStoreFile(publishedName),
     );
   }
 
