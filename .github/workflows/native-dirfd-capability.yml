@@ -171,7 +171,9 @@ jobs:
           docker exec re-systemd-qualification bash -lc '
             cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
             cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node /workspace/tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
+            cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/workspace/tests/native /workspace/tests/native/native_state_commit_lock.c /workspace/tests/native/native_state_lock_systemd_test.c -o /tmp/native_state_lock_systemd_test
             chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node
+            chmod 0755 /tmp/native_state_lock_systemd_test
           '
       - name: Qualify DynamicUser, systemd socket activation, peer credentials and restart
         run: |
