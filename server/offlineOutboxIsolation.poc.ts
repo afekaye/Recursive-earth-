@@ -150,11 +150,22 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
   if (!isRecord(copied) || !hasOnlyKeys(copied, ['schemaVersion', 'entries', 'quarantinedLegacy']) ||
       copied.schemaVersion !== 1 || !Array.isArray(copied.entries) || !Array.isArray(copied.quarantinedLegacy)) invalid();
 
+  const entryIds = new Set<string>();
+  const idempotencyKeys = new Set<string>();
+  const receiptIds = new Set<string>();
   for (const item of (copied as Record<string, unknown>).entries as unknown[]) {
     if (!isRecord(item) || !hasOnlyKeys(item,
       ['id', 'ownerUserId', 'transactionId', 'operation', 'endpoint', 'method', 'payload', 'payloadHash', 'idempotencyKeyHash', 'status', 'createdAt'],
       ['financialIntent', 'serverReceiptId'])) invalid();
     const value = item as Record<string, unknown>;
+    if (nonEmptyString(value.id) && entryIds.has(value.id)) invalid();
+    if (nonEmptyString(value.id)) entryIds.add(value.id);
+    if (nonEmptyString(value.idempotencyKeyHash) && idempotencyKeys.has(value.idempotencyKeyHash)) invalid();
+    if (nonEmptyString(value.idempotencyKeyHash)) idempotencyKeys.add(value.idempotencyKeyHash);
+    if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId')) {
+      if (!nonEmptyString(value.serverReceiptId) || receiptIds.has(value.serverReceiptId)) invalid();
+      receiptIds.add(value.serverReceiptId);
+    }
     if (!nonEmptyString(value.id) || !nonEmptyString(value.ownerUserId) || !nonEmptyString(value.transactionId) ||
         !['descendant_create', 'descendant_evolve', 'recoin_transfer'].includes(String(value.operation)) ||
         !nonEmptyString(value.endpoint) || !['POST', 'PATCH'].includes(String(value.method)) ||
@@ -189,10 +200,16 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
     }
   }
 
+  const quarantineIds = new Set<string>();
+  const quarantineIdentityHashes = new Set<string>();
   for (const item of (copied as Record<string, unknown>).quarantinedLegacy as unknown[]) {
     if (!isRecord(item) || !hasOnlyKeys(item,
       ['id', 'sourceId', 'identityHash', 'reason', 'raw', 'quarantinedAt'], ['sourceRowId'])) invalid();
     const value = item as Record<string, unknown>;
+    if (nonEmptyString(value.id) && quarantineIds.has(value.id)) invalid();
+    if (nonEmptyString(value.id)) quarantineIds.add(value.id);
+    if (hash(value.identityHash) && quarantineIdentityHashes.has(value.identityHash)) invalid();
+    if (hash(value.identityHash)) quarantineIdentityHashes.add(value.identityHash);
     if (!nonEmptyString(value.id) || !(value.sourceId === null || nonEmptyString(value.sourceId)) ||
         (Object.prototype.hasOwnProperty.call(value, 'sourceRowId') && !nonEmptyString(value.sourceRowId)) ||
         !hash(value.identityHash) || value.reason !== 'legacy_origin_unverifiable' ||
@@ -209,6 +226,27 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
   }
   return copied as unknown as OfflineOutboxSnapshot;
 }
+function cloneValidatedDurableOfflineServerReceipt(receipt: unknown): DurableOfflineServerReceipt | null {
+  let copied: unknown;
+  try {
+    copied = JSON.parse(canonicalLegacyRawJson(receipt)) as unknown;
+  } catch {
+    return null;
+  }
+  if (copied === null || typeof copied !== 'object' || Array.isArray(copied)) return null;
+  const value = copied as Record<string, unknown>;
+  const keys = Object.keys(value);
+  const expected = ['receiptId', 'ownerUserId', 'transactionId', 'payloadHash', 'status', 'durable'];
+  if (keys.length !== expected.length || keys.some(key => !expected.includes(key)) ||
+      expected.some(key => !Object.prototype.hasOwnProperty.call(value, key)) ||
+      typeof value.receiptId !== 'string' || !value.receiptId.trim() ||
+      typeof value.ownerUserId !== 'string' || !value.ownerUserId.trim() ||
+      typeof value.transactionId !== 'string' || !value.transactionId.trim() ||
+      typeof value.payloadHash !== 'string' || !/^[a-f0-9]{64}$/.test(value.payloadHash) ||
+      value.status !== 'committed' || value.durable !== true) return null;
+  return copied as DurableOfflineServerReceipt;
+}
+
 export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
   return { schemaVersion: 1, entries: [], quarantinedLegacy: [] };
 }
@@ -351,14 +389,18 @@ export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: s
 }
 
 export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
+  const safeReceipt = cloneValidatedDurableOfflineServerReceipt(receipt);
+  if (!safeReceipt) return { ok: false, code: 'receipt_invalid', message: 'Server receipt has an invalid or unsafe structure.' };
   const safeSnapshot = cloneValidatedOfflineOutboxSnapshot(snapshot);
   const entry = safeSnapshot.entries.find(item => item.id === entryId);
   if (!entry || entry.ownerUserId !== authenticatedActorId) return { ok: false, code: 'actor_mismatch', message: 'No matching account-owned queue entry exists for this receipt.' };
-  if (receipt?.durable !== true || receipt.status !== 'committed' || receipt.ownerUserId !== authenticatedActorId || receipt.transactionId !== entry.transactionId || receipt.payloadHash !== entry.payloadHash || typeof receipt.receiptId !== 'string' || !receipt.receiptId.trim()) {
-    return { ok: false, code: 'receipt_invalid', message: 'Server receipt is not durable or does not match the account, transaction and payload.' };
+  if (safeReceipt.ownerUserId !== authenticatedActorId || safeReceipt.transactionId !== entry.transactionId || safeReceipt.payloadHash !== entry.payloadHash ||
+      safeSnapshot.entries.some(item => item.id !== entryId && item.serverReceiptId === safeReceipt.receiptId) ||
+      (entry.serverReceiptId !== undefined && entry.serverReceiptId !== safeReceipt.receiptId)) {
+    return { ok: false, code: 'receipt_invalid', message: 'Server receipt is already bound elsewhere or does not match the account, transaction and payload.' };
   }
   const next = safeSnapshot; const nextEntry = next.entries.find(item => item.id === entryId)!;
-  nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = receipt.receiptId;
+  nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = safeReceipt.receiptId;
   if (nextEntry.financialIntent) nextEntry.financialIntent = { ...nextEntry.financialIntent, state: 'settled', confirmedBalanceDelta: 0 };
   return { ok: true, entry: { ...nextEntry }, replay: false, snapshot: next };
 }
