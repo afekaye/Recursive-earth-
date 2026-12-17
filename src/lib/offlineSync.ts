@@ -36,6 +36,16 @@ export interface OfflineReconciliationResponse {
   current_revision: number;
 }
 
+export type OfflineReconciliationDisposition = 'acknowledge' | 'review' | 'retry';
+
+export function getOfflineReconciliationDisposition(
+  status: OfflineReconciliationStatus
+): OfflineReconciliationDisposition {
+  if (status === 'applied' || status === 'already_applied_idempotent') return 'acknowledge';
+  if (status === 'conflict_review' || status === 'rejected_unauthorized') return 'review';
+  return 'retry';
+}
+
 /**
  * Validate the complete server response before the caller acknowledges or deletes
  * any local queue item. A partial, duplicate, unknown-ID or malformed response must
