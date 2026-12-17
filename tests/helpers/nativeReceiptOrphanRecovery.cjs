@@ -17,7 +17,7 @@ function isCandidate(name) {
 
 async function inspectOrphanArtifacts(root, manifest, fault) {
   if (!root || typeof root.listAsync !== 'function') throw new Error('orphan_inventory_capability_required');
-  if (!manifest || !Array.isArray(manifest.segments) || !Number.isSafeInteger(manifest.generation)) {
+  if (!manifest || !Array.isArray(manifest.segments) || !Number.isSafeInteger(manifest.generation) || manifest.generation < 0) {
     throw new Error('orphan_inventory_verified_manifest_required');
   }
   const referenced = new Set(manifest.segments.map(ref => ref.file));
