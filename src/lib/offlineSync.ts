@@ -36,6 +36,16 @@ export interface OfflineReconciliationResponse {
   current_revision: number;
 }
 
+export type OfflineReconciliationDisposition = 'acknowledge' | 'review' | 'retry';
+
+export function getOfflineReconciliationDisposition(
+  status: OfflineReconciliationStatus
+): OfflineReconciliationDisposition {
+  if (status === 'applied' || status === 'already_applied_idempotent') return 'acknowledge';
+  if (status === 'conflict_review' || status === 'rejected_unauthorized') return 'review';
+  return 'retry';
+}
+
 /**
  * Validate the complete server response before the caller acknowledges or deletes
  * any local queue item. A partial, duplicate, unknown-ID or malformed response must
@@ -297,6 +307,27 @@ export function sortOfflineMutations(mutations: OfflineMutation[]): OfflineMutat
 export interface OfflineMutationQueueReadResult {
   mutations: OfflineMutation[];
   blockedLegacyCount: number;
+}
+
+export interface OfflineReplayQueuePartition {
+  replayable: OfflineMutation[];
+  reviewRequired: OfflineMutation[];
+}
+
+/** Keep conflict-review entries visible locally but never submit them for automatic replay. */
+export function partitionOfflineMutationsForReplay(
+  mutations: readonly OfflineMutation[]
+): OfflineReplayQueuePartition {
+  const replayable: OfflineMutation[] = [];
+  const reviewRequired: OfflineMutation[] = [];
+  for (const mutation of mutations) {
+    if (mutation.status === 'conflict_review') reviewRequired.push(mutation);
+    else replayable.push(mutation);
+  }
+  return {
+    replayable: sortOfflineMutations(replayable),
+    reviewRequired: sortOfflineMutations(reviewRequired),
+  };
 }
 
 /**

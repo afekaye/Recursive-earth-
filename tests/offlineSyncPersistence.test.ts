@@ -7,6 +7,8 @@ import {
   partitionOfflineMutationsForActor,
   sortOfflineMutations,
   validateOfflineReconciliationResponse,
+  partitionOfflineMutationsForReplay,
+  getOfflineReconciliationDisposition,
 } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
@@ -166,4 +168,23 @@ test('offline queue partition fails closed for malformed records owned by the ac
     null,
   );
   assert.equal(partitionOfflineMutationsForActor([], ''), null);
+});
+
+test('offline conflict-review entries remain local and are excluded from automatic replay', () => {
+  const pending = offlineMutationFixture('pending-entry');
+  const retry = { ...offlineMutationFixture('retry-entry'), status: 'retry_required' as const };
+  const conflict = { ...offlineMutationFixture('conflict-entry'), status: 'conflict_review' as const };
+  const partition = partitionOfflineMutationsForReplay([conflict, retry, pending]);
+
+  assert.deepEqual(partition.replayable.map((item) => item.id), ['pending-entry', 'retry-entry']);
+  assert.deepEqual(partition.reviewRequired.map((item) => item.id), ['conflict-entry']);
+  assert.equal(conflict.status, 'conflict_review', 'review state must not be mutated by partitioning');
+});
+
+test('unauthorized reconciliation outcomes are review holds, not transient retries', () => {
+  assert.equal(getOfflineReconciliationDisposition('rejected_unauthorized'), 'review');
+  assert.equal(getOfflineReconciliationDisposition('conflict_review'), 'review');
+  assert.equal(getOfflineReconciliationDisposition('error'), 'retry');
+  assert.equal(getOfflineReconciliationDisposition('applied'), 'acknowledge');
+  assert.equal(getOfflineReconciliationDisposition('already_applied_idempotent'), 'acknowledge');
 });

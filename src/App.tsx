@@ -10,6 +10,8 @@ import {
   saveOfflineSnapshot,
   updateOfflineMutation,
   validateOfflineReconciliationResponse,
+  partitionOfflineMutationsForReplay,
+  getOfflineReconciliationDisposition,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -446,12 +448,16 @@ export default function App() {
       if (queueRead === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
       }
-      const queued = queueRead.mutations;
+      const replayPartition = partitionOfflineMutationsForReplay(queueRead.mutations);
+      const queued = replayPartition.replayable;
       const blockedLegacyWarning = queueRead.blockedLegacyCount > 0
         ? `${queueRead.blockedLegacyCount} legacy offline queue item(s) without an account binding were preserved locally and withheld from replay.`
         : null;
-      let hasConflict = false;
+      let hasConflict = replayPartition.reviewRequired.length > 0;
       let hasRetry = false;
+      if (replayPartition.reviewRequired.length > 0) {
+        setSyncBanner(`${replayPartition.reviewRequired.length} offline mutation(s) remain preserved and withheld from automatic replay pending Owner conflict review.`);
+      }
       if (queued.length > 0) {
         const rawResponse = await apiRequest<unknown>('/api/sync/reconcile', {
           method: 'POST',
@@ -467,9 +473,10 @@ export default function App() {
         const byId = new Map(queued.map((m) => [m.id, m]));
         for (const item of res.results) {
           const orig = byId.get(item.id);
-          if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
+          const disposition = getOfflineReconciliationDisposition(item.status);
+          if (disposition === 'acknowledge') {
             await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
+          } else if (disposition === 'review') {
             hasConflict = true;
             if (orig) {
               await updateOfflineMutation({
