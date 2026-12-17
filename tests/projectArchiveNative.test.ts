@@ -41,9 +41,9 @@ test('project ZIP rejects cross-platform path separators and drive/ADS component
   try {
     // Backslash is a legal Linux filename byte but is treated as a path separator
     // by common Windows ZIP extraction APIs. A drive/ADS colon is also not portable.
-    fs.writeFileSync(path.join(root, '..\\\\outside.txt'), 'must-not-become-parent-entry');
+    fs.writeFileSync(path.join(root, '..\\outside.txt'), 'must-not-become-parent-entry');
     assert.throws(() => buildRecursiveEarthProjectZip(root), /invalid directory entry name/);
-    fs.unlinkSync(path.join(root, '..\\\\outside.txt'));
+    fs.unlinkSync(path.join(root, '..\\outside.txt'));
     fs.writeFileSync(path.join(root, 'C:escape.txt'), 'must-not-become-drive-or-ADS-entry');
     assert.throws(() => buildRecursiveEarthProjectZip(root), /invalid directory entry name/);
   } finally {
