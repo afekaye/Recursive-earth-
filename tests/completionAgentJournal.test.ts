@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +49,14 @@ function event(
     occurred_at: task.updated_at,
     details_digest: digest,
   };
+}
+
+
+function canonicalTest(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalTest).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalTest(record[key])}`).join(',')}}`;
 }
 
 function fixture() {
@@ -976,6 +985,27 @@ test('journal rejects malformed event identifiers and actors without normalizati
       (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
     );
     assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+
+test('journal rejects a checksummed snapshot whose final task status contradicts its event history', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-status-replay-seed'));
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8')) as Record<string, any>;
+    snapshot.tasks[base.task_id].status = 'blocked';
+    delete snapshot.snapshot_sha256;
+    snapshot.snapshot_sha256 = crypto.createHash('sha256').update(canonicalTest(snapshot), 'utf8').digest('hex');
+    fs.writeFileSync(f.journalPath, JSON.stringify(snapshot));
+    await assert.rejects(
+      f.journal.getTask(base.task_id),
+      (error: unknown) => error instanceof CompletionJournalError &&
+        error.code === 'CORRUPT' &&
+        /Final task status/.test(error.message)
+    );
   } finally {
     f.cleanup();
   }
