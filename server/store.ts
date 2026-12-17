@@ -6947,7 +6947,7 @@ export class RecursiveEarthStore {
         preservedCreationOverrides: preservedOverrides,
         preservedRecoinWallets: linkedWallets,
         conflictReport,
-      });
+      }, this.nativeDisplacedCheckpointDirectory ? { deferPublication: true } : undefined);
       if (!archiveRes.ok || !archiveRes.meta) {
         const archiveFailureAudit = this.recordAuditDurably({
           actor_id: owner.id,
@@ -6968,6 +6968,7 @@ export class RecursiveEarthStore {
         };
       }
       displacedArchiveMeta = archiveRes.meta;
+      this.queueNativeTransactionArtifacts(this.state, 'displaced', archiveRes.artifacts);
       if (!Array.isArray(this.state.displaced_checkpoint_archives)) {
         this.state.displaced_checkpoint_archives = [];
       }
