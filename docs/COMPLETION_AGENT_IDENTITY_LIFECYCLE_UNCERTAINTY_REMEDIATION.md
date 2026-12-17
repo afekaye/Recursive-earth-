@@ -31,7 +31,7 @@ All identifier fields need one shared, field-specific validator with:
 - explicit reserved-key handling for object-backed indexes;
 - field-specific character rules where a protocol requires ASCII (for example generated machine IDs), rather than a global Unicode rewrite.
 
-The current task-ID and idempotency-key checks are not yet fully aligned with the event-ID validator on edge whitespace/control characters. This contract does not claim that validation gap is fixed. Before production use, align validation without changing identity semantics and add compatibility tests for legacy persisted IDs.
+The shared `assertCompletionIdentifier` validator is now used by task invariants and journal event validation. It rejects empty/oversized values, boundary whitespace, C0/DEL controls and unpaired UTF-16 surrogates without normalizing valid identifiers. This closes the identified validator mismatch within the inspected development adapter. It does not establish that every API ingress or historical persisted record has been migrated and audited; legacy compatibility review remains required before production use.
 
 ### Required regression cases
 
@@ -111,7 +111,7 @@ Linux, macOS, Windows, network filesystems, synced folders, containers and remov
 
 ## 5. Current verified disposition
 
-At reviewed head 26428b287f120d2907afbd98c1091a69d01d5a0c:
+Historical baseline at reviewed head 26428b287f120d2907afbd98c1091a69d01d5a0c (superseded in part by the follow-up evidence below):
 - Exact-head CI was observed passing 5/5 jobs.
 - Task/event identifiers are not yet governed by a single complete validator.
 - Unicode canonical-equivalent strings are currently distinct under exact string comparison; this document makes that behavior an explicit proposed contract, not a claim of complete validation.
@@ -143,3 +143,32 @@ The project archive path was partially hardened:
 - This does not eliminate directory traversal races where an ancestor directory is replaced between path-based traversal operations, nor does it provide an atomic filesystem snapshot against privileged concurrent in-place mutation. Those remain open; no claim of complete archive-path confinement is made.
 
 Lifecycle event replay, authenticated Owner approval persistence, real independent anchor selection, durable writer fencing, and platform-qualified lock ownership remain unimplemented.
+
+
+## 7. Latest implementation evidence and remaining limits (PR #230)
+
+At exact PR head `7aa91edc1410b73c8f4aa63ee63babf7d95625bc`:
+
+### Journal lifecycle consistency checks
+
+- Snapshot validation now tracks the latest event type per task and enforces the implemented event-order matrix: `created` first; then `leased`, `lease_renewed`, `checkpoint_saved`, and terminal `succeeded` or `failed` events according to the implemented allowed-next-event rules.
+- Event revisions must remain contiguous, and the final task status must agree with the last event type (created/queued, active lease/leased, succeeded/succeeded, failed/failed).
+- A regression test rewrites a checksummed snapshot so a task claims `blocked` while its only event is `created`; journal read rejects it as corrupt.
+- This is event-order and final-status consistency validation, **not complete lifecycle replay**. The existing event payloads do not reconstruct every immutable transition input, lease expiry/token generation, attempt, checkpoint sequence/digest, authority decision or timestamp relationship. Full replay, transition evidence schemas, and blocked/cancelled/retry-scheduled event types remain open.
+
+### Uncertainty reference model
+
+- Tests cover exact committed-anchor match, unavailable/missing anchor, PREPARED state, stale sequence, identity mismatch, journal rollback, generation/digest mismatch, malformed records and missing trusted high-water.
+- This remains a pure decision model. It has no independent witness, persistence, crash-step protocol harness, authenticated Owner recovery receipt or production writer integration. It is not anti-rollback protection.
+
+### Archive traversal boundary
+
+- The descriptor-based regular-file read checks remain as described above.
+- The traversal still uses path-based `readdirSync`, `lstatSync`, recursion and later `openSync`. An ancestor directory can be replaced between these operations. The current checks detect a changed final file object against the inventory but do not bind traversal and open to a stable directory handle.
+- Do not describe this as complete path confinement or race-free traversal. A future fix requires a platform-qualified handle-relative traversal strategy and adversarial race tests; do not select a native primitive before Owner environment confirmation.
+
+### Exact-head verification and governance
+
+- At `7aa91edc1410b73c8f4aa63ee63babf7d95625bc`, PR workflows `49981677798` (4/4 jobs) and `49981677803` (1/1 job) completed successfully: 5/5 jobs total.
+- PR #230 remained OPEN / DRAFT / UNMERGED at verification. No production, database, permission, deployment, RECOIN, protected-root or descendant changes were made.
+- Authenticated Owner approval persistence, full event replay, an independent anti-rollback anchor, a durable production writer fence, platform-qualified lock ownership, archive ancestor-directory race remediation and independent security review remain open.
