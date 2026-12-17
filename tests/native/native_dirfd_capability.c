@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <limits.h>
 #include <linux/openat2.h>
 #include <linux/fs.h>
@@ -336,6 +337,31 @@ int re_dir_open_read(re_dir *parent, const char *name, re_file **out) {
         (*out)->opened_stat = st;
         (*out)->has_opened_stat = 1;
       }
+    }
+  }
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_open_lock(re_dir *parent, const char *name, re_file **out) {
+  if (!valid_name(name) || !out) return EINVAL;
+  *out = NULL;
+  int dirfd, rc = dir_acquire(parent, &dirfd);
+  if (rc) return rc;
+  int fd = openat2_call(dirfd, name, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0) rc = errno;
+  else {
+    struct stat pinned, named;
+    if (fstat(fd, &pinned) != 0) rc = errno;
+    else if (!S_ISREG(pinned.st_mode) || pinned.st_uid != geteuid() ||
+        (pinned.st_mode & 0077) != 0 || pinned.st_nlink != 1) rc = EPERM;
+    else if (flock(fd, LOCK_EX | LOCK_NB) != 0) rc = (errno == EWOULDBLOCK || errno == EAGAIN) ? EBUSY : errno;
+    else if (fstatat(dirfd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+    else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+    if (rc) close(fd);
+    else {
+      rc = file_wrap(fd, out);
+      if (!rc) { (*out)->opened_stat = pinned; (*out)->has_opened_stat = 1; }
     }
   }
   dir_release(parent);
