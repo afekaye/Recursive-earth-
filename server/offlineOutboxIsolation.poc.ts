@@ -17,26 +17,42 @@ export type OfflineQueueResult =
   | { ok: false; code: 'invalid_request' | 'idempotency_conflict' | 'actor_mismatch' | 'payload_tampered' | 'receipt_invalid'; message: string };
 export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: string; transactionId: string; payloadHash: string; status: 'committed'; durable: true };
 
-/**
- * Canonicalize only strict JSON data properties. Inspect descriptors rather than reading
- * properties so accessors are rejected without invoking user code. Reject shared references,
- * cycles, and every own key
- * that JSON would otherwise silently omit (symbols, non-enumerables and array extras).
- */
-function canonicalJson(value: unknown, seen = new Set<object>()): string {
+/** Canonicalize payload values for the established offline-outbox request hashing contract. */
+function canonicalJson(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
-    if (!Number.isFinite(value) || Object.is(value, -0)) throw new Error('Payload numbers must be finite JSON numbers and not negative zero.');
+    if (!Number.isFinite(value)) throw new Error('Payload numbers must be finite.');
     return JSON.stringify(value);
   }
-  if (typeof value !== 'object') throw new Error('Payload must contain only JSON-compatible values.');
-  if (seen.has(value)) throw new Error('Payload must not contain cycles or shared references.');
+  if (Array.isArray(value)) return `[${value.map(item => canonicalJson(item)).join(',')}]`;
+  if (typeof value === 'object') {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) throw new Error('Payload objects must be plain JSON objects.');
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+  }
+  throw new Error('Payload must contain only JSON-compatible values.');
+}
+
+/**
+ * Strict serializer for legacy quarantine records only. Descriptor inspection prevents ordinary
+ * accessors from running and rejects own keys that JSON would silently discard. Kept separate
+ * from request hashing to avoid changing the established offline-outbox payload contract.
+ */
+function canonicalLegacyRawJson(value: unknown, seen = new Set<object>()): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) throw new Error('Legacy raw numbers must be finite JSON numbers and not negative zero.');
+    return JSON.stringify(value);
+  }
+  if (typeof value !== 'object') throw new Error('Legacy raw data must contain only JSON-compatible values.');
+  if (seen.has(value)) throw new Error('Legacy raw data must not contain cycles or shared references.');
   seen.add(value);
 
   if (Array.isArray(value)) {
-    if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
+    if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Legacy raw arrays must use the standard array prototype.');
     const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1) throw new Error('Payload arrays must be dense and contain no extra properties.');
+    if (keys.length !== value.length + 1) throw new Error('Legacy raw arrays must be dense and contain no extra properties.');
     const expected = new Set<PropertyKey>(['length']);
     const items: string[] = [];
     for (let index = 0; index < value.length; index++) {
@@ -44,28 +60,28 @@ function canonicalJson(value: unknown, seen = new Set<object>()): string {
       expected.add(key);
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-        throw new Error('Payload arrays must be dense data-property arrays.');
+        throw new Error('Legacy raw arrays must be dense data-property arrays.');
       }
-      items.push(canonicalJson(descriptor.value, seen));
+      items.push(canonicalLegacyRawJson(descriptor.value, seen));
     }
     if (keys.length !== expected.size || keys.some(key => !expected.has(key))) {
-      throw new Error('Payload arrays must not contain symbol or extra properties.');
+      throw new Error('Legacy raw arrays must not contain symbol or extra properties.');
     }
     const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-    if (!lengthDescriptor || lengthDescriptor.value !== value.length) throw new Error('Payload array length is invalid.');
+    if (!lengthDescriptor || lengthDescriptor.value !== value.length) throw new Error('Legacy raw array length is invalid.');
     return `[${items.join(',')}]`;
   }
 
   const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) throw new Error('Payload objects must be plain JSON objects.');
+  if (prototype !== Object.prototype && prototype !== null) throw new Error('Legacy raw objects must be plain JSON objects.');
   const keys = Reflect.ownKeys(value);
-  if (keys.some(key => typeof key !== 'string')) throw new Error('Payload objects must not contain symbol keys.');
+  if (keys.some(key => typeof key !== 'string')) throw new Error('Legacy raw objects must not contain symbol keys.');
   const fields = (keys as string[]).sort().map(key => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      throw new Error('Payload objects must contain enumerable data properties only.');
+      throw new Error('Legacy raw objects must contain enumerable data properties only.');
     }
-    return `${JSON.stringify(key)}:${canonicalJson(descriptor.value, seen)}`;
+    return `${JSON.stringify(key)}:${canonicalLegacyRawJson(descriptor.value, seen)}`;
   });
   return `{${fields.join(',')}}`;
 }
@@ -122,7 +138,7 @@ export function quarantineLegacyOfflineEntries(
     let rawFingerprint: string;
     let rawCopy: unknown;
     try {
-      const canonicalRaw = canonicalJson(raw);
+      const canonicalRaw = canonicalLegacyRawJson(raw);
       rawFingerprint = sha256(canonicalRaw);
       rawCopy = JSON.parse(canonicalRaw) as unknown;
     } catch {
@@ -151,7 +167,7 @@ export function quarantineLegacyOfflineEntries(
   for (const row of prepared) {
     const id = `legacy:${row.identityHash}`;
     const sameRawExisting = next.quarantinedLegacy.find(item =>
-      item.sourceId === row.sourceId && sha256(canonicalJson(item.raw)) === row.rawFingerprint
+      item.sourceId === row.sourceId && sha256(canonicalLegacyRawJson(item.raw)) === row.rawFingerprint
     );
     if (sameRawExisting) {
       if (!row.stableId || sameRawExisting.sourceRowId !== row.stableId) {

@@ -2621,3 +2621,20 @@ test('isolated RECOIN offline intent remains a draft until a matching durable se
   assert.equal(settled.entry.financialIntent?.state, 'settled');
   assert.equal(settled.entry.financialIntent?.confirmedBalanceDelta, 0);
 });
+
+test('isolated offline outbox retains its established payload hashing behavior for shared JSON references', () => {
+  const shared = { value: 'same nested value' };
+  const result = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'user-A', {
+    transactionId: 'shared-reference-payload-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { first: shared, second: shared },
+  });
+  assert.ok(result.ok, 'request hashing must not inherit quarantine-only shared-reference rejection');
+  if (!result.ok) throw new Error('Expected established offline outbox payload behavior.');
+  assert.deepEqual(result.entry.payload, {
+    first: { value: 'same nested value' },
+    second: { value: 'same nested value' },
+  });
+});
