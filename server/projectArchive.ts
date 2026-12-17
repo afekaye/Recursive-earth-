@@ -186,6 +186,7 @@ function readPinnedArchiveFile(
       chunks.push(chunk);
     }
     file.assertUnchanged();
+    parent.assertArchiveEntryIdentity(entry.name, file);
     if (total !== entry.size) {
       throw new Error('Project archive file size changed during descriptor-pinned read.');
     }
@@ -224,7 +225,7 @@ function collectProjectFiles(
         // transition. The parent's final snapshot below checks it again after
         // recursion without converting timestamps through millisecond doubles.
         collectProjectFiles(child, relativePath, out, state);
-        currentDir.assertChildIdentity(entry.name, child);
+        currentDir.assertChildArchiveIdentity(entry.name, child);
       } finally {
         child.close();
       }
