@@ -2840,3 +2840,46 @@ test('all exported offline snapshot consumers reject hostile roots, nested proxi
   assert.equal(getterCalls, 0, 'no caller-controlled snapshot getter may run');
   assert.equal(valid.entries.length, 0, 'rejected hostile inputs must not mutate the original snapshot');
 });
+
+
+test('offline snapshot semantic integrity recomputes entry hashes, identifiers and RECOIN intent bindings', () => {
+  const queued = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'semantic-owner', {
+    transactionId: 'semantic-integrity-transaction-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'semantic fixture' },
+  });
+  assert.ok(queued.ok && queued.snapshot);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected a valid semantic fixture.');
+  const mutations: Array<(snapshot: OfflineOutboxSnapshot) => void> = [
+    snapshot => { snapshot.entries[0].payloadHash = '0'.repeat(64); },
+    snapshot => { snapshot.entries[0].idempotencyKeyHash = '1'.repeat(64); },
+    snapshot => { snapshot.entries[0].id = 'outbox:forged'; },
+    snapshot => { snapshot.entries[0].endpoint = '/api/economy/transfer'; },
+  ];
+  for (const mutate of mutations) {
+    const forged = JSON.parse(JSON.stringify(queued.snapshot)) as OfflineOutboxSnapshot;
+    mutate(forged);
+    assert.throws(() => listOfflineOutboxForActor(forged, 'semantic-owner'), /offline_snapshot_invalid/);
+  }
+
+  const legacy = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [{ id: 'semantic-legacy', value: 7 }]);
+  const forgedLegacy = JSON.parse(JSON.stringify(legacy)) as OfflineOutboxSnapshot;
+  forgedLegacy.quarantinedLegacy[0].identityHash = '2'.repeat(64);
+  forgedLegacy.quarantinedLegacy[0].id = 'legacy:2'.repeat(64);
+  assert.throws(() => listOfflineOutboxForActor(forgedLegacy, 'semantic-owner'), /offline_snapshot_invalid/);
+
+  const recoin = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'semantic-owner', {
+    transactionId: 'semantic-recoin-transaction-001',
+    operation: 'recoin_transfer',
+    endpoint: '/api/economy/transfer',
+    method: 'POST',
+    payload: { amount: 12, to_wallet_id: 'wallet-destination' },
+  });
+  assert.ok(recoin.ok && recoin.snapshot);
+  if (!recoin.ok || !recoin.snapshot) throw new Error('Expected a valid RECOIN intent fixture.');
+  const forgedIntent = JSON.parse(JSON.stringify(recoin.snapshot)) as OfflineOutboxSnapshot;
+  forgedIntent.entries[0].financialIntent!.amount = 99;
+  assert.throws(() => listOfflineOutboxForActor(forgedIntent, 'semantic-owner'), /offline_snapshot_invalid/);
+});
