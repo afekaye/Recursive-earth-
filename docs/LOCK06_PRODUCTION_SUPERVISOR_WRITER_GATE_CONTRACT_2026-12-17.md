@@ -1018,3 +1018,64 @@ Disposition:
 - Parent-directory pathname anchoring in this helper: OPEN.
 - LOCK-06 production supervisor/writer-gate integration: OPEN.
 - No production integration, database, permission, protected-record, descendant, RECOIN, deployment, merge or release change was made by this source audit.
+
+
+## A.28 Exact-head AT-145 verification and caller-identity follow-up (2026-12-17)
+
+Reviewed exact PR head: `7834d34537cbf5a5cbd3a7cac83272e311fba3a3`.
+PR #233 remains OPEN / DRAFT / UNMERGED.
+
+### A.28.1 Exact-head CI
+
+Application workflow `49972869752` completed SUCCESS on this exact head:
+- Persistence and authorization tests: **379 passed, 0 failed, 0 skipped**.
+- AT-140 through AT-145 each appears as an individual passing test in the job log.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- Canonical application/server lint and TypeScript validation: passed.
+
+Native Linux descriptor workflow `49972869714` completed SUCCESS on this exact head:
+- `native-dirfd-core`: passed.
+- `systemd-isolation`: passed.
+- The job steps include descriptor-relative lifecycle/failure boundaries, cleanup isolation and crash recovery, deterministic syscall faults, Node-API capability qualification, native stable-inode writer lock, inherited-lock process-tree containment, synthetic transaction/recovery, archive orphan inventory/quarantine journal and restore matrix, and real systemd service-identity/socket-activation/restart qualification.
+
+These are CI results for isolated helpers, synthetic transaction models and disposable Linux/systemd qualification. They are not proof of production Recursive Earth writer-gate, native addon, archive service, or supervisor integration. The native test output itself explicitly demonstrates a basename-unlink identity limitation; do not claim inode-bound unlink from the current name-based API.
+
+### A.28.2 Current source identity map
+
+At this exact source head, a fresh literal scan found:
+- `server/backupManager.ts`: 14 textual occurrences of `atomicWriteFile` (one declaration, 13 call expressions).
+- `server/store.ts`: seven direct `atomicWriteFile` call expressions.
+
+The 13 backup-manager call expressions remain unchecked by their callers: quarantine fallback/metadata, backup archive and manifest stages, isolated verification reconstruction, verification metadata, encrypted restore staging, audit chunk/index, and displaced-checkpoint archive/manifest. The seven store call expressions cover startup last-good initialization, rollback restoration, primary and last-good persistence, encrypted-restore promotion, and encrypted-restore rollback. None of these callsites currently captures or consumes the returned `AtomicWriteFileResult`; therefore `directoryCloseDiagnostic` is still not surfaced or durably retained by these callers.
+
+### A.28.3 Stable identity remains an unresolved caller contract
+
+Source review confirms that `createBackupBundle()` currently generates its backup ID internally from a timestamp plus random suffix. The caller-provided `preOperationAction` is a descriptive action label, not a unique retry-stable operation key. A new invocation can therefore produce a new backup artifact identity for the same logical retry.
+
+Likewise, `archiveOverflowAuditEntries()` generates each chunk ID from a timestamp plus random suffix. It deduplicates entries against recent chunks already referenced by the index, but does not first reconcile an unindexed orphan chunk by a stable batch identity and digest. AT-132 and AT-133 remain intentional reproductions of those duplicate-orphan retry behaviors, not remediation tests.
+
+The store's `persistToDisk()` does not accept a caller-owned operation identity. Its primary and `.last-good` writes are a multi-file transaction with rollback; assigning unrelated random IDs inside the atomic helper would not make the pair one recoverable logical commit. Encrypted-restore promotion/rollback and startup repair also need distinct transaction identities and explicit phase semantics.
+
+A safe integration must first introduce operation identity at the actual logical intent boundary (backup request, audit overflow batch, state mutation/restore transaction), persist or otherwise recover that identity across process restart, and bind it to exact bytes/generation/range. It must not infer identity from retry-time timestamps, random backup IDs, temporary names, or broad action labels. For state persistence, the identity must cover the primary plus shadow-file transaction rather than treating each file rename as an independent business operation.
+
+### A.28.4 Required next steps and disposition
+
+1. Map all backup-manager callers in `server/store.ts` to their durable business intent and identify which existing event/transaction identifiers are genuinely stable across restart.
+2. Define a versioned, bounded operation-receipt/journal schema for backup pair publication, audit batch publication, and primary/.last-good state commit. Preserve separate per-file publication phases under one logical operation.
+3. Add explicit caller APIs that require a stable identity where exactly-once retry is promised; reject missing identity rather than synthesizing a misleading one.
+4. Reconcile matching, absent, conflicting, unsafe and unreadable artifacts before any retry or acknowledgement. Preserve the original commit durability phase and never overwrite unexpected occupants.
+5. Capture close/cleanup diagnostics in the same durable receipt or return an explicit structured diagnostic to a caller that persists it. A diagnostic-write failure must not mask the original publication outcome.
+6. Add process-kill/restart and independent-process concurrent-retry tests for backup archive then manifest, audit chunk then index, primary then .last-good, and rollback/restore boundaries.
+
+Disposition:
+- AT-145 intent retention on directory-fsync uncertainty: **implemented and exact-head tested**.
+- Exact-head application tests: **379/379 passed**.
+- Exact-head native and disposable systemd workflows: **both passed**.
+- Caller-owned stable identity: **OPEN; not integrated**.
+- Reconciliation-before-retry: **OPEN; helper exists but callers do not invoke it**.
+- Backup archive/manifest orphan recovery: **OPEN; AT-132 remains a reproducer**.
+- Audit chunk/index orphan recovery: **OPEN; AT-133 remains a reproducer**.
+- Durable close-diagnostic consumption: **OPEN; all 20 direct call expressions across backupManager.ts and store.ts ignore the result**.
+- Production supervisor/writer-gate and production archive-service integration: **OPEN**.
+- No merge, deployment, production, database, permission, protected-record, descendant, RECOIN financial, or release change was made by this appendix.
