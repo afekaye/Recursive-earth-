@@ -246,7 +246,35 @@ export function signTrustedOfflineReceipt(
     issuer.private_key.asymmetricKeyType !== 'ed25519'
   ) throw new Error('trusted_receipt_signing_key_invalid');
 
-  const unsigned = { ...payload, issuer_id: issuer.issuer_id, key_id: issuer.key_id };
+  if (!isPlainDataRecord(payload)) throw new Error('trusted_receipt_payload_invalid');
+  const payloadKeys = Reflect.ownKeys(payload);
+  const expectedPayloadKeys = RECEIPT_KEYS.filter(key => key !== 'signature');
+  if (
+    payloadKeys.length !== expectedPayloadKeys.length ||
+    payloadKeys.some(key => typeof key !== 'string' || !expectedPayloadKeys.includes(key as typeof expectedPayloadKeys[number]))
+  ) throw new Error('trusted_receipt_payload_invalid');
+  const payloadDescriptors = Object.getOwnPropertyDescriptors(payload);
+  if (expectedPayloadKeys.some(key => {
+    const descriptor = payloadDescriptors[key];
+    return !descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  })) throw new Error('trusted_receipt_payload_invalid');
+
+  const unsigned: TrustedOfflineReceiptPayload = {
+    schema_version: payloadDescriptors.schema_version.value,
+    issuer_id: issuer.issuer_id,
+    key_id: issuer.key_id,
+    audience: payloadDescriptors.audience.value,
+    receipt_id: payloadDescriptors.receipt_id.value,
+    owner_user_id: payloadDescriptors.owner_user_id.value,
+    transaction_id: payloadDescriptors.transaction_id.value,
+    request_fingerprint: payloadDescriptors.request_fingerprint.value,
+    operation: payloadDescriptors.operation.value,
+    endpoint: payloadDescriptors.endpoint.value,
+    method: payloadDescriptors.method.value,
+    status: payloadDescriptors.status.value,
+    commit_revision: payloadDescriptors.commit_revision.value,
+    committed_at: payloadDescriptors.committed_at.value,
+  };
   const candidate = {
     ...unsigned,
     signature: 'A'.repeat(86),
