@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { loadNativeReceiptDescriptorAddon } from './receiptArchive/nativeAddonLoader';
+import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability';
 
 export interface ProjectArchiveResult {
   filename: string;
@@ -153,63 +155,98 @@ function shouldExcludeFile(name: string, relativePath = ''): boolean {
   return false;
 }
 
+interface CollectedProjectArchiveFile {
+  relativePath: string;
+  mtime: Date;
+  size: number;
+  raw: Buffer;
+}
+
+function readPinnedArchiveFile(
+  parent: NativeReceiptDirectoryCapability,
+  entry: NativeReceiptEntryMetadata,
+): Buffer {
+  if (entry.type !== 'file' || entry.size < 0 || entry.size > MAX_ARCHIVE_RAW_BYTES) {
+    throw new Error('Project archive entry is not a bounded regular file.');
+  }
+  const file = parent.openRead(entry.name);
+  try {
+    file.assertIdentity(entry);
+    parent.assertEntryIdentity(entry.name, file);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = file.read(64 * 1024);
+      if (chunk.length === 0) break;
+      total += chunk.length;
+      if (total > entry.size || total > MAX_ARCHIVE_RAW_BYTES) {
+        throw new Error('Project archive file grew beyond its collected size or safety limit.');
+      }
+      chunks.push(chunk);
+    }
+    file.assertUnchanged();
+    file.assertIdentity(entry);
+    parent.assertEntryIdentity(entry.name, file);
+    if (total !== entry.size) {
+      throw new Error('Project archive file size changed during descriptor-pinned read.');
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    file.close();
+  }
+}
+
 function collectProjectFiles(
-  projectRoot: string,
-  currentDir: string,
-  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }>,
-  state: { totalRawBytes: number }
+  currentDir: NativeReceiptDirectoryCapability,
+  prefix: string,
+  out: CollectedProjectArchiveFile[],
+  state: { totalRawBytes: number },
 ): void {
-  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-
+  const entries = currentDir.listEntries().sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-
-    const absPath = path.resolve(currentDir, entry.name);
-    if (!absPath.startsWith(projectRoot + path.sep)) {
-      continue;
+    // Names are single directory components returned by getdents; all subsequent
+    // opens remain relative to retained directory descriptors.
+    if (!entry.name || entry.name === '.' || entry.name === '..' || entry.name.includes('/')) {
+      throw new Error('Native archive enumerator returned an invalid directory entry name.');
     }
-
-    const lstat = fs.lstatSync(absPath);
-    if (lstat.isSymbolicLink()) continue;
-
-    if (lstat.isDirectory()) {
+    if (entry.type === 'symlink' || entry.type === 'other') continue;
+    const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.type === 'directory') {
       if (EXCLUDED_DIRS.has(entry.name)) continue;
-      collectProjectFiles(projectRoot, absPath, out, state);
+      const child = currentDir.openChild(entry.name);
+      try {
+        child.assertIdentity(entry);
+        collectProjectFiles(child, relativePath, out, state);
+        currentDir.assertChildIdentity(entry.name, child);
+      } finally {
+        child.close();
+      }
       continue;
     }
-
-    if (!lstat.isFile()) continue;
-    const relPath = path.relative(projectRoot, absPath).split(path.sep).join('/');
-    if (shouldExcludeFile(entry.name, relPath)) continue;
-
+    if (entry.type !== 'file' || shouldExcludeFile(entry.name, relativePath)) continue;
     if (out.length >= MAX_ARCHIVE_FILES) {
       throw new Error('Project archive exceeds maximum file count safety limit.');
     }
-    state.totalRawBytes += lstat.size;
-    if (state.totalRawBytes > MAX_ARCHIVE_RAW_BYTES) {
+    if (entry.size < 0 || state.totalRawBytes + entry.size > MAX_ARCHIVE_RAW_BYTES) {
       throw new Error('Project archive exceeds maximum total uncompressed size safety limit.');
     }
-
-    out.push({
-      relativePath: relPath,
-      absolutePath: absPath,
-      mtime: lstat.mtime,
-      size: lstat.size,
-      dev: lstat.dev,
-      ino: lstat.ino,
-      mtimeMs: lstat.mtimeMs,
-      ctimeMs: lstat.ctimeMs,
-    });
+    const raw = readPinnedArchiveFile(currentDir, entry);
+    state.totalRawBytes += raw.length;
+    out.push({ relativePath, mtime: new Date(entry.mtimeMs), size: raw.length, raw });
   }
 }
 
 export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
   const projectRoot = path.resolve(rootDir);
-  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }> = [];
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = addon.openTrusted(projectRoot);
+  const collected: CollectedProjectArchiveFile[] = [];
   const walkState = { totalRawBytes: 0 };
-
-  collectProjectFiles(projectRoot, projectRoot, collected, walkState);
+  try {
+    collectProjectFiles(root, '', collected, walkState);
+  } finally {
+    root.close();
+  }
   collected.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
   const localChunks: Buffer[] = [];
@@ -217,7 +254,7 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   let offset = 0;
 
   for (const item of collected) {
-    const raw = readRegularFileNoFollow(item.absolutePath, item);
+    const raw = item.raw;
     const nameBuf = Buffer.from(item.relativePath, 'utf8');
     const checksum = crc32(raw);
     const { dosTime, dosDate } = toDosDateTime(item.mtime);
