@@ -571,7 +571,7 @@ function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirector
   // Native unlink is name-based, not inode-pinned. Preserve every recovery point
   // until a pinned-unlink primitive is available; never risk deleting a swapped entry.
   if (nativeDirectory) return;
-  const manifests = listBackupManifests(backupDir, nativeDirectory);
+  const manifests = listBackupManifests(backupDir);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
 
@@ -579,28 +579,18 @@ function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirector
     try {
       const archivePath = path.join(backupDir, m.archive_filename);
       const manifestPath = path.join(backupDir, `${m.id}.manifest.json`);
-      if (nativeDirectory) {
-        if (nativeDirectory.list().includes(m.archive_filename)) nativeDirectory.unlink(m.archive_filename);
-        if (nativeDirectory.list().includes(`${m.id}.manifest.json`)) nativeDirectory.unlink(`${m.id}.manifest.json`);
-        nativeDirectory.sync();
-      } else {
-        if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
-        if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
-      }
+      if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
+      if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
     } catch {
       // Retention cleanup is best-effort
     }
   };
 
   if (manuals.length > MAX_MANUAL_BACKUPS) {
-    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) {
-      removeManifest(stale);
-    }
+    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) removeManifest(stale);
   }
   if (preOps.length > MAX_PREOP_BACKUPS) {
-    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) {
-      removeManifest(stale);
-    }
+    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) removeManifest(stale);
   }
 }
 
