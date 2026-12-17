@@ -2455,6 +2455,7 @@ test('isolated quarantine fails closed for indistinguishable duplicates and ambi
     /legacy_duplicate_identity_ambiguous/
   );
   const first = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [duplicate], '2026-12-09T00:00:00.000Z', ['stable-row-1']);
+  assert.throws(() => quarantineLegacyOfflineEntries(first, [duplicate]), /legacy_replay_ambiguous/);
   const replay = quarantineLegacyOfflineEntries(first, [duplicate], '2026-12-10T00:00:00.000Z', ['stable-row-1']);
   assert.equal(replay.quarantinedLegacy.length, 1, 'stable source-row identity makes restart replay idempotent');
 });
