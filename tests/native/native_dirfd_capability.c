@@ -201,7 +201,15 @@ int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode) {
   if (!valid_name(name)) return EINVAL;
   int fd, rc = dir_acquire(parent, &fd);
   if (rc) return rc;
-  if (mkdirat(fd, name, mode & 0700) != 0) {
+  struct stat parent_stat;
+  if (fstat(fd, &parent_stat) != 0) {
+    rc = errno;
+  } else if (!S_ISDIR(parent_stat.st_mode) ||
+             parent_stat.st_uid != geteuid() ||
+             (parent_stat.st_mode & 0077) != 0) {
+    /* Creation is allowed only inside the service-private namespace. */
+    rc = EPERM;
+  } else if (mkdirat(fd, name, mode & 0700) != 0) {
     rc = errno;
   } else {
     /*
