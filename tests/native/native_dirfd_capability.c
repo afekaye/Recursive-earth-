@@ -66,6 +66,30 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
   return fd;
 }
 
+static int valid_utf8(const unsigned char *s) {
+  while (*s) {
+    if (*s <= 0x7f) { s++; continue; }
+    if (*s >= 0xc2 && *s <= 0xdf) {
+      if ((s[1] & 0xc0) != 0x80) return 0;
+      s += 2; continue;
+    }
+    if (*s >= 0xe0 && *s <= 0xef) {
+      unsigned char b1 = s[1], b2 = s[2];
+      if (!b1 || !b2 || (b1 & 0xc0) != 0x80 || (b2 & 0xc0) != 0x80 ||
+          (*s == 0xe0 && b1 < 0xa0) || (*s == 0xed && b1 >= 0xa0)) return 0;
+      s += 3; continue;
+    }
+    if (*s >= 0xf0 && *s <= 0xf4) {
+      unsigned char b1 = s[1], b2 = s[2], b3 = s[3];
+      if (!b1 || !b2 || !b3 || (b1 & 0xc0) != 0x80 ||
+          (b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80 ||
+          (*s == 0xf0 && b1 < 0x90) || (*s == 0xf4 && b1 >= 0x90)) return 0;
+      s += 4; continue;
+    }
+    return 0;
+  }
+  return 1;
+}
 static int valid_name(const char *name) {
   if (!name || !name[0] || strnlen(name, NAME_MAX + 1) > NAME_MAX ||
       strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
@@ -260,9 +284,16 @@ int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count) {
   struct dirent *entry;
   while ((entry = readdir(stream)) != NULL) {
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { errno = 0; continue; }
+    if (!valid_utf8((const unsigned char *)entry->d_name)) { rc = EILSEQ; break; }
     struct stat metadata;
     if (fstatat(dirfd, entry->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
       rc = (errno == ENOENT) ? ESTALE : errno;
+      break;
+    }
+    if ((uint64_t)metadata.st_dev > 9007199254740991ULL ||
+        (uint64_t)metadata.st_ino > 9007199254740991ULL ||
+        metadata.st_size < 0 || (uint64_t)metadata.st_size > 9007199254740991ULL) {
+      rc = EOVERFLOW;
       break;
     }
     if (used == capacity) {
