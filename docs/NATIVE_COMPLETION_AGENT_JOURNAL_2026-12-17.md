@@ -68,3 +68,12 @@ The integration tests cover:
 - A child that inherits wrappers should treat them as invalid and exit or exec; the addon does not attempt to reinitialize inherited pthread state. The child must not use raw inherited descriptors outside the capability API.
 - `tests/native/native_dirfd_fork_guard_test.c` forks with a directory lock and file capability open, attempts child-side read/close/destroy/unlock operations, verifies all return `ECHILD`, and proves a separate capability remains excluded until the parent unlocks. Both application and native CI compile and run this test.
 - This does not establish safety for arbitrary external code that bypasses the API and directly manipulates process descriptors, nor does it substitute for supervisor process-tree containment.
+
+
+## Production Owner-verifier integration review
+
+- The current production authentication path in `server.ts` verifies the existing local HMAC or Supabase-backed session, reloads the current user, rejects revoked sessions, and requires the Owner role for Owner-only routes. It attaches a symbol-bound trusted Owner session context.
+- `server/receiptArchive/ownerSessionAdapter.ts` is an archive-scoped adapter. It revalidates current Owner role, session revocation, Supabase identity binding and a scoped session binding. It does not implement a fresh step-up challenge, one-use nonce issuance/consumption or a completion-task approval audit transaction.
+- The completion journal verifier is injected into `FileCompletionAgentJournal`; the implementation and integration tests are not imported or instantiated by the production `server.ts` request lifecycle. No production completion-task route or durable production completion-store binding was found in this reviewed tree.
+- Therefore the journal-local one-use ledger is not yet connected to real production Owner authority. Production acceptance requires a separately reviewed verifier that binds current Owner identity, session, task ID/type, payload digest, task revision, action, policy version, challenge expiry and unique challenge ID; challenge consumption and approval audit must share the authoritative durable transaction. Fail closed when identity/revocation/challenge storage is unavailable.
+- No production route, store, authentication or database code was changed in this PR. This review is a boundary finding and integration requirement, not a claim of production readiness.
