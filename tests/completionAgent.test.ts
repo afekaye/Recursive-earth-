@@ -90,3 +90,17 @@ test('failure releases the lease and does not erase the last checkpoint', () => 
   assert.equal(failed.lease, null);
   assert.equal(failed.checkpoint?.state_digest, digest);
 });
+
+
+test('task identifiers reject malformed UTF-16 and boundary controls without rewriting Unicode', () => {
+  assert.doesNotThrow(() => assertCompletionTaskInvariant({
+    ...base,
+    task_id: 'opaque-\u00e9',
+    idempotency_key: 'opaque-e\u0301',
+  }));
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, task_id: ' leading' }), /boundary whitespace/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, idempotency_key: 'trailing ' }), /boundary whitespace/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, task_id: 'bad\u0000id' }), /control characters/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, task_id: 'bad\ud800id' }), /unpaired UTF-16 surrogate/);
+  assert.throws(() => assertCompletionTaskInvariant({ ...base, idempotency_key: 'bad\udc00id' }), /unpaired UTF-16 surrogate/);
+});
