@@ -42,8 +42,10 @@ export function publishNativeStoreSnapshot(
     }
 
     file.sync();
-    file.assertUnchanged();
 
+    // assertUnchanged compares against the descriptor's opening stat and is
+    // intentionally invalid after these writes. Publication instead binds the
+    // rename to this still-open descriptor and verifies the destination inode.
     // Keep the descriptor open: native publication checks that the source
     // directory entry still identifies this exact inode before and after rename.
     directory.publishFileBetween(stageName, file, directory, name, false);
