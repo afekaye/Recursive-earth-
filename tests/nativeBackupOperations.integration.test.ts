@@ -343,3 +343,98 @@ test('native backup reads continue across the Node-API 16 MiB per-read ceiling w
     f.close();
   }
 });
+
+
+test('name-based unlink can delete a same-UID replacement after a separate identity check (negative capability proof)', () => {
+  const f = openFixture();
+  let pinned: ReturnType<typeof f.source.openRead> | undefined;
+  try {
+    publishNativeBackupFile(f.source, 'retention-candidate.bin', Buffer.from('original recovery point'));
+    pinned = f.source.openRead('retention-candidate.bin');
+    f.source.assertEntryIdentity('retention-candidate.bin', pinned);
+
+    // Model another process sharing the service UID and private directory.
+    // The identity check and unlink are separate operations, so the name can
+    // be rebound after the check and before unlinkat consumes it.
+    f.source.unlink('retention-candidate.bin');
+    publishNativeBackupFile(f.source, 'retention-candidate.bin', Buffer.from('same-UID replacement'));
+    f.source.unlink('retention-candidate.bin');
+
+    assert.equal(
+      f.source.list().includes('retention-candidate.bin'),
+      false,
+      'the name-based unlink removes the replacement, proving the check/unlink pair is not an inode-pinned deletion primitive',
+    );
+  } finally {
+    pinned?.close();
+    f.close();
+  }
+});
+
+test('native retention gate preserves recovery manifests beyond the configured manual-backup ceiling', async () => {
+  const f = openFixture();
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+  let storeHandles: {
+    nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+    nativeBackupDirectory: NativeReceiptDirectoryCapability | null;
+    nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null;
+  } | undefined;
+  process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(f.rootPath, 'retention-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(f.rootPath, 'retention-backups');
+  try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(f.rootPath, 'retention-store.json'),
+      backupRoot: path.join(f.rootPath, 'retention-backups'),
+    });
+    storeHandles = store as unknown as typeof storeHandles;
+    const state = (store as unknown as { state: unknown }).state;
+    const backupDir = path.join(f.rootPath, 'source');
+
+    const priorManifestNames: string[] = [];
+    for (let i = 0; i < 51; i++) {
+      const id = `retained_manual_${String(i).padStart(3, '0')}`;
+      const name = `${id}.manifest.json`;
+      priorManifestNames.push(name);
+      publishNativeBackupFile(
+        f.source,
+        name,
+        Buffer.from(JSON.stringify({
+          id,
+          trigger: 'manual_owner',
+          archive_filename: `${id}.json.gz`,
+          created_at: new Date(0 + i).toISOString(),
+        })),
+      );
+    }
+
+    createBackupBundle({
+      state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir,
+      reason: 'native retention deletion gate regression',
+      nativeDirectory: f.source,
+    });
+
+    const remaining = new Set(f.source.list());
+    for (const name of priorManifestNames) {
+      assert.equal(remaining.has(name), true, `native retention must preserve ${name}`);
+    }
+    assert.equal(listBackupManifests(backupDir, f.source).length, 52);
+  } finally {
+    storeHandles?.nativeQuarantineDirectory?.close();
+    storeHandles?.nativeBackupDirectory?.close();
+    storeHandles?.nativeStoreDirectory?.close();
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    f.close();
+  }
+});
