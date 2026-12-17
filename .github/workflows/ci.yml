@@ -48,7 +48,7 @@ jobs:
       - run: bun run build
   browser-offline-recovery:
     name: Real Chromium offline restart and crash-window tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
