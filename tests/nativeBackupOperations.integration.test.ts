@@ -453,15 +453,22 @@ test('native backup creation and verification never fall back to pathname manife
   const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
   const forbiddenPathRoot = path.join(f.rootPath, 'must-not-be-created-by-native-backup');
   const backupDir = path.join(forbiddenPathRoot, 'backups');
+  const configuredNativeBackupRoot = path.join(f.rootPath, 'configured-native-backups');
+  let storeHandles: {
+    nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+    nativeBackupDirectory: NativeReceiptDirectoryCapability | null;
+    nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null;
+  } | undefined;
   process.env.NODE_ENV = 'production';
   process.env.RECURSIVE_EARTH_DATA_FILE = path.join(f.rootPath, 'singleton-native-manifest-state.json');
-  process.env.RECURSIVE_EARTH_BACKUP_ROOT = backupDir;
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = configuredNativeBackupRoot;
   try {
     const { RecursiveEarthStore } = await import('../server/store.ts');
     const store = new RecursiveEarthStore({
       dataFile: path.join(f.rootPath, 'store-native-manifest-state.json'),
-      backupRoot: backupDir,
+      backupRoot: configuredNativeBackupRoot,
     });
+    storeHandles = store as unknown as typeof storeHandles;
     const state = (store as unknown as { state: unknown }).state;
     const manifest = createBackupBundle({
       state,
@@ -487,6 +494,9 @@ test('native backup creation and verification never fall back to pathname manife
     assert.equal(typeof persistedManifest.last_verified_at, 'string');
     assert.equal(persistedManifest.last_verification?.valid_and_recoverable, true);
   } finally {
+    storeHandles?.nativeQuarantineDirectory?.close();
+    storeHandles?.nativeBackupDirectory?.close();
+    storeHandles?.nativeStoreDirectory?.close();
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
