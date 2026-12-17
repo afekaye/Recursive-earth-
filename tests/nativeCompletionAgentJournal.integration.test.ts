@@ -122,29 +122,27 @@ test('native journal remains anchored to its retained directory after pathname p
   }
 });
 
-test('native persistent flock blocks a competing journal adapter without unlinking the lock inode', async () => {
+test('native directory-inode flock blocks competing journal adapters and releases on close', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-journal-lock-'));
   const firstDirectory = addon.openTrusted(root);
   const secondDirectory = addon.openTrusted(root);
   try {
-    const firstLock = firstDirectory.openLock('completion.journal.json.lock');
-    try {
-      const journal = new FileCompletionAgentJournal(
-        path.join(root, 'completion.journal.json'), fs, verifier, secondDirectory
-      );
-      await assert.rejects(
-        journal.createIfAbsent(base, event(base, 'created', 'native-lock-contention')),
-        (error: unknown) => error instanceof Error && 'code' in error &&
-          ((error as CompletionJournalError).code === 'BUSY' || (error as NodeJS.ErrnoException).code === 'EBUSY')
-      );
-    } finally {
-      firstLock.close();
-    }
+    firstDirectory.lockExclusive();
+    assert.throws(() => firstDirectory.lockExclusive(), { code: 'EBUSY' });
     const journal = new FileCompletionAgentJournal(
       path.join(root, 'completion.journal.json'), fs, verifier, secondDirectory
     );
+    await assert.rejects(
+      journal.createIfAbsent(base, event(base, 'created', 'native-lock-contention')),
+      (error: unknown) => error instanceof Error && 'code' in error &&
+        ((error as CompletionJournalError).code === 'BUSY' || (error as NodeJS.ErrnoException).code === 'EBUSY')
+    );
+    firstDirectory.unlock();
+
     assert.equal(await journal.createIfAbsent(base, event(base, 'created', 'native-lock-retry')), 'created');
-    assert.equal(fs.statSync(path.join(root, 'completion.journal.json.lock')).isFile(), true);
+    assert.equal(fs.existsSync(path.join(root, 'completion.journal.json.lock')), false);
+    secondDirectory.lockExclusive();
+    secondDirectory.unlock();
   } finally {
     firstDirectory.close();
     secondDirectory.close();
