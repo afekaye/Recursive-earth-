@@ -87,7 +87,7 @@ test('native completion journal pins one private directory for lock, snapshot, p
     try {
       const reopened = new FileCompletionAgentJournal(journalPath, fs, verifier, reopenedDirectory);
       assert.equal((await reopened.getTask(base.task_id))?.status, 'succeeded');
-      assert.equal(fs.statSync(path.join(root, 'completion.journal.json.lock')).isFile(), true);
+      assert.equal(fs.existsSync(path.join(root, 'completion.journal.json.lock')), false);
       assert.deepEqual(fs.readdirSync(root).filter(name => name.includes('.tmp.')), []);
     } finally {
       reopenedDirectory.close();
@@ -115,7 +115,7 @@ test('native journal remains anchored to its retained directory after pathname p
     await journal.createIfAbsent(base, event(base, 'created', 'native-parent-replaced-created'));
     assert.equal(fs.existsSync(path.join(movedPath, 'completion.journal.json')), true);
     assert.equal(fs.existsSync(path.join(attackerPath, 'completion.journal.json')), false);
-    assert.equal(fs.existsSync(path.join(movedPath, 'completion.journal.json.lock')), true);
+    assert.equal(fs.existsSync(path.join(movedPath, 'completion.journal.json.lock')), false);
   } finally {
     directory.close();
     fs.rmSync(parent, { recursive: true, force: true });
