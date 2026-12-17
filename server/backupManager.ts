@@ -47,19 +47,51 @@ export function hashFileSha256Sync(filePath: string): string {
   }
 }
 
+export interface AtomicWriteFileResult {
+  published: true;
+  directorySync: 'confirmed';
+  directoryCloseDiagnostic?: {
+    name: string;
+    message: string;
+    code?: string;
+  };
+}
+
 export class AtomicWriteCommitUncertainError extends Error {
   readonly code = 'COMMIT_UNCERTAIN';
+  readonly phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported';
+  readonly cleanupError?: unknown;
 
-  constructor(targetPath: string, cause: unknown) {
+  constructor(
+    targetPath: string,
+    cause: unknown,
+    phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported',
+    cleanupError?: unknown
+  ) {
     super(
-      `Atomic file rename published ${targetPath}, but directory durability could not be confirmed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `Atomic file rename published ${targetPath}, but directory durability could not be confirmed during ${phase}: ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause }
     );
     this.name = 'AtomicWriteCommitUncertainError';
+    this.phase = phase;
+    this.cleanupError = cleanupError;
   }
 }
 
-export function atomicWriteFile(targetPath: string, content: string | Buffer): void {
+function atomicWriteErrorDiagnostic(error: unknown): {
+  name: string;
+  message: string;
+  code?: string;
+} {
+  const value = error as NodeJS.ErrnoException;
+  return {
+    name: error instanceof Error ? error.name : 'UnknownError',
+    message: error instanceof Error ? error.message : String(error),
+    ...(typeof value?.code === 'string' ? { code: value.code } : {}),
+  };
+}
+
+export function atomicWriteFile(targetPath: string, content: string | Buffer): AtomicWriteFileResult {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(targetPath);
@@ -103,47 +135,58 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
     throw err;
   }
 
-  // Rename is the publication point. A failed directory fsync after this point
-  // is not an ordinary pre-commit failure: callers must reconcile the target
-  // before deciding whether to retry or roll back.
-  let dirFd: number | null = null;
-  let directorySyncCompleted = false;
-  let directorySyncUnsupported = false;
-  let directorySyncError: unknown = null;
+  // Rename is the publication point. Directory-open and directory-fsync
+  // failures are separate phases: an EISDIR from open is never treated as an
+  // unsupported fsync result. Every unconfirmed post-rename barrier is typed
+  // as commit uncertainty so callers must reconcile before retrying.
+  let dirFd: number;
   try {
     dirFd = fs.openSync(dir, 'r');
-    fs.fsyncSync(dirFd);
-    directorySyncCompleted = true;
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    const unsupportedDirectorySyncCodes = new Set([
-      'EINVAL',
-      'ENOTSUP',
-      'EOPNOTSUPP',
-      'EISDIR',
-    ]);
-    if (unsupportedDirectorySyncCodes.has(code || '')) {
-      directorySyncUnsupported = true;
-    } else {
-      directorySyncError = err;
-    }
-  } finally {
-    if (dirFd !== null) {
-      try {
-        fs.closeSync(dirFd);
-      } catch (err) {
-        // Once fsync succeeded, a close error cannot undo the completed
-        // durability barrier. Before that point, retain it as an uncertainty.
-        if (!directorySyncCompleted && !directorySyncUnsupported) {
-          directorySyncError ??= err;
-        }
-      }
-    }
+    throw new AtomicWriteCommitUncertainError(targetPath, err, 'directory-open');
   }
 
-  if (directorySyncError) {
-    throw new AtomicWriteCommitUncertainError(targetPath, directorySyncError);
+  let syncError: unknown;
+  let unsupportedSync = false;
+  try {
+    fs.fsyncSync(dirFd);
+  } catch (err) {
+    syncError = err;
+    const code = (err as NodeJS.ErrnoException)?.code;
+    const unsupportedDirectorySyncCodes = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EISDIR']);
+    unsupportedSync = unsupportedDirectorySyncCodes.has(code || '');
   }
+
+  if (syncError) {
+    let closeError: unknown;
+    try {
+      fs.closeSync(dirFd);
+    } catch (err) {
+      closeError = err;
+    }
+    throw new AtomicWriteCommitUncertainError(
+      targetPath,
+      syncError,
+      unsupportedSync ? 'directory-fsync-unsupported' : 'directory-fsync',
+      closeError
+    );
+  }
+
+  let directoryCloseDiagnostic: AtomicWriteFileResult['directoryCloseDiagnostic'];
+  try {
+    fs.closeSync(dirFd);
+  } catch (err) {
+    // The directory fsync barrier completed. Preserve close failure as a
+    // structured diagnostic without misreporting the published write as
+    // durability-uncertain or prompting a blind retry.
+    directoryCloseDiagnostic = atomicWriteErrorDiagnostic(err);
+  }
+
+  return {
+    published: true,
+    directorySync: 'confirmed',
+    ...(directoryCloseDiagnostic ? { directoryCloseDiagnostic } : {}),
+  };
 }
 
 export function computeStateRecordCounts(state: unknown): BackupRecordCounts {
