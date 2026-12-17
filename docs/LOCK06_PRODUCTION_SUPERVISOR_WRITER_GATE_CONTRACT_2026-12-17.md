@@ -707,3 +707,77 @@ A follow-on scan of exact `server/store.ts` at the current review base found add
 **Classification update:** the above return aliases affect canonical records. They are not caches or derived indexes. `getActiveActorIsolation` adds a read-triggered canonical write to the previously identified lazy-initializer set. No remote or filesystem side effect was identified in the direct-return getters themselves; the isolation expiry path calls local persistence and its rollback/retention helpers.
 
 **G0 limitation:** this appendix does not establish that every route mutates or exposes these values. Route-by-route consumer joins, nested alias escape through helper return values, and imported module effects remain to be completed.
+
+### A.23 Route-consumer joins, DTO contract, and side-effect surface
+
+This appendix joins the A.22 candidates to exact `server.ts` callsites at source blob `83908316007741c4a65bb362af9b3b69ad784efd` and store source blob `ededb958088820f6deb29f840bba774e6b6aa446`. It is a static source join; runtime serialization and caller mutation behavior still require tests.
+
+#### A.23.1 Confirmed route and middleware consumers
+
+| Store method / effect | Direct consumer(s) observed | Exposure or consequence |
+|---|---|---|
+| `getActiveActorIsolation` (read-triggered expiry write + entry alias) | `requireAuth` at server.ts:177, 204, 234; project archive handler at 1949 | Runs inside authentication middleware and a route guard. Expiry can cause a persistence write during request admission; active isolation object is read for response fields. |
+| `getPolicies` (canonical object) | Login responses 542/570/625; `/api/auth/me` 673; ecosystem overview 686; Owner governance 1585; hardware adapter/quantum/reverse-engineering paths 1217, 1337, 1376; AFEKAYE 2082 | Multiple response bodies and policy decisions consume the canonical object. JSON serialization alone does not mutate it, but returning it from store to other service code leaves a mutable alias before serialization. |
+| `listSectorsForUser` | Ecosystem overview 687; Owner governance 1586 | Owner gets canonical array; non-Owner gets filtered array with shared sector records. |
+| `listDescendantsForUser` | Ecosystem overview 688; descendant visibility check 868 | Owner gets canonical array; non-Owner path sanitizes records into new projections. |
+| `getDescendantById` | Export/analyze paths 1460; Owner self-test paths 2220–2221 | Returns canonical descendant record; one consumer sanitizes for probe, other path requires explicit review of all use sites. |
+| `listReverseEngineeringCases` | Ecosystem overview 691 | Owner gets canonical array; permitted non-Owner gets filtered array with shared records. |
+| `listQuantumExperiments` | Ecosystem overview 689 | Owner gets canonical array; non-Owner gets filtered array with shared records. |
+| `getHardwareProfiles` | Ecosystem overview 690; policy update response 1673 | Returns canonical array. |
+| `listAfekayeSessions` | Owner-only sessions route 2071 | Owner-only route returns canonical array. |
+| `listHydrationConflicts` | Owner-only sync-conflicts route 1928 | Owner-only route returns canonical array. |
+| `listOwnerPasskeys` | Owner-only ecosystem overview 716; Owner-only passkeys route 3225 | Both consumers receive canonical array. |
+| Seven lazy getters from A.20/A.21 | Overview 683–717; dedicated RECOIN/UCRE/Atomic/sponsorship routes 2473, 2876, 3102, 2799; anti-re middleware/status routes 445, 907, 1435 | These callsites include aggregate overview reads and middleware. A.20/A.20.1 authorization-order concerns remain; route joins do not close them. |
+
+#### A.23.2 Detached DTO contract and acceptance tests
+
+The store boundary should expose typed, detached DTOs rather than canonical mutable state references. The acceptance contract is:
+
+1. Each public read/projection returns a detached object graph. Copying only the outer array is insufficient; nested records, arrays, maps, and nested configuration objects must also be detached or recursively immutable.
+2. DTOs contain only fields authorized for the requesting actor. Redaction and filtering occur before projection, and no canonical object is passed through a DTO by reference.
+3. A test recursively walks the DTO graph, mutates every reachable writable object/array, and verifies canonical in-memory state, durable file digest, state generation, audit history, and derived seals remain unchanged.
+4. A retained DTO is mutated after the request, after a later successful write, and after a second independent store instance is created; none of these mutations may affect canonical state or the other instance.
+5. JSON serialization of a response is tested separately from the store DTO boundary. Serialization does not itself prove that the store returned a safe detached graph.
+6. Expiry behavior is separated: authorization reads use a pure time-derived decision or an explicit committed expiry transition. An expired read may not silently perform a persistence operation inside middleware; failed persistence must preserve the restriction.
+7. Explicit initialization is a named Owner-authorized/appropriately authorized command, with a single durable commit, generation increment, audit receipt and idempotency behavior. GET and middleware paths must leave canonical digest/generation unchanged when optional records are absent.
+8. A denied actor's aggregate overview must not initialize RECOIN policy/ledger, Atomic Earth records, or other canonical defaults before authorization is established.
+9. All DTO tests run against at least two independent store instances and include failure injection before/after persistence, audit archival and derived-index rebuild.
+
+These are proposed acceptance tests and contracts, not tests claimed as implemented or passing.
+
+#### A.23.3 Filesystem and archive side-effect map
+
+Exact `server/backupManager.ts` blob `b420d720f13b20aa68db49a12640de5738d00770` imports Node `fs` directly and contains synchronous filesystem operations. Representative source locations:
+
+- Atomic temp-file creation/write/fsync/close/rename and parent-directory fsync: lines 52–108.
+- Quarantine listing, reads, moves and removals: 229–271.
+- Backup archive/manifest publication and enumeration: 299–403.
+- Manifest/archive reads, stat, decompression and verification staging: 459–613.
+- Recovery/last-good reads: 696–741.
+- Expired staging enumeration, lstat and recursive removal: 801–835.
+- Encrypted import staging creation and cleanup: 1301–1383.
+- Audit archive index/chunk reads and archive-directory creation: 1541–1643.
+- Audit archive cleanup/verification paths: 1749–1758.
+- Displaced checkpoint archive creation and read-back verification: 1787–1817.
+
+The above demonstrates that backup manager effects span primary/temporary files, backup bundles and manifests, quarantine, verification temp directories, restore staging, audit archive index/chunks, and displaced checkpoint archives. The listed line ranges are a surface map, not a complete proof of every write branch or durability ordering. A unified transaction coordinator must classify each path as read, publish, replace, delete, cleanup, quarantine, or recovery, and record durable receipts for independently published artifacts.
+
+#### A.23.4 Remote side-effect map
+
+Exact store source contains many fire-and-forget Supabase sync calls after local operations, including:
+- identity/profile and policy/sector/descendant updates (e.g. lines 2844–2845, 3303–3304, 3367, 3761, 3832);
+- reverse-engineering, quantum and AFEKAYE records (3974, 3992, 4011);
+- audit log sync across multiple domain operations (e.g. 4258, 4862, 4981, 5173, 5618, 5807, 6923, 7190, 9232);
+- full hydration sequence with awaited profile/policy/sector/descendant/domain/audit syncs (5522–5542);
+- offline replay descendant sync after local reconciliation (8565).
+
+Fire-and-forget calls are not part of the local filesystem transaction and their completion/failure is not synchronously acknowledged by the caller. Awaited hydration calls are still remote side effects and are not atomically committed with local state. The architecture therefore needs a durable outbox/receipt contract: persist intent with local commit, deliver idempotently, persist acknowledgement/failure and retry state, and reconcile remote divergence without treating a network success as proof of local durability or vice versa. No Supabase schema, remote data, or cloud setting was changed or inspected in this appendix.
+
+#### A.23.5 Outstanding proof
+
+- Trace each route's complete caller body, middleware ordering, nested store calls and response DTO fields.
+- Prove all direct and indirect consumers cannot mutate retained canonical references.
+- Inventory imported helpers and all backup-manager mutation branches, including rollback and cleanup.
+- Define one transaction envelope for primary state, last-good, backup manifests/bundles, audit archives, quarantine, restore staging, displaced archives and durable outbox.
+- Add failure injection at every publication/rename/fsync/cleanup/remote-ack boundary.
+- Obtain Owner-approved deployment evidence before deciding process multiplicity, shared storage, filesystem semantics, service identity, cgroup containment, and actual descriptor inheritance.
