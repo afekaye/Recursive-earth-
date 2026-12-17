@@ -37,6 +37,70 @@ export interface OfflineReconciliationResponse {
 }
 
 /**
+ * Validate the cached ecosystem envelope before any of its state is restored.
+ * The user ID is checked against the authenticated session; malformed required
+ * collections or malformed optional collection groups fail closed.
+ */
+export function validateCachedEcosystemSnapshot(value: unknown, expectedUserId: string): boolean {
+  if (typeof expectedUserId !== 'string' || !expectedUserId.trim()) return false;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const snapshot = value as Record<string, unknown>;
+  const isRecord = (candidate: unknown): candidate is Record<string, unknown> =>
+    candidate !== null && typeof candidate === 'object' && !Array.isArray(candidate);
+  const requiredArrays = [
+    'sectors', 'descendants', 'quantum_experiments', 'hardware_profiles',
+    'reverse_engineering_cases', 'audit_logs',
+  ];
+  if (!isRecord(snapshot.user) || snapshot.user.id !== expectedUserId) return false;
+  if (!isRecord(snapshot.policies)) return false;
+  if (requiredArrays.some((key) => !Array.isArray(snapshot[key]))) return false;
+
+  const optionalArrays = [
+    'connection_channels', 'sandbox_simulations', 'balance_reports',
+    'ecosystem_checkpoints', 'will_sessions', 'game_modules', 'game_sessions',
+    'os_profiles', 'social_communities', 'social_messages', 'sponsorship_records',
+    'negative_challenges',
+  ];
+  if (optionalArrays.some((key) => snapshot[key] !== undefined && !Array.isArray(snapshot[key]))) return false;
+  const optionalObjects = [
+    'desktop_preferences', 'telemetry', 'ecosystem_configs', 'launch_governance',
+  ];
+  if (optionalObjects.some((key) => snapshot[key] !== undefined && !isRecord(snapshot[key]))) return false;
+  if (snapshot.desktop_preferences !== undefined) {
+    const preferences = snapshot.desktop_preferences as Record<string, unknown>;
+    const stringArrays = ['pinned_app_ids', 'desktop_shortcut_ids', 'recent_app_ids', 'favorite_app_ids'];
+    if (stringArrays.some((key) => !Array.isArray(preferences[key]) ||
+        (preferences[key] as unknown[]).some((item) => typeof item !== 'string'))) return false;
+    if (typeof preferences.theme !== 'string' || !preferences.theme.trim() ||
+        typeof preferences.compact_dock !== 'boolean' ||
+        typeof preferences.show_desktop_clock_widget !== 'boolean' ||
+        typeof preferences.updated_at !== 'string' || !preferences.updated_at.trim()) return false;
+  }
+  if (snapshot.sync_revision !== undefined &&
+      (!Number.isSafeInteger(snapshot.sync_revision) || (snapshot.sync_revision as number) < 0)) return false;
+
+  if (snapshot.recoin_state !== undefined) {
+    const state = snapshot.recoin_state;
+    if (!isRecord(state) || !isRecord(state.policy) || !Array.isArray(state.ledger) || !isRecord(state.balances)) return false;
+  }
+  if (snapshot.economy_overview !== undefined) {
+    const economy = snapshot.economy_overview;
+    if (!isRecord(economy) || !isRecord(economy.recoin_state) ||
+        !isRecord(economy.recoin_state.policy) || !Array.isArray(economy.recoin_state.ledger) ||
+        !isRecord(economy.recoin_state.balances) || !Array.isArray(economy.wallets) ||
+        !Array.isArray(economy.love_contributions) || !Array.isArray(economy.value_registry) ||
+        !Array.isArray(economy.ulvees_exchanges) || !isRecord(economy.intelligence)) return false;
+  }
+  if (snapshot.atomic_overview !== undefined) {
+    const atomic = snapshot.atomic_overview;
+    if (!isRecord(atomic) || !Array.isArray(atomic.projects) ||
+        !Array.isArray(atomic.digital_twins) || !Array.isArray(atomic.reinvestments) ||
+        typeof atomic.capability_notice !== 'string') return false;
+  }
+  return true;
+}
+
+/**
  * Validate the complete server response before the caller acknowledges or deletes
  * any local queue item. A partial, duplicate, unknown-ID or malformed response must
  * leave the submitted queue intact for a safe retry.

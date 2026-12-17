@@ -7,6 +7,7 @@ import {
   partitionOfflineMutationsForActor,
   sortOfflineMutations,
   validateOfflineReconciliationResponse,
+  validateCachedEcosystemSnapshot,
 } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
@@ -166,4 +167,81 @@ test('offline queue partition fails closed for malformed records owned by the ac
     null,
   );
   assert.equal(partitionOfflineMutationsForActor([], ''), null);
+});
+
+test('cached ecosystem snapshots require matching account identity and core collections', () => {
+  const valid = {
+    user: { id: 'owner-a' },
+    policies: {},
+    sectors: [],
+    descendants: [],
+    quantum_experiments: [],
+    hardware_profiles: [],
+    reverse_engineering_cases: [],
+    audit_logs: [],
+    desktop_preferences: {
+      theme: 'sovereign-obsidian',
+      pinned_app_ids: ['app:overview'],
+      desktop_shortcut_ids: [],
+      recent_app_ids: [],
+      favorite_app_ids: [],
+      compact_dock: false,
+      show_desktop_clock_widget: true,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    },
+    ecosystem_checkpoints: [],
+    sync_revision: 4,
+  };
+  assert.equal(validateCachedEcosystemSnapshot(valid, 'owner-a'), true);
+  assert.equal(validateCachedEcosystemSnapshot(valid, 'owner-b'), false);
+  assert.equal(validateCachedEcosystemSnapshot({ ...valid, sectors: null }, 'owner-a'), false);
+  assert.equal(validateCachedEcosystemSnapshot({ ...valid, ecosystem_checkpoints: {} }, 'owner-a'), false);
+  assert.equal(validateCachedEcosystemSnapshot({ ...valid, sync_revision: -1 }, 'owner-a'), false);
+  assert.equal(validateCachedEcosystemSnapshot({ ...valid, economy_overview: { wallets: [] } }, 'owner-a'), false);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...valid,
+    desktop_preferences: {
+      theme: 'sovereign-obsidian',
+      pinned_app_ids: ['app:overview'],
+      desktop_shortcut_ids: [],
+      recent_app_ids: [],
+      favorite_app_ids: [],
+      compact_dock: false,
+      show_desktop_clock_widget: true,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    },
+  }, 'owner-a'), true);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...valid,
+    desktop_preferences: { theme: 'sovereign-obsidian', pinned_app_ids: 'not-an-array' },
+  }, 'owner-a'), false);
+});
+
+test('cached ecosystem snapshots reject malformed nested economy and atomic recovery groups', () => {
+  const base = {
+    user: { id: 'owner-a' },
+    policies: {},
+    sectors: [],
+    descendants: [],
+    quantum_experiments: [],
+    hardware_profiles: [],
+    reverse_engineering_cases: [],
+    audit_logs: [],
+  };
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...base,
+    economy_overview: {
+      recoin_state: { policy: {}, ledger: [], balances: {} },
+      wallets: [], love_contributions: [], value_registry: [], ulvees_exchanges: [],
+      intelligence: {},
+    },
+  }, 'owner-a'), true);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...base,
+    atomic_overview: { projects: [], digital_twins: [], reinvestments: [], capability_notice: 'ready' },
+  }, 'owner-a'), true);
+  assert.equal(validateCachedEcosystemSnapshot({
+    ...base,
+    atomic_overview: { projects: {}, digital_twins: [], reinvestments: [], capability_notice: 'ready' },
+  }, 'owner-a'), false);
 });
