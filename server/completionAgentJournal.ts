@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './receiptArchive/nativeCapability.ts';
 import {
   assertCompletionTaskInvariant,
   type CompletionAgentStore,
@@ -315,12 +316,33 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   private readonly lockPath: string;
   private readonly io: typeof fs;
   private readonly verifyOwnerApproval?: CompletionOwnerApprovalVerifier;
+  private readonly nativeDirectory?: NativeReceiptDirectoryCapability;
+  private readonly journalName: string;
+  private readonly lockName: string;
+  private nativeLock: NativeReceiptFileCapability | null = null;
 
-  constructor(journalPath: string, io: typeof fs = fs, verifyOwnerApproval?: CompletionOwnerApprovalVerifier) {
+  constructor(
+    journalPath: string,
+    io: typeof fs = fs,
+    verifyOwnerApproval?: CompletionOwnerApprovalVerifier,
+    nativeDirectory?: NativeReceiptDirectoryCapability,
+  ) {
     this.io = io;
     this.verifyOwnerApproval = verifyOwnerApproval;
     this.journalPath = path.resolve(journalPath);
     this.lockPath = `${this.journalPath}.lock`;
+    this.journalName = path.basename(this.journalPath);
+    this.lockName = `${this.journalName}.lock`;
+    this.nativeDirectory = nativeDirectory;
+    if (nativeDirectory) {
+      if (!this.journalName || this.journalName === '.' || this.journalName === '..' ||
+          this.journalName.includes('/') || this.journalName.length > 255) {
+        throw new CompletionJournalError('Native journal name must be a bounded single path component', 'INVALID');
+      }
+      try { nativeDirectory.assertPrivate(); } catch {
+        throw new CompletionJournalError('Native journal directory must be service-private and descriptor-pinned', 'INVALID');
+      }
+    }
   }
 
   /**
@@ -331,6 +353,10 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
    * lock may require Owner-reviewed recovery. Results are advisory only.
    */
   inspectOrphanTempFiles(options: OrphanTempInspectionOptions = {}): OrphanTempCandidate[] {
+    // Persistent native lock inodes are never unlinked. This adapter suppresses
+    // automatic orphan discovery in native mode until a separate Owner-reviewed
+    // inventory protocol can distinguish an idle persistent lock safely.
+    if (this.nativeDirectory) return [];
     const minimumAgeMs = options.minimumAgeMs ?? 24 * 60 * 60 * 1000;
     const maximumCandidates = options.maximumCandidates ?? 100;
     if (!Number.isSafeInteger(minimumAgeMs) || minimumAgeMs < 60 * 60 * 1000 ||
@@ -393,6 +419,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private read(): JournalEnvelope {
+    if (this.nativeDirectory) return this.readNative();
     let raw: string;
     let fd: number | null = null;
     try {
@@ -438,6 +465,17 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private acquireLock(): string {
+    if (this.nativeDirectory) {
+      const lock = this.nativeDirectory.openLock(this.lockName);
+      try {
+        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
+      } catch (error) {
+        lock.close();
+        throw error;
+      }
+      this.nativeLock = lock;
+      return 'native-persistent-flock';
+    }
     this.io.mkdirSync(path.dirname(this.journalPath), { recursive: true });
     const token = crypto.randomBytes(32).toString('hex');
     let fd: number;
@@ -472,6 +510,21 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private releaseLock(token: string): void {
+    if (this.nativeDirectory) {
+      const lock = this.nativeLock;
+      if (!lock) throw new CompletionJournalError('Native journal lock handle is missing', 'LOCK_RELEASE_FAILED');
+      try {
+        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
+        lock.close();
+        this.nativeLock = null;
+        return;
+      } catch (error) {
+        throw new CompletionJournalError(
+          `Unable to safely release persistent native journal lock: ${error instanceof Error ? error.message : 'unknown error'}`,
+          'LOCK_RELEASE_FAILED'
+        );
+      }
+    }
     try {
       const record = JSON.parse(this.io.readFileSync(this.lockPath, 'utf8')) as { token?: string };
       if (record.token !== token) {
@@ -488,6 +541,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private write(next: JournalEnvelope): void {
+    if (this.nativeDirectory) return this.writeNative(next);
     // Persist the exact canonical representation used for the snapshot digest.
     const serialized = canonical(next);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_JOURNAL_BYTES) {
