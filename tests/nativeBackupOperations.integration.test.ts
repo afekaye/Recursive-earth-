@@ -438,3 +438,55 @@ test('native retention gate preserves recovery manifests beyond the configured m
     f.close();
   }
 });
+
+
+test('native backup creation and verification never fall back to pathname manifest publication', async () => {
+  const f = openFixture();
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+  const forbiddenPathRoot = path.join(f.rootPath, 'must-not-be-created-by-native-backup');
+  const backupDir = path.join(forbiddenPathRoot, 'backups');
+  process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(f.rootPath, 'singleton-native-manifest-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = backupDir;
+  try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(f.rootPath, 'store-native-manifest-state.json'),
+      backupRoot: backupDir,
+    });
+    const state = (store as unknown as { state: unknown }).state;
+    const manifest = createBackupBundle({
+      state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir,
+      reason: 'native manifest publication must remain descriptor-relative',
+      nativeDirectory: f.source,
+    });
+
+    assert.equal(verifyBackupRestorability(manifest.id, backupDir, f.source).valid_and_recoverable, true);
+    assert.equal(f.source.list().includes(`${manifest.id}.manifest.json`), true);
+    assert.equal(f.source.list().includes(manifest.archive_filename), true);
+    assert.equal(
+      fs.existsSync(forbiddenPathRoot),
+      false,
+      'native create, verification metadata update, and post-publication verification must not create or write the pathname backup root',
+    );
+
+    const persistedManifest = JSON.parse(
+      readNativeBackupFile(f.source, `${manifest.id}.manifest.json`, 1024 * 1024).toString('utf-8'),
+    ) as { last_verified_at?: string | null; last_verification?: { valid_and_recoverable?: boolean } };
+    assert.equal(typeof persistedManifest.last_verified_at, 'string');
+    assert.equal(persistedManifest.last_verification?.valid_and_recoverable, true);
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    f.close();
+  }
+});
