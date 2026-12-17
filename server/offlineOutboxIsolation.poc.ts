@@ -158,10 +158,16 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
       ['id', 'ownerUserId', 'transactionId', 'operation', 'endpoint', 'method', 'payload', 'payloadHash', 'idempotencyKeyHash', 'status', 'createdAt'],
       ['financialIntent', 'serverReceiptId'])) invalid();
     const value = item as Record<string, unknown>;
-    if (nonEmptyString(value.id) && entryIds.has(value.id)) invalid();
-    if (nonEmptyString(value.id)) entryIds.add(value.id);
-    if (nonEmptyString(value.idempotencyKeyHash) && idempotencyKeys.has(value.idempotencyKeyHash)) invalid();
-    if (nonEmptyString(value.idempotencyKeyHash)) idempotencyKeys.add(value.idempotencyKeyHash);
+    const entryIdValue = value.id;
+    if (typeof entryIdValue === 'string' && entryIdValue.trim()) {
+      if (entryIds.has(entryIdValue)) invalid();
+      entryIds.add(entryIdValue);
+    }
+    const idempotencyHashValue = value.idempotencyKeyHash;
+    if (typeof idempotencyHashValue === 'string' && idempotencyHashValue.trim()) {
+      if (idempotencyKeys.has(idempotencyHashValue)) invalid();
+      idempotencyKeys.add(idempotencyHashValue);
+    }
     if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId')) {
       const receiptId = value.serverReceiptId;
       if (!nonEmptyString(receiptId) || receiptIds.has(receiptId)) invalid();
@@ -209,8 +215,11 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
     const value = item as Record<string, unknown>;
     if (nonEmptyString(value.id) && quarantineIds.has(value.id)) invalid();
     if (nonEmptyString(value.id)) quarantineIds.add(value.id);
-    if (hash(value.identityHash) && quarantineIdentityHashes.has(value.identityHash)) invalid();
-    if (hash(value.identityHash)) quarantineIdentityHashes.add(value.identityHash);
+    const identityHashValue = value.identityHash;
+    if (typeof identityHashValue === 'string' && /^[a-f0-9]{64}$/.test(identityHashValue)) {
+      if (quarantineIdentityHashes.has(identityHashValue)) invalid();
+      quarantineIdentityHashes.add(identityHashValue);
+    }
     if (!nonEmptyString(value.id) || !(value.sourceId === null || nonEmptyString(value.sourceId)) ||
         (Object.prototype.hasOwnProperty.call(value, 'sourceRowId') && !nonEmptyString(value.sourceRowId)) ||
         !hash(value.identityHash) || value.reason !== 'legacy_origin_unverifiable' ||
