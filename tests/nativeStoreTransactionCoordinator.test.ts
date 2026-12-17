@@ -197,12 +197,16 @@ test('Owner-authorized displaced archive orphan reconciliation commits manifest 
   const backupRoot = path.join(root, 'backups');
   const previousNodeEnv = process.env.NODE_ENV;
   const previousAddon = process.env.RE_NATIVE_DIRFD_ADDON;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
   process.env.NODE_ENV = 'production';
   process.env.RE_NATIVE_DIRFD_ADDON = previousAddon || path.join(process.cwd(), 'build/native/native_dirfd_capability.node');
+  process.env.RECURSIVE_EARTH_DATA_FILE = dataFile;
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = backupRoot;
   let store: import('../server/store.ts').RecursiveEarthStore | undefined;
   try {
-    const { RecursiveEarthStore } = await import('../server/store.ts');
-    store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const loaded = await import('../server/store.ts');
+    store = loaded.store;
     const owner = store.listUsersForOwner().find(user => user.role === 'owner');
     assert.ok(owner, 'fresh local state must expose its Owner account');
     const displacedPath = path.join(backupRoot, 'displaced-checkpoints');
@@ -267,6 +271,10 @@ test('Owner-authorized displaced archive orphan reconciliation commits manifest 
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousAddon === undefined) delete process.env.RE_NATIVE_DIRFD_ADDON;
     else process.env.RE_NATIVE_DIRFD_ADDON = previousAddon;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
