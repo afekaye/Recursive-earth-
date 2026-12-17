@@ -314,7 +314,7 @@ test('production startup refuses pathname-based quarantine and recovery when pri
 });
 
 
-test('native startup reader rejects directory-entry replacement during a pinned file read', async () => {
+test('native startup reader rejects directory-entry replacement before accepting the pinned snapshot', async () => {
   assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-read-race-'));
   fs.chmodSync(root, 0o700);
@@ -339,34 +339,32 @@ test('native startup reader rejects directory-entry replacement during a pinned 
     };
     directory = internals.nativeStoreDirectory;
     const originalBytes = fs.readFileSync(primaryPath);
-    const originalOpenRead = directory.openRead.bind(directory);
-    let replaced = false;
-    directory.openRead = (name: string) => {
-      const pinned = originalOpenRead(name);
-      if (name !== 'state.json') return pinned;
-      const originalRead = pinned.read.bind(pinned);
-      pinned.read = (maxBytes: number) => {
-        const bytes = originalRead(maxBytes);
-        if (!replaced && bytes.length > 0) {
-          replaced = true;
-          fs.renameSync(primaryPath, displacedPath);
-          fs.writeFileSync(primaryPath, Buffer.from('attacker replacement'), { mode: 0o600 });
+    const wrappedDirectory = new Proxy(directory, {
+      get(target, property) {
+        if (property === 'assertEntryIdentity') {
+          return (name: string, pinnedFile: Parameters<NativeReceiptDirectoryCapability['assertEntryIdentity']>[1]) => {
+            if (name === 'state.json') {
+              fs.renameSync(primaryPath, displacedPath);
+              fs.writeFileSync(primaryPath, Buffer.from('attacker replacement'), { mode: 0o600 });
+            }
+            return target.assertEntryIdentity(name, pinnedFile);
+          };
         }
-        return bytes;
-      };
-      return pinned;
-    };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    Object.defineProperty(store, 'nativeStoreDirectory', { value: wrappedDirectory });
 
     assert.throws(
       () => internals.readNativeStoreFile('state.json'),
       (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ESTALE',
       'a changed directory entry must not be accepted as the source of startup state',
     );
-    assert.equal(replaced, true, 'the deterministic replacement race must execute');
     assert.deepEqual(fs.readFileSync(displacedPath), originalBytes,
       'the descriptor continues reading the originally opened inode');
     assert.equal(fs.readFileSync(primaryPath, 'utf-8'), 'attacker replacement',
-      'the test replacement remains distinct from the pinned original');
+      'the replacement path remains distinct from the pinned original');
   } finally {
     if (directory) directory.close();
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
