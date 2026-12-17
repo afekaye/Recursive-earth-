@@ -92,6 +92,7 @@ import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
+import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -1890,6 +1891,7 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+  private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
@@ -1932,6 +1934,9 @@ export class RecursiveEarthStore {
           path.dirname(this.dataFile),
         )
       : null;
+    this.nativeStoreTransactions = this.nativeStoreDirectory
+      ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory)
+      : null;
     try {
       if (this.nativeStoreDirectory) {
         const retainedRootPath = path.dirname(this.dataFile);
@@ -1942,6 +1947,8 @@ export class RecursiveEarthStore {
           this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
         );
       }
+      // Replay any durable multi-file store intent before reading either state generation.
+      this.nativeStoreTransactions?.recover();
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
@@ -2848,43 +2855,24 @@ export class RecursiveEarthStore {
   ): boolean {
     const primaryName = path.basename(this.dataFile);
     const lastGoodName = path.basename(this.lastGoodFile);
-    let primarySnapshot: { existed: boolean; bytes?: Buffer } | null = null;
-    let lastGoodSnapshot: { existed: boolean; bytes?: Buffer } | null = null;
-    let primaryWriteAttempted = false;
-    let lastGoodWriteAttempted = false;
-
     try {
-      primarySnapshot = this.readNativeStoreFile(primaryName);
-      if (!options?.skipLastGood) lastGoodSnapshot = this.readNativeStoreFile(lastGoodName);
-      const serialized = Buffer.from(JSON.stringify(targetState, null, 2));
-      primaryWriteAttempted = true;
-      this.publishNativeStoreFile(primaryName, serialized);
-      if (!options?.skipLastGood) {
-        lastGoodWriteAttempted = true;
-        this.publishNativeStoreFile(lastGoodName, serialized);
+      if (!this.nativeStoreTransactions) {
+        throw new Error('Native store transaction coordinator is unavailable.');
       }
+      const serialized = Buffer.from(JSON.stringify(targetState, null, 2));
+      const entries = [{ name: primaryName, bytes: serialized }];
+      if (!options?.skipLastGood) entries.push({ name: lastGoodName, bytes: serialized });
+      this.nativeStoreTransactions.commit(entries);
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
       return true;
     } catch (error) {
-      const originalMessage = error instanceof Error ? error.message : 'Native descriptor persistence failed.';
-      const rollbackErrors: string[] = [];
-      if (primaryWriteAttempted && primarySnapshot) {
-        try { this.restoreNativeStoreFile(primaryName, primarySnapshot); }
-        catch (rollbackError) {
-          rollbackErrors.push(`primary: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
-        }
-      }
-      if (lastGoodWriteAttempted && lastGoodSnapshot) {
-        try { this.restoreNativeStoreFile(lastGoodName, lastGoodSnapshot); }
-        catch (rollbackError) {
-          rollbackErrors.push(`last-good: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
-        }
-      }
-      if (rollbackErrors.length > 0) this.persistenceBlockedOnCorruption = true;
-      const message = rollbackErrors.length > 0
-        ? `${originalMessage}; descriptor rollback failed (${rollbackErrors.join('; ')}). Persistence is blocked pending recovery.`
-        : `${originalMessage}; original persistence files were restored.`;
+      // Any coordinator failure blocks further writes in this process. If intent
+      // was durable, the retained directory lock fences writers until this store
+      // instance is closed and startup recovery replays the journal.
+      this.persistenceBlockedOnCorruption = true;
+      const originalMessage = error instanceof Error ? error.message : 'Native durable transaction failed.';
+      const message = `${originalMessage}; native store transaction is blocked pending fresh-process reconciliation.`;
       this.lastPersistError = message;
       if (this.state) {
         this.pushAuditNoPersist(this.state, {
@@ -2895,7 +2883,7 @@ export class RecursiveEarthStore {
           resource_type: 'persistence',
           resource_id: primaryName,
           outcome: 'denied',
-          details: `Native descriptor state persistence failed: ${message}`,
+          details: `Native durable store transaction failed: ${message}`,
         });
       }
       console.error('[RecursiveEarthStore] PERSISTENCE_WRITE_FAILED:', message);
