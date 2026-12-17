@@ -188,3 +188,15 @@ test('Project Progress dashboard is Owner-only in the desktop registry', () => {
   assert.equal(registryFor('suspended', {}).includes('app:project_progress'), false);
   assert.equal(registryFor('owner', {}).includes('app:project_progress'), true);
 });
+
+test('Project Progress snapshot labels evidence timestamps and distinguishes accepted count from cycle number', () => {
+  const source = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/desktop/ProjectProgressView.tsx'),
+    'utf8'
+  );
+  assert.match(source, /historical evidence snapshot/);
+  assert.match(source, /17 Dec 2026 11:46 WAT/);
+  assert.match(source, /162 is the count of accepted cycles; 219 is the highest accepted cycle number/);
+  assert.match(source, /7b6d2f3c20081c4929ec8761d450c2950949cd20/);
+  assert.doesNotMatch(source, /6cf3cdb9c352f712db09b6fcb1771695b0e41e72/);
+});
