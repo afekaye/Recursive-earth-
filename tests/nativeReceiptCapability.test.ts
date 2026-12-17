@@ -25,6 +25,7 @@ let directory: NativeReceiptDirectoryCapability;
 directory = {
   assertPrivate: () => undefined,
   lockExclusive: () => undefined,
+  assertLocked: () => undefined,
   unlock: () => undefined,
   assertIdentity: (_expected) => undefined,
   assertChildIdentity: (_name, _pinnedChild) => undefined,
