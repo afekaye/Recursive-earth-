@@ -1,4 +1,8 @@
 export interface NativeReceiptFileCapability {
+  read(maxBytes: number): Buffer;
+  write(bytes: Buffer): number;
+  sync(): void;
+  close(): void;
   readAsync(maxBytes: number): Promise<Buffer>;
   writeAsync(bytes: Buffer): Promise<number>;
   syncAsync(): Promise<void>;
@@ -7,6 +11,16 @@ export interface NativeReceiptFileCapability {
 
 export interface NativeReceiptDirectoryCapability {
   assertPrivate(): void;
+  openChild(name: string): NativeReceiptDirectoryCapability;
+  mkdir(name: string, mode?: number): void;
+  openRead(name: string): NativeReceiptFileCapability;
+  createExclusive(name: string, mode?: number): NativeReceiptFileCapability;
+  publish(stagedName: string, destinationName: string, noReplace: boolean): void;
+  unlink(name: string): void;
+  rmdir(name: string): void;
+  list(): string[];
+  sync(): void;
+  close(): void;
   openChildAsync(name: string): Promise<NativeReceiptDirectoryCapability>;
   mkdirAsync(name: string, mode?: number): Promise<void>;
   openReadAsync(name: string): Promise<NativeReceiptFileCapability>;
@@ -20,15 +34,17 @@ export interface NativeReceiptDirectoryCapability {
 }
 
 export interface NativeReceiptDescriptorAddon {
+  openTrusted(absoluteTrustedRoot: string): NativeReceiptDirectoryCapability;
   openTrustedAsync(absoluteTrustedRoot: string): Promise<NativeReceiptDirectoryCapability>;
 }
 
 const DIRECTORY_METHODS = [
-  "assertPrivate", "openChildAsync", "mkdirAsync", "openReadAsync",
-  "createExclusiveAsync", "publishAsync", "unlinkAsync", "rmdirAsync",
-  "listAsync", "syncAsync", "closeAsync"
+  "assertPrivate", "openChild", "mkdir", "openRead", "createExclusive",
+  "publish", "unlink", "rmdir", "list", "sync", "close",
+  "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
+  "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
 ] as const;
-const FILE_METHODS = ["readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
+const FILE_METHODS = ["read", "write", "sync", "close", "readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
 
 function hasMethods(value: unknown, methods: readonly string[]): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -45,6 +61,7 @@ export function isNativeReceiptDirectoryCapability(value: unknown): value is Nat
 
 export function isNativeReceiptDescriptorAddon(value: unknown): value is NativeReceiptDescriptorAddon {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>).openTrusted === "function" &&
     typeof (value as Record<string, unknown>).openTrustedAsync === "function";
 }
 
