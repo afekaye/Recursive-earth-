@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - repair/test-foundation-game-authorization-2026-12-05
+      - agent1/owner-approval-journal-transition-20261217
 
 permissions:
   contents: read
