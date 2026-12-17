@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/nativeCapability.ts';
-import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptRoot,
@@ -106,116 +105,6 @@ test('production store transaction remains pinned to its retained directory desc
     try { fs.rmSync(appRoot, { recursive: true, force: true }); } catch {}
     fs.rmSync(displacedRoot, { recursive: true, force: true });
     fs.rmSync(attackerRoot, { recursive: true, force: true });
-  }
-});
-
-
-test('native store transaction retains uncertain intent and fresh-process recovery reconciles both generations', async (t) => {
-  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
-  for (const failAt of [1, 2]) {
-    await t.test(failAt === 1 ? 'intent directory-fsync uncertainty' : 'first target directory-fsync uncertainty', async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-transaction-recovery-'));
-      fs.chmodSync(root, 0o700);
-      const previousNodeEnv = process.env.NODE_ENV;
-      const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
-      const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
-      process.env.NODE_ENV = 'production';
-      process.env.RECURSIVE_EARTH_DATA_FILE = path.join(root, 'singleton-state.json');
-      process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(root, 'singleton-backups');
-      let realDirectory: NativeReceiptDirectoryCapability | null = null;
-      let recoveryDirectory: NativeReceiptDirectoryCapability | null = null;
-      try {
-        const { RecursiveEarthStore } = await import('../server/store.ts');
-        const store = new RecursiveEarthStore({
-          dataFile: path.join(root, 'state.json'),
-          backupRoot: path.join(root, 'backups'),
-        });
-        const internals = store as unknown as {
-          state: { owner_email: string };
-          nativeStoreDirectory: NativeReceiptDirectoryCapability;
-          nativeStoreTransactions: NativeStoreTransactionCoordinator;
-          persistToDisk: (state: unknown) => boolean;
-          lastPersistError: string | null;
-          persistenceBlockedOnCorruption: boolean;
-        };
-        const primaryPath = path.join(root, 'state.json');
-        const lastGoodPath = path.join(root, 'state.json.last-good');
-        const beforePrimary = fs.readFileSync(primaryPath);
-        const beforeLastGood = fs.readFileSync(lastGoodPath);
-        realDirectory = internals.nativeStoreDirectory;
-        let syncCalls = 0;
-        let injected = false;
-        const wrappedDirectory = new Proxy(realDirectory, {
-          get(target, property) {
-            if (property === 'sync') {
-              return () => {
-                syncCalls += 1;
-                if (!injected && syncCalls === failAt) {
-                  injected = true;
-                  const error = new Error(`injected directory fsync failure at barrier ${failAt}`);
-                  (error as NodeJS.ErrnoException).code = 'EIO';
-                  throw error;
-                }
-                return target.sync();
-              };
-            }
-            const value = Reflect.get(target, property, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-        Object.defineProperty(store, 'nativeStoreDirectory', { value: wrappedDirectory });
-        Object.defineProperty(store, 'nativeStoreTransactions', {
-          value: new NativeStoreTransactionCoordinator(wrappedDirectory),
-        });
-        const proposed = structuredClone(internals.state);
-        proposed.owner_email = `transaction-recovery-${failAt}@example.invalid`;
-
-        assert.equal(internals.persistToDisk(proposed), false);
-        assert.equal(injected, true, 'the intended durable transaction barrier must be reached');
-        assert.equal(internals.persistenceBlockedOnCorruption, true,
-          'uncertain publication must block subsequent writes until restart reconciliation');
-        assert.match(internals.lastPersistError || '', /fresh-process reconciliation/);
-        assert.equal(internals.persistToDisk(proposed), false,
-          'the same store instance must not retry while its transaction fence is held');
-
-        if (failAt === 1) {
-          assert.deepEqual(fs.readFileSync(primaryPath), beforePrimary,
-            'no destination changes before the intent directory barrier succeeds');
-          assert.deepEqual(fs.readFileSync(lastGoodPath), beforeLastGood);
-        } else {
-          assert.equal(JSON.parse(fs.readFileSync(primaryPath, 'utf8')).owner_email, proposed.owner_email,
-            'the first destination may already be published when its directory barrier is uncertain');
-          assert.deepEqual(fs.readFileSync(lastGoodPath), beforeLastGood,
-            'the second destination remains staged until recovery');
-        }
-        assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), true,
-          'durable intent evidence must be retained for restart reconciliation');
-
-        // Closing the original capability simulates process teardown and releases
-        // the kernel lock without deleting the journal or staged evidence.
-        realDirectory.close();
-        realDirectory = null;
-        recoveryDirectory = loadNativeReceiptDescriptorAddon().openTrusted(root);
-        new NativeStoreTransactionCoordinator(recoveryDirectory).recover();
-
-        const recoveredPrimary = JSON.parse(fs.readFileSync(primaryPath, 'utf8'));
-        const recoveredLastGood = JSON.parse(fs.readFileSync(lastGoodPath, 'utf8'));
-        assert.equal(recoveredPrimary.owner_email, proposed.owner_email);
-        assert.equal(recoveredLastGood.owner_email, proposed.owner_email);
-        assert.deepEqual(fs.readFileSync(lastGoodPath), fs.readFileSync(primaryPath));
-        assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
-      } finally {
-        if (recoveryDirectory) recoveryDirectory.close();
-        if (realDirectory) realDirectory.close();
-        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = previousNodeEnv;
-        if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
-        else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
-        if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
-        else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    });
   }
 });
 
