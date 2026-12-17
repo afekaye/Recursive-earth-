@@ -191,6 +191,86 @@ test('historical displaced archive orphan reconstruction is bounded, read-only, 
   }
 });
 
+test('Owner-authorized displaced archive orphan reconciliation commits manifest and state together', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-owner-displaced-reconcile-'));
+  const dataFile = path.join(root, 'recursive-earth-state.json');
+  const backupRoot = path.join(root, 'backups');
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousAddon = process.env.RE_NATIVE_DIRFD_ADDON;
+  process.env.NODE_ENV = 'production';
+  process.env.RE_NATIVE_DIRFD_ADDON = previousAddon || path.join(process.cwd(), 'build/native/native_dirfd_capability.node');
+  let store: import('../server/store.ts').RecursiveEarthStore | undefined;
+  try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
+    store = new RecursiveEarthStore({ dataFile, backupRoot });
+    const owner = store.listUsersForOwner().find(user => user.role === 'owner');
+    assert.ok(owner, 'fresh local state must expose its Owner account');
+    const displacedPath = path.join(backupRoot, 'displaced-checkpoints');
+    const created = archiveDisplacedCheckpointRecords(displacedPath, {
+      checkpointId: 'checkpoint-owner-orphan-reconcile',
+      ecosystemFace: 'positive',
+      actorEmail: owner.email,
+      displacedDescendants: [],
+      preservedUcreRecords: [],
+      preservedCreationOverrides: {},
+      preservedRecoinWallets: [],
+      conflictReport: {} as never,
+    });
+    assert.equal(created.ok, true);
+    assert.ok(created.meta);
+    const archivePath = path.join(displacedPath, created.meta!.archive_filename);
+    const manifestPath = path.join(displacedPath, created.meta!.manifest_filename);
+    const archiveBytes = fs.readFileSync(archivePath);
+    fs.unlinkSync(manifestPath);
+
+    const result = store.reconcileDisplacedCheckpointArchiveOrphans(
+      owner,
+      'RECONCILE DISPLACED CHECKPOINT ARCHIVES',
+    );
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.reconciled_count, 1);
+    assert.equal(fs.existsSync(manifestPath), true);
+    assert.deepEqual(fs.readFileSync(archivePath), archiveBytes);
+    const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    assert.equal(
+      persisted.displaced_checkpoint_archives.some((item: { id: string }) => item.id === created.meta!.id),
+      true,
+      'the state index and reconstructed manifest must be committed together',
+    );
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
+      created.meta,
+    );
+    const repeated = store.reconcileDisplacedCheckpointArchiveOrphans(
+      owner,
+      'RECONCILE DISPLACED CHECKPOINT ARCHIVES',
+    );
+    assert.equal(repeated.ok, true);
+    assert.equal(repeated.reconciled_count, 0, 'a repeated pass must be idempotent');
+  } finally {
+    if (store) {
+      const internal = store as unknown as Record<string, unknown>;
+      for (const key of [
+        'nativeDisplacedCheckpointDirectory',
+        'nativeAuditArchiveDirectory',
+        'nativeQuarantineDirectory',
+        'nativeBackupDirectory',
+        'nativeStoreDirectory',
+      ]) {
+        const directory = internal[key] as { close?: () => void } | null | undefined;
+        if (directory && typeof directory.close === 'function') {
+          try { directory.close(); } catch {}
+        }
+      }
+    }
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousAddon === undefined) delete process.env.RE_NATIVE_DIRFD_ADDON;
+    else process.env.RE_NATIVE_DIRFD_ADDON = previousAddon;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('malformed historical displaced archive orphan fails closed without writing a manifest', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-displaced-orphan-invalid-'));
   const displacedPath = path.join(root, 'displaced');
