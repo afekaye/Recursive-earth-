@@ -1219,7 +1219,7 @@ test('pre-rename journal failure leaves a read-only verified step-up proof retry
           return (target.writeSync as (...values: unknown[]) => number)(fd, data, ...args);
         };
       }
-      return Reflect.get(target, property, receiver);
+      return Reflect.get(target, property, target);
     },
   }) as typeof fs;
   let verificationCalls = 0;
@@ -1262,8 +1262,8 @@ test('pre-rename journal failure leaves a read-only verified step-up proof retry
     );
     assert.equal(verificationCalls, 1);
     assert.equal((await journal.getTask(approvalTask.task_id))?.owner_approval_reference, null);
-    assert.equal(JSON.parse(fs.readFileSync(journalPath, 'utf8')).consumed_step_up_references &&
-      Object.keys(JSON.parse(fs.readFileSync(journalPath, 'utf8')).consumed_step_up_references).length, 0);
+    const beforeRetry = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    assert.equal(Object.keys(beforeRetry.consumed_step_up_references).length, 0);
 
     assert.equal(await journal.commitOwnerApproval(
       approvalTask.task_id, 2, 'same-one-use-proof', 'retry-approval-event'
