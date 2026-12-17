@@ -276,3 +276,39 @@ test('production native root opener rejects pre-existing symlinked ancestors', (
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('production startup refuses pathname-based quarantine and recovery when primary state is corrupt', async () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-corrupt-startup-'));
+  fs.chmodSync(root, 0o700);
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+  const primaryPath = path.join(root, 'state.json');
+  const corruptBytes = Buffer.from('{"owner_email":');
+  process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(root, 'singleton-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(root, 'singleton-backups');
+  try {
+    fs.writeFileSync(primaryPath, corruptBytes, { mode: 0o600 });
+    const { RecursiveEarthStore } = await import('../server/store.ts');
+    assert.throws(
+      () => new RecursiveEarthStore({ dataFile: primaryPath, backupRoot: path.join(root, 'backups') }),
+      /Descriptor-pinned startup recovery is unavailable/,
+      'corrupt production state must fail closed until descriptor-pinned quarantine and recovery are implemented',
+    );
+    assert.deepEqual(fs.readFileSync(primaryPath), corruptBytes,
+      'startup must preserve the original corrupt bytes rather than follow pathname quarantine/recovery');
+    assert.equal(fs.existsSync(path.join(root, 'backups', 'quarantine')), false,
+      'startup must not create a pathname-based quarantine directory');
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
