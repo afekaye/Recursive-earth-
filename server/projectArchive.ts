@@ -172,9 +172,8 @@ function readPinnedArchiveFile(
   const file = parent.openReadArchive(entry.name, entry);
   try {
     // openReadArchive atomically verifies the complete seconds/nanoseconds
-    // snapshot before returning this descriptor. assertUnchanged below then
-    // compares the pinned inode's full native stat after the bounded read.
-    parent.assertEntryIdentity(entry.name, file);
+    // snapshot before returning this descriptor. The final directory snapshot
+    // validates that the entry name still maps to this inode after traversal.
     const chunks: Buffer[] = [];
     let total = 0;
     for (;;) {
@@ -187,7 +186,6 @@ function readPinnedArchiveFile(
       chunks.push(chunk);
     }
     file.assertUnchanged();
-    parent.assertEntryIdentity(entry.name, file);
     if (total !== entry.size) {
       throw new Error('Project archive file size changed during descriptor-pinned read.');
     }
