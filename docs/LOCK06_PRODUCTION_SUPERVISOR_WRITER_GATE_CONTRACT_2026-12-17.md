@@ -675,3 +675,35 @@ A direct body/return-value review of the seven lazy methods and their immediate 
 - **Remote:** Supabase audit/snapshot/sync side effects. A fire-and-forget call is still an external side effect and must be included in the transaction/reconciliation model; it is not made atomic by local persistence.
 
 **G0 status:** alias-escape analysis is now added for the seven lazy getters. It is not a complete alias/escape proof for all 174 previously counted mutation expressions, all store exports, or imported helper modules.
+
+### A.22 Broader mutable-return and expiry-write surface
+
+A follow-on scan of exact `server/store.ts` at the current review base found additional methods beyond the seven lazy getters that return canonical references or shared nested records. This is a candidate inventory based on method bodies, not a complete type/alias proof.
+
+| Method | Observed return behavior | Writer-gate / boundary consequence |
+|---|---|---|
+| `getPolicies` | Returns `this.state.policies` directly | Caller can mutate canonical policy without invoking a store mutation method or persistence. |
+| `listSectorsForUser` | Owner path returns canonical `this.state.sectors`; filtered path returns a new array of original sector objects | Owner and filtered consumers can mutate canonical sector records. |
+| `listDescendantsForUser` | Owner path returns canonical descendants array; non-owner path sanitizes into new objects | Owner alias is direct; non-owner sanitization is a detached projection on this path. |
+| `getDescendantById` | Returns the matching canonical descendant object | Direct mutable record escape; callers can retain it beyond any method-level lock. |
+| `listReverseEngineeringCases` | Owner path returns canonical array; permitted non-owner path filters but retains original case objects | Both paths expose mutable canonical records; non-owner array is only shallowly detached. |
+| `listQuantumExperiments` | Owner path returns canonical array; non-owner path filters but retains original experiment objects | Same direct/shallow alias exposure. |
+| `getHardwareProfiles` | Returns canonical hardware-profile array | Direct mutable collection escape. |
+| `listAfekayeSessions` | Returns canonical session array | Direct mutable collection escape. |
+| `listHydrationConflicts` | Owner path returns canonical conflict array | Owner receives mutable canonical records. |
+| `listOwnerPasskeys` | Returns canonical passkey array (or a fresh empty array if absent) | Direct mutable metadata escape. |
+| `getActiveActorIsolation` | Returns the canonical isolation entry object; if expired, mutates `entry.active=false` and persists before returning null on success; on persistence failure restores state and returns the restored entry | A read-shaped method is also a conditional writer. A successful expiry changes canonical state; a returned active entry is a mutable alias. |
+
+**Additional transaction observation:** `getActiveActorIsolation` is not merely a lazy getter. It performs an expiry transition from a read path, snapshots state, mutates the canonical entry, persists, and invokes rollback on failure. Its returned active-entry object is still an alias. Expiry must become an explicit serialized transition or a pure time-derived projection; do not mutate canonical isolation state from authorization/read middleware without a committed writer operation.
+
+**Required acceptance tests:**
+
+1. For each direct-return method, mutate the returned array, object and nested record; verify canonical state and durable generation remain unchanged.
+2. For filtered-return methods, mutate both the returned array and each nested record; verify canonical state remains unchanged.
+3. Retain returned references after the request and after an unrelated committed operation; later mutation must not affect canonical state.
+4. Exercise expired and active isolation paths under concurrent readers/writers; an expired read must not perform an uncoordinated write or silently lift an isolation after persistence failure.
+5. Verify all HTTP handlers serialize detached DTOs and no internal store references escape through service adapters.
+
+**Classification update:** the above return aliases affect canonical records. They are not caches or derived indexes. `getActiveActorIsolation` adds a read-triggered canonical write to the previously identified lazy-initializer set. No remote or filesystem side effect was identified in the direct-return getters themselves; the isolation expiry path calls local persistence and its rollback/retention helpers.
+
+**G0 limitation:** this appendix does not establish that every route mutates or exposes these values. Route-by-route consumer joins, nested alias escape through helper return values, and imported module effects remain to be completed.
