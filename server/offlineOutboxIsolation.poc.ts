@@ -163,12 +163,13 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         !nonEmptyString(value.createdAt)) invalid();
     if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId') && !nonEmptyString(value.serverReceiptId)) invalid();
     if (Object.prototype.hasOwnProperty.call(value, 'financialIntent')) {
-      const intent = value.financialIntent;
-      if (!isRecord(intent) || !hasOnlyKeys(intent,
-        ['unit', 'amount', 'destinationWalletId', 'state', 'confirmedBalanceDelta']) ||
-        intent.unit !== 'RECOIN' || !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
-        !nonEmptyString(intent.destinationWalletId) || !['draft_only', 'settled'].includes(String(intent.state)) ||
-        intent.confirmedBalanceDelta !== 0) invalid();
+      const intentValue = value.financialIntent;
+      if (!isRecord(intentValue) || !hasOnlyKeys(intentValue,
+        ['unit', 'amount', 'destinationWalletId', 'state', 'confirmedBalanceDelta'])) invalid();
+      const intent = intentValue as Record<string, unknown>;
+      if (intent.unit !== 'RECOIN' || !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
+          !nonEmptyString(intent.destinationWalletId) || !['draft_only', 'settled'].includes(String(intent.state)) ||
+          intent.confirmedBalanceDelta !== 0) invalid();
     }
   }
 
