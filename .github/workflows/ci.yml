@@ -7,6 +7,7 @@ on:
       - main
       - repair/test-foundation-game-authorization-2026-12-05
       - agent2/production-addon-loader-store-capability-20261217
+      - agent2/native-dirfd-enumeration-archive-20261217
 
 permissions:
   contents: read
@@ -21,6 +22,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y libnode-dev
+      - run: bun run build:native
       - run: bun run test
 
   typecheck:
@@ -60,3 +63,9 @@ jobs:
         env:
           RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
         run: bun run tsx --test tests/nativeAddonLoader.integration.test.ts
+      - name: Exercise descriptor-relative enumeration and substitution defenses
+        env:
+          NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
+        run: node tests/native/native_dirfd_capability_node_test.cjs
+      - name: Exercise native project ZIP traversal integration
+        run: bun run tsx --test tests/projectArchiveNative.test.ts

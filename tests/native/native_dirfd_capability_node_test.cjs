@@ -34,6 +34,116 @@ try {
   read.close();
 
   assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);
+  assert.throws(() => dir.openChild('nested' + String.fromCharCode(0) + 'suffix'), { code: 'EINVAL' });
+  // Linux permits arbitrary filename bytes; the Node-API bridge must not silently
+  // replace invalid UTF-8 and then open a different byte sequence.
+  const invalidUtf8Path = Buffer.concat([Buffer.from(path.join(archive, 'invalid-utf8-')), Buffer.from([0xff])]);
+  fs.writeFileSync(invalidUtf8Path, 'invalid-name');
+  assert.throws(() => dir.listEntries(), { code: 'NATIVE_FS_ERROR' });
+  fs.unlinkSync(invalidUtf8Path);
+
+  // Persistent lock inode: flock serializes independent opens and release never unlinks the file.
+  const lockPath = path.join(archive, 'journal.lock');
+  const lockOne = dir.openLock('journal.lock');
+  assert.equal(fs.statSync(lockPath).isFile(), true);
+  assert.throws(() => dir.openLock('journal.lock'), { code: 'EBUSY' });
+  lockOne.close();
+  const lockTwo = dir.openLock('journal.lock');
+  lockTwo.close();
+  assert.equal(fs.statSync(lockPath).isFile(), true, 'lock inode remains present after release');
+
+  const initialEntries = dir.listEntries();
+  const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
+  assert.equal(nestedMetadata.type, 'directory');
+
+  // Archive-only component API accepts valid Unicode while the original receipt
+  // capability retains its unchanged ASCII allowlist.
+  fs.mkdirSync(path.join(archive, 'café'), { mode: 0o700 });
+  fs.writeFileSync(path.join(archive, 'résumé.txt'), 'unicode archive payload');
+  const unicodeDirMetadata = dir.listEntries().find(entry => entry.name === 'café');
+  const unicodeFileMetadata = dir.listEntries().find(entry => entry.name === 'résumé.txt');
+  assert.ok(unicodeDirMetadata && unicodeFileMetadata);
+  assert.throws(() => dir.openChild('café'), { code: 'EINVAL' });
+  const unicodeChild = dir.openChildArchive('café', unicodeDirMetadata);
+  dir.assertChildArchiveIdentity('café', unicodeChild);
+  unicodeChild.close();
+  const unicodeRead = dir.openReadArchive('résumé.txt', unicodeFileMetadata);
+  assert.equal(unicodeRead.read(128).toString(), 'unicode archive payload');
+  dir.assertArchiveEntryIdentity('résumé.txt', unicodeRead);
+  unicodeRead.close();
+  fs.rmdirSync(path.join(archive, 'café'));
+  fs.unlinkSync(path.join(archive, 'résumé.txt'));
+
+  // Archive enumeration rejects C0/C1 controls, backslash and colon components.
+  for (const invalidName of ['control-\\u0001.txt', 'control-\\u007f.txt', 'control-\\u0085.txt', 'back\\\\slash.txt', 'drive:name.txt']) {
+    const invalidPath = path.join(archive, invalidName);
+    fs.writeFileSync(invalidPath, 'invalid archive component');
+    assert.throws(() => dir.listEntries(), error => ['NATIVE_FS_ERROR', 'EINVAL'].includes(error.code), 'invalid archive component must fail closed');
+    fs.unlinkSync(invalidPath);
+  }
+  const pinnedNested = dir.openChild('nested');
+  pinnedNested.assertIdentity(nestedMetadata);
+  dir.assertChildIdentity('nested', pinnedNested);
+  pinnedNested.close();
+
+  // Deterministic directory replacement after metadata enumeration must fail closed.
+  dir.mkdir('enumeration-race');
+  const directorySnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-race');
+  assert.ok(directorySnapshot && directorySnapshot.type === 'directory');
+  const staleDirectoryTimestamp = {
+    ...directorySnapshot,
+    ctimeNsec: (directorySnapshot.ctimeNsec + 1) % 1_000_000_000
+  };
+  assert.throws(
+    () => dir.openChildArchive('enumeration-race', staleDirectoryTimestamp),
+    { code: 'ESTALE' },
+    'archive directory open must compare exact nanoseconds, not rounded millisecond timestamps'
+  );
+  fs.renameSync(path.join(archive, 'enumeration-race'), path.join(archive, 'enumeration-race-original'));
+  fs.mkdirSync(path.join(archive, 'enumeration-race'), { mode: 0o700 });
+  assert.throws(() => dir.openChildArchive('enumeration-race', directorySnapshot), { code: 'ESTALE' },
+    'archive child open must atomically reject a replaced directory entry');
+  const substitutedDirectory = dir.openChild('enumeration-race');
+  assert.throws(() => substitutedDirectory.assertIdentity(directorySnapshot), { code: 'ESTALE' });
+  substitutedDirectory.close();
+  fs.rmSync(path.join(archive, 'enumeration-race'), { recursive: true, force: true });
+  fs.rmSync(path.join(archive, 'enumeration-race-original'), { recursive: true, force: true });
+
+  // Deterministic file replacement after metadata enumeration must fail identity verification.
+  fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'original');
+  const fileSnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-file.txt');
+  assert.ok(fileSnapshot && fileSnapshot.type === 'file');
+  const staleFileTimestamp = {
+    ...fileSnapshot,
+    mtimeNsec: (fileSnapshot.mtimeNsec + 1) % 1_000_000_000
+  };
+  assert.throws(
+    () => dir.openReadArchive('enumeration-file.txt', staleFileTimestamp),
+    { code: 'ESTALE' },
+    'archive file open must compare exact nanoseconds, not rounded millisecond timestamps'
+  );
+  fs.renameSync(path.join(archive, 'enumeration-file.txt'), path.join(archive, 'enumeration-file-original.txt'));
+  fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'replacement');
+  assert.throws(() => dir.openReadArchive('enumeration-file.txt', fileSnapshot), { code: 'ESTALE' },
+    'archive read open must atomically reject a replaced file entry');
+  const substitutedFile = dir.openRead('enumeration-file.txt');
+  assert.throws(() => substitutedFile.assertIdentity(fileSnapshot), { code: 'ESTALE' });
+  substitutedFile.close();
+  fs.unlinkSync(path.join(archive, 'enumeration-file.txt'));
+  fs.renameSync(path.join(archive, 'enumeration-file-original.txt'), path.join(archive, 'enumeration-file.txt'));
+  dir.unlink('enumeration-file.txt');
+
+  // A symlink substituted after enumeration is rejected by openat2 RESOLVE_NO_SYMLINKS.
+  dir.mkdir('enumeration-link');
+  const linkSnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-link');
+  assert.ok(linkSnapshot && linkSnapshot.type === 'directory');
+  fs.renameSync(path.join(archive, 'enumeration-link'), path.join(archive, 'enumeration-link-original'));
+  fs.symlinkSync(attacker, path.join(archive, 'enumeration-link'));
+  assert.throws(() => dir.openChild('enumeration-link'), error => ['ELOOP', 'EXDEV'].includes(error.code));
+  fs.unlinkSync(path.join(archive, 'enumeration-link'));
+  fs.renameSync(path.join(archive, 'enumeration-link-original'), path.join(archive, 'enumeration-link'));
+  dir.rmdir('enumeration-link');
+
   assert.throws(() => dir.openChild('../attacker'), { code: 'EINVAL' });
   fs.symlinkSync('/etc/passwd', path.join(archive, 'link'));
   assert.throws(() => dir.openRead('link'), error => ['ELOOP', 'EXDEV'].includes(error.code));

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { loadNativeReceiptDescriptorAddon } from './receiptArchive/nativeAddonLoader.ts';
+import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability.ts';
 
 export interface ProjectArchiveResult {
   filename: string;
@@ -153,63 +155,119 @@ function shouldExcludeFile(name: string, relativePath = ''): boolean {
   return false;
 }
 
+interface CollectedProjectArchiveFile {
+  relativePath: string;
+  mtime: Date;
+  size: number;
+  raw: Buffer;
+}
+
+function readPinnedArchiveFile(
+  parent: NativeReceiptDirectoryCapability,
+  entry: NativeReceiptEntryMetadata,
+): Buffer {
+  if (entry.type !== 'file' || entry.size < 0 || entry.size > MAX_ARCHIVE_RAW_BYTES) {
+    throw new Error('Project archive entry is not a bounded regular file.');
+  }
+  const file = parent.openReadArchive(entry.name, entry);
+  try {
+    // openReadArchive atomically verifies the complete seconds/nanoseconds
+    // snapshot before returning this descriptor. The final directory snapshot
+    // validates that the entry name still maps to this inode after traversal.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = file.read(64 * 1024);
+      if (chunk.length === 0) break;
+      total += chunk.length;
+      if (total > entry.size || total > MAX_ARCHIVE_RAW_BYTES) {
+        throw new Error('Project archive file grew beyond its collected size or safety limit.');
+      }
+      chunks.push(chunk);
+    }
+    file.assertUnchanged();
+    parent.assertArchiveEntryIdentity(entry.name, file);
+    if (total !== entry.size) {
+      throw new Error('Project archive file size changed during descriptor-pinned read.');
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    file.close();
+  }
+}
+
 function collectProjectFiles(
-  projectRoot: string,
-  currentDir: string,
-  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }>,
-  state: { totalRawBytes: number }
+  currentDir: NativeReceiptDirectoryCapability,
+  prefix: string,
+  out: CollectedProjectArchiveFile[],
+  state: { totalRawBytes: number },
 ): void {
-  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-
+  const entries = currentDir.listEntries().sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-
-    const absPath = path.resolve(currentDir, entry.name);
-    if (!absPath.startsWith(projectRoot + path.sep)) {
-      continue;
+    // Names are single directory components returned by getdents; all subsequent
+    // opens remain relative to retained directory descriptors.
+    const hasControlCharacter = Array.from(entry.name).some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    });
+    if (!entry.name || entry.name === '.' || entry.name === '..' || entry.name.includes('/') ||
+        entry.name.includes('\\') || entry.name.includes(':') || hasControlCharacter) {
+      throw new Error('Native archive enumerator returned an invalid directory entry name.');
     }
-
-    const lstat = fs.lstatSync(absPath);
-    if (lstat.isSymbolicLink()) continue;
-
-    if (lstat.isDirectory()) {
+    if (entry.type === 'symlink' || entry.type === 'other') continue;
+    const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.type === 'directory') {
       if (EXCLUDED_DIRS.has(entry.name)) continue;
-      collectProjectFiles(projectRoot, absPath, out, state);
+      const child = currentDir.openChildArchive(entry.name, entry);
+      try {
+        // openChildArchive already checked the complete native timestamp
+        // identity (seconds plus nanoseconds) at the pathname-to-descriptor
+        // transition. The parent's final snapshot below checks it again after
+        // recursion without converting timestamps through millisecond doubles.
+        collectProjectFiles(child, relativePath, out, state);
+        currentDir.assertChildArchiveIdentity(entry.name, child);
+      } finally {
+        child.close();
+      }
       continue;
     }
-
-    if (!lstat.isFile()) continue;
-    const relPath = path.relative(projectRoot, absPath).split(path.sep).join('/');
-    if (shouldExcludeFile(entry.name, relPath)) continue;
-
+    if (entry.type !== 'file' || shouldExcludeFile(entry.name, relativePath)) continue;
     if (out.length >= MAX_ARCHIVE_FILES) {
       throw new Error('Project archive exceeds maximum file count safety limit.');
     }
-    state.totalRawBytes += lstat.size;
-    if (state.totalRawBytes > MAX_ARCHIVE_RAW_BYTES) {
+    if (entry.size < 0 || state.totalRawBytes + entry.size > MAX_ARCHIVE_RAW_BYTES) {
       throw new Error('Project archive exceeds maximum total uncompressed size safety limit.');
     }
-
-    out.push({
-      relativePath: relPath,
-      absolutePath: absPath,
-      mtime: lstat.mtime,
-      size: lstat.size,
-      dev: lstat.dev,
-      ino: lstat.ino,
-      mtimeMs: lstat.mtimeMs,
-      ctimeMs: lstat.ctimeMs,
-    });
+    const raw = readPinnedArchiveFile(currentDir, entry);
+    state.totalRawBytes += raw.length;
+    out.push({ relativePath, mtime: new Date(entry.mtimeMs), size: raw.length, raw });
   }
+  // Re-enumerate through the same retained directory descriptor. Any addition,
+  // removal, rename, replacement, chmod, or metadata/content change during the
+  // recursive walk invalidates the whole archive rather than producing a partial view.
+  const finalEntries = currentDir.listEntries().sort((a, b) => a.name.localeCompare(b.name));
+  const unchanged = entries.length === finalEntries.length && entries.every((entry, index) => {
+    const after = finalEntries[index];
+    return entry.name === after.name && entry.type === after.type &&
+      entry.dev === after.dev && entry.ino === after.ino && entry.size === after.size &&
+      entry.mode === after.mode && entry.mtimeSec === after.mtimeSec &&
+      entry.mtimeNsec === after.mtimeNsec && entry.ctimeSec === after.ctimeSec &&
+      entry.ctimeNsec === after.ctimeNsec;
+  });
+  if (!unchanged) throw new Error('Project archive directory changed during descriptor-pinned traversal.');
 }
 
 export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
   const projectRoot = path.resolve(rootDir);
-  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number }> = [];
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = addon.openTrusted(projectRoot);
+  const collected: CollectedProjectArchiveFile[] = [];
   const walkState = { totalRawBytes: 0 };
-
-  collectProjectFiles(projectRoot, projectRoot, collected, walkState);
+  try {
+    collectProjectFiles(root, '', collected, walkState);
+  } finally {
+    root.close();
+  }
   collected.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
   const localChunks: Buffer[] = [];
@@ -217,7 +275,7 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   let offset = 0;
 
   for (const item of collected) {
-    const raw = readRegularFileNoFollow(item.absolutePath, item);
+    const raw = item.raw;
     const nameBuf = Buffer.from(item.relativePath, 'utf8');
     const checksum = crc32(raw);
     const { dosTime, dosDate } = toDosDateTime(item.mtime);
