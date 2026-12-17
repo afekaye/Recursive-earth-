@@ -158,6 +158,17 @@ static napi_value dir_create_exclusive(napi_env env, napi_callback_info info) {
   return rc ? throw_errno(env, rc, "createExclusive") : wrap_file(env, file);
 }
 
+static napi_value dir_open_lock(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 1) { napi_throw_type_error(env, "ERR_ARGUMENTS", "openLock requires a lock filename."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (rc) return throw_errno(env, rc, "openLock");
+  re_file *file = NULL; rc = re_dir_open_lock(dir, name, &file); free(name);
+  return rc ? throw_errno(env, rc, "openLock") : wrap_file(env, file);
+}
+
 static napi_value dir_open_read(napi_env env, napi_callback_info info) {
   size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -819,6 +830,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"createExclusive", 0, dir_create_exclusive, 0, 0, 0, napi_default, 0},
     {"createExclusiveAsync", 0, dir_create_async, 0, 0, 0, napi_default, 0},
     {"openRead", 0, dir_open_read, 0, 0, 0, napi_default, 0},
+    {"openLock", 0, dir_open_lock, 0, 0, 0, napi_default, 0},
     {"openReadAsync", 0, dir_open_read_async, 0, 0, 0, napi_default, 0},
     {"assertEntryIdentity", 0, dir_assert_entry_identity, 0, 0, 0, napi_default, 0},
     {"publish", 0, dir_publish, 0, 0, 0, napi_default, 0},
