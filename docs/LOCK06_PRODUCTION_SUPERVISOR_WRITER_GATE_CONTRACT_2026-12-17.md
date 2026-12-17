@@ -1143,3 +1143,26 @@ Recommended sequence: (1) define the ingress idempotency contract and identify w
 - Close/cleanup diagnostic consumption: OPEN; all 20 direct atomic-write call expressions still ignore returned results.
 - LOCK-06 complete mediation and production supervisor/writer-gate integration: OPEN.
 - No production code, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release change was made.
+
+
+## A.30 Request-ingress identity gap — route source scan (2026-12-17)
+
+Reviewed `server.ts` and the `OfflineMutation` type at exact branch head `8f91ef05577fa85f1bf2de32b25050f98b47efdb`.
+
+A literal scan of the current `server.ts` source found no references to `Idempotency-Key`, `idempotencyKey`, `transaction_id`, `request_id`, `requestId` or `x-request-id`. This does not prove that an upstream proxy or deployment layer cannot add a request identifier; it establishes that the inspected application entrypoint does not currently expose an evident generic request-idempotency contract through those names.
+
+The `OfflineMutation` type has an optional `transaction_id`, but it is a queued client mutation identity, not a generic authenticated HTTP request key. The store's offline reconciliation path binds it to actor and canonical request fingerprint and persists its receipt with the state mutation. Do not assume ordinary HTTP writes, pre-operation backups, manual backups, audit retention or restore operations inherit this protection.
+
+Required ingress design:
+- Define an explicit, bounded idempotency-key contract for operations that promise retry-safe semantics. Scope keys by authenticated principal and operation namespace; do not trust a client-supplied key without authorization and fingerprint validation.
+- Preserve the same key across transport retries and lost responses. A genuinely new intentional request must use a new key.
+- Bind key to a canonical fingerprint of method, normalized route/operation, relevant target, actor and payload; reject key reuse with a different fingerprint.
+- Allocate/persist the intent before the first backup/archive/state side effect. If the request reaches the store without a valid key for an operation that requires idempotency, fail closed rather than synthesize a new retry key internally.
+- Ensure key and receipt are carried through route → store command → backup/audit/state coordinator without allowing callers to select arbitrary filesystem paths or transaction phases.
+- Add route-level tests for duplicate requests, changed-payload key reuse, concurrent requests, response loss after commit, process restart and authenticated-principal scoping.
+
+Disposition:
+- Generic request idempotency in inspected `server.ts`: **not found by literal source scan; upstream infrastructure remains unverified**.
+- Offline mutation idempotency: **present but scoped to queued offline transactions**.
+- Backup/audit/state command propagation: **OPEN**.
+- No route, application implementation, deployment, proxy configuration or production behavior changed.
