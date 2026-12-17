@@ -16,7 +16,7 @@ typedef struct { napi_ref dir_constructor; napi_ref file_constructor; } addon_st
 
 static const char *errno_name(int e) {
   switch (e) {
-    case EACCES: return "EACCES"; case EBADF: return "EBADF";
+    case EACCES: return "EACCES"; case EBADF: return "EBADF"; case ECHILD: return "ECHILD";
     case EEXIST: return "EEXIST"; case EINVAL: return "EINVAL";
     case EIO: return "EIO"; case ELOOP: return "ELOOP";
     case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
