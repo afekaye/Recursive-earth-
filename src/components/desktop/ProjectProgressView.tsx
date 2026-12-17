@@ -1,15 +1,15 @@
 import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = 'e8b9603a2d01170505ac830a168995c21a9e1a7c';
+const PR230_HEAD = 'd7dc63fa11261df4ba1e4925e826f15fe33e550e';
 
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
     <header className="rounded-xl border border-cyan-500/20 bg-slate-950/80 p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · 16 Dec 2026</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · refreshed 17 Dec 2026</p>
       <h1 className="mt-2 text-2xl font-semibold">Recursive Earth — Project Progress &amp; Completion</h1>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-        Read-only snapshot. It distinguishes accepted evidence from provisional estimates, drafts and outstanding qualification. It does not poll GitHub, Supabase or external workspaces.
+        Read-only snapshot. It distinguishes accepted evidence from provisional estimates, drafts and outstanding qualification. It does not poll GitHub, Supabase or external workspaces. Repository references are a timestamped snapshot and must be rechecked before decisions.
       </p>
     </header>
 
@@ -40,7 +40,7 @@ export const ProjectProgressView: React.FC = () => (
       <h2 className="text-sm font-semibold">Repository evidence</h2>
       <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
         <div><dt className="text-slate-400">Main baseline</dt><dd className="mt-1 break-all font-mono text-slate-200">{MAIN_SHA}</dd></div>
-        <div><dt className="text-slate-400">Agent 1 PR #230 snapshot head</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR230_HEAD}</dd></div>
+        <div><dt className="text-slate-400">Agent 1 PR #230 snapshot head · refreshed 17 Dec 2026</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR230_HEAD}</dd></div>
         <div><dt className="text-slate-400">PR #230</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/230" target="_blank" rel="noreferrer">Review current PR evidence</a></dd></div>
         <div><dt className="text-slate-400">PR #127</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged · stale branch under reconciliation</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/127" target="_blank" rel="noreferrer">Review dashboard source PR</a></dd></div>
       </dl>
