@@ -77,3 +77,10 @@ The integration tests cover:
 - The completion journal verifier is injected into `FileCompletionAgentJournal`; the implementation and integration tests are not imported or instantiated by the production `server.ts` request lifecycle. No production completion-task route or durable production completion-store binding was found in this reviewed tree.
 - Therefore the journal-local one-use ledger is not yet connected to real production Owner authority. Production acceptance requires a separately reviewed verifier that binds current Owner identity, session, task ID/type, payload digest, task revision, action, policy version, challenge expiry and unique challenge ID; challenge consumption and approval audit must share the authoritative durable transaction. Fail closed when identity/revocation/challenge storage is unavailable.
 - No production route, store, authentication or database code was changed in this PR. This review is a boundary finding and integration requirement, not a claim of production readiness.
+
+
+## Proof verification versus one-use consumption boundary
+
+- The injected `CompletionOwnerApprovalVerifier` contract is now explicitly read-only/non-consuming: it may authenticate and inspect a proof but must not irreversibly burn, revoke or reserve the one-use credential. The journal's atomic snapshot publication is the consumption point for this development adapter.
+- Added a deterministic pre-rename snapshot-write failure test. It proves that a read-only verifier can re-verify the same proof after a failed journal write, that no approval or consumed-reference entry appears before durable publication, and that a retry commits exactly one approval and one consumed-reference entry.
+- This does not make a side-effecting external verifier safe. Any production verifier that consumes a challenge in a separate service/database would recreate the pre-commit proof-loss window. Production must implement challenge consumption, task approval and audit event in the same authoritative transaction (or an explicitly idempotent reservation/commit protocol with crash recovery); the file-backed adapter cannot promise cross-system atomicity.
