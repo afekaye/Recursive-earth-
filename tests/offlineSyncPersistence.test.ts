@@ -188,3 +188,210 @@ test('unauthorized reconciliation outcomes are review holds, not transient retri
   assert.equal(getOfflineReconciliationDisposition('applied'), 'acknowledge');
   assert.equal(getOfflineReconciliationDisposition('already_applied_idempotent'), 'acknowledge');
 });
+
+
+interface FakeOfflineDatabaseState {
+  stores: Map<string, Map<string, unknown>>;
+}
+
+function createFakeIndexedDb(
+  databases: Map<string, FakeOfflineDatabaseState>,
+  fault?: { failNextWrite: boolean },
+): IDBFactory {
+  const factory = {
+    open(name: string) {
+      const request: Record<string, any> = {
+        result: undefined,
+        error: null,
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        let state = databases.get(name);
+        const isNew = !state;
+        if (!state) {
+          state = { stores: new Map() };
+          databases.set(name, state);
+        }
+        const databaseState = state;
+        const database: Record<string, any> = {
+          objectStoreNames: {
+            contains: (storeName: string) => databaseState.stores.has(storeName),
+          },
+          createObjectStore: (storeName: string) => {
+            databaseState.stores.set(storeName, new Map());
+            return {};
+          },
+          close: () => undefined,
+          transaction: (_storeName: string) => {
+            const staged: Array<() => void> = [];
+            const transaction: Record<string, any> = {
+              error: null,
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              aborted: false,
+              completed: false,
+              abort() {
+                if (transaction.completed) return;
+                transaction.aborted = true;
+                queueMicrotask(() => {
+                  if (transaction.completed) return;
+                  transaction.completed = true;
+                  transaction.onabort?.({ target: transaction });
+                });
+              },
+              objectStore: (requestedStoreName: string) => {
+                const store = databaseState.stores.get(requestedStoreName);
+                if (!store) throw new Error('Unknown fake IndexedDB store: ' + requestedStoreName);
+                const makeRequest = (run: () => unknown) => {
+                  const result: Record<string, any> = {
+                    result: undefined,
+                    error: null,
+                    onsuccess: null,
+                    onerror: null,
+                  };
+                  queueMicrotask(() => {
+                    if (transaction.aborted) return;
+                    try {
+                      result.result = run();
+                      result.onsuccess?.({ target: result });
+                    } catch (error) {
+                      result.error = error;
+                      result.onerror?.({ target: result });
+                    }
+                  });
+                  return result;
+                };
+                const finish = () => queueMicrotask(() => {
+                  if (transaction.completed) return;
+                  transaction.completed = true;
+                  if (transaction.aborted) {
+                    transaction.onabort?.({ target: transaction });
+                    return;
+                  }
+                  for (const commit of staged) commit();
+                  transaction.oncomplete?.({ target: transaction });
+                });
+                return {
+                  get: (key: string) => {
+                    const req = makeRequest(() => store.get(key));
+                    finish();
+                    return req;
+                  },
+                  getAll: () => {
+                    const req = makeRequest(() => [...store.values()]);
+                    finish();
+                    return req;
+                  },
+                  put: (value: Record<string, unknown>) => {
+                    if (fault?.failNextWrite) {
+                      fault.failNextWrite = false;
+                      transaction.abort();
+                      return {};
+                    }
+                    staged.push(() => store.set(String(value.id ?? value.key), structuredClone(value)));
+                    finish();
+                    return {};
+                  },
+                  delete: (key: string) => {
+                    staged.push(() => store.delete(key));
+                    finish();
+                    return {};
+                  },
+                };
+              },
+            };
+            return transaction;
+          },
+        };
+        request.result = database;
+        if (isNew) request.onupgradeneeded?.({ target: request });
+        request.onsuccess?.({ target: request });
+      });
+      return request;
+    },
+  };
+  return factory as unknown as IDBFactory;
+}
+
+test('offline queue and snapshot survive a fresh IndexedDB adapter after an interrupted acknowledgement', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const databases = new Map<string, FakeOfflineDatabaseState>();
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: createFakeIndexedDb(databases),
+  });
+
+  try {
+    const mutation = offlineMutationFixture('restart-entry', 'restart-transaction');
+    const { enqueueOfflineMutation, clearOfflineMutation } = await import('../src/lib/offlineSync');
+    await enqueueOfflineMutation(mutation);
+    assert.equal(await saveOfflineSnapshot('restart-snapshot', { revision: 9 }), true);
+
+    // Simulate a new page/process: discard the adapter instance but retain durable DB state.
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: createFakeIndexedDb(databases),
+    });
+
+    const recovered = await listOfflineMutations('offline-test-owner');
+    assert.ok(recovered);
+    assert.deepEqual(recovered.mutations.map((item) => item.id), ['restart-entry']);
+    assert.equal(recovered.mutations[0].transaction_id, 'restart-transaction');
+
+    const snapshot = await loadOfflineSnapshot<{ revision: number }>('restart-snapshot');
+    assert.equal(snapshot.status, 'found');
+    if (snapshot.status === 'found') assert.equal(snapshot.data.revision, 9);
+
+    // A server commit may have happened immediately before process loss. Until a
+    // verified idempotent acknowledgement is received, the local item must remain.
+    const afterInterruptedAck = await listOfflineMutations('offline-test-owner');
+    assert.ok(afterInterruptedAck);
+    assert.equal(afterInterruptedAck.mutations.length, 1);
+
+    await clearOfflineMutation('restart-entry');
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: createFakeIndexedDb(databases),
+    });
+    const afterDurableAck = await listOfflineMutations('offline-test-owner');
+    assert.ok(afterDurableAck);
+    assert.equal(afterDurableAck.mutations.length, 0);
+  } finally {
+    if (originalDescriptor) Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('aborted offline queue write is not visible after reopening the database', async () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const databases = new Map<string, FakeOfflineDatabaseState>();
+  const fault = { failNextWrite: true };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: createFakeIndexedDb(databases, fault),
+  });
+
+  try {
+    const { enqueueOfflineMutation } = await import('../src/lib/offlineSync');
+    await assert.rejects(enqueueOfflineMutation(offlineMutationFixture('aborted-entry')));
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: createFakeIndexedDb(databases),
+    });
+    const recovered = await listOfflineMutations('offline-test-owner');
+    assert.ok(recovered);
+    assert.equal(recovered.mutations.length, 0, 'aborted transaction must not leak a partially written row');
+  } finally {
+    if (originalDescriptor) Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
