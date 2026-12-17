@@ -12,6 +12,7 @@
 typedef struct re_dir re_dir;
 typedef struct re_file re_file;
 typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; double mtime_ms, ctime_ms; } re_entry_identity;
+typedef struct { uint64_t dev, ino; } re_dir_identity;
 typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; int64_t mtime_sec, ctime_sec; uint32_t mtime_nsec, ctime_nsec; } re_archive_entry_identity;
 typedef struct { char *name; struct stat metadata; } re_dir_entry;
 
@@ -24,6 +25,7 @@ int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_
 int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count);
 void re_dir_entries_free(re_dir_entry *entries, size_t count);
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected);
+int re_dir_get_identity(re_dir *dir, re_dir_identity *identity);
 int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child);
 int re_dir_assert_child_archive_identity(re_dir *parent, const char *name, re_dir *pinned_child);
 int re_dir_assert_archive_file_identity(re_dir *dir, const char *name, re_file *identity_file);
