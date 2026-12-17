@@ -5,7 +5,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { NativeReceiptArchive, publishBytes } = require('../helpers/nativeReceiptArchive.cjs');
+const { NativeReceiptArchive, publishBytes, withNativeReadLease, withNativeWriterLock } = require('../helpers/nativeReceiptArchive.cjs');
 
 function startChild(mode, rootPath, addonPath) {
   const helperPath = require.resolve('../helpers/nativeReceiptArchive.cjs');
@@ -52,6 +52,31 @@ async function main() {
     await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify({
       version: 2, generation: 0, segments: []
     })), true);
+
+    // Deterministically pause a reader after its lease directory appears but
+    // before owner.json is written. A concurrent writer must wait and rescan;
+    // it must not fail with ENOENT or mistake the initializing reader for no reader.
+    let announceLease, releaseLease;
+    const leaseDirectoryReady = new Promise(resolve => { announceLease = resolve; });
+    const leaseGate = new Promise(resolve => { releaseLease = resolve; });
+    const initializingReader = withNativeReadLease(archive.root, async () => 'reader-finished', {
+      afterLeaseDirectoryCreate: async () => {
+        announceLease();
+        await leaseGate;
+      }
+    });
+    await leaseDirectoryReady;
+    let initializingWriterFinished = false;
+    const initializingWriter = withNativeWriterLock(archive.root, async () => {
+      initializingWriterFinished = true;
+      return 'writer-finished';
+    }, { timeoutMs: 2000 });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(initializingWriterFinished, false, 'writer waits while reader lease owner is initializing');
+    releaseLease();
+    assert.equal(await initializingReader, 'reader-finished');
+    assert.equal(await initializingWriter, 'writer-finished');
+    assert.equal(initializingWriterFinished, true);
 
     child = startChild('reader', rootPath, addonPath);
     await child.ready;
