@@ -65,9 +65,11 @@ try {
   assert.ok(unicodeDirMetadata && unicodeFileMetadata);
   assert.throws(() => dir.openChild('café'), { code: 'EINVAL' });
   const unicodeChild = dir.openChildArchive('café', unicodeDirMetadata);
+  dir.assertChildArchiveIdentity('café', unicodeChild);
   unicodeChild.close();
   const unicodeRead = dir.openReadArchive('résumé.txt', unicodeFileMetadata);
   assert.equal(unicodeRead.read(128).toString(), 'unicode archive payload');
+  dir.assertArchiveEntryIdentity('résumé.txt', unicodeRead);
   unicodeRead.close();
   fs.rmdirSync(path.join(archive, 'café'));
   fs.unlinkSync(path.join(archive, 'résumé.txt'));
