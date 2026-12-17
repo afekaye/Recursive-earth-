@@ -3884,12 +3884,51 @@ test('AT-135: a directory close error after successful fsync does not undo the d
       return originalClose(fd);
     }) as typeof fs.closeSync;
 
-    assert.doesNotThrow(() => atomicWriteFile(target, '{"phase":"published"}'));
+    const result = atomicWriteFile(target, '{"phase":"published"}');
+    assert.equal(result.published, true);
+    assert.equal(result.directorySync, 'confirmed');
+    assert.deepEqual(result.directoryCloseDiagnostic, {
+      name: 'Error',
+      message: 'Injected directory close EBADF after close',
+      code: 'EBADF',
+    });
     assert.equal(injected, true);
     assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
   } finally {
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-136: directory-open EISDIR is commit uncertainty, not an unsupported-fsync result', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-open-eisdir-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      if (String(file) === root && !injected) {
+        injected = true;
+        const error = new Error('Injected directory open EISDIR') as NodeJS.ErrnoException;
+        error.code = 'EISDIR';
+        throw error;
+      }
+      return originalOpen(file, flags as never, mode as never);
+    }) as typeof fs.openSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-open'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
