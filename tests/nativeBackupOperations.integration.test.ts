@@ -196,6 +196,14 @@ test('existing backup manager creates, verifies, lists and restores through the 
     });
     assert.equal(recovered?.source, 'backup_archive');
     assert.equal(recovered?.backupId, manifest.id);
+    const handles = store as unknown as {
+      nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
+      nativeBackupDirectory: NativeReceiptDirectoryCapability | null;
+      nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null;
+    };
+    handles.nativeQuarantineDirectory?.close();
+    handles.nativeBackupDirectory?.close();
+    handles.nativeStoreDirectory?.close();
   } finally {
     f.close();
   }
