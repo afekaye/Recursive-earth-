@@ -144,8 +144,8 @@ export function quarantineLegacyOfflineEntries(
     } catch {
       throw new Error(`legacy_raw_unsupported_at_index_${index}`);
     }
-    const candidate = raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? raw as Record<string, unknown>
+    const candidate = rawCopy && typeof rawCopy === 'object' && !Array.isArray(rawCopy)
+      ? rawCopy as Record<string, unknown>
       : {};
     const sourceId = typeof candidate.id === 'string' && candidate.id.trim()
       ? candidate.id
