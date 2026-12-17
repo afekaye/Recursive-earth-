@@ -26,6 +26,8 @@ int re_file_assert_identity(re_file *file, const re_entry_identity *expected);
 int re_dir_assert_private(re_dir *dir);
 int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
 int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
+/* Open a persistent lock inode relative to the retained directory and acquire nonblocking exclusive flock. */
+int re_dir_open_lock(re_dir *parent, const char *name, re_file **out);
 int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
 int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_read);
 int re_file_read_at(re_file *file, off_t offset, void *buffer, size_t capacity, size_t *bytes_read);
