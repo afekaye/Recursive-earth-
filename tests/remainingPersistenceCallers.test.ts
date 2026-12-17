@@ -1249,7 +1249,7 @@ test('AT-138: malformed persisted receipt outbox fails closed without resetting 
 });
 
 
-test('AT-139: post-primary-rename directory fsync uncertainty restores exact primary and last-good bytes', () => {
+test('PERSIST-POST-RENAME-PRIMARY: directory fsync uncertainty restores exact primary and last-good bytes', () => {
   const f = fixture();
   try {
     const internals = f.store as unknown as {
@@ -1277,7 +1277,7 @@ test('AT-139: post-primary-rename directory fsync uncertainty restores exact pri
   }
 });
 
-test('AT-140: post-last-good-rename directory fsync uncertainty restores both files byte-for-byte', () => {
+test('PERSIST-POST-RENAME-LAST-GOOD: directory fsync uncertainty restores both files byte-for-byte', () => {
   const f = fixture();
   try {
     const internals = f.store as unknown as {
