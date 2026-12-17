@@ -10,6 +10,7 @@ import {
   saveOfflineSnapshot,
   updateOfflineMutation,
   validateOfflineReconciliationResponse,
+  partitionOfflineMutationsForReplay,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -446,12 +447,16 @@ export default function App() {
       if (queueRead === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
       }
-      const queued = queueRead.mutations;
+      const replayPartition = partitionOfflineMutationsForReplay(queueRead.mutations);
+      const queued = replayPartition.replayable;
       const blockedLegacyWarning = queueRead.blockedLegacyCount > 0
         ? `${queueRead.blockedLegacyCount} legacy offline queue item(s) without an account binding were preserved locally and withheld from replay.`
         : null;
-      let hasConflict = false;
+      let hasConflict = replayPartition.reviewRequired.length > 0;
       let hasRetry = false;
+      if (replayPartition.reviewRequired.length > 0) {
+        setSyncBanner(`${replayPartition.reviewRequired.length} offline mutation(s) remain preserved and withheld from automatic replay pending Owner conflict review.`);
+      }
       if (queued.length > 0) {
         const rawResponse = await apiRequest<unknown>('/api/sync/reconcile', {
           method: 'POST',
@@ -469,7 +474,7 @@ export default function App() {
           const orig = byId.get(item.id);
           if (item.status === 'applied' || item.status === 'already_applied_idempotent') {
             await clearOfflineMutation(item.id);
-          } else if (item.status === 'conflict_review') {
+          } else if (item.status === 'conflict_review' || item.status === 'rejected_unauthorized') {
             hasConflict = true;
             if (orig) {
               await updateOfflineMutation({
