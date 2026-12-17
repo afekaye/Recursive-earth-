@@ -37,7 +37,6 @@ int main(void) {
   require(owner >= 0, "fork lock-owning process");
   if (owner == 0) {
     close(owner_to_worker[0]);
-    close(worker_to_owner[0]);
     close(worker_to_harness[0]);
 
     re_dir *parent = NULL;
