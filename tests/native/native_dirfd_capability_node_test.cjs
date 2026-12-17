@@ -55,6 +55,30 @@ try {
   const initialEntries = dir.listEntries();
   const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
   assert.equal(nestedMetadata.type, 'directory');
+
+  // Archive-only component API accepts valid Unicode while the original receipt
+  // capability retains its unchanged ASCII allowlist.
+  fs.mkdirSync(path.join(archive, 'café'), { mode: 0o700 });
+  fs.writeFileSync(path.join(archive, 'résumé.txt'), 'unicode archive payload');
+  const unicodeDirMetadata = dir.listEntries().find(entry => entry.name === 'café');
+  const unicodeFileMetadata = dir.listEntries().find(entry => entry.name === 'résumé.txt');
+  assert.ok(unicodeDirMetadata && unicodeFileMetadata);
+  assert.throws(() => dir.openChild('café'), { code: 'EINVAL' });
+  const unicodeChild = dir.openChildArchive('café', unicodeDirMetadata);
+  unicodeChild.close();
+  const unicodeRead = dir.openReadArchive('résumé.txt', unicodeFileMetadata);
+  assert.equal(unicodeRead.read(128).toString(), 'unicode archive payload');
+  unicodeRead.close();
+  fs.rmdirSync(path.join(archive, 'café'));
+  fs.unlinkSync(path.join(archive, 'résumé.txt'));
+
+  // Archive enumeration rejects C0/C1 controls, backslash and colon components.
+  for (const invalidName of ['control-\\u0001.txt', 'control-\\u007f.txt', 'control-\\u0085.txt', 'back\\\\slash.txt', 'drive:name.txt']) {
+    const invalidPath = path.join(archive, invalidName);
+    fs.writeFileSync(invalidPath, 'invalid archive component');
+    assert.throws(() => dir.listEntries(), { code: 'NATIVE_FS_ERROR' }, 'invalid archive component must fail closed');
+    fs.unlinkSync(invalidPath);
+  }
   const pinnedNested = dir.openChild('nested');
   pinnedNested.assertIdentity(nestedMetadata);
   dir.assertChildIdentity('nested', pinnedNested);
@@ -66,6 +90,8 @@ try {
   assert.ok(directorySnapshot && directorySnapshot.type === 'directory');
   fs.renameSync(path.join(archive, 'enumeration-race'), path.join(archive, 'enumeration-race-original'));
   fs.mkdirSync(path.join(archive, 'enumeration-race'), { mode: 0o700 });
+  assert.throws(() => dir.openChildArchive('enumeration-race', directorySnapshot), { code: 'ESTALE' },
+    'archive child open must atomically reject a replaced directory entry');
   const substitutedDirectory = dir.openChild('enumeration-race');
   assert.throws(() => substitutedDirectory.assertIdentity(directorySnapshot), { code: 'ESTALE' });
   substitutedDirectory.close();
@@ -78,6 +104,8 @@ try {
   assert.ok(fileSnapshot && fileSnapshot.type === 'file');
   fs.renameSync(path.join(archive, 'enumeration-file.txt'), path.join(archive, 'enumeration-file-original.txt'));
   fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'replacement');
+  assert.throws(() => dir.openReadArchive('enumeration-file.txt', fileSnapshot), { code: 'ESTALE' },
+    'archive read open must atomically reject a replaced file entry');
   const substitutedFile = dir.openRead('enumeration-file.txt');
   assert.throws(() => substitutedFile.assertIdentity(fileSnapshot), { code: 'ESTALE' });
   substitutedFile.close();
