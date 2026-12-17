@@ -2423,6 +2423,13 @@ test('isolated quarantine identity is stable across reordered and chunked batche
     { id: 'legacy-duplicate', payload: { row: 'C' } },
   ];
   const ids = ['source-row-A', 'source-row-B', 'source-row-C'];
+  const forward = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), rows);
+  const reverse = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [...rows].reverse());
+  assert.deepEqual(
+    forward.quarantinedLegacy.map(item => item.id).sort(),
+    reverse.quarantinedLegacy.map(item => item.id).sort(),
+    'content-derived identity must not depend on row order'
+  );
   const firstChunk = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), rows.slice(0, 2), '2026-12-09T00:00:00.000Z', ids.slice(0, 2));
   const reloaded = JSON.parse(JSON.stringify(firstChunk)) as ReturnType<typeof createOfflineOutboxSnapshot>;
   const chunked = quarantineLegacyOfflineEntries(reloaded, [rows[2]], '2026-12-09T00:00:00.000Z', [ids[2]]);
@@ -2458,6 +2465,17 @@ test('isolated quarantine fails closed for indistinguishable duplicates and ambi
   assert.throws(() => quarantineLegacyOfflineEntries(first, [duplicate]), /legacy_replay_ambiguous/);
   const replay = quarantineLegacyOfflineEntries(first, [duplicate], '2026-12-10T00:00:00.000Z', ['stable-row-1']);
   assert.equal(replay.quarantinedLegacy.length, 1, 'stable source-row identity makes restart replay idempotent');
+});
+
+test('isolated quarantine rejects a stable-row identity reused for different source content', () => {
+  const original = { id: 'source-A', payload: { value: 1 } };
+  const changed = { id: 'source-A', payload: { value: 2 } };
+  const first = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [original], '2026-12-09T00:00:00.000Z', ['stable-row-A']);
+  assert.throws(
+    () => quarantineLegacyOfflineEntries(first, [changed], '2026-12-10T00:00:00.000Z', ['stable-row-A']),
+    /legacy_quarantine_identity_collision/
+  );
+  assert.equal(first.quarantinedLegacy.length, 1, 'failed collision must not mutate the prior snapshot');
 });
 
 test('isolated quarantine rejects unsupported and lossy raw values without mutating the input snapshot', () => {
