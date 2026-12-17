@@ -20,6 +20,7 @@ static int fault_errno;
 static unsigned after_calls;
 static int short_limit;
 static int zero_progress;
+static int replace_mkdir_once;
 
 static int inject(enum fault_kind requested) {
   if (kind != requested) return 0;
@@ -101,7 +102,8 @@ long __wrap_syscall(long number, ...) {
     int fd = va_arg(ap, int); const char *name = va_arg(ap, const char *);
     const struct open_how *how = va_arg(ap, const struct open_how *);
     size_t size = va_arg(ap, size_t); va_end(ap);
-    if (!strcmp(name, "mkdir-replaced")) {
+    if (replace_mkdir_once && !strcmp(name, "mkdir-replaced")) {
+      replace_mkdir_once = 0;
       if (renameat(fd, name, fd, "mkdir-original.saved") != 0) return -1;
       if (mkdirat(fd, name, 0700) != 0) return -1;
       errno = EIO;
@@ -183,6 +185,7 @@ int main(void) {
         "unsupported openat2 preserves created directory");
   rc_is(re_dir_close(mkdir_child), 0, "close unsupported-openat2 preserved directory");
   rc_is(re_dir_destroy(mkdir_child), 0, "destroy unsupported-openat2 preserved directory");
+  replace_mkdir_once = 1;
   rc_is(re_dir_mkdir(dir, "mkdir-replaced", 0700), RE_DIR_CLEANUP_UNCERTAIN,
         "replacement race reports explicit cleanup uncertainty");
   struct stat replaced_stat, original_stat;
