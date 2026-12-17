@@ -150,7 +150,7 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
   if (!isRecord(copied) || !hasOnlyKeys(copied, ['schemaVersion', 'entries', 'quarantinedLegacy']) ||
       copied.schemaVersion !== 1 || !Array.isArray(copied.entries) || !Array.isArray(copied.quarantinedLegacy)) invalid();
 
-  for (const value of copied.entries) {
+  for (const value of (copied as Record<string, unknown>).entries as unknown[]) {
     if (!isRecord(value) || !hasOnlyKeys(value,
       ['id', 'ownerUserId', 'transactionId', 'operation', 'endpoint', 'method', 'payload', 'payloadHash', 'idempotencyKeyHash', 'status', 'createdAt'],
       ['financialIntent', 'serverReceiptId'])) invalid();
@@ -171,7 +171,7 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
     }
   }
 
-  for (const value of copied.quarantinedLegacy) {
+  for (const value of (copied as Record<string, unknown>).quarantinedLegacy as unknown[]) {
     if (!isRecord(value) || !hasOnlyKeys(value,
       ['id', 'sourceId', 'identityHash', 'reason', 'raw', 'quarantinedAt'], ['sourceRowId'])) invalid();
     if (!nonEmptyString(value.id) || !(value.sourceId === null || nonEmptyString(value.sourceId)) ||
