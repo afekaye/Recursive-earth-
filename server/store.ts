@@ -863,7 +863,7 @@ function openNativePrivateDirectory(
   }
   const components = relative.split(path.sep);
   let current = retainedRoot;
-  let ownsCurrent = false;
+  const owned: NativeReceiptDirectoryCapability[] = [];
   try {
     for (const component of components) {
       if (!component || component === '.' || component === '..' || component.includes('/')) {
@@ -875,15 +875,23 @@ function openNativePrivateDirectory(
         if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
       }
       const child = current.openChild(component);
+      owned.push(child);
       child.assertPrivate();
-      if (ownsCurrent) current.close();
+      if (current !== retainedRoot) {
+        current.close();
+        const previousIndex = owned.indexOf(current);
+        if (previousIndex >= 0) owned.splice(previousIndex, 1);
+      }
       current = child;
-      ownsCurrent = true;
     }
     return current;
   } catch (error) {
-    if (ownsCurrent) {
-      try { current.close(); } catch { /* preserve original open failure */ }
+    const closeErrors: unknown[] = [];
+    for (const directory of owned.reverse()) {
+      try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
+    }
+    if (closeErrors.length) {
+      throw new AggregateError([error, ...closeErrors], 'Native backup directory opening failed and a retained descriptor could not be closed.');
     }
     throw error;
   }
