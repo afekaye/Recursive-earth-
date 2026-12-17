@@ -1960,10 +1960,9 @@ export class RecursiveEarthStore {
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
-    cleanupAbandonedStagingDirs({
-      stagingRootDir: this.importStagingDir,
-      maxAgeMs: 0,
-    });
+    // Cross-process stage leases are not implemented yet. Constructor-time
+    // blanket cleanup (maxAgeMs: 0) can delete another process's active import.
+    // Retain staging evidence until descriptor-bound lease reconciliation exists.
   }
 
   private enforceAuditRetentionWithArchival(targetState: RecursiveEarthState): {
@@ -2800,6 +2799,7 @@ export class RecursiveEarthStore {
       throw new Error('Native store write exceeds the 128 MiB safety limit.');
     }
     const stageName = `.${name}.${crypto.randomUUID()}.stage`;
+    const expectedSha256 = sha256Hex(bytes);
     let file: NativeReceiptFileCapability | null = null;
     try {
       file = directory.createExclusive(stageName, 0o600);
@@ -2812,18 +2812,30 @@ export class RecursiveEarthStore {
         offset += written;
       }
       file.sync();
+      file.assertUnchanged();
+
+      // Keep the staged descriptor open through publication. The native operation
+      // verifies that stageName still names this exact inode before and after rename.
+      directory.publishFileBetween(stageName, file, directory, name, false);
+      directory.sync();
+      directory.assertEntryIdentity(name, file);
+      file.assertUnchanged();
       file.close();
       file = null;
-      directory.publish(stageName, name, false);
-      directory.sync();
+
+      // Reopen the published name through the retained directory capability and
+      // verify the exact bytes. A successful rename alone is not a commit proof.
+      const readBack = this.readNativeStoreFile(name);
+      if (!readBack.existed || !readBack.bytes ||
+          readBack.bytes.length !== bytes.length ||
+          sha256Hex(readBack.bytes) !== expectedSha256) {
+        throw new Error('Native store publication read-back digest verification failed.');
+      }
     } finally {
       if (file) {
+        // Do not unlink by mutable staging name on an uncertain path. The staged
+        // inode is retained for later identity-bound reconciliation.
         try { file.close(); } catch { /* preserve the primary transaction error */ }
-      }
-      try { directory.unlink(stageName); } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          // A failed staging cleanup is surfaced by the next inventory/recovery pass.
-        }
       }
     }
   }
