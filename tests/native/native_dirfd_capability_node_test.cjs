@@ -88,6 +88,15 @@ try {
   dir.mkdir('enumeration-race');
   const directorySnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-race');
   assert.ok(directorySnapshot && directorySnapshot.type === 'directory');
+  const staleDirectoryTimestamp = {
+    ...directorySnapshot,
+    ctimeNsec: (directorySnapshot.ctimeNsec + 1) % 1_000_000_000
+  };
+  assert.throws(
+    () => dir.openChildArchive('enumeration-race', staleDirectoryTimestamp),
+    { code: 'ESTALE' },
+    'archive directory open must compare exact nanoseconds, not rounded millisecond timestamps'
+  );
   fs.renameSync(path.join(archive, 'enumeration-race'), path.join(archive, 'enumeration-race-original'));
   fs.mkdirSync(path.join(archive, 'enumeration-race'), { mode: 0o700 });
   assert.throws(() => dir.openChildArchive('enumeration-race', directorySnapshot), { code: 'ESTALE' },
@@ -102,6 +111,15 @@ try {
   fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'original');
   const fileSnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-file.txt');
   assert.ok(fileSnapshot && fileSnapshot.type === 'file');
+  const staleFileTimestamp = {
+    ...fileSnapshot,
+    mtimeNsec: (fileSnapshot.mtimeNsec + 1) % 1_000_000_000
+  };
+  assert.throws(
+    () => dir.openReadArchive('enumeration-file.txt', staleFileTimestamp),
+    { code: 'ESTALE' },
+    'archive file open must compare exact nanoseconds, not rounded millisecond timestamps'
+  );
   fs.renameSync(path.join(archive, 'enumeration-file.txt'), path.join(archive, 'enumeration-file-original.txt'));
   fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'replacement');
   assert.throws(() => dir.openReadArchive('enumeration-file.txt', fileSnapshot), { code: 'ESTALE' },
