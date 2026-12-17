@@ -80,8 +80,8 @@ export type OwnerApprovalCommit =
   | { status: 'commit_uncertain'; idempotencyKey: string };
 export interface OwnerApprovalTransaction {
   /** Execute all callbacks below in ONE DB transaction or one proven atomic journal commit. */
-  /** Revalidate current Owner authority and session revocation inside the same transaction. */
-  assertOwnerSessionCurrent(subjectId: string, sessionId: string): Promise<boolean>;
+  /** Revalidate current Owner entitlement AND session non-revocation inside the same authoritative transaction. */
+  assertOwnerAuthorityAndSessionCurrent(subjectId: string, sessionId: string): Promise<boolean>;
   getTask(taskId: string): Promise<OwnerApprovalTaskSnapshot | null>;
   findByIdempotencyKey(key: string): Promise<OwnerApprovalRecord | null>;
   commitDecisionAtomically(input: {
@@ -146,7 +146,7 @@ export async function decideCompletionTaskOwnerApproval(
 
   try {
     return await store.transaction(async tx => {
-      if (!(await tx.assertOwnerSessionCurrent(session.subjectId, session.sessionId))) {
+      if (!(await tx.assertOwnerAuthorityAndSessionCurrent(session.subjectId, session.sessionId))) {
         return { ok: false, status: 'unauthorized' } as const;
       }
       const duplicate = await tx.findByIdempotencyKey(input.idempotencyKey);
