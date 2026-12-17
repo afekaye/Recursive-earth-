@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { generateKeyPairSync, sign as signReceipt } from 'node:crypto';
+import { serializeOfflineReceiptForSignature, verifyTrustedOfflineReceipt } from '../server/offlineReceiptAuth';
 import {
   listOfflineMutations,
   loadOfflineSnapshot,
@@ -394,4 +396,159 @@ test('aborted offline queue write is not visible after reopening the database', 
     if (originalDescriptor) Object.defineProperty(globalThis, 'indexedDB', originalDescriptor);
     else Reflect.deleteProperty(globalThis, 'indexedDB');
   }
+});
+
+
+test('trusted offline receipt verification requires an allow-listed Ed25519 issuer and authoritative matching record', async () => {
+  const pair = generateKeyPairSync('ed25519');
+  const payload = {
+    schema_version: 1 as const,
+    issuer_id: 'recursive-earth-server',
+    key_id: 'server-key-2026-01',
+    audience: 'recursive-earth-offline-sync',
+    receipt_id: 'receipt-291-001',
+    owner_user_id: 'offline-test-owner',
+    transaction_id: 'transaction-291-001',
+    request_fingerprint: 'a'.repeat(64),
+    operation: 'descendant.create',
+    endpoint: '/api/descendants',
+    method: 'POST' as const,
+    status: 'committed' as const,
+    commit_revision: 42,
+    committed_at: '2026-12-17T15:00:00.000Z',
+  };
+  const envelope = {
+    ...payload,
+    signature: signReceipt(null, serializeOfflineReceiptForSignature(payload), pair.privateKey).toString('base64url'),
+  };
+  const context = {
+    actor_id: payload.owner_user_id,
+    transaction_id: payload.transaction_id,
+    request_fingerprint: payload.request_fingerprint,
+    operation: payload.operation,
+    endpoint: payload.endpoint,
+    method: payload.method,
+    audience: payload.audience,
+  };
+  const keys = new Map([[
+    payload.key_id,
+    { issuer_id: payload.issuer_id, public_key: pair.publicKey },
+  ]]);
+
+  const verified = await verifyTrustedOfflineReceipt(envelope, context, keys, async (id) => {
+    assert.equal(id, payload.receipt_id);
+    return envelope;
+  });
+  assert.equal(verified.ok, true);
+});
+
+test('trusted offline receipt verification rejects actor, audience, issuer and key mismatches', async () => {
+  const pair = generateKeyPairSync('ed25519');
+  const payload = {
+    schema_version: 1 as const,
+    issuer_id: 'recursive-earth-server',
+    key_id: 'server-key-2026-02',
+    audience: 'recursive-earth-offline-sync',
+    receipt_id: 'receipt-291-002',
+    owner_user_id: 'offline-test-owner',
+    transaction_id: 'transaction-291-002',
+    request_fingerprint: 'b'.repeat(64),
+    operation: 'descendant.evolve',
+    endpoint: '/api/descendants/descendant-1/evolve',
+    method: 'PATCH' as const,
+    status: 'committed' as const,
+    commit_revision: 43,
+    committed_at: '2026-12-17T15:01:00.000Z',
+  };
+  const envelope = {
+    ...payload,
+    signature: signReceipt(null, serializeOfflineReceiptForSignature(payload), pair.privateKey).toString('base64url'),
+  };
+  const context = {
+    actor_id: payload.owner_user_id,
+    transaction_id: payload.transaction_id,
+    request_fingerprint: payload.request_fingerprint,
+    operation: payload.operation,
+    endpoint: payload.endpoint,
+    method: payload.method,
+    audience: payload.audience,
+  };
+  const keys = new Map([[
+    payload.key_id,
+    { issuer_id: payload.issuer_id, public_key: pair.publicKey },
+  ]]);
+  const lookup = async () => envelope;
+
+  const wrongActor = await verifyTrustedOfflineReceipt(
+    envelope, { ...context, actor_id: 'another-account' }, keys, lookup,
+  );
+  assert.deepEqual(wrongActor, { ok: false, reason: 'request_binding_mismatch' });
+
+  const wrongAudience = await verifyTrustedOfflineReceipt(
+    envelope, { ...context, audience: 'another-application' }, keys, lookup,
+  );
+  assert.deepEqual(wrongAudience, { ok: false, reason: 'request_binding_mismatch' });
+
+  const unknownKey = await verifyTrustedOfflineReceipt(envelope, context, new Map(), lookup);
+  assert.deepEqual(unknownKey, { ok: false, reason: 'unknown_issuer_or_key' });
+
+  const wrongIssuer = new Map([[
+    payload.key_id,
+    { issuer_id: 'untrusted-issuer', public_key: pair.publicKey },
+  ]]);
+  const issuerMismatch = await verifyTrustedOfflineReceipt(envelope, context, wrongIssuer, lookup);
+  assert.deepEqual(issuerMismatch, { ok: false, reason: 'unknown_issuer_or_key' });
+});
+
+test('trusted offline receipt verification fails closed for tampering and unavailable authoritative storage', async () => {
+  const pair = generateKeyPairSync('ed25519');
+  const payload = {
+    schema_version: 1 as const,
+    issuer_id: 'recursive-earth-server',
+    key_id: 'server-key-2026-03',
+    audience: 'recursive-earth-offline-sync',
+    receipt_id: 'receipt-291-003',
+    owner_user_id: 'offline-test-owner',
+    transaction_id: 'transaction-291-003',
+    request_fingerprint: 'c'.repeat(64),
+    operation: 'descendant.create',
+    endpoint: '/api/descendants',
+    method: 'POST' as const,
+    status: 'committed' as const,
+    commit_revision: 44,
+    committed_at: '2026-12-17T15:02:00.000Z',
+  };
+  const signature = signReceipt(null, serializeOfflineReceiptForSignature(payload), pair.privateKey).toString('base64url');
+  const envelope = { ...payload, signature };
+  const context = {
+    actor_id: payload.owner_user_id,
+    transaction_id: payload.transaction_id,
+    request_fingerprint: payload.request_fingerprint,
+    operation: payload.operation,
+    endpoint: payload.endpoint,
+    method: payload.method,
+    audience: payload.audience,
+  };
+  const keys = new Map([[
+    payload.key_id,
+    { issuer_id: payload.issuer_id, public_key: pair.publicKey },
+  ]]);
+
+  const missing = await verifyTrustedOfflineReceipt(envelope, context, keys, async () => null);
+  assert.deepEqual(missing, { ok: false, reason: 'receipt_not_found' });
+
+  const unavailable = await verifyTrustedOfflineReceipt(envelope, context, keys, async () => {
+    throw new Error('receipt store unavailable');
+  });
+  assert.deepEqual(unavailable, { ok: false, reason: 'receipt_store_unavailable' });
+
+  const corruptedRecord = { ...envelope, signature: (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1) };
+  const badSignature = await verifyTrustedOfflineReceipt(
+    corruptedRecord, context, keys, async () => corruptedRecord,
+  );
+  assert.deepEqual(badSignature, { ok: false, reason: 'invalid_signature' });
+
+  const extraField = { ...envelope, public_key_url: 'https://attacker.invalid/key' };
+  const malformed = await verifyTrustedOfflineReceipt(extraField, context, keys, async () => extraField);
+  assert.deepEqual(malformed, { ok: false, reason: 'malformed_receipt' });
 });
