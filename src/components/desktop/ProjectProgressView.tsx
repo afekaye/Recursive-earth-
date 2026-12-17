@@ -10,7 +10,7 @@ const PR242_HEAD = '48391a5e52183398a32fa53bb0a6534e05487494';
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
     <header className="rounded-xl border border-cyan-500/20 bg-slate-950/80 p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · refreshed 17 Dec 2026 · 04:12 UTC</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · refreshed 17 Dec 2026 · 04:13 UTC</p>
       <h1 className="mt-2 text-2xl font-semibold">Recursive Earth — Project Progress &amp; Completion</h1>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
         Read-only snapshot. It distinguishes accepted evidence from provisional estimates, drafts and outstanding qualification. It does not poll GitHub, Supabase or external workspaces. Repository references are a timestamped snapshot and must be rechecked before decisions.
