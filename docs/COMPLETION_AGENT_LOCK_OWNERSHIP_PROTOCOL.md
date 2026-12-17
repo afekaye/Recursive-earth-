@@ -192,3 +192,43 @@ These are contract labels, not implemented API values.
 - COMMIT_UNCERTAIN currently retains the lock during the live process; process termination releases OS resources, so durable post-crash fencing still needs an explicit persistent protocol.
 - Linux, macOS and Windows remain NOT QUALIFIED.
 - No backup inventory, live backup inspection, lock recovery, deletion, production integration, deployment, permission change, or independent security review has occurred.
+
+
+## 8. Source-grounded checkpoint and implementation test seams (2026-12-17)
+
+This section records a fresh read-only review of PR #230 head 892a83196d4fd1daea94bdd6515e558ccd9f284e. It supersedes the old “Implementation target at authoring” as the latest reviewed source checkpoint; it does not assert that the earlier design was revalidated on any host OS.
+
+### 8.1 Exact source behavior at this head
+
+server/completionAgentJournal.ts still implements lock acquisition with openSync(lockPath, 'wx', 0o600), writes token/PID/timestamp metadata, fsyncs and closes the descriptor. If metadata write or fsync throws, it closes the descriptor and attempts unlinkSync(lockPath) by pathname. Normal release reads and parses the lock pathname, compares the token, and then calls unlinkSync(lockPath).
+
+Consequently:
+- failed-acquisition cleanup remains vulnerable to pathname substitution between close and unlink;
+- normal release remains vulnerable to pathname substitution between token read and unlink;
+- no native stable-object lock is held through the transaction;
+- COMMIT_UNCERTAIN retains the pathname lock during the live process, but there is no independent durable uncertainty marker/anchor in this implementation.
+
+These are source-level findings. No exploit, kernel primitive behavior, or production incident is claimed.
+
+### 8.2 Existing injectable filesystem seam
+
+The journal constructor accepts an injectable fs implementation. Existing tests use Proxy(fs, { get(...) { ... } }) to deterministically inject failures into openSync, writeSync, fsyncSync, renameSync, and related operations. This is a useful seam for deterministic pathname-race regression tests, but it does not simulate kernel lock semantics or prove OS permission boundaries.
+
+A future regression test may pause the injected readFileSync after it has returned the original token, replace the lock pathname with a different file, then resume unlinkSync. The expected test outcome for the current implementation is that it demonstrates deletion of the replacement object. That is a vulnerability-reproduction test only; it must not be mistaken for an acceptable passing security test. After a stable-object adapter exists, the accepted test must instead prove that release never removes the replacement and that the persistent lock object remains present.
+
+For failed-acquisition cleanup, an injected closeSync barrier can pause after the original descriptor is closed but before the cleanup unlink. A privileged fixture can replace the pathname during that pause. The current implementation is expected to demonstrate that cleanup removes the replacement. The corrected adapter must close only resources acquired by that attempt and must never issue a pathname unlink.
+
+### 8.3 Test implementation ordering
+
+1. Add the two vulnerability-reproduction tests as explicitly marked expected-failure/security-regression demonstrations only if the test runner can prevent them from being misreported as a passing security control; otherwise keep them as a separate non-default diagnostic harness.
+2. Implement a selected native adapter in an isolated module only after the host OS, filesystem, runtime and service identity are established.
+3. Add the accepted LA-01/LA-02 tests against the corrected adapter; do not count the current vulnerable behavior as passing.
+4. Add independent-process and permission-boundary coverage for LA-03 through LA-10 on the declared target.
+5. Do not weaken or rewrite existing journal tests to make the new adapter appear conformant. Preserve their original evidence and report any behavior changes explicitly.
+
+### 8.4 Current disposition reaffirmed
+
+- No source implementation or test files were changed by this review.
+- No LA test is implemented or passed by this documentation update.
+- No OS/filesystem/runtime target is selected or qualified.
+- No marker/anchor, backup inventory, production integration, deployment, permission change, recovery or independent security review is completed.
