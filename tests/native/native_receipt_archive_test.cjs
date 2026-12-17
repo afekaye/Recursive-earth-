@@ -58,6 +58,7 @@ async function main() {
     assert.equal(await archive.append(receipt), reference.append(receipt));
     assert.equal(await archive.append(receipt), reference.append(receipt));
     assert.deepEqual(await archive.lookup(receipt.txId), receipt);
+    process.stdout.write('NATIVE_RECEIPT_STAGE: initial-archive-verified\n');
     const verified = await archive.verify();
     assert.equal(verified.generation, 1);
     assert.equal(verified.segments.length, 1);
@@ -119,6 +120,7 @@ async function main() {
     });
     assert.equal(child.status, 0, child.stderr);
     assert.match(child.stdout, /verify-workspace-active/);
+    process.stdout.write('NATIVE_RECEIPT_STAGE: crashed-reader-observed\n');
     const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
     const crashedLeases = await cleanupReaders.listAsync();
     assert.equal(crashedLeases.length, 1, 'process exit preserves its reader lease');
@@ -130,7 +132,9 @@ async function main() {
     );
     assert.equal((await cleanupReaders.listAsync()).length, 1, 'ordinary writers do not guess a dead reader is stale');
     await cleanupReaders.closeAsync();
+    process.stdout.write('NATIVE_RECEIPT_STAGE: abandoned-reader-recovery-start\n');
     const recoveredWorkspaces = await archive.recoverAbandonedVerifyWorkspaces();
+    process.stdout.write('NATIVE_RECEIPT_STAGE: abandoned-reader-recovery-complete\n');
     assert.deepEqual(recoveredWorkspaces, abandonedWorkspaces);
     const afterRecoveryReaders = await archive.root.openChildAsync('.receipt-readers');
     assert.deepEqual(await afterRecoveryReaders.listAsync(), [], 'identity-qualified recovery removes only the dead process lease');
@@ -153,6 +157,7 @@ async function main() {
     assert.equal(finalManifest.segments.length, 3);
     assert.equal((await archive.lookup(second.txId)).outcome, 'revision-9');
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: writer-contention-and-reopen-complete\n');
     // A separate native capability contends on the same descriptor-relative writer lock.
     const secondHandle = await NativeReceiptArchive.open(native, rootPath);
     const third = { ...receipt, txId: 'native-tx-3', baseRevision: 9, outcome: 'revision-10' };
@@ -340,6 +345,7 @@ async function main() {
     assert.equal((await archive.verify()).segments.length, 1);
     assert.equal((await archive.lookup('native-tx-1')).outcome, 'revision-8');
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: compaction-and-backup-restore-complete\n');
     // An owner record without verifiable boot/process identity is preserved
     // and fails closed immediately; it is never treated as proof of staleness.
     await archive.root.mkdirAsync('.receipt-writer.lock');
@@ -364,6 +370,7 @@ async function main() {
     await archive.root.rmdirAsync('.receipt-writer.lock');
     await archive.root.syncAsync();
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: stale-writer-lock-check-complete\n');
     // Staging cleanup is limited to private-root regular files and serialized by the writer lock.
     const abandonedStage = '.stage-00000000-0000-4000-8000-000000000001.tmp';
     const stageHandle = await archive.root.createExclusiveAsync(abandonedStage);
@@ -392,6 +399,7 @@ async function main() {
     assert.equal(fs.lstatSync(path.join(rootPath, stageSymlink)).isSymbolicLink(), true);
     fs.unlinkSync(path.join(rootPath, stageSymlink));
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: staging-cleanup-complete\n');
     // Digest verification must reject a modified referenced segment.
     const manifest = await archive.loadManifest();
     const segment = manifest.segments[0].file;
