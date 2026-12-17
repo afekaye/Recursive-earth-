@@ -1,5 +1,6 @@
 export interface NativeReceiptFileCapability {
   read(maxBytes: number): Buffer;
+  assertUnchanged(): void;
   write(bytes: Buffer): number;
   sync(): void;
   close(): void;
@@ -45,7 +46,7 @@ const DIRECTORY_METHODS = [
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
 ] as const;
-const FILE_METHODS = ["read", "write", "sync", "close", "readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
+const FILE_METHODS = ["read", "assertUnchanged", "write", "sync", "close", "readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
 
 function hasMethods(value: unknown, methods: readonly string[]): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
