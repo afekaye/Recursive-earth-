@@ -25,7 +25,7 @@ export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: stri
 function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('Payload numbers must be finite.');
+    if (!Number.isFinite(value) || Object.is(value, -0)) throw new Error('Payload numbers must be finite JSON numbers and not negative zero.');
     return JSON.stringify(value);
   }
   if (typeof value !== 'object') throw new Error('Payload must contain only JSON-compatible values.');
@@ -35,6 +35,7 @@ function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
     if (Array.isArray(value)) {
       if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
       const keys = Reflect.ownKeys(value);
+      if (keys.length !== value.length + 1) throw new Error('Payload arrays must be dense and contain no extra properties.');
       const expected = new Set<PropertyKey>(['length']);
       const items: string[] = [];
       for (let index = 0; index < value.length; index++) {
