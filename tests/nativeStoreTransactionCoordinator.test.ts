@@ -35,8 +35,8 @@ for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
     fs.writeFileSync(path.join(root, 'recursive-earth-state.json'), '{"generation":1}');
     fs.writeFileSync(path.join(root, 'recursive-earth-state.json.last-good'), '{"generation":1}');
     const child = spawnSync(
-      process.execPath,
-      [path.join(process.cwd(), 'tests/fixtures/nativeStoreTransactionCrashChild.ts')],
+      'bun',
+      ['run', path.join(process.cwd(), 'tests/fixtures/nativeStoreTransactionCrashChild.ts')],
       {
         encoding: 'utf8',
         env: { ...process.env, RE_STORE_TRANSACTION_CRASH_ROOT: root, RE_STORE_TRANSACTION_CRASH_PHASE: crashPhase },
