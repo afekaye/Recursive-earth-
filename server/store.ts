@@ -1891,7 +1891,9 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
-  private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
+  private nativeStoreTransactions: NativeStoreTransactionCoordinator | null = null;
+  private nativeAuditArchiveDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeDisplacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
@@ -1934,9 +1936,6 @@ export class RecursiveEarthStore {
           path.dirname(this.dataFile),
         )
       : null;
-    this.nativeStoreTransactions = this.nativeStoreDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory)
-      : null;
     try {
       if (this.nativeStoreDirectory) {
         const retainedRootPath = path.dirname(this.dataFile);
@@ -1946,13 +1945,28 @@ export class RecursiveEarthStore {
         this.nativeQuarantineDirectory = openNativePrivateDirectory(
           this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
         );
+        this.nativeAuditArchiveDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.auditArchiveDir,
+        );
+        this.nativeDisplacedCheckpointDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.displacedCheckpointDir,
+        );
+        this.nativeStoreTransactions = new NativeStoreTransactionCoordinator(
+          this.nativeStoreDirectory,
+          undefined,
+          {
+            store: this.nativeStoreDirectory,
+            audit: this.nativeAuditArchiveDirectory,
+            displaced: this.nativeDisplacedCheckpointDirectory,
+          },
+        );
       }
       // Replay any durable multi-file store intent before reading either state generation.
       this.nativeStoreTransactions?.recover();
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeDisplacedCheckpointDirectory, this.nativeAuditArchiveDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
