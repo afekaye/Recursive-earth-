@@ -20,13 +20,15 @@ fs.mkdirSync(attacker, { mode: 0o700 });
 let dir;
 try {
   dir = native.openTrusted(archive);
-  assert.deepEqual(Object.keys(dir.identity()).sort(), ['dev', 'ino']);
+  assert.deepEqual(Object.keys(dir.identity()).sort(), ['dev', 'ino', 'mountId']);
   const pinnedIdentity = dir.identity();
   assert.match(pinnedIdentity.dev, /^[0-9]{1,20}$/);
   assert.match(pinnedIdentity.ino, /^[0-9]{1,20}$/);
+  assert.match(pinnedIdentity.mountId, /^[0-9]{1,20}$/);
   const statIdentity = fs.statSync(archive, { bigint: true });
   assert.equal(pinnedIdentity.dev, statIdentity.dev.toString());
   assert.equal(pinnedIdentity.ino, statIdentity.ino.toString());
+  assert.ok(BigInt(pinnedIdentity.mountId) > 0n, 'descriptor mount ID must be exposed as an exact decimal string');
   assert.equal(typeof dir.assertPrivate, 'function');
   dir.assertPrivate();
   dir.mkdir('nested');
