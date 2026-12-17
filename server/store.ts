@@ -1933,9 +1933,16 @@ export class RecursiveEarthStore {
     this.nativeStoreDirectory = nativeAddon
       ? openNativeReceiptStoreDirectory(nativeAddon, path.dirname(this.dataFile))
       : null;
-    this.nativeStorePublicationDirectory = nativeAddon
-      ? openNativeReceiptStoreDirectory(nativeAddon, path.dirname(this.dataFile))
-      : null;
+    let publicationDirectory: NativeReceiptDirectoryCapability | null = null;
+    try {
+      publicationDirectory = nativeAddon
+        ? openNativeReceiptStoreDirectory(nativeAddon, path.dirname(this.dataFile))
+        : null;
+    } catch (error) {
+      try { this.nativeStoreDirectory?.close(); } catch { /* preserve open failure */ }
+      throw error;
+    }
+    this.nativeStorePublicationDirectory = publicationDirectory;
     try {
       if (this.nativeStoreDirectory) {
         const retainedRootPath = path.dirname(this.dataFile);
