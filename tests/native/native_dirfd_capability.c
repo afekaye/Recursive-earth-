@@ -367,7 +367,8 @@ int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count) {
   struct dirent *entry;
   while ((entry = readdir(stream)) != NULL) {
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { errno = 0; continue; }
-    rc = archive_component_error((const unsigned char *)entry->d_name);\n    if (rc) break;
+    rc = archive_component_error((const unsigned char *)entry->d_name);
+    if (rc) break;
     struct stat metadata;
     if (fstatat(dirfd, entry->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
       rc = (errno == ENOENT) ? ESTALE : errno;
