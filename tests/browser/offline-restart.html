@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Recursive Earth offline persistence browser harness</title></head>
+<body>
+  <main><h1>Offline persistence test harness</h1><output id="status">running</output></main>
+  <script type="module">
+    import {
+      clearOfflineMutation,
+      enqueueOfflineMutation,
+      listOfflineMutations,
+      loadOfflineSnapshot,
+      saveOfflineSnapshot,
+    } from '/src/lib/offlineSync.ts';
+
+    const owner = 'browser-restart-owner';
+    const entryId = 'browser-restart-entry';
+    const snapshotKey = 'browser-restart-snapshot';
+
+    async function run(mode) {
+      if (mode === 'seed') {
+        await enqueueOfflineMutation({
+          id: entryId,
+          owner_user_id: owner,
+          transaction_id: 'browser-restart-transaction',
+          base_revision: 1,
+          endpoint: '/api/descendants',
+          method: 'POST',
+          payload: { name: 'Browser restart fixture' },
+          created_at: '2026-12-17T16:30:00.000Z',
+          label: 'Browser restart fixture',
+        });
+        const saved = await saveOfflineSnapshot(snapshotKey, { revision: 7, marker: 'durable' });
+        if (!saved) throw new Error('snapshot_save_failed');
+        // Simulate the server commit having occurred just before the response/ack was lost.
+        localStorage.setItem('simulated-server-commit-before-ack', 'true');
+        return { mode, saved };
+      }
+      if (mode === 'ack') {
+        await clearOfflineMutation(entryId);
+        return { mode, cleared: true };
+      }
+      const queue = await listOfflineMutations(owner);
+      const snapshot = await loadOfflineSnapshot(snapshotKey);
+      return {
+        mode,
+        queueCount: queue?.mutations.length ?? null,
+        transactionId: queue?.mutations[0]?.transaction_id ?? null,
+        snapshotStatus: snapshot.status,
+        snapshotData: snapshot.status === 'found' ? snapshot.data : null,
+        simulatedCommitMarker: localStorage.getItem('simulated-server-commit-before-ack'),
+      };
+    }
+
+    try {
+      const mode = new URLSearchParams(location.search).get('mode') || 'read';
+      window.__offlineTestResult = await run(mode);
+      document.querySelector('#status').textContent = 'complete';
+    } catch (error) {
+      window.__offlineTestError = String(error);
+      document.querySelector('#status').textContent = 'failed';
+    }
+  </script>
+</body>
+</html>
