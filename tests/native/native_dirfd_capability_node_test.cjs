@@ -356,7 +356,8 @@ try {
       try {
         execFileSync('mount', ['--bind', bindSource, bindTarget], { stdio: 'ignore' });
         mounted = true;
-      } catch {
+      } catch (error) {
+        if (process.env.REQUIRE_BIND_MOUNT === '1') throw error;
         process.stdout.write('SKIP: same-device/different-mount integration test requires bind-mount capability\\n');
       }
       if (mounted) {
