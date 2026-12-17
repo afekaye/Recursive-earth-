@@ -55,7 +55,7 @@ interface TransactionJournal {
 }
 
 export class NativeStoreTransactionError extends Error {
-  readonly code: 'CORRUPT' | 'LIMIT' | 'UNCERTAIN' | 'LOCKED';
+  readonly code: 'CORRUPT' | 'LIMIT' | 'UNCERTAIN' | 'LOCKED' | 'EXDEV';
 
   constructor(message: string, code: NativeStoreTransactionError['code'], options?: ErrorOptions) {
     super(message, options);
@@ -225,6 +225,23 @@ export class NativeStoreTransactionCoordinator {
     return identities;
   }
 
+  private assertPublicationDevices(entries: Array<{ directory?: string }>): void {
+    const sourceDevice = this.directory.identity().dev;
+    const checked = new Set<string>();
+    for (const entry of entries) {
+      const directoryId = entry.directory ?? 'store';
+      if (checked.has(directoryId)) continue;
+      checked.add(directoryId);
+      const targetDevice = this.getTargetDirectory(directoryId).identity().dev;
+      if (targetDevice !== sourceDevice) {
+        throw new NativeStoreTransactionError(
+          `Transaction target directory ${directoryId} is on a different filesystem; refusing before staging or durable intent publication`,
+          'EXDEV',
+        );
+      }
+    }
+  }
+
   private assertJournalDirectoryIdentities(journal: TransactionJournal): void {
     for (const [directoryId, expected] of Object.entries(journal.directory_identities)) {
       const actual = this.getTargetDirectory(directoryId).identity();
@@ -295,6 +312,10 @@ export class NativeStoreTransactionCoordinator {
         this.release();
         return transactionId;
       }
+      // All staged files live in the journal directory. Reject a target on a
+      // different device before creating stages or publishing durable intent;
+      // the native rename path retains its own EXDEV guard as a final check.
+      this.assertPublicationDevices(pendingEntries);
       const journalEntries: JournalEntry[] = pendingEntries.map((entry, index) => ({
         directory_id: entry.directory ?? 'store',
         name: entry.name,
