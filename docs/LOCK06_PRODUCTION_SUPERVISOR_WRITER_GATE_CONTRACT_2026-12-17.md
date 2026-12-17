@@ -461,3 +461,55 @@ The inventory now covers direct store persistence callsites, read-shaped lazy in
 - any lock-descriptor inheritance/duplication/SCM_RIGHTS transfer from a production process.
 
 G0 remains incomplete. A correct next artifact is a complete authority graph with nodes for process identities, state/backup/archive roots, store entry points, native lock descriptors, helper ports and restart actors, with each edge backed by source or deployment evidence. Do not start a production supervisor implementation until the actual deployment owner supplies/approves the target service boundary and the full writer graph is independently reviewed.
+
+
+### A.14 Nested mutation and helper-module boundary pass
+
+This pass extends the A.8–A.12 classification with the imported modules that participate in store operations. It is a source review at PR head `c5542e76ea95d7ade3dccf432f3663fb42458334`; it is not runtime tracing and does not certify every indirect dependency.
+
+| Module / exact source blob | Observed behavior | Writer-gate consequence |
+|---|---|---|
+| `server/receiptArchive/receiptOutbox.ts` — `a4caa0151291951ccb7842ac6f91add01415df9c` | Pure value transformations over supplied snapshots: validate, enqueue, list, convert, acknowledge and compare receipt identities. It returns new objects; no filesystem, process, network or store singleton access. | The helper itself is not a writer. Its returned outbox/acknowledgement still requires one atomic durable commit by the persistence adapter. |
+| `server/receiptArchive/nativeReceiptOutboxDrainer.ts` — `c87de91ac8c7abfdfe20a5f37c77dd9683adfd22` | Serializes drains per drainer instance with an in-memory promise tail; reads snapshots, appends to an injected archive port, independently reads back, then calls an injected atomic acknowledgement-commit port. It explicitly does not load an addon, open paths, start a service or mutate `RecursiveEarthStore`. | It is orchestration, not a production persistence coordinator. Cross-instance/process serialization and the actual archive/persistence port implementations remain separate gates. No production scheduler or singleton binding was established in this pass. |
+| `server/receiptArchive/nativeCapability.ts` — `bbf98ae28982c2b1b624714871b1e4842f9366ff` | TypeScript capability interfaces and completeness validation for a native descriptor addon. | Interface presence does not prove that a production addon is loaded or that descriptors are supervised/transferred by the application. |
+| `server/receiptArchive/ownerSessionAdapter.ts` — `1a91e01af0fad156384deeabacf02fccc885ac25` | Owner-session adapter logic; no direct filesystem or child-process calls found in the inspected source. | Authorization adapter is not a writer lock or process supervisor. Its concrete caller and transaction binding still need route-to-adapter mapping. |
+| `server/ipProtection.ts` — `e20812dbf688ba3ac82c7253a2e6c1e7e392d6cc` | Reads `dist/.re-build-integrity.json` and referenced build files to verify hashes. No write/process APIs found in this module. | Read-only integrity verification in this module; it does not establish the runtime state-root authority boundary. |
+| `server/supabaseSync.ts` — `1bf604911f37536ef8a6c1e7e392d6cc` | Imports security, Supabase bridge and domain types; no direct filesystem or process APIs found in the inspected source. | Remote sync/network side effects remain separate from local state durability. Its callsites and enabled runtime configuration must be mapped before it can be admitted to a transaction contract. |
+| `server/security.ts` — `9e64a9a69d80424fa8c149554e39f5e93bfddd42` | Crypto and Supabase client integration; no direct filesystem or process APIs found in the inspected source. | External auth/client behavior is not a local writer lock. |
+| `server/quantumEngine.ts` — `673e52b18258e2a7f64e569c80b821132e3067ec` | Crypto/domain computation module; no direct filesystem or process APIs found in the inspected source. | No direct state-root write authority identified in this module. |
+| `server/backupManager.ts` — `b420d720f13b20aa68db49a12640de5738d00770` | Direct synchronous filesystem operations include open/read/write/close/fsync, mkdir/mkdtemp, readdir/lstat/stat, rename, unlink and recursive rm. | This module is a first-class filesystem writer, not a passive utility. Every caller must be admitted under the same transaction/operation authority as the affected backup, staging, quarantine, archive and state roots. |
+
+Nested collection mutation is not exhausted by the original assignment regex. The follow-up method scan confirmed direct collection mutations such as session revocation's `revoked_session_ids.push`, staged-import map deletion during expiry/cancel, and audit-retention/archive mutation paths. It also exposed rollback and lazy-read paths that invoke other mutating helpers. Therefore the original 94 assignment-like-expression scan is a lower-bound inventory, not a complete mutation count. A complete pass still needs a typed call graph and alias/collection-mutation review for all 60 persistence-bearing methods and the 7 lazy initializers.
+
+### A.15 Process multiplicity and deployment-boundary evidence
+
+At this exact source head:
+
+- `package.json` defines the application start/dev commands through `tsx server.ts`; it does not define a cluster, worker-thread, child-process, scheduled-worker or multi-instance supervisor command.
+- `server.ts` constructs/imports the module-level store and has one inspected `app.listen(PORT, '0.0.0.0')` startup path. No application SIGTERM/SIGINT drain/close protocol or explicit uncaught-exception shutdown supervisor was found in the inspected entrypoint.
+- `server/store.ts` has no `child_process` import or observed spawn/fork/exec/worker creation path. The native state-lock holder and process-tree/systemd lock tests are under `tests/native`; they are qualification harnesses, not an application process launcher.
+- The repository tree contains no application service unit, Docker/Compose deployment, PM2 ecosystem file, Procfile or equivalent app-process deployment definition. The only checked-in systemd unit/socket pair is `deploy/systemd/recursive-earth-archive.service.example` and `recursive-earth-archive.socket.example`, a separate experimental archive broker example. Its dedicated UID, private StateDirectory, socket ACL, `KillMode=control-group` and inherited listener FD policy do not supervise the main Express application.
+- `tests/native/systemd-qualification.Dockerfile` is a disposable systemd qualification image, not an application deployment image.
+- The archive service process design/runtime documents describe a dedicated service UID, socket activation, peer credentials and inherited listener FD 3; they explicitly state that the units are examples and are not installed/enabled on a production Recursive Earth host. The design rejects `SCM_RIGHTS` file-descriptor passing from clients. The native acceptor captures accepted connection descriptors for its own service process; this is not evidence of a production state-lock descriptor being transferred into the application.
+- The inspected main application source contains no child-process descriptor handoff path. The stable state-lock holder/descriptor inheritance evidence remains in native test harnesses only. No production `SCM_RIGHTS`, duplicated state-lock FD, inherited state-lock FD, or holder-to-supervisor control-pipe path has been identified.
+
+**Finding:** the repository evidence describes one Node application entrypoint, but does not prove one runtime instance. A module singleton is process-local. External hosting may launch multiple replicas or restart overlapping processes against a shared volume; absent the actual host configuration and storage topology, process multiplicity and common-root sharing are **UNKNOWN**, not “single instance”. Likewise, absence of an in-repository app service unit does not prove absence of an externally configured supervisor.
+
+**Required deployment evidence before LOCK-06 can close:**
+
+1. Owner-approved target deployment inventory: provider/host, instance/replica count, process command, service manager, restart/rolling-update behavior and shutdown timeout.
+2. Actual effective unit/container/orchestrator configuration and live process/cgroup tree, including service UID/GID, supplementary groups, capabilities and writable mount set.
+3. Canonical state, backup, audit archive, quarantine and staging root locations; filesystem/mount/device identity and whether any are shared across instances.
+4. Complete descriptor authority map: every open/dup/inherit/pass/close of state-root, lock, socket and control descriptors, including Node spawn stdio mappings, native addon ownership and any `SCM_RIGHTS` use.
+5. Demonstrated gate-close → supervisor termination → cgroup-empty confirmation → stable-inode reacquisition → generation/digest reconciliation sequence on the target host, including ambiguous control/exit/close failures.
+6. Independent verification that no second process, worker, plugin, scheduled job or external service can write any canonical state surface outside the same coordinator.
+
+Until these are supplied and tested, no production supervisor, writer gate, process policy, deployment configuration or native binding should be implemented or changed under this audit.
+
+### A.16 G0 status after this pass
+
+- Nested helper mapping: **expanded, incomplete**. The receipt outbox pure transformations and drainer port contract are classified; backup manager is confirmed as a direct filesystem writer; other imported modules were scoped for direct FS/process APIs.
+- Process multiplicity: **unknown**. One application entrypoint was identified, but multi-instance hosting cannot be excluded.
+- Real deployment boundary: **not present in repository** for the main app; the archive broker unit is an example only.
+- Production state-lock descriptor transfer: **not found in inspected app source**; test-only descriptor lifecycle harnesses are not production evidence.
+- LOCK-06: **OPEN**. No production changes, deployment, merge or release are authorized by this audit.
