@@ -23,7 +23,14 @@ function validateInput(input) {
       typeof input.principalId !== "string" || !input.principalId.trim() ||
       input.principalId.length > 256 || typeof input.operationNamespace !== "string" || !SAFE_NAMESPACE.test(input.operationNamespace) ||
       typeof input.idempotencyKey !== "string" || !SAFE_KEY.test(input.idempotencyKey) ||
-      typeof input.fingerprint !== "string" || !HEX.test(input.fingerprint)) {
+      typeof input.fingerprint !== "string" || !HEX.test(input.fingerprint) ||
+      (input.expectedGeneration !== undefined && (!Number.isSafeInteger(input.expectedGeneration) || input.expectedGeneration < 0)) ||
+      (input.artifactBindings !== undefined && (!Array.isArray(input.artifactBindings) || input.artifactBindings.length > 16 ||
+        input.artifactBindings.some(binding => !binding || typeof binding !== "object" || Array.isArray(binding) ||
+          Object.keys(binding).length !== 3 || typeof binding.role !== "string" || !SAFE_NAMESPACE.test(binding.role) ||
+          typeof binding.sha256 !== "string" || !HEX.test(binding.sha256) ||
+          !Number.isSafeInteger(binding.size) || binding.size < 0) ||
+        new Set(input.artifactBindings.map(binding => binding.role)).size !== input.artifactBindings.length))) {
     fail("invalid_intent");
   }
 }
@@ -80,12 +87,12 @@ function latestByOperation(records) {
   for (const record of records) {
     const p = record.payload;
     if (typeof p.operationId !== "string" || typeof p.scopeDigest !== "string" ||
-        !HEX.test(p.scopeDigest) || typeof p.fingerprint !== "string" || !HEX.test(p.fingerprint) ||
+        !HEX.test(p.scopeDigest) || typeof p.fingerprint !== "string" || !HEX.test(p.fingerprint) ||\n        typeof p.bindingDigest !== "string" || !HEX.test(p.bindingDigest) ||\n        (p.expectedGeneration !== null && (!Number.isSafeInteger(p.expectedGeneration) || p.expectedGeneration < 0)) ||\n        !Array.isArray(p.artifactBindings) || p.artifactBindings.length > 16 ||\n        p.artifactBindings.some(binding => !binding || typeof binding.role !== "string" || !SAFE_NAMESPACE.test(binding.role) ||\n          typeof binding.sha256 !== "string" || !HEX.test(binding.sha256) || !Number.isSafeInteger(binding.size) || binding.size < 0) ||
         !["ACCEPTED", "PREPARED", "COMMIT_DECIDED", "COMMITTED", "ABORTED", "INDETERMINATE"].includes(p.phase)) {
       fail("payload_invalid");
     }
     const prior = map.get(p.operationId);
-    if (prior && (prior.scopeDigest !== p.scopeDigest || prior.fingerprint !== p.fingerprint)) fail("identity_changed");
+    if (prior && (prior.scopeDigest !== p.scopeDigest || prior.fingerprint !== p.fingerprint || prior.bindingDigest !== p.bindingDigest)) fail("identity_changed");
     const allowed = {
       ACCEPTED: ["PREPARED", "ABORTED", "INDETERMINATE"],
       PREPARED: ["COMMIT_DECIDED", "ABORTED", "INDETERMINATE"],
@@ -126,7 +133,7 @@ export async function beginOperation(root, input) {
     const scope = scopeDigest(input);
     const prior = byScope.get(scope);
     if (prior) {
-      if (prior.fingerprint !== input.fingerprint) fail("idempotency_conflict");
+      if (prior.fingerprint !== input.fingerprint || prior.bindingDigest !== bindingDigest(input)) fail("idempotency_conflict");
       return { ...prior, replay: true };
     }
     const payload = {
