@@ -34,7 +34,7 @@ try {
   read.close();
 
   assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);
-  assert.throws(() => dir.openChild('nested\\u0000suffix'), { code: 'EINVAL' });
+  assert.throws(() => dir.openChild('nested' + String.fromCharCode(0) + 'suffix'), { code: 'EINVAL' });
   // Linux permits arbitrary filename bytes; the Node-API bridge must not silently
   // replace invalid UTF-8 and then open a different byte sequence.
   const invalidUtf8Path = Buffer.concat([Buffer.from(path.join(archive, 'invalid-utf8-')), Buffer.from([0xff])]);
