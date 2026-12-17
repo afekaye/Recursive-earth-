@@ -337,6 +337,40 @@ try {
 
   dir.close();
   assert.throws(() => dir.openChild('nested'), { code: 'EBADF' });
+
+  // When the runner exposes a second filesystem, cross-device publication must
+  // fail before rename and preserve the source stage inode and bytes.
+  if (fs.existsSync('/dev/shm')) {
+    const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-device-source-'));
+    const targetRoot = fs.mkdtempSync(path.join('/dev/shm', 're-cross-device-target-'));
+    let sourceDirectory;
+    let targetDirectory;
+    let stagedFile;
+    try {
+      const sourceDevice = fs.statSync(sourceRoot, { bigint: true }).dev.toString();
+      const targetDevice = fs.statSync(targetRoot, { bigint: true }).dev.toString();
+      if (sourceDevice !== targetDevice) {
+        sourceDirectory = native.openTrusted(sourceRoot);
+        targetDirectory = native.openTrusted(targetRoot);
+        stagedFile = sourceDirectory.createExclusive('cross-device.stage');
+        const payload = Buffer.from('preserve-on-EXDEV');
+        assert.equal(stagedFile.write(payload), payload.length);
+        stagedFile.sync();
+        assert.throws(
+          () => sourceDirectory.publishFileBetween('cross-device.stage', stagedFile, targetDirectory, 'published.dat', false),
+          { code: 'EXDEV' },
+        );
+        assert.deepEqual(fs.readFileSync(path.join(sourceRoot, 'cross-device.stage')), payload);
+        assert.equal(fs.existsSync(path.join(targetRoot, 'published.dat')), false);
+      }
+    } finally {
+      if (stagedFile) stagedFile.close();
+      if (targetDirectory) targetDirectory.close();
+      if (sourceDirectory) sourceDirectory.close();
+      fs.rmSync(sourceRoot, { recursive: true, force: true });
+      fs.rmSync(targetRoot, { recursive: true, force: true });
+    }
+  }
 } finally {
   if (dir) { try { dir.close(); } catch {} }
   fs.rmSync(root, { recursive: true, force: true });
