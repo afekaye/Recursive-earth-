@@ -32,40 +32,42 @@ function canonicalJson(value: unknown, seen = new Set<object>()): string {
   if (typeof value !== 'object') throw new Error('Payload must contain only JSON-compatible values.');
   if (seen.has(value)) throw new Error('Payload must not contain cycles or shared references.');
   seen.add(value);
+
   if (Array.isArray(value)) {
-      if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
-      const keys = Reflect.ownKeys(value);
-      if (keys.length !== value.length + 1) throw new Error('Payload arrays must be dense and contain no extra properties.');
-      const expected = new Set<PropertyKey>(['length']);
-      const items: string[] = [];
-      for (let index = 0; index < value.length; index++) {
-        const key = String(index);
-        expected.add(key);
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-          throw new Error('Payload arrays must be dense data-property arrays.');
-        }
-        items.push(canonicalJson(descriptor.value, seen));
-      }
-      if (keys.length !== expected.size || keys.some(key => !expected.has(key))) {
-        throw new Error('Payload arrays must not contain symbol or extra properties.');
-      }
-      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-      if (!lengthDescriptor || lengthDescriptor.value !== value.length) throw new Error('Payload array length is invalid.');
-      return `[${items.join(',')}]`;
-    }
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) throw new Error('Payload objects must be plain JSON objects.');
+    if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
     const keys = Reflect.ownKeys(value);
-    if (keys.some(key => typeof key !== 'string')) throw new Error('Payload objects must not contain symbol keys.');
-    const fields = (keys as string[]).sort().map(key => {
+    if (keys.length !== value.length + 1) throw new Error('Payload arrays must be dense and contain no extra properties.');
+    const expected = new Set<PropertyKey>(['length']);
+    const items: string[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const key = String(index);
+      expected.add(key);
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-        throw new Error('Payload objects must contain enumerable data properties only.');
+        throw new Error('Payload arrays must be dense data-property arrays.');
       }
-      return `${JSON.stringify(key)}:${canonicalJson(descriptor.value, seen)}`;
-    });
-    return `{${fields.join(',')}}`;
+      items.push(canonicalJson(descriptor.value, seen));
+    }
+    if (keys.length !== expected.size || keys.some(key => !expected.has(key))) {
+      throw new Error('Payload arrays must not contain symbol or extra properties.');
+    }
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    if (!lengthDescriptor || lengthDescriptor.value !== value.length) throw new Error('Payload array length is invalid.');
+    return `[${items.join(',')}]`;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) throw new Error('Payload objects must be plain JSON objects.');
+  const keys = Reflect.ownKeys(value);
+  if (keys.some(key => typeof key !== 'string')) throw new Error('Payload objects must not contain symbol keys.');
+  const fields = (keys as string[]).sort().map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new Error('Payload objects must contain enumerable data properties only.');
+    }
+    return `${JSON.stringify(key)}:${canonicalJson(descriptor.value, seen)}`;
+  });
+  return `{${fields.join(',')}}`;
 }
 function sha256(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex'); }
 function payloadHashFor(ownerUserId: string, request: OfflineOutboxRequest): string {
