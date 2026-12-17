@@ -34,6 +34,16 @@ try {
   read.close();
 
   assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);
+  // Persistent lock inode: flock serializes independent opens and release never unlinks the file.
+  const lockPath = path.join(archive, 'journal.lock');
+  const lockOne = dir.openLock('journal.lock');
+  assert.equal(fs.statSync(lockPath).isFile(), true);
+  assert.throws(() => dir.openLock('journal.lock'), { code: 'EBUSY' });
+  lockOne.close();
+  const lockTwo = dir.openLock('journal.lock');
+  lockTwo.close();
+  assert.equal(fs.statSync(lockPath).isFile(), true, 'lock inode remains present after release');
+
   const initialEntries = dir.listEntries();
   const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
   assert.equal(nestedMetadata.type, 'directory');
