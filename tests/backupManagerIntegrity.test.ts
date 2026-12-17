@@ -4151,3 +4151,45 @@ test('AT-144: intent validation prevents binding an operation ID to different by
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('AT-145: directory-fsync commit uncertainty retains the caller operation intent', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-intent-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('intent survives uncertain commit');
+  const intent = { operationId: 'backup:owner-action:145', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected directory fsync intent boundary') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, bytes, { intent }),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as Error & { intent?: unknown }).intent !== undefined &&
+        JSON.stringify((error as Error & { intent?: unknown }).intent) === JSON.stringify(intent)
+    );
+    assert.equal(injected, true);
+    assert.deepEqual(fs.readFileSync(target), bytes);
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
