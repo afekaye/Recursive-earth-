@@ -90,7 +90,6 @@ import {
 } from './receiptArchive/nativeAddonLoader.ts';
 import type {
   NativeReceiptDirectoryCapability,
-  NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 import { publishNativeStoreSnapshot } from './receiptArchive/nativeStorePublication.ts';
 import {
