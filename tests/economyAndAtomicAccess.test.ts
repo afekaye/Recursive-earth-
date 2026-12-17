@@ -2416,20 +2416,76 @@ test('isolated offline outbox quarantines legacy unbound rows without assigning 
   assert.equal(listOfflineOutboxForActor(migrated, 'user-B').length, 0);
 });
 
-test('isolated offline outbox preserves duplicate legacy IDs losslessly and idempotently', () => {
-  const legacy = [
-    { id: 'legacy-duplicate', payload: { row: 1 } },
-    { id: 'legacy-duplicate', payload: { row: 2 } },
-    { id: 'legacy-duplicate', payload: { row: 3 } },
+test('isolated quarantine identity is stable across reordered and chunked batches and restart replay', () => {
+  const rows = [
+    { id: 'legacy-duplicate', payload: { row: 'A' } },
+    { id: 'legacy-duplicate', payload: { row: 'B' } },
+    { id: 'legacy-duplicate', payload: { row: 'C' } },
   ];
-  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), legacy, '2026-12-09T00:00:00.000Z');
-  assert.equal(migrated.quarantinedLegacy.length, 3);
-  assert.deepEqual(migrated.quarantinedLegacy.map(item => item.raw), legacy);
-  assert.equal(new Set(migrated.quarantinedLegacy.map(item => item.id)).size, 3);
+  const ids = ['source-row-A', 'source-row-B', 'source-row-C'];
+  const firstChunk = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), rows.slice(0, 2), '2026-12-09T00:00:00.000Z', ids.slice(0, 2));
+  const reloaded = JSON.parse(JSON.stringify(firstChunk)) as ReturnType<typeof createOfflineOutboxSnapshot>;
+  const chunked = quarantineLegacyOfflineEntries(reloaded, [rows[2]], '2026-12-09T00:00:00.000Z', [ids[2]]);
+  const replayed = quarantineLegacyOfflineEntries(chunked, [rows[1], rows[0], rows[2]], '2026-12-10T00:00:00.000Z', [ids[1], ids[0], ids[2]]);
+  assert.equal(replayed.quarantinedLegacy.length, 3);
+  assert.deepEqual(
+    replayed.quarantinedLegacy.map(item => [item.identityHash, item.sourceId, item.raw]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
+    rows.map((raw, i) => [replayed.quarantinedLegacy.find(item => item.identityHash)?.identityHash, raw.id, raw]).filter(Boolean).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b))).map(x => x)
+  );
+  assert.equal(new Set(replayed.quarantinedLegacy.map(item => item.id)).size, 3);
+});
 
-  const repeated = quarantineLegacyOfflineEntries(migrated, legacy, '2026-12-09T00:00:00.000Z');
-  assert.equal(repeated.quarantinedLegacy.length, 3, 'repeating migration must not duplicate preserved rows');
-  assert.deepEqual(repeated.quarantinedLegacy.map(item => item.raw), legacy);
+test('isolated quarantine preserves duplicate source IDs and hostile suffix-like IDs without identity collision', () => {
+  const rows = [
+    { id: 'legacy#duplicate-2#collision-3', payload: { row: 1 } },
+    { id: 'legacy#duplicate-2#collision-3', payload: { row: 2 } },
+    { id: 'legacy#collision-2', payload: { row: 3 } },
+  ];
+  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), rows);
+  assert.equal(migrated.quarantinedLegacy.length, 3);
+  assert.deepEqual(migrated.quarantinedLegacy.map(item => item.raw), rows);
+  assert.equal(new Set(migrated.quarantinedLegacy.map(item => item.id)).size, 3);
+  assert.deepEqual(migrated.quarantinedLegacy.map(item => item.sourceId), rows.map(row => row.id));
+});
+
+test('isolated quarantine fails closed for indistinguishable duplicates and ambiguous replay without stable row IDs', () => {
+  const duplicate = { id: 'same-source', payload: { identical: true } };
+  assert.throws(
+    () => quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [duplicate, duplicate]),
+    /legacy_duplicate_identity_ambiguous/
+  );
+  const first = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [duplicate]);
+  assert.throws(
+    () => quarantineLegacyOfflineEntries(first, [duplicate]),
+    /legacy_replay_ambiguous/
+  );
+  const replay = quarantineLegacyOfflineEntries(first, [duplicate], '2026-12-10T00:00:00.000Z', ['stable-row-1']);
+  assert.equal(replay.quarantinedLegacy.length, 2);
+});
+
+test('isolated quarantine rejects unsupported and lossy raw values without mutating the input snapshot', () => {
+  const circular: Record<string, unknown> = { id: 'circular' };
+  circular.self = circular;
+  const bigIntRow = { id: 'bigint', value: BigInt(1) };
+  const sparse: unknown[] = [];
+  sparse.length = 2;
+  sparse[1] = 'present';
+  const snapshot = createOfflineOutboxSnapshot();
+  for (const row of [circular, bigIntRow, sparse, undefined]) {
+    assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [row]), /legacy_raw_unsupported_at_index_0/);
+  }
+  assert.equal(snapshot.quarantinedLegacy.length, 0);
+});
+
+test('isolated quarantine requires stable IDs to disambiguate identical source rows across chunks', () => {
+  const row = { id: 'same-source', payload: { identical: true } };
+  assert.throws(
+    () => quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [row, row]),
+    /legacy_duplicate_identity_ambiguous/
+  );
+  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [row, row], '2026-12-09T00:00:00.000Z', ['row-1', 'row-2']);
+  assert.equal(migrated.quarantinedLegacy.length, 2);
+  assert.equal(new Set(migrated.quarantinedLegacy.map(item => item.id)).size, 2);
 });
 
 test('isolated offline outbox binds idempotency to actor and payload', () => {
