@@ -796,7 +796,7 @@ test('duplicate idempotency key does not bypass full task or event validation', 
 
     const malformedEvent = {
       ...event({ ...base, task_id: 'journal-task-malformed-event' }, 'created', 'event-malformed-event'),
-      actor: 'invalid\\nactor',
+      actor: 'invalid\nactor',
     };
     const validCandidate = { ...base, task_id: 'journal-task-malformed-event' };
     await assert.rejects(
