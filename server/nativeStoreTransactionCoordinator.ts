@@ -201,8 +201,8 @@ export class NativeStoreTransactionCoordinator {
         byte_length: entry.bytes.length,
       }));
 
-      for (let index = 0; index < entries.length; index += 1) {
-        writeStage(this.directory, journalEntries[index].stage_name, entries[index].bytes);
+      for (let index = 0; index < pendingEntries.length; index += 1) {
+        writeStage(this.directory, journalEntries[index].stage_name, pendingEntries[index].bytes);
       }
 
       const journalBody = {
