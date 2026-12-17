@@ -662,9 +662,23 @@ export function createBackupBundle(params: {
 
   manifest.last_verified_at = verification.verified_at;
   manifest.last_verification = verification;
-  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  if (nativeDirectory) {
+    // Native mode must keep the final manifest publication inside the retained
+    // directory capability. Replacing by staged descriptor-relative publish
+    // preserves the prior manifest if staging fails and reports uncertain
+    // durability if the rename completed but directory fsync did not.
+    publishNativeBackupFile(
+      nativeDirectory,
+      `${id}.manifest.json`,
+      Buffer.from(JSON.stringify(manifest, null, 2)),
+      0o600,
+      false,
+    );
+  } else {
+    atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
 
-  const publishedVerification = verifyBackupRestorability(id, backupDir);
+  const publishedVerification = verifyBackupRestorability(id, backupDir, nativeDirectory);
   if (!publishedVerification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed post-manifest publication verification: ${publishedVerification.errors.join('; ') || 'unknown verification failure'}`
@@ -990,16 +1004,33 @@ export function verifyBackupRestorability(
     errors,
   };
 
-  if (manifest && fs.existsSync(manifestPath)) {
-    try {
-      const updatedManifest: BackupManifest = {
-        ...manifest,
-        last_verified_at: verifiedAt,
-        last_verification: report,
-      };
-      atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
-    } catch {
-      // Do not fail report return if manifest metadata update cannot persist
+  const manifestEntryExists = manifest && (
+    nativeDirectory
+      ? nativeDirectory.list().includes(manifestName)
+      : fs.existsSync(manifestPath)
+  );
+  if (manifest && manifestEntryExists) {
+    const updatedManifest: BackupManifest = {
+      ...manifest,
+      last_verified_at: verifiedAt,
+      last_verification: report,
+    };
+    if (nativeDirectory) {
+      // Do not silently downgrade native verification metadata persistence to
+      // pathname I/O. A publication/durability error must reach the caller.
+      publishNativeBackupFile(
+        nativeDirectory,
+        manifestName,
+        Buffer.from(JSON.stringify(updatedManifest, null, 2)),
+        0o600,
+        false,
+      );
+    } else {
+      try {
+        atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
+      } catch {
+        // Legacy pathname mode preserves its historical best-effort metadata update.
+      }
     }
   }
 
