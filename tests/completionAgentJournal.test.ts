@@ -886,3 +886,77 @@ test('journal rejects sparse arrays in otherwise JSON-shaped task metadata', asy
     f.cleanup();
   }
 });
+
+
+test('journal preserves exact Unicode identifier identity without normalization', async () => {
+  const f = fixture();
+  try {
+    const composed = '\u00e9';
+    const decomposed = 'e\u0301';
+    const first = {
+      ...base,
+      task_id: `unicode-task-${composed}`,
+      idempotency_key: `unicode-idem-${composed}`,
+    };
+    const second = {
+      ...base,
+      task_id: `unicode-task-${decomposed}`,
+      idempotency_key: `unicode-idem-${decomposed}`,
+    };
+    assert.notEqual(first.task_id, second.task_id);
+    assert.notEqual(first.idempotency_key, second.idempotency_key);
+
+    await f.journal.createIfAbsent(first, event(first, 'created', `unicode-event-${composed}`));
+    await f.journal.createIfAbsent(second, event(second, 'created', `unicode-event-${decomposed}`));
+
+    assert.deepEqual(await f.journal.getTask(first.task_id), first);
+    assert.deepEqual(await f.journal.getTask(second.task_id), second);
+
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8'));
+    assert.equal(snapshot.events.length, 2);
+    assert.equal(snapshot.events[0].event_id, `unicode-event-${composed}`);
+    assert.equal(snapshot.events[1].event_id, `unicode-event-${decomposed}`);
+
+    const caseVariant = {
+      ...base,
+      task_id: 'unicode-case-Task',
+      idempotency_key: 'unicode-case-key',
+    };
+    const lowerVariant = {
+      ...base,
+      task_id: 'unicode-case-task',
+      idempotency_key: 'unicode-case-key-lower',
+    };
+    await f.journal.createIfAbsent(caseVariant, event(caseVariant, 'created', 'unicode-case-event-A'));
+    await f.journal.createIfAbsent(lowerVariant, event(lowerVariant, 'created', 'unicode-case-event-a'));
+
+    const confusableLatin = {
+      ...base,
+      task_id: 'unicode-confusable-a',
+      idempotency_key: 'unicode-confusable-latin',
+    };
+    const confusableCyrillic = {
+      ...base,
+      task_id: 'unicode-confusable-\u0430',
+      idempotency_key: 'unicode-confusable-cyrillic',
+    };
+    await f.journal.createIfAbsent(confusableLatin, event(confusableLatin, 'created', 'unicode-confusable-event-latin'));
+    await f.journal.createIfAbsent(confusableCyrillic, event(confusableCyrillic, 'created', 'unicode-confusable-event-cyrillic'));
+
+    const duplicateEventTask = {
+      ...base,
+      task_id: 'unicode-duplicate-event-task',
+      idempotency_key: 'unicode-duplicate-event-key',
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(
+        duplicateEventTask,
+        event(duplicateEventTask, 'created', `unicode-event-${composed}`)
+      ),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal(await f.journal.getTask(duplicateEventTask.task_id), null);
+  } finally {
+    f.cleanup();
+  }
+});
