@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Node-API headers
-        run: sudo apt-get update && sudo apt-get install -y libnode-dev
+        run: sudo apt-get update -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" && sudo apt-get install -y libnode-dev
       - name: Compile native C lifecycle harness
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
       - name: Exercise descriptor-relative lifecycle and failure boundaries
@@ -34,6 +34,8 @@ jobs:
         run: node tests/native/native_archive_acceptor_test.cjs
       - name: Qualify isolated archive service identity, IPC and restart
         run: bash tests/native/qualify_archive_service_runtime.sh
+      - name: Compile systemd lock-holder test for host-runner qualification
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_lock_systemd_test.c -o /tmp/native_state_lock_systemd_test
       - name: Qualify archive broker under a real systemd manager
         run: |
           set +e
@@ -57,6 +59,49 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_receipt_reader_writer_fence_test.cjs
+      - uses: oven-sh/setup-bun@v2
+      - name: Install project test dependencies
+        run: bun install --frozen-lockfile
+      - name: Compile stable-inode native lock helper and lifecycle tests
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_holder.c -o /tmp/native_state_commit_lock_holder
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_test.c -o /tmp/native_state_commit_lock_test
+      - name: Exercise native stable-inode lock lifecycle
+        run: /tmp/native_state_commit_lock_test
+      - name: Compile inherited-lock process-tree lifecycle test
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_lock_process_tree_test.c -o /tmp/native_state_lock_process_tree_test
+      - name: Exercise inherited-lock grandchild containment boundary
+        run: /tmp/native_state_lock_process_tree_test
+      - name: Compile supervisor-level lock containment test
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_lock_supervisor_test.c -o /tmp/native_state_lock_supervisor_test
+      - name: Exercise supervisor escalation and successor fencing
+        run: /tmp/native_state_lock_supervisor_test
+      - name: Compile native stable-inode lock syscall fault harness
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_fault_test.c -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=pread -Wl,--wrap=pread64 -Wl,--wrap=__pread_chk -Wl,--wrap=pwrite -Wl,--wrap=pwrite64 -Wl,--wrap=ftruncate -Wl,--wrap=fsync -Wl,--wrap=flock -Wl,--wrap=fcntl -Wl,--wrap=calloc -Wl,--wrap=close -o /tmp/native_state_commit_lock_fault_test
+          echo 'Unresolved lock-I/O symbols:'
+          nm -u /tmp/native_state_commit_lock_fault_test | grep -E 'pread|pwrite' || true
+          echo 'Dynamic symbol table (read/write wrappers and libc entries):'
+          readelf -Ws /tmp/native_state_commit_lock_fault_test | grep -E 'pread|pwrite|__wrap_' || true
+          echo 'Dynamic symbol bindings:'
+          objdump -T /tmp/native_state_commit_lock_fault_test | grep -E 'pread|pwrite' || true
+          echo 'Disassembly call sites for positional reads/writes:'
+          objdump -drwC /tmp/native_state_commit_lock_fault_test | grep -E -B 5 -A 5 'pread|pwrite|syscall' || true
+      - name: Exercise native stable-inode lock syscall faults
+        run: /tmp/native_state_commit_lock_fault_test
+      - name: Exercise synthetic native stable-inode transaction matrix
+        env:
+          RE_NATIVE_STATE_LOCK_HELPER: /tmp/native_state_commit_lock_holder
+        run: bun run tsx --test tests/syntheticProcessSafeStateCommit.test.ts tests/syntheticProcessSafeStateCommitCrash.test.ts
+      - name: Exercise synthetic archive facade through native capabilities
+        env:
+          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
+        run: bun run tsx --test tests/durableReceiptArchive.test.ts
+      - name: Compile C lifecycle harness with sanitizers
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
+      - name: Exercise lifecycle harness under sanitizers
+        run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/native_dirfd_capability_test_sanitized
+
       - name: Exercise native archive append, verification and reader-writer fencing
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
@@ -97,17 +142,6 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_manifest_bound_quarantine_test.cjs
-      - uses: oven-sh/setup-bun@v2
-      - name: Install project test dependencies
-        run: bun install --frozen-lockfile
-      - name: Exercise synthetic archive facade through native capabilities
-        env:
-          NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
-        run: bun run tsx --test tests/durableReceiptArchive.test.ts
-      - name: Compile C lifecycle harness with sanitizers
-        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
-      - name: Exercise lifecycle harness under sanitizers
-        run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/native_dirfd_capability_test_sanitized
 
   systemd-isolation:
     runs-on: ubuntu-latest
@@ -139,7 +173,9 @@ jobs:
           docker exec re-systemd-qualification bash -lc '
             cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
             cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node /workspace/tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
+            cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/workspace/tests/native /workspace/tests/native/native_state_commit_lock.c /workspace/tests/native/native_state_lock_systemd_test.c -o /tmp/native_state_lock_systemd_test
             chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node
+            chmod 0755 /tmp/native_state_lock_systemd_test
           '
       - name: Qualify DynamicUser, systemd socket activation, peer credentials and restart
         run: |

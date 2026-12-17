@@ -5,8 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  atomicWriteFile,
+  archiveOverflowAuditEntries,
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
+  readVerifiedBackupState,
+  reconcileAtomicWrite,
+  sha256Hex,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
@@ -3731,5 +3736,460 @@ test('AT-131: tampered descendant launch remains blocked and reports failed inci
     assert.match(attempt.result.error || '', /critical security incident could not be durably recorded/i);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-132: backup archive published before manifest failure remains an orphan across retry', () => {
+  const fixture = isolatedBackupState();
+  const originalRename = fs.renameSync;
+  let injected = false;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && String(newPath).endsWith('.manifest.json')) {
+        injected = true;
+        const error = new Error('Injected backup manifest publication failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-132 manifest publication interruption',
+    }), /Injected backup manifest publication failure/);
+    assert.equal(injected, true);
+    assert.equal(fs.readdirSync(fixture.backupDir).filter(name => name.endsWith('.json.gz')).length, 1);
+    assert.equal(fs.readdirSync(fixture.backupDir).filter(name => name.endsWith('.manifest.json')).length, 0);
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-132 retry after orphan',
+    });
+    assert.equal(fs.readdirSync(fixture.backupDir).filter(name => name.endsWith('.json.gz')).length, 2);
+    assert.equal(fs.readdirSync(fixture.backupDir).filter(name => name.endsWith('.manifest.json')).length, 1);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-133: audit chunk published before index failure is not reconciled by the next batch retry', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-index-fault-'));
+  const originalRename = fs.renameSync;
+  const entries = [{
+    id: 'audit-entry-132',
+    created_at: '2026-12-17T00:00:00.000Z',
+    event_type: 'TEST_ARCHIVE_BOUNDARY',
+    actor_email: 'owner@test.invalid',
+    details: 'isolated archive publication boundary test',
+  }] as never;
+  try {
+    let injected = false;
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (!injected && path.basename(String(newPath)) === 'audit-index.json') {
+        injected = true;
+        const error = new Error('Injected audit index publication failure') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+
+    const first = archiveOverflowAuditEntries(root, entries);
+    assert.equal(first.ok, false);
+    assert.equal(injected, true);
+    assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 1);
+    assert.equal(fs.existsSync(path.join(root, 'audit-index.json')), false);
+
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    const retry = archiveOverflowAuditEntries(root, entries);
+    assert.equal(retry.ok, true);
+    assert.equal(retry.newArchivedCount, 1);
+    assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 2);
+    const index = JSON.parse(fs.readFileSync(path.join(root, 'audit-index.json'), 'utf8'));
+    assert.equal(index.total_archived_entries, 1);
+    assert.equal(index.chunks.length, 1);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-134: directory-fsync EBADF after rename is surfaced as commit uncertainty', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-ebadf-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected directory fsync EBADF') as NodeJS.ErrnoException;
+        error.code = 'EBADF';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-fsync'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-135: a directory close error after successful fsync does not undo the durability barrier', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-close-ebadf-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalClose = fs.closeSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        originalClose(fd);
+        const error = new Error('Injected directory close EBADF after close') as NodeJS.ErrnoException;
+        error.code = 'EBADF';
+        throw error;
+      }
+      return originalClose(fd);
+    }) as typeof fs.closeSync;
+
+    const result = atomicWriteFile(target, '{"phase":"published"}');
+    assert.equal(result.published, true);
+    assert.equal(result.directorySync, 'confirmed');
+    assert.deepEqual(result.directoryCloseDiagnostic, {
+      name: 'Error',
+      message: 'Injected directory close EBADF after close',
+      code: 'EBADF',
+    });
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-136: directory-open EISDIR is commit uncertainty, not an unsupported-fsync result', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-open-eisdir-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      if (String(file) === root && !injected) {
+        injected = true;
+        const error = new Error('Injected directory open EISDIR') as NodeJS.ErrnoException;
+        error.code = 'EISDIR';
+        throw error;
+      }
+      return originalOpen(file, flags as never, mode as never);
+    }) as typeof fs.openSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-open'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-137: unsupported directory fsync is explicitly classified as uncertain after publication', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-unsupported-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected unsupported directory fsync') as NodeJS.ErrnoException;
+        error.code = 'EINVAL';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-fsync-unsupported'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-137: backup verification rejects a final-component archive symlink without reading its target', () => {
+  const fixture = isolatedBackupState();
+  const outsidePath = path.join(fixture.root, 'outside-archive.json.gz');
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-137 no-follow archive verification',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    fs.copyFileSync(archivePath, outsidePath);
+    fs.unlinkSync(archivePath);
+    fs.symlinkSync(outsidePath, archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.equal(report.archive_checksum_ok, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(fs.lstatSync(archivePath).isSymbolicLink(), true);
+    assert.ok(fs.statSync(outsidePath).isFile());
+    assert.equal(readVerifiedBackupState(manifest.id, fixture.backupDir, (value): value is unknown => value !== null), null);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-138: backup verification rejects a directory at the canonical archive path', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-138 regular-file enforcement',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    fs.unlinkSync(archivePath);
+    fs.mkdirSync(archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(fs.statSync(archivePath).isDirectory(), true);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-139: backup verification detects archive mutation during bounded descriptor read', () => {
+  const fixture = isolatedBackupState();
+  const originalRead = fs.readSync;
+  let injected = false;
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-139 descriptor read stability',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    (fs as unknown as { readSync: typeof fs.readSync }).readSync = ((fd, buffer, offset, length, position) => {
+      if (!injected) {
+        injected = true;
+        fs.appendFileSync(archivePath, Buffer.from('concurrent-change'));
+      }
+      return originalRead(fd, buffer, offset, length, position);
+    }) as typeof fs.readSync;
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(injected, true);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('changed while being read')));
+  } finally {
+    (fs as unknown as { readSync: typeof fs.readSync }).readSync = originalRead;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-140: intent-bound atomic publication reconciles matching bytes by stable operation ID', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-match-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('stable logical operation payload');
+  const intent = { operationId: 'backup:owner-action:42', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    const result = atomicWriteFile(target, bytes, { intent });
+    assert.equal(result.operationId, intent.operationId);
+    assert.equal(result.expectedSha256, intent.expectedSha256);
+    assert.deepEqual(reconcileAtomicWrite(target, intent), {
+      outcome: 'MATCHING_PUBLISHED',
+      operationId: intent.operationId,
+      sha256: intent.expectedSha256,
+      bytes: intent.expectedBytes,
+      device: fs.statSync(target).dev,
+      inode: fs.statSync(target).ino,
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-141: reconciliation distinguishes an absent target without retrying or creating it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-absent-'));
+  const target = path.join(root, 'missing.json');
+  const bytes = Buffer.from('not published');
+  const intent = { operationId: 'audit-batch:stable-7', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    assert.deepEqual(reconcileAtomicWrite(target, intent), { outcome: 'ABSENT', operationId: intent.operationId });
+    assert.equal(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-142: reconciliation classifies a different regular-file payload as conflicting content', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-conflict-'));
+  const target = path.join(root, 'state.json');
+  const expected = Buffer.from('expected');
+  const actual = Buffer.from('unexpected');
+  const intent = { operationId: 'checkpoint:stable-9', expectedSha256: sha256Hex(expected), expectedBytes: expected.length };
+  try {
+    fs.writeFileSync(target, actual);
+    assert.deepEqual(reconcileAtomicWrite(target, intent), {
+      outcome: 'CONFLICTING_CONTENT',
+      operationId: intent.operationId,
+      actualSha256: '',
+      actualBytes: actual.length,
+    });
+    assert.deepEqual(fs.readFileSync(target), actual);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-143: reconciliation refuses a final-component symlink and preserves its target', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-symlink-'));
+  const target = path.join(root, 'state.json');
+  const outside = path.join(root, 'outside.json');
+  const bytes = Buffer.from('expected');
+  const intent = { operationId: 'state:stable-10', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    fs.writeFileSync(outside, bytes);
+    fs.symlinkSync(outside, target);
+    const result = reconcileAtomicWrite(target, intent);
+    assert.equal(result.outcome, 'NON_REGULAR_OR_UNSAFE');
+    assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+    assert.deepEqual(fs.readFileSync(outside), bytes);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-144: intent validation prevents binding an operation ID to different bytes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-intent-mismatch-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('actual payload');
+  const other = Buffer.from('different payload');
+  try {
+    assert.throws(() => atomicWriteFile(target, bytes, {
+      intent: { operationId: 'state:stable-11', expectedSha256: sha256Hex(other), expectedBytes: other.length },
+    }), /intent does not match the exact content bytes/);
+    assert.equal(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-145: directory-fsync commit uncertainty retains the caller operation intent', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-intent-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('intent survives uncertain commit');
+  const intent = { operationId: 'backup:owner-action:145', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected directory fsync intent boundary') as NodeJS.ErrnoException;
+        error.code = 'EIO';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, bytes, { intent }),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as Error & { intent?: unknown }).intent !== undefined &&
+        JSON.stringify((error as Error & { intent?: unknown }).intent) === JSON.stringify(intent)
+    );
+    assert.equal(injected, true);
+    assert.deepEqual(fs.readFileSync(target), bytes);
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

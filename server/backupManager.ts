@@ -28,6 +28,59 @@ const MAX_PREOP_BACKUPS = 80;
 export const MAX_BACKUP_COMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
 
+/**
+ * Open and read a local backup archive without following a final-component
+ * symlink. The opened descriptor is the only source of bytes; fstat before
+ * and after the bounded read detects replacement-in-place or concurrent
+ * modification while the archive is being consumed.
+ */
+function readRegularFileNoFollow(filePath: string): Buffer {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    throw new Error('Safe no-follow archive opening is unavailable on this platform.');
+  }
+
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      throw new Error('Backup archive is not a regular file.');
+    }
+    if (before.size < 0 || before.size > MAX_BACKUP_COMPRESSED_BYTES) {
+      throw new Error(`Archive exceeds compressed-size limit (${before.size} bytes).`);
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_BACKUP_COMPRESSED_BYTES) {
+        throw new Error(`Archive exceeds compressed-size limit (${totalBytes} bytes).`);
+      }
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+
+    const contents = Buffer.concat(chunks, totalBytes);
+    const after = fs.fstatSync(fd);
+    if (
+      !after.isFile() ||
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      contents.length !== after.size
+    ) {
+      throw new Error('Backup archive changed while being read.');
+    }
+    return contents;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
@@ -47,7 +100,165 @@ export function hashFileSha256Sync(filePath: string): string {
   }
 }
 
-export function atomicWriteFile(targetPath: string, content: string | Buffer): void {
+export interface AtomicWriteIntent {
+  /** Stable across retries of the same logical operation; never a temp-file name. */
+  operationId: string;
+  expectedSha256: string;
+  expectedBytes: number;
+}
+
+export interface AtomicWriteOptions {
+  intent?: AtomicWriteIntent;
+}
+
+export type AtomicWriteReconciliation =
+  | { outcome: 'MATCHING_PUBLISHED'; operationId: string; sha256: string; bytes: number; device: number; inode: number }
+  | { outcome: 'ABSENT'; operationId: string }
+  | { outcome: 'CONFLICTING_CONTENT'; operationId: string; actualSha256: string; actualBytes: number }
+  | { outcome: 'NON_REGULAR_OR_UNSAFE'; operationId: string; reason: string; code?: string }
+  | { outcome: 'UNREADABLE_OR_UNCERTAIN'; operationId: string; reason: string; code?: string };
+
+export interface AtomicWriteFileResult {
+  published: true;
+  directorySync: 'confirmed';
+  operationId?: string;
+  expectedSha256?: string;
+  expectedBytes?: number;
+  directoryCloseDiagnostic?: {
+    name: string;
+    message: string;
+    code?: string;
+  };
+}
+
+export class AtomicWriteCommitUncertainError extends Error {
+  readonly code = 'COMMIT_UNCERTAIN';
+  readonly phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported';
+  readonly cleanupError?: unknown;
+  readonly intent?: Readonly<AtomicWriteIntent>;
+
+  constructor(
+    targetPath: string,
+    cause: unknown,
+    phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported',
+    cleanupError?: unknown,
+    intent?: AtomicWriteIntent
+  ) {
+    super(
+      `Atomic file rename published ${targetPath}, but directory durability could not be confirmed during ${phase}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause }
+    );
+    this.name = 'AtomicWriteCommitUncertainError';
+    this.phase = phase;
+    this.cleanupError = cleanupError;
+    this.intent = intent ? Object.freeze({ ...intent }) : undefined;
+  }
+}
+
+/**
+ * Independently classify the current target without following its final
+ * symlink. This verifies bytes on the opened inode only; it does not prove
+ * directory-entry durability or authorize a retry.
+ */
+export function reconcileAtomicWrite(
+  targetPath: string,
+  intent: AtomicWriteIntent
+): AtomicWriteReconciliation {
+  const operationId = intent?.operationId;
+  if (
+    typeof operationId !== 'string' ||
+    operationId.length < 1 ||
+    operationId.length > 200 ||
+    !/^[A-Za-z0-9._:-]+$/.test(operationId) ||
+    !/^[a-f0-9]{64}$/.test(intent.expectedSha256) ||
+    !Number.isSafeInteger(intent.expectedBytes) ||
+    intent.expectedBytes < 0
+  ) {
+    throw new Error('Invalid atomic-write reconciliation intent.');
+  }
+
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: 'Safe no-follow target opening is unavailable on this platform.' };
+  }
+
+  let fd: number;
+  try {
+    fd = fs.openSync(targetPath, fs.constants.O_RDONLY | noFollow);
+  } catch (error) {
+    const value = error as NodeJS.ErrnoException;
+    if (value.code === 'ENOENT') return { outcome: 'ABSENT', operationId };
+    if (value.code === 'ELOOP' || value.code === 'EISDIR' || value.code === 'ENOTDIR') {
+      return { outcome: 'NON_REGULAR_OR_UNSAFE', operationId, reason: value.message, code: value.code };
+    }
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: value.message, ...(value.code ? { code: value.code } : {}) };
+  }
+
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      return { outcome: 'NON_REGULAR_OR_UNSAFE', operationId, reason: 'Target is not a regular file.' };
+    }
+    if (before.size !== intent.expectedBytes) {
+      return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256: '', actualBytes: before.size };
+    }
+
+    const hash = crypto.createHash('sha256');
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      total += bytesRead;
+      if (total > intent.expectedBytes) {
+        return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256: '', actualBytes: total };
+      }
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    const actualSha256 = hash.digest('hex');
+    const after = fs.fstatSync(fd);
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      total !== after.size
+    ) {
+      return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: 'Target changed during descriptor-pinned readback.' };
+    }
+    if (total !== intent.expectedBytes || actualSha256 !== intent.expectedSha256) {
+      return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256, actualBytes: total };
+    }
+    return {
+      outcome: 'MATCHING_PUBLISHED',
+      operationId,
+      sha256: actualSha256,
+      bytes: total,
+      device: Number(after.dev),
+      inode: Number(after.ino),
+    };
+  } catch (error) {
+    const value = error as NodeJS.ErrnoException;
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: value.message, ...(value.code ? { code: value.code } : {}) };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* Readback result is already classified; close is not a commit barrier. */ }
+  }
+}
+
+function atomicWriteErrorDiagnostic(error: unknown): {
+  name: string;
+  message: string;
+  code?: string;
+} {
+  const value = error as NodeJS.ErrnoException;
+  return {
+    name: error instanceof Error ? error.name : 'UnknownError',
+    message: error instanceof Error ? error.message : String(error),
+    ...(typeof value?.code === 'string' ? { code: value.code } : {}),
+  };
+}
+
+export function atomicWriteFile(targetPath: string, content: string | Buffer, options: AtomicWriteOptions = {}): AtomicWriteFileResult {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(targetPath);
@@ -56,62 +267,99 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
     `${base}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
   );
   const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+  const intent = options.intent;
+  if (intent && (typeof intent.operationId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(intent.operationId) || intent.expectedSha256 !== sha256Hex(buf) || intent.expectedBytes !== buf.length)) {
+    throw new Error('Atomic-write intent does not match the exact content bytes.');
+  }
 
   let fd: number | null = null;
+  let renamed = false;
   try {
     fd = fs.openSync(tmpPath, 'w', 0o600);
     let offset = 0;
     while (offset < buf.length) {
-      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (written <= 0) throw new Error('Atomic file write made no progress');
+      offset += written;
     }
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
 
     fs.renameSync(tmpPath, targetPath);
-
-    // Best-effort directory entry flush where supported by host OS/filesystem
-    try {
-      const dirFd = fs.openSync(dir, 'r');
-      try {
-        fs.fsyncSync(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
-      }
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      const unsupportedDirectorySyncCodes = new Set([
-        'EINVAL',
-        'ENOTSUP',
-        'EOPNOTSUPP',
-        'EBADF',
-        'EISDIR',
-      ]);
-      if (!unsupportedDirectorySyncCodes.has(code || '')) {
-        throw new Error(
-          `Directory durability sync failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err }
-        );
-      }
-      // Explicitly recognized unsupported directory-fsync platforms remain usable.
-    }
+    renamed = true;
   } catch (err) {
     if (fd !== null) {
       try {
         fs.closeSync(fd);
       } catch {
-        // Ignore cleanup close errors
+        // Preserve the original pre-publication failure.
       }
     }
-    try {
-      if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Preserve the original failure and leave cleanup evidence for inspection.
       }
-    } catch {
-      // Ignore temp cleanup errors
     }
     throw err;
   }
+
+  // Rename is the publication point. Directory-open and directory-fsync
+  // failures are separate phases: an EISDIR from open is never treated as an
+  // unsupported fsync result. Every unconfirmed post-rename barrier is typed
+  // as commit uncertainty so callers must reconcile before retrying.
+  let dirFd: number;
+  try {
+    dirFd = fs.openSync(dir, 'r');
+  } catch (err) {
+    throw new AtomicWriteCommitUncertainError(targetPath, err, 'directory-open', undefined, intent);
+  }
+
+  let syncError: unknown;
+  let unsupportedSync = false;
+  try {
+    fs.fsyncSync(dirFd);
+  } catch (err) {
+    syncError = err;
+    const code = (err as NodeJS.ErrnoException)?.code;
+    const unsupportedDirectorySyncCodes = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EISDIR']);
+    unsupportedSync = unsupportedDirectorySyncCodes.has(code || '');
+  }
+
+  if (syncError) {
+    let closeError: unknown;
+    try {
+      fs.closeSync(dirFd);
+    } catch (err) {
+      closeError = err;
+    }
+    throw new AtomicWriteCommitUncertainError(
+      targetPath,
+      syncError,
+      unsupportedSync ? 'directory-fsync-unsupported' : 'directory-fsync',
+      closeError,
+      intent
+    );
+  }
+
+  let directoryCloseDiagnostic: AtomicWriteFileResult['directoryCloseDiagnostic'];
+  try {
+    fs.closeSync(dirFd);
+  } catch (err) {
+    // The directory fsync barrier completed. Preserve close failure as a
+    // structured diagnostic without misreporting the published write as
+    // durability-uncertain or prompting a blind retry.
+    directoryCloseDiagnostic = atomicWriteErrorDiagnostic(err);
+  }
+
+  return {
+    published: true,
+    directorySync: 'confirmed',
+    ...(intent ? { operationId: intent.operationId, expectedSha256: intent.expectedSha256, expectedBytes: intent.expectedBytes } : {}),
+    ...(directoryCloseDiagnostic ? { directoryCloseDiagnostic } : {}),
+  };
 }
 
 export function computeStateRecordCounts(state: unknown): BackupRecordCounts {
@@ -492,26 +740,34 @@ export function verifyBackupRestorability(
   if (manifest) {
     const safeArchiveName = path.basename(manifest.archive_filename);
     const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
-      const msg = `Archive file ${manifest.archive_filename} not found.`;
+    if (safeArchiveName !== manifest.archive_filename) {
+      const msg = `Archive file ${manifest.archive_filename} is not a canonical backup filename.`;
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
     } else {
-      archiveExists = true;
-      checks.push({
-        name: 'archive_exists',
-        passed: true,
-        detail: `Archive ${safeArchiveName} present on disk.`,
-      });
-
-      const archiveStat = fs.statSync(archivePath);
-      if (archiveStat.size > MAX_BACKUP_COMPRESSED_BYTES) {
-        const msg = `Archive exceeds compressed-size limit (${archiveStat.size} bytes).`;
+      try {
+        gzBuf = readRegularFileNoFollow(archivePath);
+        archiveExists = true;
+        checks.push({
+          name: 'archive_exists',
+          passed: true,
+          detail: `Archive ${safeArchiveName} opened as a stable regular file.`,
+        });
+        checks.push({
+          name: 'archive_size_limit',
+          passed: true,
+          detail: `Archive size ${gzBuf.length} bytes is within the compressed-size limit.`,
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        const msg = `Unable to safely open backup archive: ${detail}`;
         errors.push(msg);
-        checks.push({ name: 'archive_size_limit', passed: false, detail: msg });
-      } else {
-        gzBuf = fs.readFileSync(archivePath);
+        checks.push({ name: 'archive_exists', passed: false, detail: msg });
+        if (detail.includes('compressed-size limit')) {
+          checks.push({ name: 'archive_size_limit', passed: false, detail });
+        }
       }
+
       const actualArchiveSha = gzBuf ? sha256Hex(gzBuf) : '';
       if (gzBuf && actualArchiveSha === manifest.archive_sha256) {
         archiveChecksumOk = true;
@@ -520,10 +776,12 @@ export function verifyBackupRestorability(
           passed: true,
           detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
         });
-      } else {
+      } else if (gzBuf) {
         const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
         errors.push(msg);
         checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+      } else {
+        checks.push({ name: 'archive_sha256', passed: false, detail: 'Archive bytes were not safely opened.' });
       }
     }
   }
@@ -718,7 +976,19 @@ export function readVerifiedBackupState<T>(
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
+  if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
+  let archiveBytes: Buffer;
+  try {
+    archiveBytes = readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+  } catch {
+    return null;
+  }
+  // Verification and consumption are separate opens. Re-check the digest on
+  // the bytes from the consumption descriptor so a pathname swap between
+  // those operations cannot substitute an unverified payload.
+  if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
+  const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+  if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
   const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
   if (!validateState(parsed)) return null;
   return { state: parsed, report };

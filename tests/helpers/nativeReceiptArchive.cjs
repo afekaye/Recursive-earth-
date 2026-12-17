@@ -231,6 +231,8 @@ async function withNativeReadLease(root, work, options = {}) {
     try {
       await readers.mkdirAsync(leaseName);
       leaseCreated = true;
+      // Optional deterministic race hook used only by adversarial tests.
+      await options.afterLeaseDirectoryCreate?.(leaseName);
       const lease = await readers.openChildAsync(leaseName);
       const owner = await lease.createExclusiveAsync('owner.json');
       const identity = currentProcessIdentity(process.pid);
@@ -293,8 +295,30 @@ async function waitForReadersEmpty(root, options = {}) {
       }
       let lease;
       try {
-        lease = await readers.openChildAsync(name);
-        const ownerFile = await lease.openReadAsync('owner.json');
+        try {
+          lease = await readers.openChildAsync(name);
+        } catch (error) {
+          // The lease may have been removed after this directory snapshot.
+          // Treat the stale listing as a transient observation and rescan.
+          if (error.code !== 'ENOENT') throw error;
+          active = true;
+          activeDetails.push({ name, changing: true });
+          continue;
+        }
+        let ownerFile;
+        try {
+          ownerFile = await lease.openReadAsync('owner.json');
+        } catch (error) {
+          // A reader publishes its lease directory before writing owner.json.
+          // Until the owner record is durable, the directory is an active,
+          // initializing lease—not an absent reader and not malformed evidence.
+          if (error.code !== 'ENOENT') throw error;
+          await lease.closeAsync();
+          lease = undefined;
+          active = true;
+          activeDetails.push({ name, initializing: true });
+          continue;
+        }
         let owner;
         try { owner = JSON.parse((await readBounded(ownerFile, 4096, 'reader_lease_owner_invalid')).toString('utf8')); }
         finally { await ownerFile.closeAsync(); }

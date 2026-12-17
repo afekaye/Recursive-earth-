@@ -58,6 +58,7 @@ async function main() {
     assert.equal(await archive.append(receipt), reference.append(receipt));
     assert.equal(await archive.append(receipt), reference.append(receipt));
     assert.deepEqual(await archive.lookup(receipt.txId), receipt);
+    process.stdout.write('NATIVE_RECEIPT_STAGE: initial-archive-verified\n');
     const verified = await archive.verify();
     assert.equal(verified.generation, 1);
     assert.equal(verified.segments.length, 1);
@@ -119,6 +120,7 @@ async function main() {
     });
     assert.equal(child.status, 0, child.stderr);
     assert.match(child.stdout, /verify-workspace-active/);
+    process.stdout.write('NATIVE_RECEIPT_STAGE: crashed-reader-observed\n');
     const cleanupReaders = await archive.root.openChildAsync('.receipt-readers');
     const crashedLeases = await cleanupReaders.listAsync();
     assert.equal(crashedLeases.length, 1, 'process exit preserves its reader lease');
@@ -130,7 +132,9 @@ async function main() {
     );
     assert.equal((await cleanupReaders.listAsync()).length, 1, 'ordinary writers do not guess a dead reader is stale');
     await cleanupReaders.closeAsync();
+    process.stdout.write('NATIVE_RECEIPT_STAGE: abandoned-reader-recovery-start\n');
     const recoveredWorkspaces = await archive.recoverAbandonedVerifyWorkspaces();
+    process.stdout.write('NATIVE_RECEIPT_STAGE: abandoned-reader-recovery-complete\n');
     assert.deepEqual(recoveredWorkspaces, abandonedWorkspaces);
     const afterRecoveryReaders = await archive.root.openChildAsync('.receipt-readers');
     assert.deepEqual(await afterRecoveryReaders.listAsync(), [], 'identity-qualified recovery removes only the dead process lease');
@@ -153,6 +157,7 @@ async function main() {
     assert.equal(finalManifest.segments.length, 3);
     assert.equal((await archive.lookup(second.txId)).outcome, 'revision-9');
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: writer-contention-and-reopen-complete\n');
     // A separate native capability contends on the same descriptor-relative writer lock.
     const secondHandle = await NativeReceiptArchive.open(native, rootPath);
     const third = { ...receipt, txId: 'native-tx-3', baseRevision: 9, outcome: 'revision-10' };
@@ -340,6 +345,70 @@ async function main() {
     assert.equal((await archive.verify()).segments.length, 1);
     assert.equal((await archive.lookup('native-tx-1')).outcome, 'revision-8');
 
+    // Complete archive-facade orphan inventory capability path: the verified manifest
+    // is authoritative, candidate names are classified, and inspection never mutates.
+    const inventoryManifestBefore = Buffer.from(await (async () => {
+      const handle = await archive.root.openReadAsync('manifest.json');
+      try { const chunks = []; while (true) { const chunk = await handle.readAsync(64 * 1024); if (!chunk.length) break; chunks.push(chunk); } return Buffer.concat(chunks); }
+      finally { await handle.closeAsync(); }
+    })());
+    const inventoryStage = '.stage-00000000-0000-4000-8000-000000000011.tmp';
+    const inventoryStageHandle = await archive.root.createExclusiveAsync(inventoryStage);
+    await writeAll(inventoryStageHandle, Buffer.from('orphan-inventory-candidate'));
+    await inventoryStageHandle.syncAsync();
+    await inventoryStageHandle.closeAsync();
+    const inventoryNamesBefore = (await archive.root.listAsync()).sort();
+    const inventoryReport = await archive.inspectOrphans();
+    assert.equal(inventoryReport.generation, compacted.generation);
+    assert.equal(inventoryReport.destructiveActionsTaken, false);
+    assert.ok(inventoryReport.artifacts.some(item => item.name === inventoryStage && item.status === 'unreferenced-candidate'));
+    assert.ok(inventoryReport.artifacts.some(item => item.name === compacted.segments[0].file && item.status === 'manifest-referenced'));
+    assert.ok(inventoryReport.artifacts.every(item => item.action === 'retain-pending-identity-safe-recovery'));
+    assert.deepEqual((await archive.root.listAsync()).sort(), inventoryNamesBefore, 'inventory does not alter archive names');
+    const inventoryManifestAfter = await (async () => {
+      const handle = await archive.root.openReadAsync('manifest.json');
+      try { const chunks = []; while (true) { const chunk = await handle.readAsync(64 * 1024); if (!chunk.length) break; chunks.push(chunk); } return Buffer.concat(chunks); }
+      finally { await handle.closeAsync(); }
+    })();
+    assert.deepEqual(inventoryManifestAfter, inventoryManifestBefore, 'inventory preserves authoritative manifest bytes');
+
+    // Every inventory fault boundary fails closed and leaves candidates intact.
+    for (const faultPoint of [
+      'before_orphan_inventory_verify', 'after_orphan_inventory_verify',
+      'before_orphan_inventory_list', 'after_orphan_inventory_list',
+      'before_orphan_inventory_manifest_recheck', 'after_orphan_inventory_manifest_recheck'
+    ]) {
+      let injected = false;
+      archive.fault = async observed => {
+        if (observed === faultPoint && !injected) { injected = true; throw new Error('injected_' + faultPoint); }
+      };
+      await assert.rejects(() => archive.inspectOrphans(), new RegExp('injected_' + faultPoint));
+      assert.equal(injected, true, faultPoint + ' reached');
+      assert.deepEqual((await archive.root.listAsync()).sort(), inventoryNamesBefore, faultPoint + ' preserves candidates');
+    }
+    archive.fault = undefined;
+
+    // A manifest change injected between inventory and the final manifest recheck is rejected.
+    const originalInventoryManifest = JSON.parse(inventoryManifestBefore.toString('utf8'));
+    let changedInventoryManifest = false;
+    archive.fault = async point => {
+      if (point === 'before_orphan_inventory_manifest_recheck' && !changedInventoryManifest) {
+        changedInventoryManifest = true;
+        await archive.root.unlinkAsync('manifest.json');
+        const changed = { ...originalInventoryManifest, generation: originalInventoryManifest.generation + 1 };
+        await publishBytes(archive.root, 'manifest.json', Buffer.from(JSON.stringify(changed)), true);
+      }
+    };
+    await assert.rejects(() => archive.inspectOrphans(), /orphan_inventory_manifest_changed/);
+    assert.equal(changedInventoryManifest, true);
+    archive.fault = undefined;
+    await archive.root.unlinkAsync('manifest.json');
+    await publishBytes(archive.root, 'manifest.json', inventoryManifestBefore, true);
+    assert.deepEqual(await archive.verify(), originalInventoryManifest, 'test restores the original verified manifest');
+    await archive.root.unlinkAsync(inventoryStage);
+    await archive.root.syncAsync();
+
+    process.stdout.write('NATIVE_RECEIPT_STAGE: compaction-and-backup-restore-complete\n');
     // An owner record without verifiable boot/process identity is preserved
     // and fails closed immediately; it is never treated as proof of staleness.
     await archive.root.mkdirAsync('.receipt-writer.lock');
@@ -364,6 +433,7 @@ async function main() {
     await archive.root.rmdirAsync('.receipt-writer.lock');
     await archive.root.syncAsync();
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: stale-writer-lock-check-complete\n');
     // Staging cleanup is limited to private-root regular files and serialized by the writer lock.
     const abandonedStage = '.stage-00000000-0000-4000-8000-000000000001.tmp';
     const stageHandle = await archive.root.createExclusiveAsync(abandonedStage);
@@ -392,6 +462,7 @@ async function main() {
     assert.equal(fs.lstatSync(path.join(rootPath, stageSymlink)).isSymbolicLink(), true);
     fs.unlinkSync(path.join(rootPath, stageSymlink));
 
+    process.stdout.write('NATIVE_RECEIPT_STAGE: staging-cleanup-complete\n');
     // Digest verification must reject a modified referenced segment.
     const manifest = await archive.loadManifest();
     const segment = manifest.segments[0].file;

@@ -19,6 +19,9 @@ state_dir="/var/lib/$state_name"
 unit_dir="/run/systemd/system"
 service_file="$unit_dir/$service_unit"
 socket_file="$unit_dir/$socket_unit"
+lock_holder_unit="$unit-lock-holder.service"
+lock_holder_file="$unit_dir/$lock_holder_unit"
+lock_root="$state_dir/lock-supervisor"
 probe_dir=""
 created_group=0
 created_service_group=0
@@ -27,8 +30,8 @@ created_client=0
 created_other=0
 
 cleanup() {
-  sudo systemctl stop "$socket_unit" "$service_unit" >/dev/null 2>&1 || true
-  sudo rm -f "$socket_file" "$service_file"
+  sudo systemctl stop "$lock_holder_unit" "$socket_unit" "$service_unit" >/dev/null 2>&1 || true
+  sudo rm -f "$lock_holder_file" "$socket_file" "$service_file"
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
   sudo rm -rf "$install_dir" "/run/$runtime_name" "$state_dir" "/var/tmp/$state_name-owner"
   if [[ -n "$probe_dir" ]]; then rm -rf "$probe_dir"; fi
@@ -41,8 +44,8 @@ cleanup() {
 on_exit() {
   local status=$?
   if [[ "$status" != 0 ]]; then
-    sudo systemctl status "$service_unit" "$socket_unit" --no-pager >&2 || true
-    sudo journalctl -u "$service_unit" -u "$socket_unit" --no-pager -n 120 >&2 || true
+    sudo systemctl status "$lock_holder_unit" "$service_unit" "$socket_unit" --no-pager >&2 || true
+    sudo journalctl -u "$lock_holder_unit" -u "$service_unit" -u "$socket_unit" --no-pager -n 120 >&2 || true
   fi
   cleanup
   exit "$status"
@@ -58,7 +61,7 @@ if [[ "$(ps -p 1 -o comm= | tr -d ' ')" != "systemd" ]] || [[ "$manager_state" !
   echo "SKIP-NOT-QUALIFIED: this runner has no live systemd manager; no systemd qualification is claimed." >&2
   exit 77
 fi
-for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node; do
+for f in /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node /tmp/native_state_lock_systemd_test; do
   [[ -f "$f" ]] || { echo "Missing compiled native addon: $f" >&2; exit 2; }
 done
 
@@ -75,6 +78,7 @@ service_gid_expected="$(getent group "$service_group" | cut -d: -f3)"
 sudo install -d -o root -g root -m 0755 "$install_dir" "$install_dir/helpers" "$install_dir/native"
 sudo install -m 0644 /tmp/native_dirfd_capability.node "$install_dir/native/"
 sudo install -m 0644 /tmp/native_archive_acceptor.node "$install_dir/native/"
+sudo install -m 0755 /tmp/native_state_lock_systemd_test "$install_dir/native/"
 repo_root="$(cd "$(dirname "$(dirname "$(dirname "$0")")")" && pwd)"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeArchiveService.cjs" "$install_dir/helpers/"
 sudo install -m 0644 "$repo_root/tests/helpers/nativeReceiptArchive.cjs" "$install_dir/helpers/"
@@ -269,4 +273,70 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ "$active" == active ]]
+
+# Qualify the actual systemd cgroup teardown boundary with a synthetic native
+# lock holder. Its grandchild ignores SIGTERM while retaining the inherited
+# lock OFD. KillMode=control-group plus TimeoutStopSec escalation must remove
+# that descendant before the same service identity can acquire a successor.
+sudo install -d -o "$service_user" -g "$service_group" -m 0700 "$lock_root"
+sudo tee "$lock_holder_file" >/dev/null <<UNIT
+[Unit]
+Description=Disposable Recursive Earth inherited-lock cgroup containment test
+After=local-fs.target
+
+[Service]
+Type=simple
+User=$service_user
+Group=$service_group
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TasksMax=16
+LimitNOFILE=128
+KillMode=control-group
+KillSignal=SIGTERM
+SendSIGKILL=yes
+TimeoutStopSec=1s
+Restart=no
+ReadWritePaths=$lock_root
+SystemCallFilter=@system-service @file-system
+SystemCallArchitectures=native
+ExecStart=$install_dir/native/native_state_lock_systemd_test hold $lock_root
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl start "$lock_holder_unit"
+ready=0
+for _ in $(seq 1 100); do
+  if sudo journalctl -u "$lock_holder_unit" --no-pager -o cat 2>/dev/null | grep -Fq "LOCK_GRANDCHILD_READY"; then ready=1; break; fi
+  sleep 0.05
+done
+[[ "$ready" == 1 ]]
+# Capture the live cgroup path before stopping the unit. A blank value is a
+# qualification failure, never a reason to silently skip the teardown check.
+control_group="$(sudo systemctl show -p ControlGroup --value "$lock_holder_unit")"
+[[ -n "$control_group" && "$control_group" == /* && "$control_group" != *".."* ]]
+[[ -d "/sys/fs/cgroup$control_group" ]]
+if sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"; then
+  echo "FAIL: successor acquired while systemd lock-holder cgroup was still live." >&2
+  exit 1
+fi
+sudo systemctl stop "$lock_holder_unit"
+lock_holder_state="$(sudo systemctl show -p ActiveState --value "$lock_holder_unit")"
+# systemd records TimeoutStopSec escalation as Result=timeout / ActiveState=failed
+# even when KillMode=control-group has successfully removed every process.
+[[ "$lock_holder_state" == inactive || "$lock_holder_state" == failed ]]
+for _ in $(seq 1 100); do
+  [[ ! -e "/sys/fs/cgroup$control_group" ]] && break
+  sleep 0.05
+done
+[[ ! -e "/sys/fs/cgroup$control_group" ]]
+# Only after the old service cgroup is confirmed absent may a successor probe
+# acquire and validate the persistent lock inode/fencing ledger.
+sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"
+sudo systemctl reset-failed "$lock_holder_unit" >/dev/null 2>&1 || true
+echo "PASS: real systemd KillMode=control-group escalates against SIGTERM-ignoring lock grandchild; successor acquisition succeeds only after cgroup teardown."
 echo "PASS: real systemd dedicated service UID, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."

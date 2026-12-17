@@ -67,6 +67,10 @@ int main(void) {
 
   re_dir *dir = NULL;
   check(re_dir_open_trusted(archive, &dir), "open trusted directory");
+  check(re_dir_mkdir(dir, "quarantine", 0700), "create private cleanup quarantine");
+  re_dir *quarantine_dir = NULL;
+  check(re_dir_open_child(dir, "quarantine", &quarantine_dir), "open private cleanup quarantine");
+  check(re_dir_assert_private(quarantine_dir), "assert cleanup quarantine is service-private");
   check(re_dir_mkdir(dir, "sub", 0700), "mkdir child");
   re_dir *invalid_child = NULL;
   int traversal_rc = re_dir_open_child(dir, "../attacker", &invalid_child);
@@ -119,6 +123,61 @@ int main(void) {
   /* Demonstrate the exact limit of basename unlink: after a name is inspected,
      another same-UID actor can replace it and unlink(name) removes the replacement. */
   char identity_path[300], identity_saved[300];
+  /* First exercise the positive path: pin, quarantine, verify, sync, then
+     remove only inside the broker-owned private quarantine namespace. */
+  re_file *safe_identity = NULL;
+  check(re_dir_create_exclusive(dir, "cleanup-safe.tmp", 0600, &file), "create cleanup candidate");
+  check(re_file_close(file), "close cleanup candidate");
+  check(re_file_destroy(file), "destroy cleanup candidate");
+  check(re_dir_open_read(dir, "cleanup-safe.tmp", &safe_identity), "pin cleanup candidate");
+  check(re_dir_publish_file_between(dir, "cleanup-safe.tmp", safe_identity,
+                                    quarantine_dir, "cleanup-safe.quarantine", 1),
+        "move verified cleanup candidate into quarantine");
+  check(re_dir_assert_file_identity(quarantine_dir, "cleanup-safe.quarantine", safe_identity),
+        "verify quarantined candidate identity");
+  check(re_dir_sync(dir), "sync source quarantine rename");
+  check(re_dir_sync(quarantine_dir), "sync quarantine rename");
+  check(re_dir_unlink(quarantine_dir, "cleanup-safe.quarantine"),
+        "delete verified object inside exclusive quarantine namespace");
+  check(re_dir_sync(quarantine_dir), "sync quarantine deletion");
+  check(re_file_close(safe_identity), "close safe cleanup identity");
+  check(re_file_destroy(safe_identity), "destroy safe cleanup identity");
+
+  /* A substituted source name is rejected; neither the replacement nor the
+     previously inspected inode is deleted by the quarantine attempt. */
+  char substitute_saved[320];
+  snprintf(identity_path, sizeof(identity_path), "%s/cleanup-substitute.tmp", archive);
+  snprintf(substitute_saved, sizeof(substitute_saved), "%s/cleanup-substitute-original.saved", archive);
+  check(re_dir_create_exclusive(dir, "cleanup-substitute.tmp", 0600, &file),
+        "create cleanup substitution original");
+  check(re_file_close(file), "close cleanup substitution original");
+  check(re_file_destroy(file), "destroy cleanup substitution original");
+  re_file *substitution_identity = NULL;
+  check(re_dir_open_read(dir, "cleanup-substitute.tmp", &substitution_identity),
+        "pin cleanup substitution original");
+  if (rename(identity_path, substitute_saved) != 0) fail("move inspected cleanup candidate", errno);
+  int substitute_fd = open(identity_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (substitute_fd < 0) fail("create replacement cleanup occupant", errno);
+  const char unexpected[] = "unexpected replacement";
+  if (write(substitute_fd, unexpected, sizeof(unexpected) - 1) != (ssize_t)(sizeof(unexpected) - 1)) fail("write replacement cleanup occupant", errno ? errno : EIO);
+  if (close(substitute_fd) != 0) fail("close replacement cleanup occupant", errno);
+  int quarantine_rc = re_dir_publish_file_between(dir, "cleanup-substitute.tmp", substitution_identity,
+                                                   quarantine_dir, "must-not-delete.quarantine", 1);
+  if (quarantine_rc != ESTALE) fail("quarantine must reject replaced source identity", quarantine_rc ? quarantine_rc : EIO);
+  struct stat replacement_stat;
+  if (lstat(identity_path, &replacement_stat) != 0 || !S_ISREG(replacement_stat.st_mode)) {
+    fail("unexpected replacement must remain at source name", errno ? errno : EIO);
+  }
+  snprintf(cleanup, sizeof(cleanup), "%s/must-not-delete.quarantine", archive);
+  errno = 0;
+  if (lstat(cleanup, &replacement_stat) == 0 || errno != ENOENT) {
+    fail("mismatched source must not be published into quarantine", EIO);
+  }
+  check(re_dir_unlink(dir, "cleanup-substitute.tmp"), "remove test replacement under private test ownership");
+  if (unlink(substitute_saved) != 0) fail("remove preserved original test inode", errno);
+  check(re_file_close(substitution_identity), "close substitution identity");
+  check(re_file_destroy(substitution_identity), "destroy substitution identity");
+
   snprintf(identity_path, sizeof(identity_path), "%s/cleanup-race.tmp", archive);
   snprintf(identity_saved, sizeof(identity_saved), "%s/cleanup-race-original.saved", archive);
   check(re_dir_create_exclusive(dir, "cleanup-race.tmp", 0600, &file), "create cleanup identity original");
@@ -179,6 +238,8 @@ int main(void) {
 
   struct timespec before_close, after_close;
   clock_gettime(CLOCK_MONOTONIC, &before_close);
+  check(re_dir_close(quarantine_dir), "close quarantine directory");
+  check(re_dir_destroy(quarantine_dir), "destroy quarantine directory capability");
   check(re_dir_close(dir), "close directory while operation is in flight");
   clock_gettime(CLOCK_MONOTONIC, &after_close);
   if (pthread_join(worker, NULL) != 0) fail("join in-flight operation", EIO);
@@ -196,6 +257,7 @@ int main(void) {
   snprintf(cleanup, sizeof(cleanup), "%s/published.dat", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/after-substitution.tmp", displaced); unlink(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/cleanup-race-original.saved", displaced); unlink(cleanup);
+  snprintf(cleanup, sizeof(cleanup), "%s/quarantine", displaced); rmdir(cleanup);
   snprintf(cleanup, sizeof(cleanup), "%s/sub", displaced); rmdir(cleanup);
   unlink(archive); /* remove the attacker-controlled symlink at the original pathname */
   if (rmdir(displaced) || rmdir(attacker) || rmdir(root)) { perror("cleanup test tree"); return 1; }
