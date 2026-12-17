@@ -318,8 +318,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   private readonly verifyOwnerApproval?: CompletionOwnerApprovalVerifier;
   private readonly nativeDirectory?: NativeReceiptDirectoryCapability;
   private readonly journalName: string;
-  private readonly lockName: string;
-  private nativeLock: NativeReceiptFileCapability | null = null;
+  private nativeLockHeld = false;
 
   constructor(
     journalPath: string,
@@ -332,7 +331,6 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     this.journalPath = path.resolve(journalPath);
     this.lockPath = `${this.journalPath}.lock`;
     this.journalName = path.basename(this.journalPath);
-    this.lockName = `${this.journalName}.lock`;
     this.nativeDirectory = nativeDirectory;
     if (nativeDirectory) {
       if (!this.journalName || this.journalName === '.' || this.journalName === '..' ||
@@ -503,12 +501,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private assertNativeLockHeld(): void {
-    const directory = this.nativeDirectory;
-    const lock = this.nativeLock;
-    if (!directory || !lock) {
-      throw new CompletionJournalError('Persistent native journal lock is not held', 'LOCK_RELEASE_FAILED');
+    if (!this.nativeDirectory || !this.nativeLockHeld) {
+      throw new CompletionJournalError('Native directory-inode journal lock is not held', 'LOCK_RELEASE_FAILED');
     }
-    directory.assertEntryIdentity(this.lockName, lock);
   }
 
   private writeNative(next: JournalEnvelope): void {
@@ -584,18 +579,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   private acquireLock(): string {
     if (this.nativeDirectory) {
-      const lock = this.nativeDirectory.openLock(this.lockName);
-      try {
-        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
-        // Persist first creation of the stable lock inode before any journal commit.
-        this.nativeDirectory.sync();
-        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
-      } catch (error) {
-        lock.close();
-        throw error;
-      }
-      this.nativeLock = lock;
-      return 'native-persistent-flock';
+      this.nativeDirectory.lockExclusive();
+      this.nativeLockHeld = true;
+      return 'native-directory-inode-flock';
     }
     this.io.mkdirSync(path.dirname(this.journalPath), { recursive: true });
     const token = crypto.randomBytes(32).toString('hex');
@@ -632,16 +618,16 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
 
   private releaseLock(token: string): void {
     if (this.nativeDirectory) {
-      const lock = this.nativeLock;
-      if (!lock) throw new CompletionJournalError('Native journal lock handle is missing', 'LOCK_RELEASE_FAILED');
+      if (!this.nativeLockHeld) {
+        throw new CompletionJournalError('Native journal directory lock is not held', 'LOCK_RELEASE_FAILED');
+      }
       try {
-        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
-        lock.close();
-        this.nativeLock = null;
+        this.nativeDirectory.unlock();
+        this.nativeLockHeld = false;
         return;
       } catch (error) {
         throw new CompletionJournalError(
-          `Unable to safely release persistent native journal lock: ${error instanceof Error ? error.message : 'unknown error'}`,
+          `Unable to release native directory-inode journal lock: ${error instanceof Error ? error.message : 'unknown error'}`,
           'LOCK_RELEASE_FAILED'
         );
       }
