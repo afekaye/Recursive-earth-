@@ -113,7 +113,7 @@ function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { resul
 
 function withDirectoryFsyncFailure<T>(
   targetDirectory: string,
-  failOnDirectorySync: number,
+  failOnDirectorySync: number | readonly number[],
   action: () => T
 ): { result: T; injected: boolean; directorySyncCount: number } {
   const originalFsync = fs.fsyncSync;
@@ -125,7 +125,10 @@ function withDirectoryFsyncFailure<T>(
       const stat = fs.fstatSync(fd);
       if (stat.isDirectory() && stat.dev === expectedDirectory.dev && stat.ino === expectedDirectory.ino) {
         directorySyncCount += 1;
-        if (!injected && directorySyncCount === failOnDirectorySync) {
+        const shouldFail = Array.isArray(failOnDirectorySync)
+          ? failOnDirectorySync.includes(directorySyncCount)
+          : directorySyncCount === failOnDirectorySync;
+        if (!injected && shouldFail) {
           injected = true;
           const error = new Error('Injected post-rename directory fsync failure') as NodeJS.ErrnoException;
           error.code = 'EBADF';
@@ -1302,6 +1305,43 @@ test('PERSIST-POST-RENAME-LAST-GOOD: directory fsync uncertainty restores both f
     assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, '.last-good bytes must be restored exactly');
     assert.match(internals.lastPersistError || '', /commit|durab|fsync/i);
     assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+
+test('PERSIST-ROLLBACK-UNCERTAIN: failed rollback durability blocks every subsequent store write', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as {
+      state: { owner_email: string };
+      lastPersistError: string | null;
+      persistenceBlockedOnCorruption: boolean;
+      persistToDisk: (targetState: unknown) => boolean;
+    };
+    const beforeState = structuredClone(internals.state);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const proposed = structuredClone(internals.state);
+    proposed.owner_email = 'rollback-uncertain@example.invalid';
+
+    // First directory barrier: proposed primary was renamed, then fsync failed.
+    // Second barrier: exact-byte rollback was also published, but its fsync failed.
+    const attempt = withDirectoryFsyncFailure(f.root, [1, 2], () => internals.persistToDisk(proposed));
+
+    assert.equal(attempt.injected, true);
+    assert.equal(attempt.result, false);
+    assert.equal(internals.persistenceBlockedOnCorruption, true, 'uncertain rollback must block future persistence');
+    assert.equal(internals.state.owner_email, beforeState.owner_email);
+    assert.match(internals.lastPersistError || '', /rollback failed|blocked/i);
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'rollback bytes are present but durability is unconfirmed');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood);
+
+    const beforeBlockedAttempt = fs.readFileSync(f.dataFile);
+    const blocked = internals.persistToDisk(proposed);
+    assert.equal(blocked, false, 'a later write must be rejected while rollback durability is uncertain');
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforeBlockedAttempt, 'blocked write must not change the primary file');
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
