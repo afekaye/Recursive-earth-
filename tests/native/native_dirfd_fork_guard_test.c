@@ -84,7 +84,8 @@ int main(void) {
         if (re_dir_close(child_owned) != 0) failures |= 1u << 14;
         if (re_dir_destroy(child_owned) != 0) failures |= 1u << 15;
       }
-      (void)write(worker_to_harness[1], &failures, sizeof(failures));
+      ssize_t result_written = write(worker_to_harness[1], &failures, sizeof(failures));
+      if (result_written != (ssize_t)sizeof(failures)) failures |= 1u << 16;
       close(worker_to_harness[1]);
       _exit(failures == 0 ? 0 : 20);
     }
