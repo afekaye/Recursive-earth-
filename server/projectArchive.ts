@@ -169,7 +169,7 @@ function readPinnedArchiveFile(
   if (entry.type !== 'file' || entry.size < 0 || entry.size > MAX_ARCHIVE_RAW_BYTES) {
     throw new Error('Project archive entry is not a bounded regular file.');
   }
-  const file = parent.openRead(entry.name);
+  const file = parent.openReadArchive(entry.name, entry);
   try {
     file.assertIdentity(entry);
     parent.assertEntryIdentity(entry.name, file);
@@ -218,7 +218,7 @@ function collectProjectFiles(
     const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.type === 'directory') {
       if (EXCLUDED_DIRS.has(entry.name)) continue;
-      const child = currentDir.openChild(entry.name);
+      const child = currentDir.openChildArchive(entry.name, entry);
       try {
         child.assertIdentity(entry);
         collectProjectFiles(child, relativePath, out, state);
