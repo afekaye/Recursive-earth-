@@ -45,3 +45,16 @@ The integration tests cover:
 - Native descriptor mode is Linux-only and depends on `openat2`, `renameat2`, Node-API and `flock`; macOS and Windows are not qualified.
 - The native-mode orphan inventory/recovery workflow is intentionally incomplete and fails closed by suppressing automated cleanup.
 - Independent security review, process-crash/fork/inherited-descriptor qualification and full supervisor integration remain required before production use.
+
+
+
+
+## One-use approval consumption and identity precision
+
+- Snapshot format version 2 includes a consumed-step-up-reference ledger. The ledger stores only a SHA-256 digest of each verifier-issued one-use reference and the unique `owner_approved` event ID.
+- Approval verification, duplicate-consumption rejection, task approval mutation, event append and ledger insertion occur under the same journal transaction and are committed together in one checksummed snapshot publication. Reusing a step-up reference for another task is rejected even if a verifier returns a different approval reference.
+- Envelope validation requires a one-to-one mapping between consumed references and Owner-approval events. The raw step-up reference is never persisted.
+- This is journal-local replay prevention for the development/test adapter. It does not replace a production authenticated Owner session, a globally authoritative one-use challenge ledger, or an external transactional provider. The verifier must issue a unique reference for each one-use challenge.
+- Generic native directory/file identity comparisons now carry and compare timestamp seconds and nanoseconds separately; millisecond floating-point values are retained only for display/archive metadata, not identity decisions.
+- Version-1 development snapshots are not automatically migrated. They fail closed under the version-2 validator and must be preserved for explicit test-fixture migration; no production data migration is implied.
+
