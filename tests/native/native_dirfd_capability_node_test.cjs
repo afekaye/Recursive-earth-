@@ -34,6 +34,14 @@ try {
   read.close();
 
   assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);
+  assert.throws(() => dir.openChild('nested\\u0000suffix'), { code: 'EINVAL' });
+  // Linux permits arbitrary filename bytes; the Node-API bridge must not silently
+  // replace invalid UTF-8 and then open a different byte sequence.
+  const invalidUtf8Path = Buffer.concat([Buffer.from(path.join(archive, 'invalid-utf8-')), Buffer.from([0xff])]);
+  fs.writeFileSync(invalidUtf8Path, 'invalid-name');
+  assert.throws(() => dir.listEntries(), { code: 'NATIVE_FS_ERROR' });
+  fs.unlinkSync(invalidUtf8Path);
+
   // Persistent lock inode: flock serializes independent opens and release never unlinks the file.
   const lockPath = path.join(archive, 'journal.lock');
   const lockOne = dir.openLock('journal.lock');
