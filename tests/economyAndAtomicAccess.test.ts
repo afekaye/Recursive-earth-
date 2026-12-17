@@ -7,6 +7,7 @@ import { RecursiveEarthStore } from '../server/store';
 import { RecoinTransferProtocolPoc, createRecoinTransferSnapshot, verifyRecoinTransferSnapshot } from '../server/recoinTransferProtocol.poc';
 import { createRecoinTransferFileCommitAdapter } from '../server/recoinTransferFileStore.poc';
 import { applyDurableOfflineServerReceipt, createOfflineOutboxSnapshot, enqueueForAuthenticatedActor, listOfflineOutboxForActor, prepareOfflineReplay, quarantineLegacyOfflineEntries } from '../server/offlineOutboxIsolation.poc';
+import type { OfflineOutboxSnapshot } from '../server/offlineOutboxIsolation.poc';
 import type { EcosystemUser } from '../src/types/recursiveEarth';
 
 function atomicInput(title: string) {
