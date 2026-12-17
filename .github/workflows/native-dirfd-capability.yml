@@ -28,6 +28,10 @@ jobs:
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_fork_guard_test.c -o /tmp/native_dirfd_fork_guard_test
       - name: Verify forked child cannot use or unlock parent capabilities
         run: /tmp/native_dirfd_fork_guard_test
+      - name: Compile fork-child inherited-mutex guard
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_fork_mutex_test.c -o /tmp/native_dirfd_fork_mutex_test
+      - name: Verify fork child rejects before inherited mutex access
+        run: /tmp/native_dirfd_fork_mutex_test
       - name: Qualify dedicated service-UID cleanup isolation and crash recovery
         run: bash tests/native/qualify_service_uid_cleanup_boundary.sh
       - name: Compile deterministic syscall fault-injection harness
