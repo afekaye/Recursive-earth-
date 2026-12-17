@@ -2664,3 +2664,39 @@ test('isolated offline outbox retains its established payload hashing behavior f
     second: { value: 'same nested value' },
   });
 });
+
+
+test('isolated quarantine rejects proxied or accessor-backed input collections before collection traps execute', () => {
+  let trapCalls = 0;
+  const handler: ProxyHandler<object> = {
+    get() { trapCalls++; return undefined; },
+    getPrototypeOf() { trapCalls++; return Array.prototype; },
+    ownKeys() { trapCalls++; return ['0', 'length']; },
+    getOwnPropertyDescriptor() { trapCalls++; return { configurable: true, enumerable: true, value: { id: 'spoofed' } }; },
+  };
+  const proxyRows = new Proxy([{ id: 'proxy-collection-row' }], handler) as unknown[];
+  const revokedRows = Proxy.revocable([{ id: 'revoked-collection-row' }], handler);
+  const proxyIds = new Proxy(['stable-row-1'], handler) as string[];
+  const revokedIds = Proxy.revocable(['stable-row-2'], handler);
+  revokedRows.revoke();
+  revokedIds.revoke();
+
+  const snapshot = createOfflineOutboxSnapshot();
+  assert.throws(() => quarantineLegacyOfflineEntries(snapshot, proxyRows), /legacy_rows_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(snapshot, revokedRows.proxy as unknown[]), /legacy_rows_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [{ id: 'ordinary-row' }], undefined, proxyIds), /legacy_row_identity_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [{ id: 'ordinary-row' }], undefined, revokedIds.proxy as string[]), /legacy_row_identity_invalid/);
+
+  let accessorCalls = 0;
+  const accessorRows: unknown[] = [];
+  Object.defineProperty(accessorRows, '0', {
+    configurable: true,
+    enumerable: true,
+    get() { accessorCalls++; return { id: 'must-not-run' }; },
+  });
+  accessorRows.length = 1;
+  assert.throws(() => quarantineLegacyOfflineEntries(snapshot, accessorRows), /legacy_rows_invalid/);
+  assert.equal(trapCalls, 0, 'Proxy collection detection must precede all reflection and array operations');
+  assert.equal(accessorCalls, 0, 'collection accessors must be rejected without invocation');
+  assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected collections must not mutate the snapshot');
+});

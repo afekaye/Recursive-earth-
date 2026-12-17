@@ -87,6 +87,26 @@ function canonicalLegacyRawJson(value: unknown, seen = new Set<object>()): strin
   });
   return `{${fields.join(',')}}`;
 }
+/** Copy a caller-supplied array without invoking Proxy traps or accessor properties. */
+function readDenseDataArray(value: unknown, errorCode: string): unknown[] {
+  if (typeof value !== 'object' || value === null || utilTypes.isProxy(value) || !Array.isArray(value)) {
+    throw new Error(errorCode);
+  }
+  if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error(errorCode);
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== value.length + 1) throw new Error(errorCode);
+  const values: unknown[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new Error(errorCode);
+    }
+    values.push(descriptor.value);
+  }
+  const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  if (!lengthDescriptor || lengthDescriptor.value !== value.length) throw new Error(errorCode);
+  return values;
+}
 function sha256(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex'); }
 function payloadHashFor(ownerUserId: string, request: OfflineOutboxRequest): string {
   return sha256(canonicalJson({ ownerUserId, transactionId: request.transactionId, operation: request.operation, endpoint: request.endpoint, method: request.method, payload: request.payload }));
@@ -128,15 +148,17 @@ export function quarantineLegacyOfflineEntries(
   now = new Date().toISOString(),
   stableRowIds?: string[],
 ): OfflineOutboxSnapshot {
-  if (!Array.isArray(legacyRows)) throw new Error('legacy_rows_invalid');
-  if (stableRowIds !== undefined && (
-    !Array.isArray(stableRowIds) ||
-    stableRowIds.length !== legacyRows.length ||
-    stableRowIds.some(id => typeof id !== 'string' || !id.trim()) ||
-    new Set(stableRowIds).size !== stableRowIds.length
+  const safeLegacyRows = readDenseDataArray(legacyRows, 'legacy_rows_invalid');
+  const safeStableRowIds = stableRowIds === undefined
+    ? undefined
+    : readDenseDataArray(stableRowIds, 'legacy_row_identity_invalid');
+  if (safeStableRowIds !== undefined && (
+    safeStableRowIds.length !== safeLegacyRows.length ||
+    safeStableRowIds.some(id => typeof id !== 'string' || !id.trim()) ||
+    new Set(safeStableRowIds).size !== safeStableRowIds.length
   )) throw new Error('legacy_row_identity_invalid');
 
-  const prepared = legacyRows.map((raw, index) => {
+  const prepared = safeLegacyRows.map((raw, index) => {
     let rawFingerprint: string;
     let rawCopy: unknown;
     try {
@@ -152,7 +174,7 @@ export function quarantineLegacyOfflineEntries(
     const sourceId = typeof candidate.id === 'string' && candidate.id.trim()
       ? candidate.id
       : null;
-    const stableId = stableRowIds?.[index];
+    const stableId = safeStableRowIds?.[index] as string | undefined;
     const identityMaterial = stableId !== undefined
       ? `stable-row-id:${stableId}`
       : `content-row:v1:${sourceId ?? 'unidentified'}:${rawFingerprint}`;
