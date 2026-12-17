@@ -100,3 +100,20 @@ Until then, platform status is `NOT QUALIFIED`. A green cross-platform typecheck
 - Windows: not qualified by this packet.
 - Network/synchronized filesystems: unsupported pending separate qualification.
 - No production local durable adapter is selected or enabled.
+
+## 8. Repository environment discovery (read-only, 2026-12-17)
+
+The following repository evidence was inspected to avoid mistaking CI for the deployment target:
+
+- `README.md` at the reviewed PR head identifies the application as an Express/TypeScript server with local durable state and backup/recovery, plus a typed Supabase compatibility adapter. It says Bun is used by GitHub Actions and a compatible Node.js runtime is needed for deployment targets that run the Express server.
+- `.github/workflows/recursive-earth-verify.yml` uses `ubuntu-latest`, Node.js 22 and Bun. This establishes the hosted verification runner only. It does not establish the Owner's deployed OS, filesystem, mount options, storage medium, container/VM layer or service identity.
+- The same README describes the existing Netlify site as an unconfigured shell without a GitHub repository link, build settings, environment variables or published deploy. It also warns that static-only Vite hosting omits the API and ephemeral server storage is not durable. This document does not select Netlify or authorize configuring/deploying it.
+- The repository's root `.env.example` names a local backup root (`RECURSIVE_EARTH_BACKUP_ROOT=backups`) but does not identify the actual runtime path, filesystem or storage provider.
+- No deployment target can be responsibly inferred from these files. Linux remains only the current CI runner OS, not a qualified or confirmed production target.
+
+Source identities inspected:
+- PR-head README blob: `b5c55ec59d0fc049f17bbfcf075bb5e59a5d2612`.
+- PR-head verification workflow blob: `5026d7d86d7627207921060e0cdc8c2b5625595f`.
+- PR-head environment example blob: `89fa345c153a0069450df26d49ba433364857e0f`.
+
+Next environment evidence must come from the actual intended runtime or its Owner/operator: OS/version/architecture, filesystem/mount/options, local vs network/virtualized storage, Node/Bun versions, service identity/ACLs, configured data and backup roots, and backup/restore location. Do not request or expose secret values. Until this is supplied and independently checked, all deployment platforms remain NOT QUALIFIED.
