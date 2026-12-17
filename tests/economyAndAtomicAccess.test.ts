@@ -2521,6 +2521,32 @@ test('isolated quarantine rejects symbol, non-enumerable, accessor, custom-proto
   assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected inputs must not mutate the snapshot');
 });
 
+test('isolated quarantine rejects root, nested, array and revoked proxies before reflection traps execute', () => {
+  let reflectionTrapCalls = 0;
+  const handler: ProxyHandler<object> = {
+    get() { reflectionTrapCalls++; return undefined; },
+    getPrototypeOf() { reflectionTrapCalls++; return Object.prototype; },
+    ownKeys() { reflectionTrapCalls++; return ['id']; },
+    getOwnPropertyDescriptor() { reflectionTrapCalls++; return { configurable: true, enumerable: true, value: 'spoofed' }; },
+  };
+  const rootProxy = new Proxy({ id: 'root-proxy' }, handler);
+  const nestedProxy = new Proxy({ value: 'nested-proxy' }, handler);
+  const nestedRow = { id: 'nested-row', payload: nestedProxy };
+  const arrayProxy = new Proxy(['array-proxy'], handler);
+  const revoked = Proxy.revocable({ id: 'revoked-proxy' }, handler);
+  revoked.revoke();
+
+  const snapshot = createOfflineOutboxSnapshot();
+  for (const row of [rootProxy, nestedRow, arrayProxy, revoked.proxy]) {
+    assert.throws(
+      () => quarantineLegacyOfflineEntries(snapshot, [row]),
+      /legacy_raw_unsupported_at_index_0/
+    );
+  }
+  assert.equal(reflectionTrapCalls, 0, 'Proxy detection must happen before any caller-controlled reflection trap');
+  assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected Proxy inputs must not mutate the snapshot');
+});
+
 test('isolated quarantine requires stable IDs to disambiguate identical source rows across chunks', () => {
   const row = { id: 'same-source', payload: { identical: true } };
   assert.throws(
