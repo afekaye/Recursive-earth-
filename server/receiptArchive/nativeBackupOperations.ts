@@ -30,7 +30,7 @@ export function publishNativeBackupFile(
   destinationName: string,
   bytes: Buffer,
   mode = 0o600,
-  noReplace = false,
+  noReplace = true,
 ): void {
   if (!Buffer.isBuffer(bytes) || bytes.length > 128 * 1024 * 1024) {
     throw new Error('native_backup_payload_invalid_or_oversized');
