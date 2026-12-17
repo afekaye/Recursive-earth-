@@ -2,6 +2,7 @@
 #define RE_NATIVE_DIRFD_CAPABILITY_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #ifdef RE_TESTING
@@ -19,6 +20,7 @@ int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
 int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count);
 void re_dir_entries_free(re_dir_entry *entries, size_t count);
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected);
+int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child);
 int re_file_assert_identity(re_file *file, const re_entry_identity *expected);
 /* Require a service-private directory owned by the effective UID with no group/other access. */
 int re_dir_assert_private(re_dir *dir);
