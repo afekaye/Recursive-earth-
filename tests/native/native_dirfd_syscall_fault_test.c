@@ -133,6 +133,20 @@ int main(void) {
   re_dir *dir = NULL;
   rc_is(re_dir_open_trusted(root, &dir), 0, "open pinned test directory");
   rc_is(re_dir_assert_private(dir), 0, "private root accepted for quarantine publish");
+  char shared_path[512], forbidden_path[512];
+  snprintf(shared_path, sizeof(shared_path), "%s/shared", root);
+  snprintf(forbidden_path, sizeof(forbidden_path), "%s/shared/must-not-create", root);
+  if (mkdir(shared_path, 0755) != 0) ok(0, "create non-private parent test fixture");
+  re_dir *shared_dir = NULL;
+  rc_is(re_dir_open_trusted(shared_path, &shared_dir), 0, "open trusted but non-private parent");
+  rc_is(re_dir_mkdir(shared_dir, "must-not-create", 0700), EPERM,
+        "reject mkdir in non-private parent namespace");
+  struct stat forbidden_stat;
+  if (lstat(forbidden_path, &forbidden_stat) == 0 || errno != ENOENT)
+    ok(0, "non-private parent rejection creates no child");
+  rc_is(re_dir_close(shared_dir), 0, "close non-private parent capability");
+  rc_is(re_dir_destroy(shared_dir), 0, "destroy non-private parent capability");
+  if (rmdir(shared_path) != 0) ok(0, "remove non-private parent fixture");
   rc_is(re_dir_mkdir(dir, "quarantine", 0700), 0, "create private quarantine directory");
   re_dir *quarantine = NULL;
   rc_is(re_dir_open_child(dir, "quarantine", &quarantine), 0, "open private quarantine directory");
