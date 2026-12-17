@@ -22,6 +22,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y libnode-dev
+      - run: bun run build:native
       - run: bun run test
 
   typecheck:
