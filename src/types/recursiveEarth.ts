@@ -1230,6 +1230,7 @@ export interface WebAuthnCredentialMeta {
 export type BackupTriggerKind =
   | 'manual_owner'
   | 'pre_checkpoint_restore'
+  | 'pre_displaced_archive_reconciliation'
   | 'pre_supabase_sync'
   | 'pre_creation_lifecycle'
   | 'pre_policy_update'

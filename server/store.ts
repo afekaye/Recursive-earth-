@@ -121,6 +121,7 @@ import {
 import {
   archiveDisplacedCheckpointRecords,
   archiveOverflowAuditEntries,
+  prepareDisplacedCheckpointArchiveOrphanBatch,
   atomicWriteFile,
   buildBackupImportDiff,
   cleanupAbandonedStagingDirs,
@@ -6731,6 +6732,98 @@ export class RecursiveEarthStore {
       };
     }
     return { ok: true, checkpoint: cp };
+  }
+
+  public reconcileDisplacedCheckpointArchiveOrphans(
+    owner: EcosystemUser,
+    confirmPhrase?: string,
+  ): {
+    ok: boolean;
+    reconciled_count: number;
+    status_code?: 400 | 403 | 409;
+    error?: string;
+    persistenceFailed?: boolean;
+  } {
+    if (owner.role !== 'owner') {
+      return { ok: false, reconciled_count: 0, status_code: 403, error: 'Only Verified Original Owner may reconcile displaced checkpoint archives.' };
+    }
+    if (confirmPhrase !== 'RECONCILE DISPLACED CHECKPOINT ARCHIVES') {
+      return { ok: false, reconciled_count: 0, status_code: 400, error: 'Explicit reconciliation confirmation phrase is required.' };
+    }
+    if (!this.nativeDisplacedCheckpointDirectory || !this.nativeStoreTransactions) {
+      return { ok: false, reconciled_count: 0, status_code: 409, error: 'Displaced archive reconciliation requires the retained native directory capability.' };
+    }
+
+    let batch = prepareDisplacedCheckpointArchiveOrphanBatch(
+      this.nativeDisplacedCheckpointDirectory,
+      this.state.displaced_checkpoint_archives || [],
+    );
+    if (!batch.ok) {
+      return { ok: false, reconciled_count: 0, status_code: 409, error: batch.error || 'Displaced archive orphan inventory failed closed.' };
+    }
+    if (batch.artifacts.length === 0) {
+      return { ok: true, reconciled_count: 0 };
+    }
+
+    const backup = this.createPreOperationBackup(
+      'pre_displaced_archive_reconciliation',
+      owner.email,
+      'reconcile historical displaced checkpoint archive orphans',
+    );
+    if (!backup) {
+      return { ok: false, reconciled_count: 0, status_code: 409, error: this.lastPersistError || 'Mandatory pre-operation backup failed; no displaced archive manifests were changed.', persistenceFailed: true };
+    }
+
+    let reconciledCount = 0;
+    for (let batchIndex = 0; batchIndex < 128; batchIndex += 1) {
+      if (!batch.ok) {
+        return { ok: false, reconciled_count: reconciledCount, status_code: 409, error: batch.error || 'Displaced archive orphan inventory failed closed after a partial reconciliation.' };
+      }
+      if (batch.artifacts.length === 0) {
+        return { ok: true, reconciled_count: reconciledCount };
+      }
+
+      const previousState = structuredClone(this.state);
+      const known = Array.isArray(this.state.displaced_checkpoint_archives)
+        ? this.state.displaced_checkpoint_archives
+        : [];
+      const knownIds = new Set(known.map(meta => meta.id));
+      const newlyIndexed = batch.metas.filter(meta => !knownIds.has(meta.id));
+      this.state.displaced_checkpoint_archives = [...newlyIndexed, ...known];
+      this.queueNativeTransactionArtifacts(this.state, 'displaced', batch.artifacts);
+      this.pushAuditNoPersist(this.state, {
+        actor_id: owner.id,
+        actor_email: owner.email,
+        event_type: 'DISPLACED_CHECKPOINT_ARCHIVE_ORPHANS_RECONCILED',
+        severity: 'warning',
+        resource_type: 'backup',
+        resource_id: null,
+        outcome: 'recorded',
+        details: `Owner reconciled ${batch.artifacts.length} historical displaced checkpoint archive orphan manifest(s) after bounded descriptor-backed archive validation.`,
+      });
+
+      if (!this.persistToDisk(this.state)) {
+        this.state = previousState;
+        return {
+          ok: false,
+          reconciled_count: reconciledCount,
+          status_code: 409,
+          error: this.lastPersistError || 'Displaced archive orphan reconciliation could not be committed.',
+          persistenceFailed: true,
+        };
+      }
+      reconciledCount += batch.artifacts.length;
+      batch = prepareDisplacedCheckpointArchiveOrphanBatch(
+        this.nativeDisplacedCheckpointDirectory,
+        this.state.displaced_checkpoint_archives || [],
+      );
+    }
+    return {
+      ok: false,
+      reconciled_count: reconciledCount,
+      status_code: 409,
+      error: 'Displaced archive orphan reconciliation reached its bounded batch limit; remaining evidence is preserved for another Owner-authorized pass.',
+    };
   }
 
   public restoreEcosystemCheckpoint(
