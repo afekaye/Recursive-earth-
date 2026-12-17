@@ -2973,3 +2973,76 @@ test('offline snapshot validation rejects duplicate entry and quarantine identit
   reusedReceipt.entries[1].serverReceiptId = 'shared-receipt-id';
   assert.throws(() => listOfflineOutboxForActor(reusedReceipt, 'duplicate-owner'), /offline_snapshot_invalid/);
 });
+
+
+test('offline snapshot settlement state requires matching durable receipt metadata', () => {
+  const queued = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'state-owner', {
+    transactionId: 'state-machine-transaction-001',
+    operation: 'recoin_transfer',
+    endpoint: '/api/economy/transfer',
+    method: 'POST',
+    payload: { amount: 9, to_wallet_id: 'wallet-state-target' },
+  });
+  assert.ok(queued.ok && queued.snapshot);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected RECOIN state fixture.');
+
+  const confirmedWithoutReceipt = JSON.parse(JSON.stringify(queued.snapshot)) as OfflineOutboxSnapshot;
+  confirmedWithoutReceipt.entries[0].status = 'confirmed';
+  confirmedWithoutReceipt.entries[0].financialIntent!.state = 'settled';
+  assert.throws(() => listOfflineOutboxForActor(confirmedWithoutReceipt, 'state-owner'), /offline_snapshot_invalid/);
+
+  const receiptWithoutConfirmation = JSON.parse(JSON.stringify(queued.snapshot)) as OfflineOutboxSnapshot;
+  receiptWithoutConfirmation.entries[0].serverReceiptId = 'forged-receipt-id';
+  assert.throws(() => listOfflineOutboxForActor(receiptWithoutConfirmation, 'state-owner'), /offline_snapshot_invalid/);
+
+  const settledWhileQueued = JSON.parse(JSON.stringify(queued.snapshot)) as OfflineOutboxSnapshot;
+  settledWhileQueued.entries[0].financialIntent!.state = 'settled';
+  assert.throws(() => listOfflineOutboxForActor(settledWhileQueued, 'state-owner'), /offline_snapshot_invalid/);
+
+  const awaiting = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'state-owner');
+  assert.ok(awaiting.ok && awaiting.snapshot);
+  if (!awaiting.ok || !awaiting.snapshot) throw new Error('Expected awaiting-server state.');
+  const settledWithReceipt = JSON.parse(JSON.stringify(awaiting.snapshot)) as OfflineOutboxSnapshot;
+  settledWithReceipt.entries[0].status = 'confirmed';
+  settledWithReceipt.entries[0].serverReceiptId = 'receipt-state-001';
+  assert.throws(() => listOfflineOutboxForActor(settledWithReceipt, 'state-owner'), /offline_snapshot_invalid/);
+});
+
+test('durable receipts cannot settle entries before replay and repeated matching receipts are idempotent', () => {
+  const queued = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'state-owner', {
+    transactionId: 'receipt-state-machine-transaction-002',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'receipt state fixture' },
+  });
+  assert.ok(queued.ok && queued.snapshot);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected receipt state fixture.');
+  const receipt: DurableOfflineServerReceipt = {
+    receiptId: 'receipt-state-machine-002',
+    ownerUserId: 'state-owner',
+    transactionId: queued.entry.transactionId,
+    payloadHash: queued.entry.payloadHash,
+    status: 'committed',
+    durable: true,
+  };
+  const premature = applyDurableOfflineServerReceipt(queued.snapshot, queued.entry.id, 'state-owner', receipt);
+  assert.equal(premature.ok, false);
+  if (!premature.ok) assert.equal(premature.code, 'receipt_invalid');
+
+  const awaiting = prepareOfflineReplay(queued.snapshot, queued.entry.id, 'state-owner');
+  assert.ok(awaiting.ok && awaiting.snapshot);
+  if (!awaiting.ok || !awaiting.snapshot) throw new Error('Expected awaiting-server state.');
+  const confirmed = applyDurableOfflineServerReceipt(awaiting.snapshot, queued.entry.id, 'state-owner', receipt);
+  assert.ok(confirmed.ok && confirmed.snapshot);
+  if (!confirmed.ok || !confirmed.snapshot) throw new Error('Expected receipt confirmation.');
+  const repeated = applyDurableOfflineServerReceipt(confirmed.snapshot, queued.entry.id, 'state-owner', receipt);
+  assert.ok(repeated.ok);
+  if (!repeated.ok) throw new Error('The exact same durable receipt should be idempotent.');
+  assert.equal(repeated.entry.serverReceiptId, receipt.receiptId);
+  const different = applyDurableOfflineServerReceipt(confirmed.snapshot, queued.entry.id, 'state-owner', {
+    ...receipt,
+    receiptId: 'receipt-state-machine-replacement',
+  });
+  assert.equal(different.ok, false);
+});
