@@ -130,6 +130,21 @@ function isAllowedOfflineOperation(request: OfflineOutboxRequest): boolean {
   if (request.operation === 'recoin_transfer') return request.endpoint === '/api/economy/transfer' && request.method === 'POST';
   return false;
 }
+function cloneValidatedQuarantineSnapshot(snapshot: unknown): OfflineOutboxSnapshot {
+  let copied: unknown;
+  try {
+    copied = JSON.parse(canonicalLegacyRawJson(snapshot)) as unknown;
+  } catch {
+    throw new Error('offline_snapshot_invalid');
+  }
+  if (
+    !copied || typeof copied !== 'object' || Array.isArray(copied) ||
+    (copied as Record<string, unknown>).schemaVersion !== 1 ||
+    !Array.isArray((copied as Record<string, unknown>).entries) ||
+    !Array.isArray((copied as Record<string, unknown>).quarantinedLegacy)
+  ) throw new Error('offline_snapshot_invalid');
+  return copied as OfflineOutboxSnapshot;
+}
 function cloneSnapshot(snapshot: OfflineOutboxSnapshot): OfflineOutboxSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as OfflineOutboxSnapshot;
 }
@@ -187,7 +202,7 @@ export function quarantineLegacyOfflineEntries(
     throw new Error('legacy_duplicate_identity_ambiguous: provide stable source-row IDs');
   }
 
-  const next = cloneSnapshot(snapshot);
+  const next = cloneValidatedQuarantineSnapshot(snapshot);
   for (const row of prepared) {
     const id = `legacy:${row.identityHash}`;
     const sameRawExisting = next.quarantinedLegacy.find(item =>
