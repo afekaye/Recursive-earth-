@@ -107,9 +107,8 @@ export async function openNativeReceiptRoot(
 
 
 /**
- * Open a retained store directory descriptor. openTrustedAsync validates every
- * path component as root/service-owned and non-writable by untrusted users;
- * unlike archive roots, an existing state directory need not be mode 0700.
+ * Open a retained store directory descriptor. The native opener validates every
+ * path component; the state directory itself must be service-private (mode 0700).
  */
 export function openNativeReceiptStoreDirectory(
   addon: NativeReceiptDescriptorAddon,
@@ -121,6 +120,7 @@ export function openNativeReceiptStoreDirectory(
   const directory = addon.openTrusted(path.normalize(absoluteTrustedDirectory));
   try {
     assertNativeReceiptDirectoryCapability(directory);
+    directory.assertPrivate();
     return directory;
   } catch (error) {
     directory.close();
