@@ -9,6 +9,7 @@ on:
       - agent2/production-addon-loader-store-capability-20261217
       - agent2/native-dirfd-enumeration-archive-20261217
       - agent2/reconcile-native-journal-current-273-20261217
+      - agent2/store-transaction-protocol-design-20261217
 
 permissions:
   contents: read
