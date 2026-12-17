@@ -2473,7 +2473,7 @@ export function prepareDisplacedCheckpointArchiveOrphanBatch(
           typeof payload.checkpoint_id !== 'string' || payload.checkpoint_id.length < 1 || payload.checkpoint_id.length > 256 ||
           (face !== 'positive' && face !== 'negative' && face !== 'balance') ||
           typeof archivedAt !== 'string' || !Number.isFinite(Date.parse(archivedAt)) ||
-          typeof actorEmail !== 'string' || actorEmail.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(actorEmail) ||
+          typeof actorEmail !== 'string' || actorEmail.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(actorEmail) ||
           !isPlainArchiveRecord(payload.conflict_report) ||
           !Array.isArray(descendants) || !descendants.every(isPlainArchiveRecord) ||
           !Array.isArray(ucreRecords) || !ucreRecords.every(isPlainArchiveRecord) ||
