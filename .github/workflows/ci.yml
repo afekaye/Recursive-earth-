@@ -45,4 +45,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: sudo apt-get update && sudo apt-get install -y libnode-dev
       - run: bun run build
+      - name: Exercise production native addon loader contract
+        env:
+          RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
+        run: bun run tsx --test tests/nativeAddonLoader.integration.test.ts
