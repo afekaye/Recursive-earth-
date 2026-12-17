@@ -5,7 +5,16 @@
  * supplies credentials, never an actor/role/session/approval identity. The store adapter
  * must commit decision, task CAS, event and audit outbox in one authoritative transaction.
  */
-import type { CompletionTask } from './completionAgent';
+export interface OwnerApprovalTaskSnapshot {
+  task_id: string;
+  revision: number;
+  payload_digest: string;
+  status: 'queued' | 'leased' | 'blocked' | 'succeeded' | 'failed' | 'cancelled';
+  updated_at: string;
+  owner_approval_required: boolean;
+  owner_approval_reference: string | null;
+  [field: string]: unknown;
+}
 
 export type OwnerDecision = 'approved' | 'rejected' | 'revoked';
 export interface VerifiedOwnerSession {
@@ -71,11 +80,11 @@ export type OwnerApprovalCommit =
   | { status: 'commit_uncertain'; idempotencyKey: string };
 export interface OwnerApprovalTransaction {
   /** Execute all callbacks below in ONE DB transaction or one proven atomic journal commit. */
-  getTask(taskId: string): Promise<CompletionTask | null>;
+  getTask(taskId: string): Promise<OwnerApprovalTaskSnapshot | null>;
   findByIdempotencyKey(key: string): Promise<OwnerApprovalRecord | null>;
   commitDecisionAtomically(input: {
     expectedRevision: number;
-    nextTask: CompletionTask;
+    nextTask: OwnerApprovalTaskSnapshot;
     approval: OwnerApprovalRecord;
     event: OwnerApprovalEvent;
     auditOutbox: OwnerApprovalAuditOutbox;
@@ -154,7 +163,7 @@ export async function decideCompletionTaskOwnerApproval(
         actorId: session.subjectId, actorSessionId: session.sessionId,
         stepUpProofId: stepUp.proofId, idempotencyKey: input.idempotencyKey, createdAt: now,
       };
-      const nextTask: CompletionTask = {
+      const nextTask: OwnerApprovalTaskSnapshot = {
         ...task, revision: task.revision + 1, updated_at: now,
         owner_approval_reference: input.decision === 'approved' ? approvalId : null,
         // A rejection/revocation leaves the task blocked; workers cannot override this field.
