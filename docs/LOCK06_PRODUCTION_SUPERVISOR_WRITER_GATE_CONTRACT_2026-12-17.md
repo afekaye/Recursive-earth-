@@ -320,3 +320,19 @@ Observed repository configuration:
 5. Backup, quarantine, restore, audit archive and staging cleanup need a shared operation classification and lock policy. A state-write gate that protects only `persistToDisk()` would be incomplete.
 
 The G0 inventory is therefore **partial and source-scoped**. It has not yet established the actual deployment process tree, whether multiple instances share the same files, the complete call graph for every mutation, or every possible descriptor inheritance/transfer path.
+
+
+### A.7 HTTP route-to-store call graph (first pass)
+
+File: `server.ts`, blob `83908316007741c4a65bb362af9b3b69ad784efd`.
+
+A literal scan found 219 `store.<method>(...)` call expressions across 116 distinct method names. This includes read-only getters, authorization checks and mutation methods; the count is not a count of writes. The mutating/transaction-sensitive call paths include Owner claim/session operations, governance and policy updates, sectors, descendants and version evolution, channel registration/status/probes, security incident/audit recording, Supabase hydration/conflict resolution, backup and restore, RECOIN policy/award/login/transfer, game/social/OS profiles, creation registry, UCRE, negative challenges, value assets and Atomic Earth lifecycle operations.
+
+Notable orchestration paths:
+- Startup calls `store.hydrateAndSyncSupabase()` before `app.listen()` when Supabase is configured (server.ts:3299).
+- Offline mutation replay enters through `store.reconcileOfflineMutations()` (server.ts:1567).
+- Encrypted backup restore enters through `store.confirmEncryptedBackupRestore()` (server.ts:1887).
+- Multiple routes call `recordAuditDurably()` or `recordSecurityIncident()` in addition to their primary mutation. These audit calls must be checked for same-transaction semantics rather than counted as harmless diagnostics.
+- Several endpoints call `awardLoginCoin()` after authentication/claim operations (server.ts:540, 564, 619), which requires review for one-transaction auth/session/reward semantics.
+
+This first pass does not yet classify each of the 219 calls as read, write, or mixed; does not prove every indirect store call; and does not trace each mutation to its exact `persistToDisk()` callsite. That route/method/commit mapping remains a G0 deliverable. A route-level middleware gate alone would be insufficient because internal methods, constructor work and nested audit/backup paths can mutate state.
