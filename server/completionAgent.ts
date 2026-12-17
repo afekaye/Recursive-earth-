@@ -62,6 +62,37 @@ export interface CompletionAgentStore {
   ): Promise<'committed' | 'conflict'>;
 }
 
+/**
+ * Shared exact-identity validator. It rejects malformed UTF-16 and boundary
+ * whitespace/control characters but never rewrites, normalizes or case-folds.
+ * Bounds are measured in UTF-16 code units and UTF-8 bytes.
+ */
+export function assertCompletionIdentifier(
+  value: unknown,
+  field: string,
+  maxCodeUnits: number
+): asserts value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > maxCodeUnits ||
+      value.trim() !== value || /[\\u0000-\\u001f\\u007f]/.test(value)) {
+    throw new Error(`${field} must be a bounded non-empty identifier without boundary whitespace or control characters`);
+  }
+  let utf8Bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new Error(`${field} contains an unpaired UTF-16 surrogate`);
+      utf8Bytes += 4;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new Error(`${field} contains an unpaired UTF-16 surrogate`);
+    } else if (code <= 0x7f) utf8Bytes += 1;
+    else if (code <= 0x7ff) utf8Bytes += 2;
+    else utf8Bytes += 3;
+    if (utf8Bytes > maxCodeUnits * 4) throw new Error(`${field} exceeds its UTF-8 byte limit`);
+  }
+}
+
 const DIGEST = /^[a-f0-9]{64}$/i;
 const MAX_LEASE_MS = 15 * 60 * 1000;
 
@@ -80,11 +111,9 @@ function validLeaseDuration(leaseMs: number): void {
 export function assertCompletionTaskInvariant(task: CompletionTask): void {
   const statuses: CompletionTaskStatus[] = ['queued', 'leased', 'blocked', 'succeeded', 'failed', 'cancelled'];
   if (!task || !statuses.includes(task.status)) throw new Error('Task status is invalid');
-  if (typeof task.task_id !== 'string' || !task.task_id.trim() || task.task_id.length > 256 ||
-      typeof task.idempotency_key !== 'string' || !task.idempotency_key.trim() || task.idempotency_key.length > 256 ||
-      typeof task.task_type !== 'string' || !task.task_type.trim() || task.task_type.length > 128) {
-    throw new Error('Task identity fields are required and must be bounded strings');
-  }
+  assertCompletionIdentifier(task.task_id, 'task_id', 256);
+  assertCompletionIdentifier(task.idempotency_key, 'idempotency_key', 256);
+  assertCompletionIdentifier(task.task_type, 'task_type', 128);
   if (!DIGEST.test(task.payload_digest)) throw new Error('Payload digest must be a SHA-256 hex digest');
   if (!Number.isInteger(task.attempt) || task.attempt < 0) throw new Error('Attempt must be a non-negative integer');
   if (!Number.isInteger(task.max_attempts) || task.max_attempts < 1 || task.attempt > task.max_attempts) {
