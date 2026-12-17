@@ -1305,3 +1305,36 @@ Disposition:
 - Backup/audit orphan recovery and primary/`.last-good` shared transaction receipts: **OPEN**.
 - Production LOCK-06 complete mediation: **OPEN**.
 - No application route, production store/backup/audit caller, database, permission, protected record, descendant, RECOIN financial operation, deployment, merge or release was changed.
+
+
+## A.34 Read-only archive orphan inventory coverage — exact-head application verification (2026-12-17)
+
+Inspected the existing isolated archive orphan inventory:
+- `tests/helpers/nativeReceiptOrphanRecovery.cjs` identifies allowlisted segment, backup, compaction, staging and verification-workspace candidate names.
+- `NativeReceiptArchive.inspectOrphans()` in `tests/helpers/nativeReceiptArchive.cjs` acquires the synthetic native writer lock, verifies the authoritative manifest, inventories candidates, then re-reads the manifest and rejects a changed manifest.
+- The inventory helper itself is deliberately read-only. It labels manifest-referenced versus unreferenced candidates and returns `destructiveActionsTaken: false`; it does not adopt, unlink, rename, or repair a candidate.
+
+Added five direct helper tests in `tests/nativeReceiptOrphanRecovery.test.ts` and included them in the existing test command. They cover referenced/unreferenced classification, immutable report shape, non-candidate exclusion, invalid capability/manifest rejection, and fault boundaries that preserve read-only behavior. The helper now also rejects negative manifest generations.
+
+Exact code head: `c1eb8312820540c50366959c5be042f5c9f3af5e`.
+
+Application workflow run `50017467453` completed successfully:
+- Canonical application/server TypeScript validation: passed.
+- Server/test TypeScript validation: passed.
+- Production build: passed.
+- Persistence/authorization test job: **394 passed, 0 failed, 0 skipped**, including all five new orphan-inventory tests.
+
+### Qualification boundary
+
+- These five tests call the isolated inventory helper directly. They do not yet test the complete `NativeReceiptArchive.inspectOrphans()` capability path, concurrent manifest mutation, or a native archive-service caller end-to-end.
+- The existing synthetic archive model has separate orphan/retry tests for segment publication before manifest commit and interrupted backup/restore flows. That does not establish caller-owned operation identity for the production backup manager or audit overflow path.
+- Inventory is not reconciliation: no stable operation receipt currently proves whether an unreferenced backup archive/manifest or audit chunk/index belongs to an interrupted logical operation.
+- No destructive orphan cleanup is authorized by this appendix. Candidates remain retained pending identity-safe recovery.
+- Production `server/backupManager.ts`, `server/store.ts`, audit retention, authenticated HTTP ingress and restore callers remain unchanged and open for review.
+
+Disposition:
+- Isolated archive candidate inventory helper: **EXISTING TEST-ONLY IMPLEMENTATION**.
+- Direct inventory unit coverage: **5/5 PASS at exact code head**.
+- Full native capability-path tests and operation-identity-aware backup/audit recovery: **OPEN**.
+- Production backup/audit orphan recovery: **NOT IMPLEMENTED / OPEN**.
+- No production, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release changes were made.
