@@ -943,3 +943,78 @@ Disposition:
 - Temporary-file cleanup failures must be retained as structured diagnostics without replacing the original error.
 - AT-134/135 are regression characterizations only; helper remediation remains OPEN.
 - LOCK-06 remains OPEN; test harnesses do not prove production supervisor-to-writer-gate integration.
+
+
+## A.27 Current-head atomic-write caller and diagnostic-consumption audit (2026-12-17)
+
+Source head reviewed: `f6620bed303b29cb102ae29760a96d4bab2840fb`.
+File blob: `server/backupManager.ts` `b77651b294643c0b69fa70711e1a765f989a2a8b`.
+Test blob: `tests/backupManagerIntegrity.test.ts` was reviewed at the same source head.
+PR #233 remains OPEN / DRAFT / UNMERGED.
+
+### A.27.1 Exact caller inventory
+
+A literal source scan of the 2,000-line `server/backupManager.ts` found 14 textual occurrences of `atomicWriteFile(): the exported function declaration and 13 call expressions:
+
+| Line at reviewed head | Caller purpose | Immediate follow-up |
+|---:|---|---|
+| 372 | Corrupt-state cross-mount quarantine fallback | Unlink original after fallback write returns; no result object captured |
+| 383 | Quarantine metadata sidecar | No result object captured |
+| 494 | Backup compressed archive | Separate manifest publication follows; no result object captured |
+| 495 | Initial backup manifest | Read-back verifier follows; no result object captured |
+| 508 | Verified backup manifest replacement | Independent post-publication verifier follows; no result object captured |
+| 731 | Restore staging file | Immediate readback/parse/hash check; no result object captured |
+| 841 | Backup verification metadata update | Inside best-effort catch; failure is intentionally not propagated to report return |
+| 1454 | Staged decrypted state | Staging metadata publication follows; no result object captured |
+| 1456 | Staging metadata sidecar | No result object captured |
+| 1786 | Audit overflow chunk | Immediate SHA readback; index publication follows |
+| 1817 | Audit archive index | Immediate SHA readback |
+| 1961 | Displaced-checkpoint archive | Immediate SHA readback |
+| 1990 | Displaced-checkpoint manifest | Returns success after publication; no result object captured |
+
+At this reviewed head, none of the 13 call expressions assigns, inspects, logs, persists, or returns the `AtomicWriteFileResult`. In particular, the optional `directoryCloseDiagnostic` is therefore discarded by every caller. A successful directory fsync followed by a close error is currently represented as a successful return carrying a diagnostic that no caller consumes.
+
+This is a caller-observation finding, not proof that every operation loses its primary bytes: several paths perform independent readback, and some later failures throw or are caught. Readback proves the observed file contents at that moment; it does not independently prove directory-entry durability across power loss.
+
+### A.27.2 Current helper classification and remaining ambiguity
+
+The current helper now distinguishes:
+- parent-directory open failure: `COMMIT_UNCERTAIN / directory-open`;
+- parent-directory fsync failure: `COMMIT_UNCERTAIN / directory-fsync`;
+- explicitly classified unsupported fsync error: `COMMIT_UNCERTAIN / directory-fsync-unsupported`;
+- successful directory fsync followed by close failure: published result with a structured `directoryCloseDiagnostic`.
+
+The current `AtomicWriteCommitUncertainError` carries the target pathname, phase and cause, but does not carry a stable caller operation ID or expected content digest. Its cleanup diagnostic is an in-memory `unknown` value, not a durable receipt. The helper does not independently reopen and reconcile the published target before returning/throwing. A caller that catches the error and retries without its own idempotency protocol can still duplicate a logical operation.
+
+The unsupported-fsync classification is deliberately still uncertain: it must not be mistaken for a confirmed durable commit. Likewise, the successful-close-diagnostic result must not be silently discarded where close errors are operationally significant.
+
+### A.27.3 Required next implementation sequence
+
+1. Define a caller-owned, stable operation identity that remains unchanged across retries. Do not derive identity from a new random temporary filename or a retry-time timestamp.
+2. Bind the operation identity to the exact expected byte length and SHA-256 digest; retain the logical artifact type and intended generation/batch range where applicable.
+3. Extend the commit-uncertainty contract to carry that immutable intent, while avoiding accidental disclosure of sensitive target paths in user-facing errors.
+4. Add an independent no-follow readback reconciler with explicit outcomes: `MATCHING_PUBLISHED`, `ABSENT`, `CONFLICTING_CONTENT`, `NON_REGULAR_OR_UNSAFE`, and `UNREADABLE_OR_UNCERTAIN`. Reconciliation must not mutate or overwrite an unexpected occupant.
+5. Require callers to reconcile before retry or acknowledgement. A matching target is evidence of content publication, not by itself proof of directory durability; preserve the durability phase and receipt separately.
+6. Make close/cleanup diagnostics observable through a bounded durable operation receipt or an explicit caller result. Do not silently ignore them, and do not allow diagnostic-write failure to mask the primary commit outcome.
+7. Apply stable identity first to backup archive/manifest publication and audit chunk/index publication. Recovery must discover existing artifacts by operation identity and digest before creating another artifact.
+8. Add crash/restart and concurrent-retry tests at every publication boundary, including lost response after commit, conflicting target replacement, unreadable readback, and diagnostic persistence failure.
+
+### A.27.4 Acceptance and current disposition
+
+Required acceptance:
+- Repeating the same logical operation after every injected boundary produces at most one committed logical artifact.
+- A matching readback is never upgraded to durable commit without the required directory barrier or an explicit platform-specific durability qualification.
+- Conflicting or unsafe occupants are retained and surfaced; they are never overwritten or deleted as automatic cleanup.
+- No backup retention or active-audit truncation occurs while the operation outcome is unresolved.
+- Close and cleanup diagnostics remain inspectable after process restart, or the operation is explicitly marked indeterminate.
+- Two independent processes retrying the same stable operation identity converge on one authoritative result.
+
+Disposition:
+- Current helper phase separation: present in source; exact-head application and native workflows passed.
+- Caller consumption of close diagnostics: OPEN; all 13 call expressions ignore the returned result.
+- Stable operation identity and expected digest on uncertainty: OPEN.
+- Independent readback reconciliation before retry: OPEN.
+- Backup archive/manifest and audit chunk/index exactly-once logical recovery: OPEN.
+- Parent-directory pathname anchoring in this helper: OPEN.
+- LOCK-06 production supervisor/writer-gate integration: OPEN.
+- No production integration, database, permission, protected-record, descendant, RECOIN, deployment, merge or release change was made by this source audit.
