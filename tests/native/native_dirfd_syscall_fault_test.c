@@ -192,10 +192,8 @@ int main(void) {
   char replacement_path[512], original_path[512], retained_path[512];
   snprintf(replacement_path, sizeof(replacement_path), "%s/mkdir-replaced", root);
   snprintf(original_path, sizeof(original_path), "%s/mkdir-original.saved", root);
-  rc_is(re_dir_open_child(dir, "mkdir-replaced", &mkdir_child), 0,
-        "replacement occupant remains accessible after uncertain cleanup");
-  rc_is(re_dir_close(mkdir_child), 0, "close replacement occupant capability");
-  rc_is(re_dir_destroy(mkdir_child), 0, "destroy replacement occupant capability");
+  /* Inspect the namespace directly from the test harness: a second openat2
+     would itself cross the deterministic replacement injection point. */
   if (stat(replacement_path, &replaced_stat) != 0 || stat(original_path, &original_stat) != 0)
     ok(0, "replacement and original entries both remain after cleanup uncertainty");
   if (replaced_stat.st_dev == original_stat.st_dev && replaced_stat.st_ino == original_stat.st_ino)
