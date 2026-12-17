@@ -332,9 +332,11 @@ export class NativeStoreTransactionCoordinator {
         this.release();
         return transactionId;
       }
+      // Establish boot continuity before creating any stage or durable intent.
+      // Missing kernel boot identity is a hard fail-closed condition.
+      const bootId = currentBootId();
       // All staged files live in the journal directory. Reject a target on a
-      // different device before creating stages or publishing durable intent;
-      // the native rename path retains its own EXDEV guard as a final check.
+      // different device or mount before creating stages or publishing intent.
       this.assertPublicationDevices(pendingEntries);
       const journalEntries: JournalEntry[] = pendingEntries.map((entry, index) => ({
         directory_id: entry.directory ?? 'store',
@@ -352,7 +354,7 @@ export class NativeStoreTransactionCoordinator {
         format_version: FORMAT_VERSION,
         transaction_id: transactionId,
         created_at: new Date().toISOString(),
-        boot_id: currentBootId(),
+        boot_id: bootId,
         entries: journalEntries,
         directory_identities: this.captureDirectoryIdentities(pendingEntries),
       };
