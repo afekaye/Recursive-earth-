@@ -2332,10 +2332,16 @@ export function archiveDisplacedCheckpointRecords(
     preservedCreationOverrides: Record<string, unknown>;
     preservedRecoinWallets: RecoinWallet[];
     conflictReport: CheckpointConflictReport;
-  }
-): { ok: boolean; meta?: DisplacedCheckpointArchiveMeta; error?: string } {
+  },
+  options?: { deferPublication?: boolean },
+): {
+  ok: boolean;
+  meta?: DisplacedCheckpointArchiveMeta;
+  artifacts?: Array<{ name: string; bytes: Buffer }>;
+  error?: string;
+} {
   try {
-    fs.mkdirSync(displacedDir, { recursive: true });
+    if (!options?.deferPublication) fs.mkdirSync(displacedDir, { recursive: true });
     const now = new Date().toISOString();
     const safeTs = now.replace(/[:.]/g, '-');
     const id = `dcp_${safeTs}_${crypto.randomBytes(3).toString('hex')}`;
@@ -2359,13 +2365,14 @@ export function archiveDisplacedCheckpointRecords(
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
-    atomicWriteFile(archivePath, gzBuf);
+    if (!options?.deferPublication) atomicWriteFile(archivePath, gzBuf);
 
-    // Read-back verification before declaring success
-    if (hashFileSha256Sync(archivePath) !== archiveSha) {
+    // Verify the exact bytes before declaring the staged artifact publishable.
+    if (!options?.deferPublication && hashFileSha256Sync(archivePath) !== archiveSha) {
       throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
     }
-    const verifyParsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(archivePath)).toString('utf-8')) as {
+    const verifyBytes = options?.deferPublication ? gzBuf : fs.readFileSync(archivePath);
+    const verifyParsed = JSON.parse(zlib.gunzipSync(verifyBytes).toString('utf-8')) as {
       displaced_descendants?: unknown[];
     };
     if (
@@ -2388,7 +2395,18 @@ export function archiveDisplacedCheckpointRecords(
       preserved_override_count: Object.keys(params.preservedCreationOverrides).length,
       archive_sha256: archiveSha,
     };
-    atomicWriteFile(path.join(displacedDir, manifestFilename), JSON.stringify(meta, null, 2));
+    const manifestBytes = Buffer.from(JSON.stringify(meta, null, 2), 'utf8');
+    if (options?.deferPublication) {
+      return {
+        ok: true,
+        meta,
+        artifacts: [
+          { name: archiveFilename, bytes: gzBuf },
+          { name: manifestFilename, bytes: manifestBytes },
+        ],
+      };
+    }
+    atomicWriteFile(path.join(displacedDir, manifestFilename), manifestBytes);
     return { ok: true, meta };
   } catch (err) {
     return {
