@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - agent2/production-addon-loader-store-capability-20261217
+      - agent2/one-use-approval-exact-native-identity-20261217
 
 permissions:
   contents: read
