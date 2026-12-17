@@ -587,7 +587,14 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     return this.transact((current) => {
       // Inspect descriptors before reading candidate fields: getters, toJSON hooks,
       // custom prototypes and other non-JSON values must never influence a commit.
-      canonical({ task, event });
+      try {
+        canonical({ task, event });
+      } catch (error) {
+        throw new CompletionJournalError(
+          `Task or event is not valid canonical JSON data: ${error instanceof Error ? error.message : 'unknown error'}`,
+          'INVALID'
+        );
+      }
       // Validate the complete candidate before consulting the idempotency index.
       // A duplicate key must never turn malformed or approval-bearing input into a
       // successful replay response.
