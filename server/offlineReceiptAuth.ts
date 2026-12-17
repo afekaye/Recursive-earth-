@@ -259,7 +259,7 @@ export function signTrustedOfflineReceipt(
     return !descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value');
   })) throw new Error('trusted_receipt_payload_invalid');
 
-  const unsigned: TrustedOfflineReceiptPayload = {
+  const unsigned = {
     schema_version: payloadDescriptors.schema_version.value,
     issuer_id: issuer.issuer_id,
     key_id: issuer.key_id,
@@ -274,7 +274,7 @@ export function signTrustedOfflineReceipt(
     status: payloadDescriptors.status.value,
     commit_revision: payloadDescriptors.commit_revision.value,
     committed_at: payloadDescriptors.committed_at.value,
-  };
+  } as unknown as TrustedOfflineReceiptPayload;
   const candidate = {
     ...unsigned,
     signature: 'A'.repeat(86),
