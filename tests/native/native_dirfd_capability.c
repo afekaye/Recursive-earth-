@@ -162,19 +162,31 @@ int re_dir_unlock(re_dir *dir) {
   if (!dir) return EINVAL;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
-  if (dir->lock_fd < 0) rc = ENOLCK;
-  else {
-    int lock_fd = dir->lock_fd;
-    dir->lock_fd = -1;
+  if (dir->lock_fd < 0) {
     pthread_mutex_unlock(&dir->mutex);
-    int unlock_rc = flock(lock_fd, LOCK_UN);
-    int unlock_error = unlock_rc == 0 ? 0 : errno;
-    int close_rc = close(lock_fd);
-    int close_error = close_rc == 0 ? 0 : errno;
-    return unlock_error ? unlock_error : close_error;
+    return ENOLCK;
   }
+
+  /*
+   * Do not discard the only retained lock descriptor before the kernel has
+   * confirmed LOCK_UN. If flock fails, keep lock_fd installed so callers can
+   * retry or close the containing capability; assertLocked must not be made
+   * to report an unlocked descriptor as a held lock.
+   */
+  int lock_fd = dir->lock_fd;
+  if (flock(lock_fd, LOCK_UN) != 0) {
+    rc = errno;
+    pthread_mutex_unlock(&dir->mutex);
+    return rc;
+  }
+
+  /* The kernel lock is now released. Clear the held-lock state before close;
+   * a close error must never be reported as though the lock were still held. */
+  dir->lock_fd = -1;
   pthread_mutex_unlock(&dir->mutex);
-  return rc;
+
+  if (close(lock_fd) != 0) return errno;
+  return 0;
 }
 
 int re_dir_assert_private(re_dir *dir) {
