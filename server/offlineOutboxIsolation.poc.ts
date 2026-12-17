@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types as utilTypes } from 'node:util';
 
 export type OfflineOutboxStatus = 'queued_local' | 'awaiting_server' | 'conflict_review' | 'rejected' | 'confirmed';
 export type OfflineOutboxEntry = {
@@ -46,6 +47,7 @@ function canonicalLegacyRawJson(value: unknown, seen = new Set<object>()): strin
     return JSON.stringify(value);
   }
   if (typeof value !== 'object') throw new Error('Legacy raw data must contain only JSON-compatible values.');
+  if (utilTypes.isProxy(value)) throw new Error('Legacy raw data must not contain Proxy objects.');
   if (seen.has(value)) throw new Error('Legacy raw data must not contain cycles or shared references.');
   seen.add(value);
 
