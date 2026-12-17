@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,7 +42,8 @@ test('SIGKILL after temporary-file fsync but before rename leaves mutation unapp
   const fixture = createFixture('recursive-earth-offline-pre-rename-kill-');
   const { root, dataFile, backupRoot, store, owner } = fixture;
   const markerFile = join(root, 'child-paused-before-rename.marker');
-  const baselineRaw = readFileSync(dataFile, 'utf8');
+  const readyFile = join(root, 'child-store-ready.marker');
+  const continueFile = join(root, 'child-continue.marker');
   const mutation = createMutation(store, owner);
   const childPath = join(process.cwd(), 'tests/fixtures/offline-reconcile-pre-rename-child.mjs');
   const child = fork(childPath, [], {
@@ -53,6 +54,8 @@ test('SIGKILL after temporary-file fsync but before rename leaves mutation unapp
       RE_STATE_FILE: dataFile,
       RE_BACKUP_ROOT: backupRoot,
       RE_CRASH_MARKER_FILE: markerFile,
+      RE_READY_MARKER_FILE: readyFile,
+      RE_CONTINUE_FILE: continueFile,
       RE_OWNER_JSON: JSON.stringify(owner),
       RE_MUTATION_JSON: JSON.stringify(mutation),
     },
@@ -61,6 +64,15 @@ test('SIGKILL after temporary-file fsync but before rename leaves mutation unapp
 
   try {
     const deadline = Date.now() + 15000;
+    while (!existsSync(readyFile) && Date.now() < deadline) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`child exited before reaching pre-rename boundary: code=${child.exitCode}, signal=${child.signalCode}`);
+      }
+      await delay(20);
+    }
+    assert.equal(existsSync(readyFile), true, 'child startup and any migrations must finish first');
+    const baselineRaw = readFileSync(dataFile, 'utf8');
+    writeFileSync(continueFile, 'continue-to-reconciliation');
     while (!existsSync(markerFile) && Date.now() < deadline) {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`child exited before reaching pre-rename boundary: code=${child.exitCode}, signal=${child.signalCode}`);
