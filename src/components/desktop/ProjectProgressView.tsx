@@ -1,7 +1,7 @@
 import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = '7aa91edc1410b73c8f4aa63ee63babf7d95625bc';
+const PR230_HEAD = '417bba02e5bcd54410b6a37daa8994d335582ed7';
 const PR233_HEAD = 'b6f26ae6423e4dd0022cb20e2cb776f6cea21d34';
 const PR240_HEAD = '0131704216ecdd14e4a7c6607f17d443cd18319f';
 const PR241_HEAD = 'b662bcc86f744354a8684fce74cc57857b77c6c8';
