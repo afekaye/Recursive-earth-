@@ -87,7 +87,14 @@ function latestByOperation(records) {
   for (const record of records) {
     const p = record.payload;
     if (typeof p.operationId !== "string" || typeof p.scopeDigest !== "string" ||
-        !HEX.test(p.scopeDigest) || typeof p.fingerprint !== "string" || !HEX.test(p.fingerprint) ||\n        typeof p.bindingDigest !== "string" || !HEX.test(p.bindingDigest) ||\n        (p.expectedGeneration !== null && (!Number.isSafeInteger(p.expectedGeneration) || p.expectedGeneration < 0)) ||\n        !Array.isArray(p.artifactBindings) || p.artifactBindings.length > 16 ||\n        p.artifactBindings.some(binding => !binding || typeof binding.role !== "string" || !SAFE_NAMESPACE.test(binding.role) ||\n          typeof binding.sha256 !== "string" || !HEX.test(binding.sha256) || !Number.isSafeInteger(binding.size) || binding.size < 0) ||
+        !HEX.test(p.scopeDigest) || typeof p.fingerprint !== "string" || !HEX.test(p.fingerprint) ||
+        typeof p.bindingDigest !== "string" || !HEX.test(p.bindingDigest) ||
+        (p.expectedGeneration !== null && (!Number.isSafeInteger(p.expectedGeneration) || p.expectedGeneration < 0)) ||
+        !Array.isArray(p.artifactBindings) || p.artifactBindings.length > 16 ||
+        p.artifactBindings.some(binding => !binding || typeof binding.role !== "string" || !SAFE_NAMESPACE.test(binding.role) ||
+          typeof binding.sha256 !== "string" || !HEX.test(binding.sha256) || !Number.isSafeInteger(binding.size) || binding.size < 0) ||
+        new Set(p.artifactBindings.map(binding => binding.role)).size !== p.artifactBindings.length ||
+        bindingDigest({ expectedGeneration: p.expectedGeneration, artifactBindings: p.artifactBindings }) !== p.bindingDigest ||
         !["ACCEPTED", "PREPARED", "COMMIT_DECIDED", "COMMITTED", "ABORTED", "INDETERMINATE"].includes(p.phase)) {
       fail("payload_invalid");
     }
