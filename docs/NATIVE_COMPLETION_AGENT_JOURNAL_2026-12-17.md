@@ -58,3 +58,13 @@ The integration tests cover:
 - Generic native directory/file identity comparisons now carry and compare timestamp seconds and nanoseconds separately; millisecond floating-point values are retained only for display/archive metadata, not identity decisions.
 - Version-1 development snapshots are not automatically migrated. They fail closed under the version-2 validator and must be preserved for explicit test-fixture migration; no production data migration is implied.
 
+
+
+## Fork and inherited-descriptor ownership boundary
+
+- Every native directory and file capability records the creating process ID at construction. Every capability operation checks that owner PID before touching its inherited pthread mutex or descriptor; a forked child receives `ECHILD` from reads, writes, identity checks, lock/unlock, close and destroy operations on parent-created capabilities.
+- This pre-mutex check is intentional: after `fork()` in a multithreaded process, a pthread mutex may have been held by a thread that does not exist in the child. Checking ownership first prevents the child from deadlocking on that inherited mutex.
+- In particular, a child cannot call the wrapper's `flock(LOCK_UN)` path on the inherited open-file description. The parent's kernel lock remains held until the creating process releases it or exits. A child may open a new capability under its own PID, but it still observes the parent's lock as busy.
+- A child that inherits wrappers should treat them as invalid and exit or exec; the addon does not attempt to reinitialize inherited pthread state. The child must not use raw inherited descriptors outside the capability API.
+- `tests/native/native_dirfd_fork_guard_test.c` forks with a directory lock and file capability open, attempts child-side read/close/destroy/unlock operations, verifies all return `ECHILD`, and proves a separate capability remains excluded until the parent unlocks. Both application and native CI compile and run this test.
+- This does not establish safety for arbitrary external code that bypasses the API and directly manipulates process descriptors, nor does it substitute for supervisor process-tree containment.
