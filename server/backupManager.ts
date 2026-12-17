@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
+import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
 import type {
   AuditArchiveStatus,
   AuditLogEntry,
@@ -536,7 +538,7 @@ export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo
 }
 
 function pruneBackups(backupDir: string): void {
-  const manifests = listBackupManifests(backupDir);
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
 
@@ -544,8 +546,14 @@ function pruneBackups(backupDir: string): void {
     try {
       const archivePath = path.join(backupDir, m.archive_filename);
       const manifestPath = path.join(backupDir, `${m.id}.manifest.json`);
-      if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
-      if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+      if (nativeDirectory) {
+        if (nativeDirectory.list().includes(m.archive_filename)) nativeDirectory.unlink(m.archive_filename);
+        if (nativeDirectory.list().includes(`${m.id}.manifest.json`)) nativeDirectory.unlink(`${m.id}.manifest.json`);
+        nativeDirectory.sync();
+      } else {
+        if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
+        if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+      }
     } catch {
       // Retention cleanup is best-effort
     }
@@ -571,9 +579,10 @@ export function createBackupBundle(params: {
   reason: string;
   note?: string | null;
   preOperationAction?: string | null;
+  nativeDirectory?: NativeReceiptDirectoryCapability;
 }): BackupManifest {
-  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null } = params;
-  fs.mkdirSync(backupDir, { recursive: true });
+  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null, nativeDirectory } = params;
+  if (!nativeDirectory) fs.mkdirSync(backupDir, { recursive: true });
 
   const now = new Date().toISOString();
   const safeTs = now.replace(/[:.]/g, '-');
@@ -611,12 +620,17 @@ export function createBackupBundle(params: {
 
   const archivePath = path.join(backupDir, archiveFilename);
   const manifestPath = path.join(backupDir, `${id}.manifest.json`);
-  atomicWriteFile(archivePath, gzBuf);
-  atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  if (nativeDirectory) {
+    publishNativeBackupFile(nativeDirectory, archiveFilename, gzBuf, 0o600, true);
+    publishNativeBackupFile(nativeDirectory, `${id}.manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 0o600, true);
+  } else {
+    atomicWriteFile(archivePath, gzBuf);
+    atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
 
   // A backup is not publishable and retention must not run until the exact
   // on-disk archive + manifest pair has passed the independent restore verifier.
-  const verification = verifyBackupRestorability(id, backupDir);
+  const verification = verifyBackupRestorability(id, backupDir, nativeDirectory);
   if (!verification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed read-back verification: ${verification.errors.join('; ') || 'unknown verification failure'}`
@@ -635,20 +649,20 @@ export function createBackupBundle(params: {
   }
 
   // Retention is deliberately last: a failed publication cannot prune recovery points.
-  pruneBackups(backupDir);
+  pruneBackups(backupDir, nativeDirectory);
   return manifest;
 }
 
-export function listBackupManifests(backupDir: string): BackupManifest[] {
-  if (!fs.existsSync(backupDir)) return [];
-  const entries = fs.readdirSync(backupDir);
+export function listBackupManifests(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): BackupManifest[] {
+  if (!nativeDirectory && !fs.existsSync(backupDir)) return [];
+  const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(backupDir);
   const manifests: BackupManifest[] = [];
 
   for (const name of entries) {
     if (!name.endsWith('.manifest.json')) continue;
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(path.join(backupDir, name), 'utf-8')
+        nativeDirectory ? readNativeBackupFile(nativeDirectory, name, 1024 * 1024).toString('utf-8') : fs.readFileSync(path.join(backupDir, name), 'utf-8')
       ) as BackupManifest;
       if (parsed && typeof parsed.id === 'string' && typeof parsed.archive_filename === 'string') {
         manifests.push(parsed);
@@ -663,7 +677,8 @@ export function listBackupManifests(backupDir: string): BackupManifest[] {
 
 export function verifyBackupRestorability(
   backupId: string,
-  backupDir: string
+  backupDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability
 ): BackupVerificationReport {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
@@ -702,12 +717,13 @@ export function verifyBackupRestorability(
     };
   }
 
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
+  const manifestName = `${backupId}.manifest.json`;
+  const manifestPath = path.join(backupDir, manifestName);
   try {
-    if (!fs.existsSync(manifestPath)) {
+    if (nativeDirectory ? !nativeDirectory.list().includes(manifestName) : !fs.existsSync(manifestPath)) {
       throw new Error('Manifest sidecar file does not exist.');
     }
-    const parsedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    const parsedManifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, manifestName, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
     if (
       !parsedManifest ||
       parsedManifest.id !== backupId ||
@@ -746,7 +762,7 @@ export function verifyBackupRestorability(
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
     } else {
       try {
-        gzBuf = readRegularFileNoFollow(archivePath);
+        gzBuf = nativeDirectory ? readNativeBackupFile(nativeDirectory, safeArchiveName, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(archivePath);
         archiveExists = true;
         checks.push({
           name: 'archive_exists',
@@ -970,16 +986,17 @@ export function verifyBackupRestorability(
 export function readVerifiedBackupState<T>(
   backupId: string,
   backupDir: string,
-  validateState: (obj: unknown) => obj is T
+  validateState: (obj: unknown) => obj is T,
+  nativeDirectory?: NativeReceiptDirectoryCapability
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir);
+  const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory);
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+  const manifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
   if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
   let archiveBytes: Buffer;
   try {
-    archiveBytes = readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+    archiveBytes = nativeDirectory ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
   } catch {
     return null;
   }
@@ -998,13 +1015,14 @@ export function recoverStateFromBackups<T>(params: {
   lastGoodFile: string;
   backupDir: string;
   validateState: (obj: unknown) => obj is T;
+  nativeDirectory?: NativeReceiptDirectoryCapability;
 }): {
   recoveredState: T;
   source: 'last_good' | 'backup_archive';
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const { lastGoodFile, backupDir, validateState } = params;
+  const { lastGoodFile, backupDir, validateState, nativeDirectory } = params;
 
   if (fs.existsSync(lastGoodFile)) {
     try {
@@ -1027,7 +1045,7 @@ export function recoverStateFromBackups<T>(params: {
   const manifests = listBackupManifests(backupDir);
   for (const m of manifests) {
     try {
-      const loaded = readVerifiedBackupState(m.id, backupDir, validateState);
+      const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory);
       if (loaded) {
         return {
           recoveredState: loaded.state,
