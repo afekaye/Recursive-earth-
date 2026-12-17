@@ -339,7 +339,8 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer, op
       targetPath,
       syncError,
       unsupportedSync ? 'directory-fsync-unsupported' : 'directory-fsync',
-      closeError
+      closeError,
+      intent
     );
   }
 
