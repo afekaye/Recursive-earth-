@@ -1194,3 +1194,65 @@ Disposition:
 - Durable caller-owned backup/audit/state operation IDs and transaction receipts: **OPEN**.
 - Durable consumption of atomic-write close/cleanup diagnostics: **OPEN**.
 - No production, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release change was made.
+
+
+## A.32 Caller-owned idempotency and receipt-journal boundary — source audit and design gate (2026-12-17)
+
+Rechecked the live PR head `4b310a05c6f094775b434b1096ff4b5ec9d35c0d` against the exact source blobs for `server.ts`, `server/store.ts`, and `server/backupManager.ts`. This is a source audit and design contract, not an implementation claim.
+
+### Current source disposition
+
+- A literal scan of `server.ts` found no generic `Idempotency-Key`, `idempotencyKey`, `request_id`, `requestId`, or `x-request-id` ingress contract. This does not establish whether a reverse proxy supplies metadata; no such upstream guarantee was verified.
+- `server.ts` does have an authenticated request context populated by `requireAuth`, including the internal user and session/provider context. That verified context is the authority for principal scoping; a body/header value must never be treated as an authenticated actor.
+- `OfflineMutation.transaction_id` and its persisted receipt path remain a scoped precedent for queued offline mutations, not a generic receipt for authenticated HTTP commands, backup creation, audit overflow, restore, or state persistence.
+- `server/store.ts` contains seven textual `atomicWriteFile(` occurrences (the function declaration plus six call expressions in the inspected source snapshot) and 71 `persistToDisk(` occurrences. The primary and `.last-good` writes remain separate atomic-file publications with rollback logic; no shared logical-operation receipt is passed to those calls.
+- `server/backupManager.ts` contains 14 textual `atomicWriteFile(` occurrences (the declaration plus 13 call expressions). `reconcileAtomicWrite` is defined, but the inspected call sites do not invoke it. The helper's presence is not caller recovery.
+- Existing native archive/quarantine journals and synthetic transaction journals are valuable isolated qualification artifacts. They do not automatically provide a shared authenticated operation identity or receipt for production store/backup/audit callers.
+
+### Required ingress contract
+
+1. After authentication, derive the principal only from the server-verified context: identity-provider namespace plus stable internal principal ID. Do not key by bearer token, session token, email text, client IP, or untrusted body actor.
+2. Accept a bounded opaque idempotency key only for explicitly enumerated retry-safe commands. Draft limit: 1–128 printable ASCII characters from a strict allowlist; reject empty, oversized, malformed, or duplicate header values. Do not silently mint a new key for a retried request.
+3. Scope uniqueness by `(principal, operation_namespace, idempotency_key)`. The operation namespace is a server-owned constant, not a client-selected path or filesystem name.
+4. Compute a versioned canonical fingerprint over the effective method, normalized route/command, target resource, authenticated principal, and validated semantic payload. Exclude volatile transport fields and secrets. Persist the canonicalization version with the fingerprint.
+5. Same scope + same fingerprint returns or waits for the one existing operation and ultimately replays its durable receipt. Same scope + different fingerprint is a conflict; it must not execute.
+6. Concurrent same-key requests must serialize at the durable intent boundary. The winning request persists intent before its first externally visible side effect. A process restart must recover the same identity and phase; a lost HTTP response must not create a second operation.
+7. Propagate a typed, immutable operation context from route → store command → domain coordinator. Lower layers may not replace its ID, principal, namespace, or fingerprint. Operations without an explicit retry-safe contract must not be advertised as idempotent.
+
+### Durable journal and receipt contract
+
+The journal is a bounded, append-only or safely compacted record stream in a trusted private directory. Each record is versioned and length-bounded, has a checksum over canonical bytes, and links to the previous record/checkpoint. A torn, reordered, oversized, checksum-invalid, or unsupported record must fail closed; recovery must not guess or truncate evidence silently.
+
+Minimum intent fields: schema version, operation ID, principal namespace/ID, operation namespace, idempotency key digest (not a secret), canonicalization version, request fingerprint, expected prior generation, intended next generation, artifact roles, exact byte lengths and SHA-256 digests, and phase. Record phase transitions monotonically:
+
+- `ACCEPTED`: authenticated key/fingerprint reserved; no side effect has started.
+- `PREPARED`: exact intended artifacts and prior/next generations are durable.
+- `COMMIT_DECIDED`: the operation must be recovered forward; never blindly replay business logic.
+- `COMMITTED`: all required artifact roles and directory durability barriers are confirmed; durable response receipt is available for replay.
+- `ABORTED`: only when evidence proves no committed side effect remains.
+- `INDETERMINATE`: conflicting, unreadable, or unconfirmed state; close writer admission pending Owner-safe recovery.
+
+Same-key/same-fingerprint retries must resolve to the same operation and receipt. Same-key/different-fingerprint retries must conflict. A new key with identical payload is a distinct intentional operation. A receipt must bind the final result, artifact digests/generation and diagnostic status; do not store credentials or bearer tokens.
+
+### Domain-specific recovery obligations
+
+- **Backup archive + manifest:** allocate one operation ID at backup-request ingress; bind archive and manifest as separate artifact roles under one logical backup intent. Recovery inventories both indexed and unindexed artifacts, verifies exact bytes and manifest binding, and either completes the same operation or quarantines ambiguity. Retention cannot run until the pair is durably verified and its receipt is committed.
+- **Audit overflow chunk + index:** allocate one durable batch intent from the ordered source-entry identities and canonical batch digest before publishing a chunk. Reconcile an already-published chunk against that exact intent before retrying. Inventory unindexed orphan chunks before creating a replacement or applying retention. Index advancement and receipt completion must be one recoverable logical decision.
+- **Primary + `.last-good`:** allocate one state-operation ID and generation transition for both files. The journal must describe both exact byte digests and roles. Recovery follows the durable decision (rollback before decision; roll forward after decision) under the same exclusive writer/recovery gate. If either role cannot be classified safely, mark the operation `INDETERMINATE` and block successor writers; independent random per-file IDs are not a transaction.
+- **Restore:** use a new restore-operation ID, source artifact digest, target generation and explicit restore phases. A backup/checkpoint object ID identifies a source object, not a restore invocation.
+
+### Atomic-write diagnostics and test gates
+
+A successful rename followed by an unconfirmed directory barrier is `COMMIT_UNCERTAIN`, not a normal failure eligible for blind retry. Reconciliation classifies target bytes but does not itself prove directory-entry durability. A returned directory-close diagnostic must be attached to the owning operation receipt/journal; failure to persist that diagnostic must not overwrite the original publication outcome and must leave a visible recovery condition.
+
+Before any production caller is wired, an isolated prototype must test: same-key replay; changed-fingerprint conflict; new-key/same-payload distinction; actor/namespace isolation; concurrent duplicate requests; lost response; restart at every journal and artifact boundary; torn/checksum-invalid journal; primary-only and mirror-only publication; matching, absent, conflicting, non-regular, symlink and unreadable targets; archive/manifest and chunk/index orphan inventory; fsync, close, rollback and receipt-persistence failures; bounded journal growth/compaction; and fail-closed writer admission while `INDETERMINATE`.
+
+### Disposition and exclusions
+
+- Generic authenticated HTTP idempotency: **NOT IMPLEMENTED / OPEN**.
+- Shared durable logical-operation journal and replayable receipts for store, backup, audit and restore: **NOT IMPLEMENTED / OPEN**.
+- Primary/`.last-good` shared transaction receipt: **OPEN**.
+- Backup and audit orphan recovery by caller-owned stable identity: **OPEN**.
+- Durable consumption of directory-close diagnostics by callers: **OPEN**.
+- Existing offline-mutation, native quarantine and synthetic transaction journals remain scoped to their current test/application paths; they are not evidence that the above cross-domain contract is implemented.
+- This appendix changes documentation only. No application route, store caller, backup/audit behavior, database, permission, protected record, descendant, RECOIN financial operation, deployment, merge or release was changed.
