@@ -1,4 +1,4 @@
-import { verify as verifySignature, type KeyObject } from 'node:crypto';
+import { sign as createSignature, verify as verifySignature, type KeyObject } from 'node:crypto';
 
 export interface TrustedOfflineReceiptEnvelope {
   schema_version: 1;
@@ -190,7 +190,8 @@ export async function verifyTrustedOfflineReceipt(
     if (!isValidEnvelope(value)) return { ok: false, reason: 'malformed_receipt' };
     const receipt = value;
     const key = trustedKeys.get(receipt.key_id);
-    if (!key || key.revoked || key.issuer_id !== receipt.issuer_id) {
+    if (!key || key.revoked || key.issuer_id !== receipt.issuer_id ||
+        key.public_key.type !== 'public' || key.public_key.asymmetricKeyType !== 'ed25519') {
       return { ok: false, reason: 'unknown_issuer_or_key' };
     }
     if (!matchesRequest(receipt, context)) {
@@ -225,4 +226,38 @@ export async function verifyTrustedOfflineReceipt(
   } catch {
     return { ok: false, reason: 'invalid_signature' };
   }
+}
+
+
+/**
+ * Server-only signing helper. Callers must supply a private Ed25519 key from an
+ * explicitly configured secret provider; this module never loads, creates or stores keys.
+ */
+export function signTrustedOfflineReceipt(
+  payload: TrustedOfflineReceiptPayload,
+  issuer: { issuer_id: string; key_id: string; private_key: KeyObject },
+): TrustedOfflineReceiptEnvelope {
+  if (
+    !issuer || !isBoundedString(issuer.issuer_id, 128) ||
+    !isBoundedString(issuer.key_id, 128) ||
+    !issuer.private_key ||
+    issuer.private_key.type !== 'private' ||
+    issuer.private_key.asymmetricKeyType !== 'ed25519'
+  ) throw new Error('trusted_receipt_signing_key_invalid');
+
+  const unsigned = { ...payload, issuer_id: issuer.issuer_id, key_id: issuer.key_id };
+  const candidate = {
+    ...unsigned,
+    signature: 'A'.repeat(86),
+  };
+  if (!isValidEnvelope(candidate)) throw new Error('trusted_receipt_payload_invalid');
+
+  const signature = createSignature(
+    null,
+    serializeOfflineReceiptForSignature(unsigned),
+    issuer.private_key,
+  ).toString('base64url');
+  const envelope = { ...unsigned, signature };
+  if (!isValidEnvelope(envelope)) throw new Error('trusted_receipt_signature_invalid');
+  return envelope;
 }
