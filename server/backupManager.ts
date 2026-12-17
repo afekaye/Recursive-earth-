@@ -356,6 +356,7 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer, op
   return {
     published: true,
     directorySync: 'confirmed',
+    ...(intent ? { operationId: intent.operationId, expectedSha256: intent.expectedSha256, expectedBytes: intent.expectedBytes } : {}),
     ...(directoryCloseDiagnostic ? { directoryCloseDiagnostic } : {}),
   };
 }
