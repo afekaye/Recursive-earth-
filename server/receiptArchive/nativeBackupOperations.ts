@@ -1,0 +1,113 @@
+import type {
+  NativeReceiptDirectoryCapability,
+  NativeReceiptFileCapability,
+} from './nativeCapability.ts';
+
+export class NativeBackupCommitUncertainError extends Error {
+  readonly code = 'NATIVE_BACKUP_COMMIT_UNCERTAIN';
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'NativeBackupCommitUncertainError';
+  }
+}
+
+function writeAll(file: NativeReceiptFileCapability, bytes: Buffer): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = file.write(bytes.subarray(offset));
+    if (!Number.isSafeInteger(written) || written <= 0 || written > bytes.length - offset) {
+      throw new Error('native_backup_write_no_progress_or_invalid_length');
+    }
+    offset += written;
+  }
+}
+
+/** Create and durably publish one bounded backup artifact using only a retained directory capability. */
+export function publishNativeBackupFile(
+  directory: NativeReceiptDirectoryCapability,
+  destinationName: string,
+  bytes: Buffer,
+  mode = 0o600,
+): void {
+  if (!Buffer.isBuffer(bytes) || bytes.length > 128 * 1024 * 1024) {
+    throw new Error('native_backup_payload_invalid_or_oversized');
+  }
+  const stagedName = `.re-backup-stage-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  let file: NativeReceiptFileCapability | undefined;
+  let published = false;
+  try {
+    file = directory.createExclusive(stagedName, mode);
+    writeAll(file, bytes);
+    file.sync();
+    file.close();
+    file = undefined;
+    directory.publish(stagedName, destinationName, true);
+    published = true;
+    directory.sync();
+  } catch (error) {
+    if (file) {
+      try { file.close(); } catch { /* preserve primary failure */ }
+    }
+    if (!published) {
+      try { directory.unlink(stagedName); } catch { /* staging cleanup is best effort */ }
+      throw error;
+    }
+    throw new NativeBackupCommitUncertainError(
+      `Backup artifact ${destinationName} was published but directory durability is uncertain.`,
+      { cause: error },
+    );
+  }
+}
+
+/** Read a regular backup artifact from its pinned inode and verify its directory entry remained bound. */
+export function readNativeBackupFile(
+  directory: NativeReceiptDirectoryCapability,
+  name: string,
+  maxBytes: number,
+): Buffer {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > 128 * 1024 * 1024) {
+    throw new Error('native_backup_read_limit_invalid');
+  }
+  const pinned = directory.openRead(name);
+  try {
+    const bytes = pinned.read(maxBytes);
+    directory.assertEntryIdentity(name, pinned);
+    pinned.assertUnchanged();
+    return bytes;
+  } finally {
+    pinned.close();
+  }
+}
+
+/**
+ * Move a pinned corrupt artifact to a separate retained quarantine directory.
+ * A successful rename is followed by fsync of both directory capabilities.
+ * If either barrier fails, report uncertainty; never copy/unlink as a fallback.
+ */
+export function quarantineNativeBackupFile(
+  sourceDirectory: NativeReceiptDirectoryCapability,
+  sourceName: string,
+  quarantineDirectory: NativeReceiptDirectoryCapability,
+  quarantineName: string,
+): void {
+  const pinned = sourceDirectory.openRead(sourceName);
+  let moved = false;
+  try {
+    sourceDirectory.assertEntryIdentity(sourceName, pinned);
+    sourceDirectory.publishFileBetween(sourceName, pinned, quarantineDirectory, quarantineName, true);
+    moved = true;
+    sourceDirectory.sync();
+    quarantineDirectory.sync();
+  } catch (error) {
+    if (moved) {
+      throw new NativeBackupCommitUncertainError(
+        `Quarantine move ${sourceName} -> ${quarantineName} occurred but directory durability is uncertain.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  } finally {
+    pinned.close();
+  }
+}
