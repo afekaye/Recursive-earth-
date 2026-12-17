@@ -13,8 +13,8 @@ export class NativeStorePublicationError extends Error {
 
 /**
  * Publishes one bounded store snapshot through a pinned native file descriptor.
- * The caller supplies read-back so the same retained directory is used for
- * reopening and verifying the published target.
+ * Source and destination use separate retained directory descriptors; read-back
+ * is supplied by the store so verification uses its trusted read capability.
  */
 export function publishNativeStoreSnapshot(
   directory: NativeReceiptDirectoryCapability,
