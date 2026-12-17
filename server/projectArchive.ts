@@ -94,7 +94,7 @@ function shouldExcludeFile(name: string, relativePath = ''): boolean {
 function collectProjectFiles(
   projectRoot: string,
   currentDir: string,
-  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }>,
+  out: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number }>,
   state: { totalRawBytes: number }
 ): void {
   const entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -134,13 +134,15 @@ function collectProjectFiles(
       absolutePath: absPath,
       mtime: lstat.mtime,
       size: lstat.size,
+      dev: lstat.dev,
+      ino: lstat.ino,
     });
   }
 }
 
 export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
   const projectRoot = path.resolve(rootDir);
-  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number }> = [];
+  const collected: Array<{ relativePath: string; absolutePath: string; mtime: Date; size: number; dev: number; ino: number }> = [];
   const walkState = { totalRawBytes: 0 };
 
   collectProjectFiles(projectRoot, projectRoot, collected, walkState);
@@ -151,7 +153,28 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   let offset = 0;
 
   for (const item of collected) {
-    const raw = fs.readFileSync(item.absolutePath);
+    // Inventory and use the same file object, not merely the same pathname.
+    // A path may be replaced after lstat during collection. Open once, compare
+    // the opened descriptor's identity to the inventory, and read through it.
+    let sourceFd: number | null = null;
+    let raw: Buffer;
+    try {
+      sourceFd = fs.openSync(item.absolutePath, fs.constants.O_RDONLY);
+      const before = fs.fstatSync(sourceFd);
+      if (!before.isFile() || before.dev !== item.dev || before.ino !== item.ino ||
+          before.size !== item.size) {
+        throw new Error(`Project archive source changed after inventory: ${item.relativePath}`);
+      }
+      raw = fs.readFileSync(sourceFd);
+      const after = fs.fstatSync(sourceFd);
+      if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino ||
+          after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
+          after.ctimeMs !== before.ctimeMs || raw.length !== before.size) {
+        throw new Error(`Project archive source changed while being read: ${item.relativePath}`);
+      }
+    } finally {
+      if (sourceFd !== null) fs.closeSync(sourceFd);
+    }
     const nameBuf = Buffer.from(item.relativePath, 'utf8');
     const checksum = crc32(raw);
     const { dosTime, dosDate } = toDosDateTime(item.mtime);
