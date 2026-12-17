@@ -13,6 +13,7 @@ import {
   type CompletionAgentStore,
   type CompletionTask,
   type CompletionTaskEvent,
+  assertCompletionIdentifier,
 } from './completionAgent';
 
 const FORMAT_VERSION = 1;
@@ -163,13 +164,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validateEvent(event: CompletionTaskEvent): void {
   const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
-  const boundedIdentity = (value: unknown): value is string =>
-    typeof value === 'string' && value.length >= 1 && value.length <= 256 &&
-    value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
-  if (!event || !boundedIdentity(event.event_id) || !boundedIdentity(event.task_id) ||
-      typeof event.actor !== 'string' || event.actor.length < 1 || event.actor.length > 128 ||
-      event.actor.trim() !== event.actor || /[\u0000-\u001f\u007f]/.test(event.actor) ||
-      !allowedTypes.has(event.event_type)) {
+  if (!event || !allowedTypes.has(event.event_type)) {
+    throw new CompletionJournalError('Journal event identity or actor is invalid', 'CORRUPT');
+  }
+  try {
+    assertCompletionIdentifier(event.event_id, 'event_id', 256);
+    assertCompletionIdentifier(event.task_id, 'event.task_id', 256);
+    assertCompletionIdentifier(event.actor, 'event.actor', 128);
+  } catch {
     throw new CompletionJournalError('Journal event identity or actor is invalid', 'CORRUPT');
   }
   if (!Number.isInteger(event.task_revision) || event.task_revision < 0) {
@@ -598,10 +600,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       // Validate the complete candidate before consulting the idempotency index.
       // A duplicate key must never turn malformed or approval-bearing input into a
       // successful replay response.
-      if (!task || typeof task.task_id !== 'string' || !task.task_id.trim() ||
-          task.task_id.length > 256 || ['__proto__', 'constructor', 'prototype'].includes(task.task_id) ||
-          typeof task.idempotency_key !== 'string' || !task.idempotency_key.trim() ||
-          task.idempotency_key.length > 256 ||
+      if (!task || typeof task.task_id !== 'string' ||
+          typeof task.idempotency_key !== 'string' ||
+          ['__proto__', 'constructor', 'prototype'].includes(task.task_id) ||
           ['__proto__', 'constructor', 'prototype'].includes(task.idempotency_key)) {
         throw new CompletionJournalError('Task and idempotency identifiers are invalid', 'INVALID');
       }
