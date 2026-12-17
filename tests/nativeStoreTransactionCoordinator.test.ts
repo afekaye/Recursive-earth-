@@ -530,6 +530,27 @@ test('v4 recovery marks a prior-boot journal UNCERTAIN and preserves all evidenc
   }
 });
 
+
+test('legacy format-2 transaction journal is preserved and never replayed automatically', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-v2-journal-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const legacyJournal = Buffer.from(JSON.stringify({ format_version: 2, transaction_id: 'legacy-v2' }));
+  fs.writeFileSync(journalPath, legacyJournal, { mode: 0o600 });
+  const directory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(directory).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('Legacy transaction journal')),
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), legacyJournal);
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('legacy format-3 transaction journal is preserved and never replayed automatically', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-v3-journal-'));
   const journalPath = path.join(root, 're-store-transaction.json');
