@@ -25,6 +25,8 @@ int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count);
 void re_dir_entries_free(re_dir_entry *entries, size_t count);
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected);
 int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child);
+int re_dir_assert_child_archive_identity(re_dir *parent, const char *name, re_dir *pinned_child);
+int re_dir_assert_archive_file_identity(re_dir *dir, const char *name, re_file *identity_file);
 int re_file_assert_identity(re_file *file, const re_entry_identity *expected);
 /* Require a service-private directory owned by the effective UID with no group/other access. */
 int re_dir_assert_private(re_dir *dir);
