@@ -1,0 +1,48 @@
+#ifndef RE_NATIVE_DIRFD_CAPABILITY_H
+#define RE_NATIVE_DIRFD_CAPABILITY_H
+
+#include <stddef.h>
+#include <sys/types.h>
+#ifdef RE_TESTING
+#include <pthread.h>
+#endif
+
+typedef struct re_dir re_dir;
+typedef struct re_file re_file;
+
+/* A post-create name could not be safely revalidated; preserve it for recovery. */
+#define RE_DIR_CLEANUP_UNCERTAIN 0x524501
+
+/* Returns 0, an errno value, or RE_DIR_CLEANUP_UNCERTAIN. All descriptors remain private to this API. */
+int re_dir_open_trusted(const char *absolute_path, re_dir **out);
+int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
+/* Require a service-private directory owned by the effective UID with no group/other access. */
+int re_dir_assert_private(re_dir *dir);
+int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode);
+int re_dir_open_read(re_dir *parent, const char *name, re_file **out);
+int re_dir_create_exclusive(re_dir *parent, const char *name, mode_t mode, re_file **out);
+int re_file_read(re_file *file, void *buffer, size_t capacity, size_t *bytes_read);
+int re_file_read_at(re_file *file, off_t offset, void *buffer, size_t capacity, size_t *bytes_read);
+int re_dir_assert_file_identity(re_dir *dir, const char *name, re_file *identity_file);
+int re_file_write(re_file *file, const void *buffer, size_t length, size_t *bytes_written);
+int re_file_sync(re_file *file);
+int re_file_close(re_file *file);
+int re_dir_publish(re_dir *dir, const char *staged, const char *target, int no_replace);
+/* Atomic cross-directory rename; both pinned directories must be private to euid. */
+int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_dir, const char *target, int no_replace);
+/* Rename only when source name still resolves to the inode pinned by identity_file. */
+int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file *identity_file, re_dir *target_dir, const char *target_name, int no_replace);
+int re_dir_unlink(re_dir *dir, const char *name);
+int re_dir_rmdir(re_dir *dir, const char *name);
+int re_dir_list(re_dir *dir, char ***names, size_t *count);
+void re_dir_list_free(char **names, size_t count);
+int re_dir_sync(re_dir *dir);
+int re_dir_close(re_dir *dir);
+/* Destroy only after close and after all callers have stopped using the object. */
+int re_dir_destroy(re_dir *dir);
+int re_file_destroy(re_file *file);
+#ifdef RE_TESTING
+int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier);
+#endif
+
+#endif
