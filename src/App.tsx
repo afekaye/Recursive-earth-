@@ -243,14 +243,23 @@ export default function App() {
   );
   const [syncBanner, setSyncBanner] = useState<string | null>(null);
 
+  const userRef = useRef(user);
+  userRef.current = user;
+
   const refreshOfflineQueue = useCallback(async () => {
-    const q = await listOfflineMutations();
-    if (q === null) {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    const queueRead = await listOfflineMutations(activeUser.id);
+    if (queueRead === null) {
       setSyncStatus('retry_required');
       setSyncBanner('The local offline queue could not be read. Existing queued changes have been left untouched.');
       return;
     }
+    const q = queueRead.mutations;
     setOfflineQueue(q);
+    if (queueRead.blockedLegacyCount > 0) {
+      setSyncBanner(`${queueRead.blockedLegacyCount} legacy offline queue item(s) without an account binding were preserved locally and withheld from replay.`);
+    }
     if (!navigator.onLine) {
       setSyncStatus(q.length > 0 ? 'saved_locally' : 'offline');
     } else if (q.some((m) => m.status === 'conflict_review')) {
@@ -261,9 +270,6 @@ export default function App() {
       setSyncStatus('pending');
     }
   }, []);
-
-  const userRef = useRef(user);
-  userRef.current = user;
 
   const loadEcosystem = useCallback(async () => {
     try {
@@ -330,21 +336,29 @@ export default function App() {
       }
       const now = new Date().toISOString();
       setLastSyncedAt(now);
-      const pendingQueue = await listOfflineMutations();
+      const pendingQueue = await listOfflineMutations(data.user.id);
       const localWarnings: string[] = [];
       if (pendingQueue === null) {
         setSyncStatus('retry_required');
         localWarnings.push(
           'Cloud data loaded, but the local offline queue could not be read. No queued changes were synchronized or discarded.'
         );
-      } else if (pendingQueue.some((m) => m.status === 'conflict_review')) {
-        setSyncStatus('conflict_review');
-      } else if (pendingQueue.some((m) => m.status === 'retry_required')) {
-        setSyncStatus('retry_required');
-      } else if (pendingQueue.length > 0) {
-        setSyncStatus('pending');
       } else {
-        setSyncStatus('last_successful_sync');
+        if (pendingQueue.blockedLegacyCount > 0) {
+          localWarnings.push(
+            `${pendingQueue.blockedLegacyCount} legacy offline queue item(s) without an account binding were preserved locally and withheld from replay.`
+          );
+        }
+        const pendingMutations = pendingQueue.mutations;
+        if (pendingMutations.some((m) => m.status === 'conflict_review')) {
+          setSyncStatus('conflict_review');
+        } else if (pendingMutations.some((m) => m.status === 'retry_required')) {
+          setSyncStatus('retry_required');
+        } else if (pendingMutations.length > 0) {
+          setSyncStatus('pending');
+        } else {
+          setSyncStatus('last_successful_sync');
+        }
       }
       const localSnapshotSaved = await saveOfflineSnapshot(`snapshot_${data.user.id}`, data);
       if (!localSnapshotSaved) {
@@ -426,10 +440,16 @@ export default function App() {
     setSyncing(true);
     setSyncStatus('synchronizing');
     try {
-      const queued = await listOfflineMutations();
-      if (queued === null) {
+      const activeUser = userRef.current;
+      if (!activeUser) throw new Error('Sign-in is required before offline mutations can be reconciled.');
+      const queueRead = await listOfflineMutations(activeUser.id);
+      if (queueRead === null) {
         throw new Error('The local offline queue is unavailable; no queued changes were synchronized or cleared.');
       }
+      const queued = queueRead.mutations;
+      const blockedLegacyWarning = queueRead.blockedLegacyCount > 0
+        ? `${queueRead.blockedLegacyCount} legacy offline queue item(s) without an account binding were preserved locally and withheld from replay.`
+        : null;
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
@@ -471,7 +491,9 @@ export default function App() {
           }
         }
         const summary = res.results.map((r) => `${r.status}: ${r.message}`).join(' | ');
-        setSyncBanner(summary);
+        setSyncBanner([summary, blockedLegacyWarning].filter(Boolean).join(' '));
+      } else if (blockedLegacyWarning) {
+        setSyncBanner(blockedLegacyWarning);
       }
       await refreshOfflineQueue();
       await loadEcosystem();
