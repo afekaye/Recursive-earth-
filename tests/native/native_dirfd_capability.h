@@ -12,11 +12,15 @@
 typedef struct re_dir re_dir;
 typedef struct re_file re_file;
 typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; double mtime_ms, ctime_ms; } re_entry_identity;
+typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; int64_t mtime_sec, ctime_sec; uint32_t mtime_nsec, ctime_nsec; } re_archive_entry_identity;
 typedef struct { char *name; struct stat metadata; } re_dir_entry;
 
 /* Returns 0 or an errno value. All descriptors remain private to this API. */
 int re_dir_open_trusted(const char *absolute_path, re_dir **out);
 int re_dir_open_child(re_dir *parent, const char *name, re_dir **out);
+/* Archive-only component APIs: validate strict UTF-8 and atomically verify the expected entry identity. */
+int re_dir_open_child_archive(re_dir *parent, const char *name, const re_archive_entry_identity *expected, re_dir **out);
+int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_entry_identity *expected, re_file **out);
 int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count);
 void re_dir_entries_free(re_dir_entry *entries, size_t count);
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected);
