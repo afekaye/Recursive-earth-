@@ -211,9 +211,11 @@ export class NativeStoreTransactionCoordinator {
       const journalStage = `.re-store-stage-${transactionId}-${entries.length}`;
       writeStage(this.directory, journalStage, journalBytes);
       this.publishStage(journalStage, JOURNAL_NAME, false);
-      // This barrier makes the intent durable before any target replacement.
-      this.directory.sync();
+      // Publication makes the intent visible. From this point onward, even a
+      // failed directory fsync is an uncertain outcome: retain the lock and
+      // let fresh-process recovery decide whether the journal survived.
       intentDurable = true;
+      this.directory.sync();
       this.onPhase?.('after_intent_durable');
 
       for (let index = 0; index < journalEntries.length; index += 1) {
