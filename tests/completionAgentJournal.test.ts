@@ -740,3 +740,71 @@ test('journal adapter rejects checkpoints at and after the lease expiry instant'
     f.cleanup();
   }
 });
+
+
+test('idempotent replay conflicts when the Owner approval policy differs', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-approval-policy-seed'));
+    const altered = {
+      ...base,
+      task_id: 'journal-task-approval-policy-replay',
+      owner_approval_required: true,
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(altered, event(altered, 'created', 'event-approval-policy-replay')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CONFLICT'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.owner_approval_required, false);
+    assert.equal(await f.journal.getTask(altered.task_id), null);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('new tasks cannot carry a pre-populated Owner approval reference', async () => {
+  const f = fixture();
+  try {
+    const forged = {
+      ...base,
+      owner_approval_required: true,
+      owner_approval_reference: 'caller-supplied-approval',
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(forged, event(forged, 'created', 'event-forged-approval-create')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('duplicate idempotency key does not bypass full task or event validation', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-validation-seed'));
+    const malformedTask = {
+      ...base,
+      task_id: 'journal-task-malformed-replay',
+      max_attempts: 0,
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(malformedTask, event(malformedTask, 'created', 'event-malformed-replay')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+
+    const malformedEvent = {
+      ...event({ ...base, task_id: 'journal-task-malformed-event' }, 'created', 'event-malformed-event'),
+      actor: 'invalid\\nactor',
+    };
+    const validCandidate = { ...base, task_id: 'journal-task-malformed-event' };
+    await assert.rejects(
+      f.journal.createIfAbsent(validCandidate, malformedEvent),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.revision, 0);
+  } finally {
+    f.cleanup();
+  }
+});
