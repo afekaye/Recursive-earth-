@@ -8,6 +8,7 @@ const JOURNAL_NAME = 're-store-transaction.json';
 const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
+const MAX_TRANSACTION_BYTES = 512 * 1024 * 1024;
 
 export type NativeStoreTransactionPhase =
   | 'after_intent_durable'
@@ -196,6 +197,7 @@ export class NativeStoreTransactionCoordinator {
       throw new NativeStoreTransactionError('Store transaction entry count is invalid', 'LIMIT');
     }
     const names = new Set<string>();
+    let totalBytes = 0;
     for (const entry of entries) {
       assertComponent(entry.name);
       const directoryId = entry.directory ?? 'store';
@@ -208,6 +210,10 @@ export class NativeStoreTransactionCoordinator {
         throw new NativeStoreTransactionError('Store transaction entry is invalid', 'LIMIT');
       }
       names.add(entry.name);
+      totalBytes += entry.bytes.length;
+      if (totalBytes > MAX_TRANSACTION_BYTES) {
+        throw new NativeStoreTransactionError('Store transaction exceeds its aggregate byte budget', 'LIMIT');
+      }
     }
 
     this.acquire();
