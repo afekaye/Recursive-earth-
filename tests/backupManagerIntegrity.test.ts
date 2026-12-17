@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  atomicWriteFile,
   archiveOverflowAuditEntries,
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
@@ -3816,6 +3817,74 @@ test('AT-133: audit chunk published before index failure is not reconciled by th
     assert.equal(index.chunks.length, 1);
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-134: atomicWriteFile currently treats directory-fsync EBADF as unsupported and reports success', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-ebadf-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected directory fsync EBADF') as NodeJS.ErrnoException;
+        error.code = 'EBADF';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.doesNotThrow(() => atomicWriteFile(target, '{"phase":"published"}'));
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-135: atomicWriteFile currently suppresses a directory-descriptor close EBADF after rename', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-close-ebadf-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalClose = fs.closeSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        originalClose(fd);
+        const error = new Error('Injected directory close EBADF after close') as NodeJS.ErrnoException;
+        error.code = 'EBADF';
+        throw error;
+      }
+      return originalClose(fd);
+    }) as typeof fs.closeSync;
+
+    assert.doesNotThrow(() => atomicWriteFile(target, '{"phase":"published"}'));
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { closeSync: typeof fs.closeSync }).closeSync = originalClose;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
