@@ -79,7 +79,8 @@ int main(void) {
     if (re_file_close(pinned_file) != ECHILD) failures |= 1u << 6;
     if (re_file_destroy(pinned_file) != ECHILD) failures |= 1u << 7;
 
-    (void)write(result_pipe[1], &failures, sizeof(failures));
+    ssize_t result_written = write(result_pipe[1], &failures, sizeof(failures));
+    if (result_written != (ssize_t)sizeof(failures)) failures |= 1u << 8;
     close(result_pipe[1]);
     _exit(failures == 0 ? 0 : 30);
   }
