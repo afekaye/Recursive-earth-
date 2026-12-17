@@ -2700,3 +2700,34 @@ test('isolated quarantine rejects proxied or accessor-backed input collections b
   assert.equal(accessorCalls, 0, 'collection accessors must be rejected without invocation');
   assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected collections must not mutate the snapshot');
 });
+
+
+test('isolated quarantine rejects hostile snapshot roots and nested data before snapshot getters or Proxy traps execute', () => {
+  let trapCalls = 0;
+  let getterCalls = 0;
+  const handler: ProxyHandler<object> = {
+    get() { trapCalls++; return undefined; },
+    getPrototypeOf() { trapCalls++; return Object.prototype; },
+    ownKeys() { trapCalls++; return ['schemaVersion', 'entries', 'quarantinedLegacy']; },
+    getOwnPropertyDescriptor() { trapCalls++; return { configurable: true, enumerable: true, value: [] }; },
+  };
+  const proxySnapshot = new Proxy(createOfflineOutboxSnapshot(), handler) as unknown as OfflineOutboxSnapshot;
+  const revoked = Proxy.revocable(createOfflineOutboxSnapshot(), handler);
+  revoked.revoke();
+  const nestedProxySnapshot = createOfflineOutboxSnapshot();
+  nestedProxySnapshot.entries.push(new Proxy({ id: 'nested-proxy' }, handler) as never);
+  const accessorSnapshot = createOfflineOutboxSnapshot();
+  Object.defineProperty(accessorSnapshot, 'entries', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls++; return []; },
+  });
+  const rows = [{ id: 'ordinary-row' }];
+
+  assert.throws(() => quarantineLegacyOfflineEntries(proxySnapshot, rows), /offline_snapshot_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(revoked.proxy as unknown as OfflineOutboxSnapshot, rows), /offline_snapshot_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(nestedProxySnapshot, rows), /offline_snapshot_invalid/);
+  assert.throws(() => quarantineLegacyOfflineEntries(accessorSnapshot, rows), /offline_snapshot_invalid/);
+  assert.equal(trapCalls, 0, 'snapshot Proxy detection must precede reflection traps');
+  assert.equal(getterCalls, 0, 'snapshot accessors must be rejected without invocation');
+});
