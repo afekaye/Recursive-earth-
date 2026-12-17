@@ -47,6 +47,18 @@ export function hashFileSha256Sync(filePath: string): string {
   }
 }
 
+export class AtomicWriteCommitUncertainError extends Error {
+  readonly code = 'COMMIT_UNCERTAIN';
+
+  constructor(targetPath: string, cause: unknown) {
+    super(
+      `Atomic file rename published ${targetPath}, but directory durability could not be confirmed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause }
+    );
+    this.name = 'AtomicWriteCommitUncertainError';
+  }
+}
+
 export function atomicWriteFile(targetPath: string, content: string | Buffer): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
@@ -58,59 +70,79 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): v
   const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
 
   let fd: number | null = null;
+  let renamed = false;
   try {
     fd = fs.openSync(tmpPath, 'w', 0o600);
     let offset = 0;
     while (offset < buf.length) {
-      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (written <= 0) throw new Error('Atomic file write made no progress');
+      offset += written;
     }
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
 
     fs.renameSync(tmpPath, targetPath);
-
-    // Best-effort directory entry flush where supported by host OS/filesystem
-    try {
-      const dirFd = fs.openSync(dir, 'r');
-      try {
-        fs.fsyncSync(dirFd);
-      } finally {
-        fs.closeSync(dirFd);
-      }
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      const unsupportedDirectorySyncCodes = new Set([
-        'EINVAL',
-        'ENOTSUP',
-        'EOPNOTSUPP',
-        'EBADF',
-        'EISDIR',
-      ]);
-      if (!unsupportedDirectorySyncCodes.has(code || '')) {
-        throw new Error(
-          `Directory durability sync failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err }
-        );
-      }
-      // Explicitly recognized unsupported directory-fsync platforms remain usable.
-    }
+    renamed = true;
   } catch (err) {
     if (fd !== null) {
       try {
         fs.closeSync(fd);
       } catch {
-        // Ignore cleanup close errors
+        // Preserve the original pre-publication failure.
       }
     }
-    try {
-      if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Preserve the original failure and leave cleanup evidence for inspection.
       }
-    } catch {
-      // Ignore temp cleanup errors
     }
     throw err;
+  }
+
+  // Rename is the publication point. A failed directory fsync after this point
+  // is not an ordinary pre-commit failure: callers must reconcile the target
+  // before deciding whether to retry or roll back.
+  let dirFd: number | null = null;
+  let directorySyncCompleted = false;
+  let directorySyncUnsupported = false;
+  let directorySyncError: unknown = null;
+  try {
+    dirFd = fs.openSync(dir, 'r');
+    fs.fsyncSync(dirFd);
+    directorySyncCompleted = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    const unsupportedDirectorySyncCodes = new Set([
+      'EINVAL',
+      'ENOTSUP',
+      'EOPNOTSUPP',
+      'EISDIR',
+    ]);
+    if (unsupportedDirectorySyncCodes.has(code || '')) {
+      directorySyncUnsupported = true;
+    } else {
+      directorySyncError = err;
+    }
+  } finally {
+    if (dirFd !== null) {
+      try {
+        fs.closeSync(dirFd);
+      } catch (err) {
+        // Once fsync succeeded, a close error cannot undo the completed
+        // durability barrier. Before that point, retain it as an uncertainty.
+        if (!directorySyncCompleted && !directorySyncUnsupported) {
+          directorySyncError ??= err;
+        }
+      }
+    }
+  }
+
+  if (directorySyncError) {
+    throw new AtomicWriteCommitUncertainError(targetPath, directorySyncError);
   }
 }
 
