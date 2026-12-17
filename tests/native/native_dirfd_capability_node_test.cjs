@@ -160,6 +160,9 @@ try {
     assert.equal(fs.readFileSync(racePath, 'utf8'), 'replacement must remain in source');
     await assert.rejects(quarantineTarget.openReadAsync('race-quarantined.json'), { code: 'ENOENT' });
     await racePinned.closeAsync();
+    await quarantineSource.unlinkAsync('race.json');
+    await quarantineSource.unlinkAsync('race.json.displaced');
+    await quarantineTarget.unlinkAsync('state-corrupt.json');
     await quarantineSource.syncAsync();
     await quarantineTarget.syncAsync();
   } finally {
