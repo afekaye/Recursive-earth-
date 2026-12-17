@@ -32,6 +32,7 @@ interface TransactionJournal {
   transaction_id: string;
   created_at: string;
   entries: JournalEntry[];
+  journal_sha256: string;
 }
 
 export class NativeStoreTransactionError extends Error {
@@ -111,6 +112,11 @@ function validateJournal(value: unknown): TransactionJournal {
       !Array.isArray(item.entries) || item.entries.length < 1 || item.entries.length > 8) {
     throw new NativeStoreTransactionError('Store transaction journal header is invalid', 'CORRUPT');
   }
+  const { journal_sha256, ...journalBody } = item;
+  if (typeof journal_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(journal_sha256) ||
+      sha256(Buffer.from(JSON.stringify(journalBody), 'utf8')) !== journal_sha256) {
+    throw new NativeStoreTransactionError('Store transaction journal digest is invalid', 'CORRUPT');
+  }
   const names = new Set<string>();
   for (const entry of item.entries) {
     if (!entry || typeof entry !== 'object') {
@@ -188,11 +194,15 @@ export class NativeStoreTransactionCoordinator {
         writeStage(this.directory, journalEntries[index].stage_name, entries[index].bytes);
       }
 
-      const journal: TransactionJournal = {
+      const journalBody = {
         format_version: FORMAT_VERSION,
         transaction_id: transactionId,
         created_at: new Date().toISOString(),
         entries: journalEntries,
+      };
+      const journal: TransactionJournal = {
+        ...journalBody,
+        journal_sha256: sha256(Buffer.from(JSON.stringify(journalBody), 'utf8')),
       };
       const journalBytes = Buffer.from(JSON.stringify(journal), 'utf8');
       if (journalBytes.length > MAX_JOURNAL_BYTES) {
