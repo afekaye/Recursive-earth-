@@ -9,6 +9,7 @@ import {
   archiveOverflowAuditEntries,
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
+  readVerifiedBackupState,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
@@ -3971,5 +3972,91 @@ test('AT-137: unsupported directory fsync is explicitly classified as uncertain 
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-137: backup verification rejects a final-component archive symlink without reading its target', () => {
+  const fixture = isolatedBackupState();
+  const outsidePath = path.join(fixture.root, 'outside-archive.json.gz');
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-137 no-follow archive verification',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    fs.copyFileSync(archivePath, outsidePath);
+    fs.unlinkSync(archivePath);
+    fs.symlinkSync(outsidePath, archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.equal(report.archive_checksum_ok, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(fs.lstatSync(archivePath).isSymbolicLink(), true);
+    assert.ok(fs.statSync(outsidePath).isFile());
+    assert.equal(readVerifiedBackupState(manifest.id, fixture.backupDir, (value): value is unknown => value !== null), null);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-138: backup verification rejects a directory at the canonical archive path', () => {
+  const fixture = isolatedBackupState();
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-138 regular-file enforcement',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    fs.unlinkSync(archivePath);
+    fs.mkdirSync(archivePath);
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('Unable to safely open backup archive')));
+    assert.equal(fs.statSync(archivePath).isDirectory(), true);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-139: backup verification detects archive mutation during bounded descriptor read', () => {
+  const fixture = isolatedBackupState();
+  const originalRead = fs.readSync;
+  let injected = false;
+  try {
+    const manifest = createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir: fixture.backupDir,
+      reason: 'AT-139 descriptor read stability',
+    });
+    const archivePath = path.join(fixture.backupDir, manifest.archive_filename);
+    (fs as unknown as { readSync: typeof fs.readSync }).readSync = ((fd, buffer, offset, length, position) => {
+      if (!injected) {
+        injected = true;
+        fs.appendFileSync(archivePath, Buffer.from('concurrent-change'));
+      }
+      return originalRead(fd, buffer, offset, length, position);
+    }) as typeof fs.readSync;
+
+    const report = verifyBackupRestorability(manifest.id, fixture.backupDir);
+    assert.equal(injected, true);
+    assert.equal(report.valid_and_recoverable, false);
+    assert.equal(report.archive_exists, false);
+    assert.ok(report.errors.some((message) => message.includes('changed while being read')));
+  } finally {
+    (fs as unknown as { readSync: typeof fs.readSync }).readSync = originalRead;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
