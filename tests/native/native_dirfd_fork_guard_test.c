@@ -100,7 +100,6 @@ int main(void) {
     char ready = 0;
     if (read_byte(worker_to_owner[0], &ready) != 0 || ready != 'R') _exit(14);
     close(worker_to_owner[0]);
-    close(worker_to_harness[1]);
 
     /* Deliberately exit without calling unlock/close: process teardown releases owner references. */
     _exit(0);
