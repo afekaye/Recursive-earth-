@@ -92,15 +92,20 @@ export function quarantineNativeBackupFile(
   sourceName: string,
   quarantineDirectory: NativeReceiptDirectoryCapability,
   quarantineName: string,
-): void {
+  maxBytes = 128 * 1024 * 1024,
+): Buffer {
   const pinned = sourceDirectory.openRead(sourceName);
   let moved = false;
+  let bytes: Buffer;
   try {
+    bytes = pinned.read(maxBytes);
     sourceDirectory.assertEntryIdentity(sourceName, pinned);
+    pinned.assertUnchanged();
     sourceDirectory.publishFileBetween(sourceName, pinned, quarantineDirectory, quarantineName, true);
     moved = true;
     sourceDirectory.sync();
     quarantineDirectory.sync();
+    return bytes;
   } catch (error) {
     if (!moved) {
       // The native rename may have succeeded before a post-rename identity
