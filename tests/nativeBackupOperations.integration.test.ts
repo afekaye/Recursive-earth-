@@ -221,3 +221,74 @@ test('existing backup manager quarantines the exact native source inode and publ
     f.close();
   }
 });
+
+
+test('native backup publication reports uncertain durability after rename and preserves the published bytes', () => {
+  const f = openFixture();
+  try {
+    const payload = Buffer.from('published-but-directory-sync-uncertain');
+    let injected = false;
+    const failingDirectory = new Proxy(f.source, {
+      get(target, property) {
+        if (property === 'sync') {
+          return () => {
+            injected = true;
+            const error = new Error('injected backup directory fsync failure') as NodeJS.ErrnoException;
+            error.code = 'EIO';
+            throw error;
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    assert.throws(
+      () => publishNativeBackupFile(failingDirectory, 'uncertain.json.gz', payload, 0o600, true),
+      NativeBackupCommitUncertainError,
+    );
+    assert.equal(injected, true);
+    assert.deepEqual(readNativeBackupFile(f.source, 'uncertain.json.gz', 1024), payload,
+      'the post-rename failure must not erase or overwrite the published recovery artifact');
+  } finally {
+    f.close();
+  }
+});
+
+test('native backup publication removes its staging file when the staged file fsync fails', () => {
+  const f = openFixture();
+  try {
+    const failingDirectory = new Proxy(f.source, {
+      get(target, property) {
+        if (property === 'createExclusive') {
+          return (name: string, mode?: number) => {
+            const file = target.createExclusive(name, mode);
+            return new Proxy(file, {
+              get(fileTarget, fileProperty) {
+                if (fileProperty === 'sync') {
+                  return () => {
+                    const error = new Error('injected staged file fsync failure') as NodeJS.ErrnoException;
+                    error.code = 'EIO';
+                    throw error;
+                  };
+                }
+                const value = Reflect.get(fileTarget, fileProperty, fileTarget);
+                return typeof value === 'function' ? value.bind(fileTarget) : value;
+              },
+            });
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    assert.throws(
+      () => publishNativeBackupFile(failingDirectory, 'never-published.json.gz', Buffer.from('not durable')),
+      /injected staged file fsync failure/,
+    );
+    assert.equal(f.source.list().includes('never-published.json.gz'), false);
+    assert.equal(f.source.list().some(name => name.startsWith('.re-backup-stage-')), false,
+      'failed pre-publication staging must be cleaned without touching prior recovery points');
+  } finally {
+    f.close();
+  }
+});
