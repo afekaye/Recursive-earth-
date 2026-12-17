@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -147,6 +149,67 @@ test('native directory-inode flock blocks competing journal adapters and release
   } finally {
     firstDirectory.close();
     secondDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('native completion journal recovers after a process is killed holding the directory lock with a staged partial snapshot', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-journal-crash-'));
+  const addonPath = process.env.RE_NATIVE_DIRFD_ADDON ?? path.resolve(
+    process.cwd(), 'build', 'native', 'native_dirfd_capability.node'
+  );
+  const childSource = String.raw`
+    const native = require(process.env.RE_NATIVE_DIRFD_ADDON);
+    const directory = native.openTrusted(process.env.JOURNAL_ROOT);
+    directory.lockExclusive();
+    const staged = directory.createExclusive('completion.journal.json.tmp.crash', 0o600);
+    staged.write(Buffer.from('partial snapshot'));
+    staged.sync();
+    process.stdout.write('LOCKED_WITH_PARTIAL_STAGE\\n');
+    setInterval(() => {}, 1000);
+  `;
+  const child = spawn(process.execPath, ['-e', childSource], {
+    env: { ...process.env, RE_NATIVE_DIRFD_ADDON: addonPath, JOURNAL_ROOT: root },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onData = (chunk: string) => {
+        if ((stdout + chunk).includes('LOCKED_WITH_PARTIAL_STAGE\\n')) {
+          child.stdout.off('data', onData);
+          resolve();
+        }
+      };
+      child.stdout.on('data', onData);
+      child.once('error', reject);
+      child.once('exit', (code, signal) => reject(
+        new Error('Crash fixture exited before acquiring its lock: ' + String(code) + '/' + String(signal) + ' ' + stderr)
+      ));
+    });
+    const exited = once(child, 'exit');
+    assert.equal(child.kill('SIGKILL'), true);
+    const [, signal] = await exited as [number | null, NodeJS.Signals | null];
+    assert.equal(signal, 'SIGKILL');
+
+    const directory = addon.openTrusted(root);
+    try {
+      const journalPath = path.join(root, 'completion.journal.json');
+      const journal = new FileCompletionAgentJournal(journalPath, fs, verifier, directory);
+      assert.equal(await journal.createIfAbsent(base, event(base, 'created', 'native-crash-restart-created')), 'created');
+      assert.equal((await journal.getTask(base.task_id))?.status, 'queued');
+      assert.equal(fs.readFileSync(path.join(root, 'completion.journal.json.tmp.crash'), 'utf8'), 'partial snapshot');
+      assert.equal(fs.existsSync(journalPath), true);
+    } finally {
+      directory.close();
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
