@@ -332,6 +332,42 @@ int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinne
   dir_release(parent);
   return rc;
 }
+int re_dir_assert_child_archive_identity(re_dir *parent, const char *name, re_dir *pinned_child) {
+  int name_error = archive_component_error((const unsigned char *)name);
+  if (name_error || !pinned_child) return name_error ? name_error : EINVAL;
+  int parent_fd, child_fd;
+  int rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  rc = dir_acquire(pinned_child, &child_fd);
+  if (rc) { dir_release(parent); return rc; }
+  struct stat pinned, named;
+  if (fstat(child_fd, &pinned) != 0) rc = errno;
+  else if (!S_ISDIR(pinned.st_mode)) rc = ENOTDIR;
+  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = (errno == ENOENT) ? ESTALE : errno;
+  else if (!S_ISDIR(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+  dir_release(pinned_child);
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_assert_archive_file_identity(re_dir *dir, const char *name, re_file *identity_file) {
+  int name_error = archive_component_error((const unsigned char *)name);
+  if (name_error || !identity_file) return name_error ? name_error : EINVAL;
+  int dirfd, filefd;
+  int rc = dir_acquire(dir, &dirfd);
+  if (rc) return rc;
+  rc = file_acquire(identity_file, &filefd);
+  if (rc) { dir_release(dir); return rc; }
+  struct stat pinned, named;
+  if (fstat(filefd, &pinned) != 0) rc = errno;
+  else if (!S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (fstatat(dirfd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = (errno == ENOENT) ? ESTALE : errno;
+  else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+  file_release(identity_file);
+  dir_release(dir);
+  return rc;
+}
+
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected) {
   if (!expected) return EINVAL;
   int fd, rc = dir_acquire(dir, &fd);
