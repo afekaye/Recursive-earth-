@@ -222,7 +222,7 @@ Implementation must be isolated from PR248 and PR273. PR278 remains open/draft/u
 | STX-002 | Native store staging uses mutable-name publication/cleanup | High | Pinned publication and hostile replacement tests |
 | STX-003 | Audit and displaced archives are separate from state commit | High | Crash/retry artifact reconciliation tests |
 | STX-004 | Encrypted restore uses pathname snapshots/promotion/rollback | Critical | Descriptor-bound restore and restart tests |
-| STX-005 | Startup cleanup can remove another process's active staging directory | Critical | Concurrent-process stage lease tests |
+| STX-005 | Startup cleanup can remove another process's active staging directory | High | Concurrent-process stage lease tests |
 | STX-006 | Backup archive and manifest are separate publications | High | Pair consistency and recovery tests |
 | STX-007 | Offline receipt outbox has no global stale-state fencing | High | Concurrent replay and receipt idempotency tests |
 | STX-008 | RECOIN balance and ledger decisions need latest-state serialization | Critical | Concurrent award/transfer invariants |
