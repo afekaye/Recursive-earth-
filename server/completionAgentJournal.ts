@@ -18,7 +18,7 @@ import {
   assertCompletionIdentifier,
 } from './completionAgent';
 
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 const MAX_JOURNAL_BYTES = 32 * 1024 * 1024;
 const MAX_EVENTS = 100_000;
 
@@ -28,6 +28,8 @@ interface JournalEnvelope {
   previous_snapshot_sha256: string | null;
   tasks: Record<string, CompletionTask>;
   idempotency_index: Record<string, string>;
+  /** SHA-256(step-up reference) -> the unique owner_approved event that consumed it. */
+  consumed_step_up_references: Record<string, string>;
   events: CompletionTaskEvent[];
   snapshot_sha256: string;
 }
@@ -192,7 +194,8 @@ function validateEnvelope(value: unknown): JournalEnvelope {
       !Number.isSafeInteger(value.journal_revision) || (value.journal_revision as number) < 0 ||
       !(value.previous_snapshot_sha256 === null ||
         (typeof value.previous_snapshot_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(value.previous_snapshot_sha256))) ||
-      !isRecord(value.tasks) || !isRecord(value.idempotency_index) || !Array.isArray(value.events) ||
+      !isRecord(value.tasks) || !isRecord(value.idempotency_index) ||
+      !isRecord(value.consumed_step_up_references) || !Array.isArray(value.events) ||
       typeof value.snapshot_sha256 !== 'string' ||
       (value.journal_revision as number) !== (value.events as unknown[]).length ||
       ((value.journal_revision as number) === 0 ? value.previous_snapshot_sha256 !== null : value.previous_snapshot_sha256 === null)) {
@@ -205,6 +208,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     previous_snapshot_sha256: value.previous_snapshot_sha256 as string | null,
     tasks: value.tasks as Record<string, CompletionTask>,
     idempotency_index: value.idempotency_index as Record<string, string>,
+    consumed_step_up_references: value.consumed_step_up_references as Record<string, string>,
     events: value.events as CompletionTaskEvent[],
   };
   if (digest(body) !== value.snapshot_sha256) {
@@ -274,6 +278,19 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     latestRevision.set(event.task_id, event.task_revision);
     latestEventType.set(event.task_id, event.event_type);
   }
+  const ownerApprovalEventIds = new Set(body.events.filter(event => event.event_type === 'owner_approved').map(event => event.event_id));
+  const consumedApprovalEventIds = new Set<string>();
+  for (const [referenceDigest, eventId] of Object.entries(body.consumed_step_up_references)) {
+    if (!/^[a-f0-9]{64}$/.test(referenceDigest) || typeof eventId !== 'string' ||
+        !ownerApprovalEventIds.has(eventId) || consumedApprovalEventIds.has(eventId)) {
+      throw new CompletionJournalError('Consumed step-up reference ledger is inconsistent', 'CORRUPT');
+    }
+    consumedApprovalEventIds.add(eventId);
+  }
+  if (consumedApprovalEventIds.size !== ownerApprovalEventIds.size) {
+    throw new CompletionJournalError('Every Owner approval event must have exactly one consumed step-up reference', 'CORRUPT');
+  }
+
   const finalStatusByEvent: Record<CompletionTaskEvent['event_type'], CompletionTask['status']> = {
     created: 'queued',
     leased: 'leased',
@@ -412,6 +429,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       previous_snapshot_sha256: null,
       tasks: {},
       idempotency_index: {},
+      consumed_step_up_references: {},
       events: [],
     });
   }
@@ -859,6 +877,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         previous_snapshot_sha256: current.snapshot_sha256,
         tasks: { ...current.tasks, [task.task_id]: task },
         idempotency_index: { ...current.idempotency_index, [task.idempotency_key]: task.task_id },
+        consumed_step_up_references: current.consumed_step_up_references,
         events: [...current.events, event],
       };
       return { next: makeEnvelope(body), result: 'created' as const };
@@ -907,7 +926,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid Owner approval evidence', 'INVALID');
       }
       const verifiedAt = Date.parse(verified.verified_at);
-      if (verified.task_id !== taskId || verified.task_type !== existing.task_type ||
+      const stepUpReferenceDigest = digest({ step_up_reference: verified.step_up_reference });
+      if (Object.hasOwn(current.consumed_step_up_references, stepUpReferenceDigest) ||
+          verified.task_id !== taskId || verified.task_type !== existing.task_type ||
           verified.payload_digest !== existing.payload_digest || verified.task_revision !== expectedRevision ||
           verified.action !== 'approve' || !Number.isFinite(verifiedAt) ||
           verifiedAt < Date.parse(existing.updated_at) || verifiedAt >= Date.parse(existing.lease.expires_at) ||
@@ -935,7 +956,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
           approval_reference: verified.approval_reference,
           actor_id: verified.actor_id,
           session_reference: verified.session_reference,
-          step_up_reference: verified.step_up_reference,
+          step_up_reference_digest: stepUpReferenceDigest,
           policy_version: verified.policy_version,
           task_id: verified.task_id,
           task_type: verified.task_type,
@@ -952,6 +973,10 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         previous_snapshot_sha256: current.snapshot_sha256,
         tasks: { ...current.tasks, [taskId]: nextTask },
         idempotency_index: current.idempotency_index,
+        consumed_step_up_references: {
+          ...current.consumed_step_up_references,
+          [stepUpReferenceDigest]: eventId,
+        },
         events: [...current.events, event],
       };
       return { next: makeEnvelope(body), result: 'committed' as const };
@@ -1059,6 +1084,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         previous_snapshot_sha256: current.snapshot_sha256,
         tasks: { ...current.tasks, [taskId]: nextTask },
         idempotency_index: current.idempotency_index,
+        consumed_step_up_references: current.consumed_step_up_references,
         events: [...current.events, event],
       };
       return { next: makeEnvelope(body), result: 'committed' as const };
