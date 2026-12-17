@@ -73,7 +73,9 @@ try {
         label: 'aborted write',
       });
       tx.onabort = () => { db.close(); resolve('aborted'); };
-      tx.onerror = () => { db.close(); reject(tx.error || new Error('indexeddb_abort_failed')); };
+      tx.oncomplete = () => { db.close(); reject(new Error('indexeddb_transaction_unexpectedly_committed')); };
+      // A request error may bubble from an intentionally aborted transaction; the
+      // transaction's onabort event is the authoritative completion signal here.
       tx.abort();
     };
   }));
