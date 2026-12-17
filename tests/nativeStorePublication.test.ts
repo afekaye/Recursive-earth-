@@ -14,6 +14,7 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
   const files = new Map<string, Buffer>();
   let stagedName = '';
   let open = false;
+  let pinnedFile: NativeReceiptFileCapability | null = null;
   const file: NativeReceiptFileCapability = {
     assertIdentity: () => events.push('file.assertIdentity'),
     read: () => Buffer.alloc(0),
@@ -48,13 +49,19 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
     openRead: (name: string) => {
       const data = files.get(name);
       if (!data) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-      return { ...file, read: () => data, assertUnchanged: () => undefined };
+      pinnedFile = {
+        ...file,
+        read: () => data,
+        assertUnchanged: () => events.push('pinned.assertUnchanged'),
+        close: () => events.push('pinned.close'),
+      };
+      return pinnedFile;
     },
     openLock: () => file,
     assertEntryIdentity: (name: string, pinned: NativeReceiptFileCapability) => {
       events.push('directory.assertEntryIdentity');
       assert.equal(name, 'state.json');
-      assert.equal(pinned, file);
+      assert.equal(pinned, pinnedFile);
     },
     createExclusive: (name: string) => {
       events.push('directory.createExclusive');
@@ -69,7 +76,7 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
       assert.equal(open, true, 'staged descriptor must remain open during publication');
       assert.equal(source, stagedName);
       assert.equal(target, 'state.json');
-      assert.equal(pinned, file);
+      assert.equal(pinned, pinnedFile);
       const payload = files.get(source)!;
       files.delete(source);
       files.set(target, payload);
@@ -114,8 +121,9 @@ test('native store publication keeps the pinned descriptor open through rename a
   publishNativeStoreSnapshot(f.directory, 'state.json', payload, f.readBack);
   assert.deepEqual(f.files.get('state.json'), payload);
   assert.equal(f.events.includes('directory.unlink'), false);
-  assert.equal(f.events.includes('file.assertUnchanged'), false, 'opening-stat immutability check is not valid after intentional writes');
-  assert.ok(f.events.indexOf('directory.publishFileBetween') < f.events.indexOf('file.close'));
+  assert.ok(f.events.indexOf('file.close') < f.events.indexOf('pinned.assertUnchanged'));
+  assert.ok(f.events.indexOf('pinned.assertUnchanged') < f.events.indexOf('directory.publishFileBetween'));
+  assert.ok(f.events.indexOf('directory.publishFileBetween') < f.events.indexOf('pinned.close'));
   assert.ok(f.events.indexOf('directory.sync') < f.events.indexOf('readBack'));
 });
 
