@@ -2521,6 +2521,22 @@ test('isolated quarantine rejects symbol, non-enumerable, accessor, custom-proto
   assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected inputs must not mutate the snapshot');
 });
 
+test('isolated quarantine derives source identity from canonical data, not proxy get traps', () => {
+  let getTrapCalls = 0;
+  const target = { id: 'canonical-source-id', payload: { value: 'preserved' } };
+  const proxied = new Proxy(target, {
+    get(object, property, receiver) {
+      getTrapCalls++;
+      if (property === 'id') return 'spoofed-source-id';
+      return Reflect.get(object, property, receiver);
+    },
+  });
+  const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [proxied]);
+  assert.equal(getTrapCalls, 0, 'identity extraction must not invoke the original raw object's get trap');
+  assert.equal(migrated.quarantinedLegacy[0].sourceId, 'canonical-source-id');
+  assert.deepEqual(migrated.quarantinedLegacy[0].raw, target);
+});
+
 test('isolated quarantine requires stable IDs to disambiguate identical source rows across chunks', () => {
   const row = { id: 'same-source', payload: { identical: true } };
   assert.throws(
