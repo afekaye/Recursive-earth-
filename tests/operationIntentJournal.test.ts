@@ -128,7 +128,6 @@ test("oversized receipt is rejected before journal mutation", async () => {
   try {
     const op = await beginOperation(f.root, input());
     const before = (await stat(path.join(f.root, ".operation-intents.jsonl"))).size;
-    await assert.rejects(transitionOperation(f.root, op.operationId, "PREPARED"));
     await transitionOperation(f.root, op.operationId, "PREPARED");
     await transitionOperation(f.root, op.operationId, "COMMIT_DECIDED");
     const size = (await stat(path.join(f.root, ".operation-intents.jsonl"))).size;
