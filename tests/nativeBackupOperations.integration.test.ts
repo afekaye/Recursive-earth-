@@ -287,7 +287,7 @@ test('native backup publication reports uncertain durability after rename and pr
   }
 });
 
-test('native backup publication removes its staging file when the staged file fsync fails', () => {
+test('native backup publication preserves its staging artifact when the staged file fsync fails', () => {
   const f = openFixture();
   try {
     const failingDirectory = new Proxy(f.source, {
@@ -319,8 +319,14 @@ test('native backup publication removes its staging file when the staged file fs
       /injected staged file fsync failure/,
     );
     assert.equal(f.source.list().includes('never-published.json.gz'), false);
-    assert.equal(f.source.list().some(name => name.startsWith('.re-backup-stage-')), false,
-      'failed pre-publication staging must be cleaned without touching prior recovery points');
+    const retainedStages = f.source.list().filter(name => name.startsWith('.re-backup-stage-'));
+    assert.equal(retainedStages.length, 1,
+      'failed pre-publication staging remains available for safe restart reconciliation');
+    assert.deepEqual(
+      readNativeBackupFile(f.source, retainedStages[0], 1024),
+      Buffer.from('not durable'),
+      'the uncertain staging artifact must be preserved rather than unlinked by mutable name',
+    );
   } finally {
     f.close();
   }
