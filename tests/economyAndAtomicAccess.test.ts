@@ -2732,3 +2732,111 @@ test('isolated quarantine rejects hostile snapshot roots and nested data before 
   assert.equal(trapCalls, 0, 'snapshot Proxy detection must precede reflection traps');
   assert.equal(getterCalls, 0, 'snapshot accessors must be rejected without invocation');
 });
+
+
+test('isolated offline outbox validates complete entry and quarantine record schemas at every snapshot boundary', () => {
+  const queued = enqueueForAuthenticatedActor(createOfflineOutboxSnapshot(), 'schema-owner', {
+    transactionId: 'schema-validation-transaction-001',
+    operation: 'descendant_create',
+    endpoint: '/api/descendants',
+    method: 'POST',
+    payload: { name: 'schema fixture' },
+  });
+  assert.ok(queued.ok && queued.snapshot);
+  if (!queued.ok || !queued.snapshot) throw new Error('Expected a valid schema fixture.');
+  const valid = queued.snapshot;
+  const malformed: OfflineOutboxSnapshot[] = [];
+
+  const badStatus = JSON.parse(JSON.stringify(valid)) as OfflineOutboxSnapshot;
+  (badStatus.entries[0] as unknown as Record<string, unknown>).status = 'unknown_status';
+  malformed.push(badStatus);
+
+  const missingHash = JSON.parse(JSON.stringify(valid)) as OfflineOutboxSnapshot;
+  delete (missingHash.entries[0] as unknown as Record<string, unknown>).payloadHash;
+  malformed.push(missingHash);
+
+  const badPayload = JSON.parse(JSON.stringify(valid)) as OfflineOutboxSnapshot;
+  (badPayload.entries[0] as unknown as Record<string, unknown>).payload = [];
+  malformed.push(badPayload);
+
+  const extraField = JSON.parse(JSON.stringify(valid)) as OfflineOutboxSnapshot;
+  (extraField as unknown as Record<string, unknown>).unexpected = true;
+  malformed.push(extraField);
+
+  const legacy = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [{ id: 'schema-legacy', value: 1 }]);
+  const badLegacy = JSON.parse(JSON.stringify(legacy)) as OfflineOutboxSnapshot;
+  delete (badLegacy.quarantinedLegacy[0] as unknown as Record<string, unknown>).identityHash;
+  malformed.push(badLegacy);
+
+  for (const snapshot of malformed) {
+    assert.throws(() => listOfflineOutboxForActor(snapshot, 'schema-owner'), /offline_snapshot_invalid/);
+    assert.throws(() => enqueueForAuthenticatedActor(snapshot, 'schema-owner', {
+      transactionId: 'schema-validation-next-001',
+      operation: 'descendant_create',
+      endpoint: '/api/descendants',
+      method: 'POST',
+      payload: { name: 'next' },
+    }), /offline_snapshot_invalid/);
+    assert.throws(() => prepareOfflineReplay(snapshot, valid.entries[0].id, 'schema-owner'), /offline_snapshot_invalid/);
+    assert.throws(() => applyDurableOfflineServerReceipt(snapshot, valid.entries[0].id, 'schema-owner', {
+      receiptId: 'schema-receipt-001',
+      ownerUserId: 'schema-owner',
+      transactionId: valid.entries[0].transactionId,
+      payloadHash: valid.entries[0].payloadHash,
+      status: 'committed',
+      durable: true,
+    }), /offline_snapshot_invalid/);
+    assert.throws(() => quarantineLegacyOfflineEntries(snapshot, []), /offline_snapshot_invalid/);
+  }
+});
+
+test('all exported offline snapshot consumers reject hostile roots, nested proxies and accessors without executing traps', () => {
+  let trapCalls = 0;
+  let getterCalls = 0;
+  const handler: ProxyHandler<object> = {
+    get() { trapCalls++; return undefined; },
+    getPrototypeOf() { trapCalls++; return Object.prototype; },
+    ownKeys() { trapCalls++; return ['schemaVersion', 'entries', 'quarantinedLegacy']; },
+    getOwnPropertyDescriptor() { trapCalls++; return { configurable: true, enumerable: true, value: [] }; },
+  };
+  const valid = createOfflineOutboxSnapshot();
+  const rootProxy = new Proxy(valid, handler) as unknown as OfflineOutboxSnapshot;
+  const revoked = Proxy.revocable(createOfflineOutboxSnapshot(), handler);
+  revoked.revoke();
+  const nestedProxy = createOfflineOutboxSnapshot();
+  nestedProxy.entries.push(new Proxy({ id: 'nested' }, handler) as never);
+  const accessor = createOfflineOutboxSnapshot();
+  Object.defineProperty(accessor, 'entries', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls++; return []; },
+  });
+  const request = {
+    transactionId: 'hostile-boundary-transaction-001',
+    operation: 'descendant_create' as const,
+    endpoint: '/api/descendants',
+    method: 'POST' as const,
+    payload: { name: 'hostile boundary' },
+  };
+  const receipt = {
+    receiptId: 'hostile-boundary-receipt',
+    ownerUserId: 'hostile-owner',
+    transactionId: 'hostile-boundary-transaction-001',
+    payloadHash: '0'.repeat(64),
+    status: 'committed' as const,
+    durable: true as const,
+  };
+  const consumers = [
+    (snapshot: OfflineOutboxSnapshot) => listOfflineOutboxForActor(snapshot, 'hostile-owner'),
+    (snapshot: OfflineOutboxSnapshot) => enqueueForAuthenticatedActor(snapshot, 'hostile-owner', request),
+    (snapshot: OfflineOutboxSnapshot) => prepareOfflineReplay(snapshot, 'missing-entry', 'hostile-owner'),
+    (snapshot: OfflineOutboxSnapshot) => applyDurableOfflineServerReceipt(snapshot, 'missing-entry', 'hostile-owner', receipt),
+    (snapshot: OfflineOutboxSnapshot) => quarantineLegacyOfflineEntries(snapshot, []),
+  ];
+  for (const hostile of [rootProxy, revoked.proxy as unknown as OfflineOutboxSnapshot, nestedProxy, accessor]) {
+    for (const consume of consumers) assert.throws(() => consume(hostile), /offline_snapshot_invalid/);
+  }
+  assert.equal(trapCalls, 0, 'no caller-controlled Proxy trap may run at any exported snapshot boundary');
+  assert.equal(getterCalls, 0, 'no caller-controlled snapshot getter may run');
+  assert.equal(valid.entries.length, 0, 'rejected hostile inputs must not mutate the original snapshot');
+});
