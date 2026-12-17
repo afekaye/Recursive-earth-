@@ -80,6 +80,8 @@ export type OwnerApprovalCommit =
   | { status: 'commit_uncertain'; idempotencyKey: string };
 export interface OwnerApprovalTransaction {
   /** Execute all callbacks below in ONE DB transaction or one proven atomic journal commit. */
+  /** Revalidate current Owner authority and session revocation inside the same transaction. */
+  assertOwnerSessionCurrent(subjectId: string, sessionId: string): Promise<boolean>;
   getTask(taskId: string): Promise<OwnerApprovalTaskSnapshot | null>;
   findByIdempotencyKey(key: string): Promise<OwnerApprovalRecord | null>;
   commitDecisionAtomically(input: {
@@ -137,12 +139,16 @@ export async function decideCompletionTaskOwnerApproval(
   if (!stepUp || stepUp.subjectId !== session.subjectId || stepUp.sessionId !== session.sessionId ||
       stepUp.scope !== 'completion_task_owner_approval' || stepUp.taskId !== input.taskId ||
       stepUp.taskRevision !== input.expectedRevision || stepUp.payloadDigest !== input.expectedPayloadDigest ||
-      stepUp.action !== input.decision || Date.parse(stepUp.expiresAt) <= Date.parse(now)) {
+      stepUp.action !== input.decision || !Number.isFinite(Date.parse(stepUp.expiresAt)) ||
+      Date.parse(stepUp.expiresAt) <= Date.parse(now)) {
     return { ok: false, status: 'unauthorized' };
   }
 
   try {
     return await store.transaction(async tx => {
+      if (!(await tx.assertOwnerSessionCurrent(session.subjectId, session.sessionId))) {
+        return { ok: false, status: 'unauthorized' } as const;
+      }
       const duplicate = await tx.findByIdempotencyKey(input.idempotencyKey);
       if (duplicate) {
         if (duplicate.taskId === input.taskId && duplicate.taskRevision === input.expectedRevision &&
