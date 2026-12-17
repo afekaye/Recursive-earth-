@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { RecursiveEarthStore } from '../server/store.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptRoot,
@@ -55,8 +54,13 @@ test('production store transaction remains pinned to its retained directory desc
   fs.mkdirSync(attackerRoot, { mode: 0o700 });
 
   const previousNodeEnv = process.env.NODE_ENV;
+  const previousDataFile = process.env.RECURSIVE_EARTH_DATA_FILE;
+  const previousBackupRoot = process.env.RECURSIVE_EARTH_BACKUP_ROOT;
   process.env.NODE_ENV = 'production';
+  process.env.RECURSIVE_EARTH_DATA_FILE = path.join(appRoot, 'singleton-state.json');
+  process.env.RECURSIVE_EARTH_BACKUP_ROOT = path.join(appRoot, 'singleton-backups');
   try {
+    const { RecursiveEarthStore } = await import('../server/store.ts');
     const store = new RecursiveEarthStore({
       dataFile: path.join(appRoot, 'state.json'),
       backupRoot: path.join(appRoot, 'backups'),
@@ -92,6 +96,10 @@ test('production store transaction remains pinned to its retained directory desc
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
+    if (previousDataFile === undefined) delete process.env.RECURSIVE_EARTH_DATA_FILE;
+    else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
+    if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
+    else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
     try { fs.rmSync(appRoot, { recursive: true, force: true }); } catch {}
     fs.rmSync(displacedRoot, { recursive: true, force: true });
     fs.rmSync(attackerRoot, { recursive: true, force: true });
