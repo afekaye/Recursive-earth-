@@ -66,6 +66,10 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_test.c -o /tmp/native_state_commit_lock_test
       - name: Exercise native stable-inode lock lifecycle
         run: /tmp/native_state_commit_lock_test
+      - name: Compile inherited-lock process-tree lifecycle test
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_lock_process_tree_test.c -o /tmp/native_state_lock_process_tree_test
+      - name: Exercise inherited-lock grandchild containment boundary
+        run: /tmp/native_state_lock_process_tree_test
       - name: Compile native stable-inode lock syscall fault harness
         run: |
           cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_state_commit_lock.c tests/native/native_state_commit_lock_fault_test.c -Wl,--wrap=fstat -Wl,--wrap=fstatat -Wl,--wrap=pread -Wl,--wrap=pread64 -Wl,--wrap=__pread_chk -Wl,--wrap=pwrite -Wl,--wrap=pwrite64 -Wl,--wrap=ftruncate -Wl,--wrap=fsync -Wl,--wrap=flock -Wl,--wrap=fcntl -Wl,--wrap=calloc -Wl,--wrap=close -o /tmp/native_state_commit_lock_fault_test
