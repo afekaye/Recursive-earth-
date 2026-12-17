@@ -10,6 +10,7 @@ import {
 } from "../server/receiptArchive/nativeCapability.ts";
 
 const file: NativeReceiptFileCapability = {
+  assertIdentity: (_expected) => undefined,
   read: (_maxBytes: number) => Buffer.alloc(0),
   assertUnchanged: () => undefined,
   write: (_bytes: Buffer) => 0,
@@ -23,9 +24,13 @@ const file: NativeReceiptFileCapability = {
 let directory: NativeReceiptDirectoryCapability;
 directory = {
   assertPrivate: () => undefined,
+  assertIdentity: (_expected) => undefined,
+  assertChildIdentity: (_name, _pinnedChild) => undefined,
+  listEntries: () => [],
   openChild: (_name: string) => directory,
   mkdir: (_name: string, _mode?: number) => undefined,
   openRead: (_name: string) => file,
+  openLock: (_name: string) => file,
   assertEntryIdentity: (_name: string, _pinnedFile: NativeReceiptFileCapability) => undefined,
   createExclusive: (_name: string, _mode?: number) => file,
   publish: (_staged: string, _destination: string, _noReplace: boolean) => undefined,
