@@ -25,7 +25,7 @@ fs.fsyncSync = ((fd: number) => {
     return;
   }
   return originalFsyncSync(fd);
-}) as typeof fs.fsyncSync;
+});
 
 store.reconcileOfflineMutations([mutation], owner);
 process.exit(81);
