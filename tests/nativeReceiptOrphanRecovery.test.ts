@@ -75,7 +75,7 @@ test("unknown and unrelated names are not classified as archive candidates", asy
 
 test("invalid capability or unverified manifest fails closed before inventory", async () => {
   await assert.rejects(
-    inspectOrphanArtifacts({}, { generation: 1, segments: [] }),
+    inspectOrphanArtifacts({} as { listAsync: () => Promise<string[]> }, { generation: 1, segments: [] }),
     /orphan_inventory_capability_required/
   );
   await assert.rejects(
