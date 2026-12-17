@@ -587,6 +587,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       const lock = this.nativeDirectory.openLock(this.lockName);
       try {
         this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
+        // Persist first creation of the stable lock inode before any journal commit.
+        this.nativeDirectory.sync();
+        this.nativeDirectory.assertEntryIdentity(this.lockName, lock);
       } catch (error) {
         lock.close();
         throw error;
