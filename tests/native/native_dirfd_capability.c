@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/openat2.h>
 #include <linux/fs.h>
 #include <pthread.h>
@@ -65,12 +66,9 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
 }
 
 static int valid_name(const char *name) {
-  if (!name || !name[0] || strnlen(name, 181) > 180 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
-  for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
-    if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-           (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-' )) return 0;
-  }
-  return 1;
+  if (!name || !name[0] || strnlen(name, NAME_MAX + 1) > NAME_MAX ||
+      strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+  return strchr(name, '/') == NULL;
 }
 
 static int trusted_mode(const struct stat *st, uid_t euid) {
@@ -198,6 +196,84 @@ int re_dir_open_child(re_dir *parent, const char *name, re_dir **out) {
   dir_release(parent);
   return rc;
 }
+static double stat_mtime_ms(const struct stat *st) {
+  return (double)st->st_mtim.tv_sec * 1000.0 + (double)st->st_mtim.tv_nsec / 1000000.0;
+}
+static double stat_ctime_ms(const struct stat *st) {
+  return (double)st->st_ctim.tv_sec * 1000.0 + (double)st->st_ctim.tv_nsec / 1000000.0;
+}
+static int stat_matches_identity(const struct stat *st, const re_entry_identity *expected) {
+  return expected && (uint64_t)st->st_dev == expected->dev &&
+    (uint64_t)st->st_ino == expected->ino && (int64_t)st->st_size == expected->size &&
+    (uint32_t)st->st_mode == expected->mode &&
+    stat_mtime_ms(st) == expected->mtime_ms && stat_ctime_ms(st) == expected->ctime_ms;
+}
+int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected) {
+  if (!expected) return EINVAL;
+  int fd, rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  struct stat current;
+  if (fstat(fd, &current) != 0) rc = errno;
+  else if (!S_ISDIR(current.st_mode) || !stat_matches_identity(&current, expected)) rc = ESTALE;
+  dir_release(dir);
+  return rc;
+}
+int re_file_assert_identity(re_file *file, const re_entry_identity *expected) {
+  if (!expected) return EINVAL;
+  int fd, rc = file_acquire(file, &fd);
+  if (rc) return rc;
+  struct stat current;
+  if (fstat(fd, &current) != 0) rc = errno;
+  else if (!S_ISREG(current.st_mode) || !stat_matches_identity(&current, expected)) rc = ESTALE;
+  file_release(file);
+  return rc;
+}
+int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count) {
+  if (!entries || !count) return EINVAL;
+  *entries = NULL; *count = 0;
+  int dirfd, rc = dir_acquire(dir, &dirfd);
+  if (rc) return rc;
+  int scanfd = openat2_call(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (scanfd < 0) { rc = errno; dir_release(dir); return rc; }
+  DIR *stream = fdopendir(scanfd);
+  if (!stream) { rc = errno; close(scanfd); dir_release(dir); return rc; }
+  re_dir_entry *items = NULL;
+  size_t used = 0, capacity = 0;
+  errno = 0;
+  struct dirent *entry;
+  while ((entry = readdir(stream)) != NULL) {
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { errno = 0; continue; }
+    struct stat metadata;
+    if (fstatat(dirfd, entry->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
+      rc = (errno == ENOENT) ? ESTALE : errno;
+      break;
+    }
+    if (used == capacity) {
+      size_t next_capacity = capacity ? capacity * 2 : 16;
+      if (next_capacity > 100000) { rc = EOVERFLOW; break; }
+      re_dir_entry *next = realloc(items, next_capacity * sizeof(*items));
+      if (!next) { rc = ENOMEM; break; }
+      items = next; capacity = next_capacity;
+    }
+    items[used].name = strdup(entry->d_name);
+    if (!items[used].name) { rc = ENOMEM; break; }
+    items[used].metadata = metadata;
+    used++;
+    errno = 0;
+  }
+  if (!rc && errno) rc = errno;
+  if (closedir(stream) != 0 && !rc) rc = errno;
+  dir_release(dir);
+  if (rc) { re_dir_entries_free(items, used); return rc; }
+  *entries = items; *count = used;
+  return 0;
+}
+void re_dir_entries_free(re_dir_entry *entries, size_t count) {
+  if (!entries) return;
+  for (size_t i = 0; i < count; ++i) free(entries[i].name);
+  free(entries);
+}
+
 
 int re_dir_mkdir(re_dir *parent, const char *name, mode_t mode) {
   if (!valid_name(name)) return EINVAL;
