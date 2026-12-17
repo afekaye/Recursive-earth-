@@ -95,9 +95,31 @@ static int valid_utf8(const unsigned char *s) {
   return 1;
 }
 static int valid_name(const char *name) {
-  if (!name || !name[0] || strnlen(name, NAME_MAX + 1) > NAME_MAX ||
-      strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
-  return strchr(name, '/') == NULL;
+  if (!name || !name[0] || strnlen(name, 181) > 180 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+  for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+    if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+           (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-' )) return 0;
+  }
+  return 1;
+}
+
+static int archive_component_error(const unsigned char *s) {
+  if (!s) return EINVAL;
+  size_t length = strnlen((const char *)s, NAME_MAX + 1);
+  if (length == 0 || length > NAME_MAX) return EINVAL;
+  if (!valid_utf8(s)) return EILSEQ;
+  size_t i = 0;
+  while (i < length) {
+    uint32_t cp;
+    unsigned char lead = s[i++];
+    if (lead <= 0x7f) cp = lead;
+    else if (lead <= 0xdf) { cp = (uint32_t)(lead & 0x1f) << 6; cp |= (uint32_t)(s[i++] & 0x3f); }
+    else if (lead <= 0xef) { cp = (uint32_t)(lead & 0x0f) << 12; cp |= (uint32_t)(s[i++] & 0x3f) << 6; cp |= (uint32_t)(s[i++] & 0x3f); }
+    else { cp = (uint32_t)(lead & 0x07) << 18; cp |= (uint32_t)(s[i++] & 0x3f) << 12; cp |= (uint32_t)(s[i++] & 0x3f) << 6; cp |= (uint32_t)(s[i++] & 0x3f); }
+    if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp == '/' || cp == '\\' || cp == ':') return EINVAL;
+  }
+  if ((length == 1 && s[0] == '.') || (length == 2 && s[0] == '.' && s[1] == '.')) return EINVAL;
+  return 0;
 }
 
 static int trusted_mode(const struct stat *st, uid_t euid) {
@@ -225,6 +247,63 @@ int re_dir_open_child(re_dir *parent, const char *name, re_dir **out) {
   dir_release(parent);
   return rc;
 }
+static int archive_identity_matches(const struct stat *st, const re_archive_entry_identity *expected) {
+  return expected && (uint64_t)st->st_dev == expected->dev &&
+    (uint64_t)st->st_ino == expected->ino && (int64_t)st->st_size == expected->size &&
+    (uint32_t)st->st_mode == expected->mode &&
+    (int64_t)st->st_mtim.tv_sec == expected->mtime_sec &&
+    (uint32_t)st->st_mtim.tv_nsec == expected->mtime_nsec &&
+    (int64_t)st->st_ctim.tv_sec == expected->ctime_sec &&
+    (uint32_t)st->st_ctim.tv_nsec == expected->ctime_nsec;
+}
+
+int re_dir_open_child_archive(re_dir *parent, const char *name, const re_archive_entry_identity *expected, re_dir **out) {
+  int name_error = archive_component_error((const unsigned char *)name);
+  if (name_error || !expected || !out) return name_error ? name_error : EINVAL;
+  *out = NULL;
+  int parent_fd, rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  int fd = openat2_call(parent_fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (fd < 0) rc = (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) ? ESTALE : errno;
+  else {
+    struct stat pinned, named;
+    if (fstat(fd, &pinned) != 0) rc = errno;
+    else if (!S_ISDIR(pinned.st_mode) || !archive_identity_matches(&pinned, expected)) rc = ESTALE;
+    else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = (errno == ENOENT) ? ESTALE : errno;
+    else if (!S_ISDIR(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino ||
+             !archive_identity_matches(&named, expected)) rc = ESTALE;
+    if (rc) close(fd);
+    else { rc = dir_wrap(fd, out); fd = -1; }
+  }
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_entry_identity *expected, re_file **out) {
+  int name_error = archive_component_error((const unsigned char *)name);
+  if (name_error || !expected || !out) return name_error ? name_error : EINVAL;
+  *out = NULL;
+  int parent_fd, rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  int fd = openat2_call(parent_fd, name, O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) rc = (errno == ENOENT || errno == ELOOP) ? ESTALE : errno;
+  else {
+    struct stat pinned, named;
+    if (fstat(fd, &pinned) != 0) rc = errno;
+    else if (!S_ISREG(pinned.st_mode) || !archive_identity_matches(&pinned, expected)) rc = ESTALE;
+    else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = (errno == ENOENT) ? ESTALE : errno;
+    else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino ||
+             !archive_identity_matches(&named, expected)) rc = ESTALE;
+    if (rc) close(fd);
+    else {
+      rc = file_wrap(fd, out);
+      if (!rc) { (*out)->opened_stat = pinned; (*out)->has_opened_stat = 1; }
+    }
+  }
+  dir_release(parent);
+  return rc;
+}
+
 static double stat_mtime_ms(const struct stat *st) {
   return (double)st->st_mtim.tv_sec * 1000.0 + (double)st->st_mtim.tv_nsec / 1000000.0;
 }
@@ -288,7 +367,7 @@ int re_dir_list_entries(re_dir *dir, re_dir_entry **entries, size_t *count) {
   struct dirent *entry;
   while ((entry = readdir(stream)) != NULL) {
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { errno = 0; continue; }
-    if (!valid_utf8((const unsigned char *)entry->d_name)) { rc = EILSEQ; break; }
+    rc = archive_component_error((const unsigned char *)entry->d_name);\n    if (rc) break;
     struct stat metadata;
     if (fstatat(dirfd, entry->d_name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
       rc = (errno == ENOENT) ? ESTALE : errno;
