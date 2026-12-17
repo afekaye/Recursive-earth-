@@ -2492,6 +2492,33 @@ test('isolated quarantine rejects unsupported and lossy raw values without mutat
   assert.equal(snapshot.quarantinedLegacy.length, 0);
 });
 
+test('isolated quarantine rejects symbol, non-enumerable, accessor, custom-prototype and array-extra properties without invoking accessors', () => {
+  const symbolKey = Symbol('hidden');
+  const symbolRow = { id: 'symbol-row', payload: 1 } as Record<PropertyKey, unknown>;
+  symbolRow[symbolKey] = 'must-not-be-dropped';
+
+  const hiddenRow = { id: 'hidden-row', payload: 1 };
+  Object.defineProperty(hiddenRow, 'hidden', { value: 'must-not-be-dropped', enumerable: false });
+
+  let getterCalls = 0;
+  const accessorRow = { id: 'accessor-row' };
+  Object.defineProperty(accessorRow, 'payload', {
+    enumerable: true,
+    get() { getterCalls++; return 'must-not-be-read'; },
+  });
+
+  const customPrototypeRow = Object.assign(Object.create({ inherited: true }), { id: 'custom-prototype-row' });
+  const arrayExtra: unknown[] = ['valid'];
+  Object.defineProperty(arrayExtra, 'extra', { value: 'must-not-be-dropped', enumerable: true });
+
+  const snapshot = createOfflineOutboxSnapshot();
+  for (const row of [symbolRow, hiddenRow, accessorRow, customPrototypeRow, arrayExtra]) {
+    assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [row]), /legacy_raw_unsupported_at_index_0/);
+  }
+  assert.equal(getterCalls, 0, 'validation must reject accessors without invoking them');
+  assert.equal(snapshot.quarantinedLegacy.length, 0, 'rejected inputs must not mutate the snapshot');
+});
+
 test('isolated quarantine requires stable IDs to disambiguate identical source rows across chunks', () => {
   const row = { id: 'same-source', payload: { identical: true } };
   assert.throws(
