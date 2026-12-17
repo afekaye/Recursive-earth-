@@ -908,3 +908,38 @@ Exact-head application workflow `49963556353` passed all four jobs. Its persiste
 - Receipt-outbox fake-port append and lost-ack retry cases: **implemented in test file; exact-head application CI passed**.
 - Production archive/persistence adapter, canonical store integration, shared cross-process writer gate, service lifecycle and Owner-approved deployment evidence: **not established**.
 - LOCK-06 remains **OPEN**. No production source, data, database, permission, deployment, merge or release change is authorized by this appendix.
+
+
+## A.26 Exact-head atomic directory-sync/close characterization (2026-12-17)
+
+Source head: `1c18633c87e80c571da6dd8201b98b302b3dbdf2`.
+PR #233 remains OPEN / DRAFT / UNMERGED.
+
+Two isolated tests were added to `tests/backupManagerIntegrity.test.ts`:
+
+- AT-134 injects `EBADF` from parent-directory `fsyncSync` after the file rename. The current `atomicWriteFile` returns normally and the target contains the newly published bytes.
+- AT-135 allows the real parent-directory `closeSync` to close the descriptor, then injects `EBADF`. The current `atomicWriteFile` returns normally and the target contains the newly published bytes.
+
+These are characterization tests, not remediation. They demonstrate that the helper currently suppresses both error classes through the broad unsupported-directory-sync catch. They do not establish whether a real platform's close error leaves a descriptor open, nor prove durable directory-entry persistence.
+
+Exact-head application workflow run `49964941125`:
+- Production build: passed.
+- Server/test TypeScript validation: passed.
+- Canonical application/server TypeScript validation: passed.
+- Persistence/authorization: 368 passed, 0 failed, 0 skipped.
+- AT-134 and AT-135 both passed as reproductions.
+
+Exact-head native workflow run `49964941119`:
+- Native descriptor core: passed.
+- systemd isolation: passed.
+
+No production helper, store, backup format, audit format, database, permission, deployment, merge or release change was made by this test commit.
+
+Disposition:
+- Directory open/fsync/close must be split into separately classified phases.
+- Only explicitly qualified unsupported directory-fsync errors may be tolerated.
+- Directory close errors and invalid-descriptor errors must not be suppressed as unsupported fsync.
+- Any post-rename error must surface publication uncertainty and require independent target readback against expected identity/digest.
+- Temporary-file cleanup failures must be retained as structured diagnostics without replacing the original error.
+- AT-134/135 are regression characterizations only; helper remediation remains OPEN.
+- LOCK-06 remains OPEN; test harnesses do not prove production supervisor-to-writer-gate integration.
