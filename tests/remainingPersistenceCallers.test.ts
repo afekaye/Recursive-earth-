@@ -111,6 +111,34 @@ function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { resul
   }
 }
 
+function withDirectoryFsyncFailure<T>(
+  targetDirectory: string,
+  failOnDirectorySync: number,
+  action: () => T
+): { result: T; injected: boolean; directorySyncCount: number } {
+  const originalFsync = fs.fsyncSync;
+  let injected = false;
+  let directorySyncCount = 0;
+  try {
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd: number) => {
+      const stat = fs.fstatSync(fd);
+      if (stat.isDirectory() && path.resolve(targetDirectory) === path.resolve(targetDirectory)) {
+        directorySyncCount += 1;
+        if (!injected && directorySyncCount === failOnDirectorySync) {
+          injected = true;
+          const error = new Error('Injected post-rename directory fsync failure') as NodeJS.ErrnoException;
+          error.code = 'EBADF';
+          throw error;
+        }
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+    return { result: action(), injected, directorySyncCount };
+  } finally {
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
+  }
+}
+
 function assertFailedRecordCommit(
   dataFile: string,
   beforeDisk: Buffer,
@@ -1214,6 +1242,65 @@ test('AT-138: malformed persisted receipt outbox fails closed without resetting 
     assert.equal(internals.state.descendants.length, beforeDescendants);
     assert.equal(Object.keys(internals.state.offline_tx_receipts).length, beforeReceipts);
     assert.equal(f.store.getCurrentDescendantSyncRevision(), baseRevision);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-139: post-primary-rename directory fsync uncertainty restores exact primary and last-good bytes', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as {
+      state: { owner_email: string; audit_logs: Array<{ event_type: string }> };
+      lastPersistError: string | null;
+      persistToDisk: (targetState: unknown) => boolean;
+    };
+    const beforeState = structuredClone(internals.state);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const proposed = structuredClone(internals.state);
+    proposed.owner_email = 'at-139-uncommitted-primary@example.invalid';
+
+    const attempt = withDirectoryFsyncFailure(f.root, 1, () => internals.persistToDisk(proposed));
+
+    assert.equal(attempt.injected, true, 'failure must occur after the primary rename at its directory fsync barrier');
+    assert.equal(attempt.result, false);
+    assert.equal(internals.state.owner_email, beforeState.owner_email, 'the canonical in-memory state must remain unchanged');
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary bytes must be restored exactly');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, 'last-good bytes must remain exact');
+    assert.match(internals.lastPersistError || '', /commit|durab|fsync/i);
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('AT-140: post-last-good-rename directory fsync uncertainty restores both files byte-for-byte', () => {
+  const f = fixture();
+  try {
+    const internals = f.store as unknown as {
+      state: { owner_email: string; audit_logs: Array<{ event_type: string }> };
+      lastPersistError: string | null;
+      persistToDisk: (targetState: unknown) => boolean;
+    };
+    const beforeState = structuredClone(internals.state);
+    const beforePrimary = fs.readFileSync(f.dataFile);
+    const beforeLastGood = fs.readFileSync(`${f.dataFile}.last-good`);
+    const proposed = structuredClone(internals.state);
+    proposed.owner_email = 'at-140-uncommitted-last-good@example.invalid';
+
+    // The first directory barrier belongs to the primary rename; fail the second,
+    // which follows publication of the .last-good rename.
+    const attempt = withDirectoryFsyncFailure(f.root, 2, () => internals.persistToDisk(proposed));
+
+    assert.equal(attempt.injected, true, 'failure must occur after .last-good rename at its directory fsync barrier');
+    assert.equal(attempt.result, false);
+    assert.equal(internals.state.owner_email, beforeState.owner_email, 'the canonical in-memory state must remain unchanged');
+    assert.deepEqual(fs.readFileSync(f.dataFile), beforePrimary, 'primary bytes must be restored exactly');
+    assert.deepEqual(fs.readFileSync(`${f.dataFile}.last-good`), beforeLastGood, '.last-good bytes must be restored exactly');
+    assert.match(internals.lastPersistError || '', /commit|durab|fsync/i);
+    assert.ok(internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'));
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
