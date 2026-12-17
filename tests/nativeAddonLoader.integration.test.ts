@@ -293,15 +293,19 @@ test('production startup refuses pathname-based quarantine and recovery when pri
   try {
     fs.writeFileSync(primaryPath, corruptBytes, { mode: 0o600 });
     const { RecursiveEarthStore } = await import('../server/store.ts');
-    assert.throws(
-      () => new RecursiveEarthStore({ dataFile: primaryPath, backupRoot: path.join(root, 'backups') }),
-      /Descriptor-pinned startup recovery is unavailable/,
-      'corrupt production state must fail closed until descriptor-pinned quarantine and recovery are implemented',
-    );
-    assert.deepEqual(fs.readFileSync(primaryPath), corruptBytes,
-      'startup must preserve the original corrupt bytes rather than follow pathname quarantine/recovery');
-    assert.equal(fs.existsSync(path.join(root, 'backups', 'quarantine')), false,
-      'startup must not create a pathname-based quarantine directory');
+    const store = new RecursiveEarthStore({ dataFile: primaryPath, backupRoot: path.join(root, 'backups') });
+    assert.equal(fs.existsSync(primaryPath), false,
+      'the corrupt primary pathname must be removed by descriptor-pinned quarantine');
+    const quarantineDir = path.join(root, 'backups', 'quarantine');
+    const quarantined = fs.readdirSync(quarantineDir).filter(name => name.startsWith('state-corrupt-') && name.endsWith('.json'));
+    assert.equal(quarantined.length, 1, 'exactly one corrupt primary inode must be quarantined');
+    assert.deepEqual(fs.readFileSync(path.join(quarantineDir, quarantined[0])), corruptBytes,
+      'quarantine must preserve the exact original corrupt bytes');
+    assert.equal(fs.existsSync(path.join(quarantineDir, `${quarantined[0]}.meta.json`)), true,
+      'quarantine metadata must be durably published through the retained descriptor');
+    const internals = store as unknown as { persistenceBlockedOnCorruption: boolean };
+    assert.equal(internals.persistenceBlockedOnCorruption, true,
+      'without a verified recovery point, writes remain blocked after quarantine');
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
