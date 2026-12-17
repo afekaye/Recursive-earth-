@@ -88,7 +88,7 @@ test('orphan-temp inspection is bounded, read-only, and suppressed while a lock 
   }
 });
 
-test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock is released', async () => {
+test('post-rename read-back I/O failure is COMMIT_UNCERTAIN and lock remains held', async () => {
   const f = fixture();
   try {
     const seed = new FileCompletionAgentJournal(f.journalPath);
