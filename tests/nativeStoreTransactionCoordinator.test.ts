@@ -265,7 +265,7 @@ test('recovery refuses a replaced cross-directory target inode and preserves jou
       }).recover(),
       (error: unknown) => Boolean(error && typeof error === 'object' &&
         (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
-        String((error as Error).message).includes('inode identity changed')),
+        String((error as Error).message).includes('identity changed across restart')),
     );
     assert.equal(fs.existsSync(journalPath), true, 'mismatched target identity must preserve the transaction journal');
     assert.equal(fs.existsSync(path.join(auditPath, 'audit_chunk_recovered.json')), false,
