@@ -32,8 +32,7 @@ function canonicalJson(value: unknown, seen = new Set<object>()): string {
   if (typeof value !== 'object') throw new Error('Payload must contain only JSON-compatible values.');
   if (seen.has(value)) throw new Error('Payload must not contain cycles or shared references.');
   seen.add(value);
-  try {
-    if (Array.isArray(value)) {
+  if (Array.isArray(value)) {
       if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error('Payload arrays must use the standard array prototype.');
       const keys = Reflect.ownKeys(value);
       if (keys.length !== value.length + 1) throw new Error('Payload arrays must be dense and contain no extra properties.');
@@ -64,11 +63,9 @@ function canonicalJson(value: unknown, seen = new Set<object>()): string {
       if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         throw new Error('Payload objects must contain enumerable data properties only.');
       }
-      return `${JSON.stringify(key)}:${canonicalJson(descriptor.value, ancestors)}`;
+      return `${JSON.stringify(key)}:${canonicalJson(descriptor.value, seen)}`;
     });
     return `{${fields.join(',')}}`;
-  } finally {
-  }
 }
 function sha256(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex'); }
 function payloadHashFor(ownerUserId: string, request: OfflineOutboxRequest): string {
