@@ -1,4 +1,16 @@
+export interface NativeReceiptEntryMetadata {
+  name: string;
+  type: "file" | "directory" | "symlink" | "other";
+  dev: number;
+  ino: number;
+  size: number;
+  mode: number;
+  mtimeMs: number;
+  ctimeMs: number;
+}
+
 export interface NativeReceiptFileCapability {
+  assertIdentity(expected: NativeReceiptEntryMetadata): void;
   read(maxBytes: number): Buffer;
   assertUnchanged(): void;
   write(bytes: Buffer): number;
@@ -12,6 +24,9 @@ export interface NativeReceiptFileCapability {
 
 export interface NativeReceiptDirectoryCapability {
   assertPrivate(): void;
+  assertIdentity(expected: NativeReceiptEntryMetadata): void;
+  assertChildIdentity(name: string, pinnedChild: NativeReceiptDirectoryCapability): void;
+  listEntries(): NativeReceiptEntryMetadata[];
   openChild(name: string): NativeReceiptDirectoryCapability;
   mkdir(name: string, mode?: number): void;
   openRead(name: string): NativeReceiptFileCapability;
@@ -42,12 +57,12 @@ export interface NativeReceiptDescriptorAddon {
 }
 
 const DIRECTORY_METHODS = [
-  "assertPrivate", "openChild", "mkdir", "openRead", "assertEntryIdentity", "createExclusive",
+  "assertPrivate", "assertIdentity", "assertChildIdentity", "listEntries", "openChild", "mkdir", "openRead", "assertEntryIdentity", "createExclusive",
   "publish", "publishFileBetween", "unlink", "rmdir", "list", "sync", "close",
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
 ] as const;
-const FILE_METHODS = ["read", "assertUnchanged", "write", "sync", "close", "readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
+const FILE_METHODS = ["assertIdentity", "read", "assertUnchanged", "write", "sync", "close", "readAsync", "writeAsync", "syncAsync", "closeAsync"] as const;
 
 function hasMethods(value: unknown, methods: readonly string[]): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
