@@ -2,6 +2,9 @@
 #include "native_dirfd_capability.h"
 
 #include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -20,6 +23,19 @@ static int write_byte(int fd, char value) {
 
 static int read_byte(int fd, char *value) {
   return read(fd, value, 1) == 1 ? 0 : -1;
+}
+
+typedef struct {
+  re_dir *directory;
+  pthread_barrier_t *ready;
+  pthread_barrier_t *release;
+  int result;
+} mutex_hold_context;
+
+static void *hold_directory_mutex(void *opaque) {
+  mutex_hold_context *context = opaque;
+  context->result = re_dir_test_hold_mutex(context->directory, context->ready, context->release);
+  return NULL;
 }
 
 int main(void) {
@@ -45,9 +61,20 @@ int main(void) {
     if (re_dir_lock_exclusive(parent) != 0) _exit(11);
     if (re_dir_create_exclusive(parent, "pinned.dat", 0600, &pinned_file) != 0) _exit(12);
 
+    pthread_barrier_t mutex_ready;
+    pthread_barrier_t mutex_release;
+    if (pthread_barrier_init(&mutex_ready, NULL, 2) != 0 ||
+        pthread_barrier_init(&mutex_release, NULL, 2) != 0) _exit(15);
+    mutex_hold_context hold = { .directory = parent, .ready = &mutex_ready, .release = &mutex_release, .result = 0 };
+    pthread_t holder;
+    if (pthread_create(&holder, NULL, hold_directory_mutex, &hold) != 0) _exit(16);
+    int ready_barrier_rc = pthread_barrier_wait(&mutex_ready);
+    if (ready_barrier_rc != 0 && ready_barrier_rc != PTHREAD_BARRIER_SERIAL_THREAD) _exit(17);
+
     pid_t worker = fork();
     if (worker < 0) _exit(13);
     if (worker == 0) {
+      alarm(5);
       close(owner_to_worker[1]);
       close(worker_to_owner[0]);
 
@@ -93,12 +120,21 @@ int main(void) {
       _exit(failures == 0 ? 0 : 20 + failures);
     }
 
-    close(owner_to_worker[0]);
     close(worker_to_owner[1]);
     close(worker_to_harness[1]);
+    struct pollfd readiness = { .fd = worker_to_owner[0], .events = POLLIN | POLLHUP };
+    int poll_result = poll(&readiness, 1, 6000);
     char ready = 0;
-    if (read_byte(worker_to_owner[0], &ready) != 0 || ready != 'R') _exit(14);
+    int ready_ok = poll_result > 0 && read_byte(worker_to_owner[0], &ready) == 0 && ready == 'R';
+
+    /* Release the parent thread only after the fork child has tested the inherited locked mutex. */
+    int release_barrier_rc = pthread_barrier_wait(&mutex_release);
+    if (release_barrier_rc != 0 && release_barrier_rc != PTHREAD_BARRIER_SERIAL_THREAD) ready_ok = 0;
+    if (pthread_join(holder, NULL) != 0 || hold.result != 0) ready_ok = 0;
+    pthread_barrier_destroy(&mutex_ready);
+    pthread_barrier_destroy(&mutex_release);
     close(worker_to_owner[0]);
+    if (!ready_ok) _exit(14);
 
     /* Deliberately exit without calling unlock/close: process teardown releases owner references. */
     _exit(0);
