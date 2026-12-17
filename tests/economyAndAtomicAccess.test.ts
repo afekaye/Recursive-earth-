@@ -2532,7 +2532,7 @@ test('isolated quarantine derives source identity from canonical data, not proxy
     },
   });
   const migrated = quarantineLegacyOfflineEntries(createOfflineOutboxSnapshot(), [proxied]);
-  assert.equal(getTrapCalls, 0, 'identity extraction must not invoke the original raw object's get trap');
+  assert.equal(getTrapCalls, 0, "identity extraction must not invoke the original raw object's get trap");
   assert.equal(migrated.quarantinedLegacy[0].sourceId, 'canonical-source-id');
   assert.deepEqual(migrated.quarantinedLegacy[0].raw, target);
 });
