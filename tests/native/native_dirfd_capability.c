@@ -750,10 +750,17 @@ int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_di
   rc = dir_acquire(target_dir, &target_fd);
   if (rc) { dir_release(source); return rc; }
 
-  unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
-  if (syscall(SYS_renameat2, source_fd, staged, target_fd, target, flags) != 0) {
-    rc = errno;
-    if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+  struct stat source_stat, target_stat, staged_stat;
+  if (fstat(source_fd, &source_stat) != 0) rc = errno;
+  else if (fstat(target_fd, &target_stat) != 0) rc = errno;
+  else if (fstatat(source_fd, staged, &staged_stat, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+  else if (source_stat.st_dev != target_stat.st_dev || staged_stat.st_dev != source_stat.st_dev) rc = EXDEV;
+  else {
+    unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
+    if (syscall(SYS_renameat2, source_fd, staged, target_fd, target, flags) != 0) {
+      rc = errno;
+      if (rc == ENOSYS || rc == EPERM || (no_replace && rc == EINVAL)) rc = ENOTSUP;
+    }
   }
   dir_release(target_dir);
   dir_release(source);
@@ -775,9 +782,13 @@ int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file
   rc = file_acquire(identity_file, &file_fd);
   if (rc) { dir_release(target_dir); dir_release(source); return rc; }
 
-  struct stat pinned, named;
-  if (fstat(file_fd, &pinned) != 0) rc = errno;
+  struct stat source_stat, target_stat, pinned, named;
+  if (fstat(source_fd, &source_stat) != 0) rc = errno;
+  else if (fstat(target_fd, &target_stat) != 0) rc = errno;
+  else if (source_stat.st_dev != target_stat.st_dev) rc = EXDEV;
+  else if (fstat(file_fd, &pinned) != 0) rc = errno;
   else if (!S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (pinned.st_dev != source_stat.st_dev) rc = EXDEV;
   else if (fstatat(source_fd, source_name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
   else if (!S_ISREG(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
   else {
