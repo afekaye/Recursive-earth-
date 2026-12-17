@@ -1,4 +1,5 @@
 import { sign as createSignature, verify as verifySignature, type KeyObject } from 'node:crypto';
+import { types as utilTypes } from 'node:util';
 
 export interface TrustedOfflineReceiptEnvelope {
   schema_version: 1;
@@ -80,7 +81,7 @@ export function serializeOfflineReceiptForSignature(receipt: TrustedOfflineRecei
 }
 
 function isPlainDataRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || utilTypes.isProxy(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return false;
   const keys = Reflect.ownKeys(value);
