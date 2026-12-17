@@ -11,9 +11,22 @@ const MAX_JOURNAL_BYTES = 64 * 1024;
 const MAX_TRANSACTION_BYTES = 512 * 1024 * 1024;
 
 export type NativeStoreTransactionPhase =
+  | 'after_stage_created'
+  | 'after_stage_write'
+  | 'after_stage_file_sync'
+  | 'after_stage_closed'
+  | 'after_journal_published'
+  | 'after_intent_directory_synced'
   | 'after_intent_durable'
+  | 'after_target_renamed'
+  | 'after_target_directory_synced'
+  | 'after_source_directory_synced'
   | 'after_target_published'
+  | 'after_targets_root_synced'
   | 'after_targets_synced'
+  | 'after_target_verified'
+  | 'after_journal_unlinked'
+  | 'after_journal_directory_synced'
   | 'after_journal_removed';
 
 export interface NativeStoreTransactionEntry {
@@ -90,9 +103,16 @@ function readBounded(directory: NativeReceiptDirectoryCapability, name: string, 
   }
 }
 
-function writeStage(directory: NativeReceiptDirectoryCapability, name: string, bytes: Buffer): void {
+function writeStage(
+  directory: NativeReceiptDirectoryCapability,
+  name: string,
+  bytes: Buffer,
+  onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
+  index?: number,
+): void {
   const file = directory.createExclusive(name, 0o600);
   try {
+    onPhase?.('after_stage_created', index);
     let offset = 0;
     while (offset < bytes.length) {
       const written = file.write(bytes.subarray(offset));
@@ -100,10 +120,13 @@ function writeStage(directory: NativeReceiptDirectoryCapability, name: string, b
         throw new Error('Transaction stage write returned an invalid byte count');
       }
       offset += written;
+      onPhase?.('after_stage_write', index);
     }
     file.sync();
+    onPhase?.('after_stage_file_sync', index);
   } finally {
     file.close();
+    onPhase?.('after_stage_closed', index);
   }
 }
 
@@ -281,7 +304,7 @@ export class NativeStoreTransactionCoordinator {
       }));
 
       for (let index = 0; index < pendingEntries.length; index += 1) {
-        writeStage(this.directory, journalEntries[index].stage_name, pendingEntries[index].bytes);
+        writeStage(this.directory, journalEntries[index].stage_name, pendingEntries[index].bytes, this.onPhase, index);
       }
 
       const journalBody = {
@@ -300,13 +323,15 @@ export class NativeStoreTransactionCoordinator {
         throw new NativeStoreTransactionError('Store transaction journal exceeds its size limit', 'LIMIT');
       }
       const journalStage = `.re-store-stage-${transactionId}-${pendingEntries.length}`;
-      writeStage(this.directory, journalStage, journalBytes);
+      writeStage(this.directory, journalStage, journalBytes, this.onPhase, pendingEntries.length);
       this.publishStage(journalStage, JOURNAL_NAME, this.directory, false);
+      this.onPhase?.('after_journal_published');
       // Publication makes the intent visible. From this point onward, even a
       // failed directory fsync is an uncertain outcome: retain the lock and
       // let fresh-process recovery decide whether the journal survived.
       intentDurable = true;
       this.directory.sync();
+      this.onPhase?.('after_intent_directory_synced');
       this.onPhase?.('after_intent_durable');
 
       for (let index = 0; index < journalEntries.length; index += 1) {
@@ -317,10 +342,13 @@ export class NativeStoreTransactionCoordinator {
       // Sync target directories before the journal directory so a cross-dir
       // rename cannot become durable at the source before its destination.
       this.directory.sync();
+      this.onPhase?.('after_targets_root_synced');
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
       this.directory.unlink(JOURNAL_NAME);
+      this.onPhase?.('after_journal_unlinked');
       this.directory.sync();
+      this.onPhase?.('after_journal_directory_synced');
       this.onPhase?.('after_journal_removed');
       this.release();
       return transactionId;
@@ -377,8 +405,13 @@ export class NativeStoreTransactionCoordinator {
       );
     }
     this.publishStage(entry.stage_name, entry.name, targetDirectory, false);
+    this.onPhase?.('after_target_renamed');
     targetDirectory.sync();
-    if (targetDirectory !== this.directory) this.directory.sync();
+    this.onPhase?.('after_target_directory_synced');
+    if (targetDirectory !== this.directory) {
+      this.directory.sync();
+      this.onPhase?.('after_source_directory_synced');
+    }
   }
 
   private verifyTargets(entries: JournalEntry[]): void {
@@ -391,6 +424,7 @@ export class NativeStoreTransactionCoordinator {
           'UNCERTAIN',
         );
       }
+      this.onPhase?.('after_target_verified');
     }
   }
 
@@ -410,6 +444,9 @@ export class NativeStoreTransactionCoordinator {
     this.directory.sync();
     this.verifyTargets(journal.entries);
     this.directory.unlink(JOURNAL_NAME);
+    this.onPhase?.('after_journal_unlinked');
     this.directory.sync();
+    this.onPhase?.('after_journal_directory_synced');
+    this.onPhase?.('after_journal_removed');
   }
 }
