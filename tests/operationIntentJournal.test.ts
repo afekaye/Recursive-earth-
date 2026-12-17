@@ -9,12 +9,12 @@ import { createHash } from "node:crypto";
 import { beginOperation, inspectOperations, transitionOperation, MAX_OPERATION_JOURNAL_BYTES } from "./helpers/operationIntentJournal.mjs";
 
 const helper = path.resolve("tests/helpers/operationIntentJournal.mjs");
-const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const fingerprint = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "re-operation-intent-"));
   return { root, close: () => rm(root, { recursive: true, force: true }) };
 }
-const input = (key = "request-1", payload = { amount: 5 }, principalId = "principal-a", operationNamespace = "backup.create") => ({
+const input = (key = "request-1", payload: unknown = { amount: 5 }, principalId = "principal-a", operationNamespace = "backup.create") => ({
   principalId, operationNamespace, idempotencyKey: key, fingerprint: fingerprint(payload)
 });
 
@@ -148,7 +148,7 @@ test("journal refuses growth beyond its configured byte ceiling", async () => {
         await transitionOperation(f.root, op.operationId, "COMMIT_DECIDED");
         await transitionOperation(f.root, op.operationId, "COMMITTED", { receipt: "x".repeat(12 * 1024) });
       } catch (error) {
-        assert.match(error.message, /journal_capacity_exceeded/);
+        assert.match(error instanceof Error ? error.message : String(error), /journal_capacity_exceeded/);
         rejected = true;
         break;
       }
