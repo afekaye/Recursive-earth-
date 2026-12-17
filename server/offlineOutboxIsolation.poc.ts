@@ -169,7 +169,6 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         !nonEmptyString(intent.destinationWalletId) || !['draft_only', 'settled'].includes(String(intent.state)) ||
         intent.confirmedBalanceDelta !== 0) invalid();
     }
-    if (value.operation === 'recoin_transfer' && !Object.prototype.hasOwnProperty.call(value, 'financialIntent')) invalid();
   }
 
   for (const value of copied.quarantinedLegacy) {
@@ -181,9 +180,6 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         !nonEmptyString(value.quarantinedAt)) invalid();
   }
   return copied as unknown as OfflineOutboxSnapshot;
-}
-function cloneSnapshot(snapshot: OfflineOutboxSnapshot): OfflineOutboxSnapshot {
-  return JSON.parse(JSON.stringify(snapshot)) as OfflineOutboxSnapshot;
 }
 export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
   return { schemaVersion: 1, entries: [], quarantinedLegacy: [] };
