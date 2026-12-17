@@ -48,6 +48,14 @@ export interface CompletionOwnerApprovalVerification {
   verified_at: string;
 }
 
+/**
+ * Development-adapter verifier contract: verification MUST be read-only and non-consuming.
+ * It may authenticate and inspect the proof, but MUST NOT burn, revoke, reserve, or otherwise
+ * irreversibly consume the one-use step-up credential. The journal's atomic snapshot commit
+ * consumes the returned step_up_reference. A production verifier must instead coordinate
+ * challenge consumption and task/audit persistence in one authoritative transaction; this
+ * file-backed adapter cannot provide cross-system atomicity.
+ */
 export type CompletionOwnerApprovalVerifier = (
   proof: unknown,
   task: CompletionTask,
