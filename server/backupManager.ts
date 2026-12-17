@@ -100,9 +100,30 @@ export function hashFileSha256Sync(filePath: string): string {
   }
 }
 
+export interface AtomicWriteIntent {
+  /** Stable across retries of the same logical operation; never a temp-file name. */
+  operationId: string;
+  expectedSha256: string;
+  expectedBytes: number;
+}
+
+export interface AtomicWriteOptions {
+  intent?: AtomicWriteIntent;
+}
+
+export type AtomicWriteReconciliation =
+  | { outcome: 'MATCHING_PUBLISHED'; operationId: string; sha256: string; bytes: number; device: number; inode: number }
+  | { outcome: 'ABSENT'; operationId: string }
+  | { outcome: 'CONFLICTING_CONTENT'; operationId: string; actualSha256: string; actualBytes: number }
+  | { outcome: 'NON_REGULAR_OR_UNSAFE'; operationId: string; reason: string; code?: string }
+  | { outcome: 'UNREADABLE_OR_UNCERTAIN'; operationId: string; reason: string; code?: string };
+
 export interface AtomicWriteFileResult {
   published: true;
   directorySync: 'confirmed';
+  operationId?: string;
+  expectedSha256?: string;
+  expectedBytes?: number;
   directoryCloseDiagnostic?: {
     name: string;
     message: string;
@@ -114,12 +135,14 @@ export class AtomicWriteCommitUncertainError extends Error {
   readonly code = 'COMMIT_UNCERTAIN';
   readonly phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported';
   readonly cleanupError?: unknown;
+  readonly intent?: Readonly<AtomicWriteIntent>;
 
   constructor(
     targetPath: string,
     cause: unknown,
     phase: 'directory-open' | 'directory-fsync' | 'directory-fsync-unsupported',
-    cleanupError?: unknown
+    cleanupError?: unknown,
+    intent?: AtomicWriteIntent
   ) {
     super(
       `Atomic file rename published ${targetPath}, but directory durability could not be confirmed during ${phase}: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -128,6 +151,92 @@ export class AtomicWriteCommitUncertainError extends Error {
     this.name = 'AtomicWriteCommitUncertainError';
     this.phase = phase;
     this.cleanupError = cleanupError;
+    this.intent = intent ? Object.freeze({ ...intent }) : undefined;
+  }
+}
+
+/**
+ * Independently classify the current target without following its final
+ * symlink. This verifies bytes on the opened inode only; it does not prove
+ * directory-entry durability or authorize a retry.
+ */
+export function reconcileAtomicWrite(
+  targetPath: string,
+  intent: AtomicWriteIntent
+): AtomicWriteReconciliation {
+  const operationId = intent?.operationId;
+  if (
+    typeof operationId !== 'string' ||
+    operationId.length < 1 ||
+    operationId.length > 200 ||
+    !/^[A-Za-z0-9._:-]+$/.test(operationId) ||
+    !/^[a-f0-9]{64}$/.test(intent.expectedSha256) ||
+    !Number.isSafeInteger(intent.expectedBytes) ||
+    intent.expectedBytes < 0
+  ) {
+    throw new Error('Invalid atomic-write reconciliation intent.');
+  }
+
+  let fd: number;
+  try {
+    fd = fs.openSync(targetPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  } catch (error) {
+    const value = error as NodeJS.ErrnoException;
+    if (value.code === 'ENOENT') return { outcome: 'ABSENT', operationId };
+    if (value.code === 'ELOOP' || value.code === 'EISDIR' || value.code === 'ENOTDIR') {
+      return { outcome: 'NON_REGULAR_OR_UNSAFE', operationId, reason: value.message, code: value.code };
+    }
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: value.message, ...(value.code ? { code: value.code } : {}) };
+  }
+
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      return { outcome: 'NON_REGULAR_OR_UNSAFE', operationId, reason: 'Target is not a regular file.' };
+    }
+    if (before.size !== intent.expectedBytes) {
+      return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256: '', actualBytes: before.size };
+    }
+
+    const hash = crypto.createHash('sha256');
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      total += bytesRead;
+      if (total > intent.expectedBytes) {
+        return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256: '', actualBytes: total };
+      }
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    const actualSha256 = hash.digest('hex');
+    const after = fs.fstatSync(fd);
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      total !== after.size
+    ) {
+      return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: 'Target changed during descriptor-pinned readback.' };
+    }
+    if (total !== intent.expectedBytes || actualSha256 !== intent.expectedSha256) {
+      return { outcome: 'CONFLICTING_CONTENT', operationId, actualSha256, actualBytes: total };
+    }
+    return {
+      outcome: 'MATCHING_PUBLISHED',
+      operationId,
+      sha256: actualSha256,
+      bytes: total,
+      device: Number(after.dev),
+      inode: Number(after.ino),
+    };
+  } catch (error) {
+    const value = error as NodeJS.ErrnoException;
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: value.message, ...(value.code ? { code: value.code } : {}) };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* Readback result is already classified; close is not a commit barrier. */ }
   }
 }
 
@@ -144,7 +253,7 @@ function atomicWriteErrorDiagnostic(error: unknown): {
   };
 }
 
-export function atomicWriteFile(targetPath: string, content: string | Buffer): AtomicWriteFileResult {
+export function atomicWriteFile(targetPath: string, content: string | Buffer, options: AtomicWriteOptions = {}): AtomicWriteFileResult {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(targetPath);
@@ -152,7 +261,7 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): A
     dir,
     `${base}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
   );
-  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;\n  const intent = options.intent;\n  if (intent && (typeof intent.operationId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(intent.operationId) || intent.expectedSha256 !== sha256Hex(buf) || intent.expectedBytes !== buf.length)) {\n    throw new Error('Atomic-write intent does not match the exact content bytes.');\n  }
 
   let fd: number | null = null;
   let renamed = false;
@@ -196,7 +305,7 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer): A
   try {
     dirFd = fs.openSync(dir, 'r');
   } catch (err) {
-    throw new AtomicWriteCommitUncertainError(targetPath, err, 'directory-open');
+    throw new AtomicWriteCommitUncertainError(targetPath, err, 'directory-open', undefined, intent);
   }
 
   let syncError: unknown;
