@@ -11,6 +11,7 @@ import {
 
 const file: NativeReceiptFileCapability = {
   read: (_maxBytes: number) => Buffer.alloc(0),
+  assertUnchanged: () => undefined,
   write: (_bytes: Buffer) => 0,
   sync: () => undefined,
   close: () => undefined,
