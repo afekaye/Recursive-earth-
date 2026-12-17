@@ -24,6 +24,8 @@ const file: NativeReceiptFileCapability = {
 let directory: NativeReceiptDirectoryCapability;
 directory = {
   assertPrivate: () => undefined,
+  lockExclusive: () => undefined,
+  unlock: () => undefined,
   assertIdentity: (_expected) => undefined,
   assertChildIdentity: (_name, _pinnedChild) => undefined,
   listEntries: () => [],
