@@ -20,6 +20,11 @@ static int fault_errno;
 static unsigned after_calls;
 static int short_limit;
 static int zero_progress;
+static int ancestor_race_enabled;
+static char ancestor_race_component[64];
+static char ancestor_race_original[512];
+static char ancestor_race_displaced[512];
+static char ancestor_race_attacker[512];
 
 static int inject(enum fault_kind requested) {
   if (kind != requested) return 0;
@@ -102,7 +107,24 @@ long __wrap_syscall(long number, ...) {
     int fd = va_arg(ap, int); const char *name = va_arg(ap, const char *);
     const struct open_how *how = va_arg(ap, const struct open_how *);
     size_t size = va_arg(ap, size_t); va_end(ap);
-    return __real_syscall(number, fd, name, how, size);
+    long opened = __real_syscall(number, fd, name, how, size);
+    /*
+     * Deterministic traversal race: after the trusted component has been
+     * opened but before the caller opens its child, replace the pathname with
+     * a symlink. The next traversal step must use the already-open descriptor.
+     */
+    if (opened >= 0 && ancestor_race_enabled &&
+        strcmp(name, ancestor_race_component) == 0) {
+      ancestor_race_enabled = 0;
+      if (rename(ancestor_race_original, ancestor_race_displaced) != 0 ||
+          symlink(ancestor_race_attacker, ancestor_race_original) != 0) {
+        int saved = errno;
+        close((int)opened);
+        errno = saved;
+        return -1;
+      }
+    }
+    return opened;
   }
   va_end(ap); errno = ENOSYS; return -1;
 }
@@ -122,6 +144,53 @@ static int write_all(re_file *file, const unsigned char *p, size_t n) {
 int main(void) {
   char root[] = "/tmp/re-native-fault-XXXXXX";
   ok(mkdtemp(root) != NULL, "make test root");
+
+  /* Prove descriptor-relative traversal survives a parent-name swap mid-walk. */
+  char race_path[512], race_sub[512], race_attacker_sub[512], race_proof[512], race_attacker_proof[512];
+  snprintf(ancestor_race_original, sizeof(ancestor_race_original), "%s/trusted", root);
+  snprintf(ancestor_race_displaced, sizeof(ancestor_race_displaced), "%s/trusted-displaced", root);
+  snprintf(ancestor_race_attacker, sizeof(ancestor_race_attacker), "%s/attacker", root);
+  snprintf(race_path, sizeof(race_path), "%s/trusted/sub", root);
+  snprintf(race_sub, sizeof(race_sub), "%s/trusted-displaced/sub", root);
+  snprintf(race_attacker_sub, sizeof(race_attacker_sub), "%s/attacker/sub", root);
+  snprintf(race_proof, sizeof(race_proof), "%s/trusted-displaced/sub/pinned-proof", root);
+  snprintf(race_attacker_proof, sizeof(race_attacker_proof), "%s/attacker/sub/pinned-proof", root);
+  ok(mkdir(ancestor_race_original, 0700) == 0, "create trusted traversal component");
+  ok(mkdir(race_path, 0700) == 0, "create trusted traversal child");
+  ok(mkdir(ancestor_race_attacker, 0700) == 0, "create attacker traversal parent");
+  ok(mkdir(race_attacker_sub, 0700) == 0, "create attacker traversal child");
+  strcpy(ancestor_race_component, "trusted");
+  ancestor_race_enabled = 1;
+  re_dir *race_dir = NULL;
+  rc_is(re_dir_open_trusted(race_path, &race_dir), 0,
+        "trusted-root traversal remains anchored when ancestor name is swapped");
+  ok(ancestor_race_enabled == 0, "ancestor replacement interleaving executed");
+  re_file *race_file = NULL;
+  rc_is(re_dir_create_exclusive(race_dir, "pinned-proof", 0600, &race_file), 0,
+        "create through retained child descriptor after ancestor replacement");
+  const char race_payload[] = "descriptor-pinned";
+  size_t race_written = 0;
+  rc_is(re_file_write(race_file, race_payload, sizeof(race_payload) - 1, &race_written), 0,
+        "write through retained child descriptor");
+  ok(race_written == sizeof(race_payload) - 1, "complete descriptor-pinned race proof write");
+  rc_is(re_file_sync(race_file), 0, "sync descriptor-pinned race proof");
+  rc_is(re_file_close(race_file), 0, "close descriptor-pinned race proof");
+  rc_is(re_file_destroy(race_file), 0, "destroy descriptor-pinned race proof");
+  struct stat race_stat;
+  ok(stat(race_proof, &race_stat) == 0 && S_ISREG(race_stat.st_mode),
+     "ancestor substitution did not redirect the retained descriptor");
+  errno = 0;
+  ok(stat(race_attacker_proof, &race_stat) != 0 && errno == ENOENT,
+     "attacker ancestor received no descriptor-relative write");
+  rc_is(re_dir_close(race_dir), 0, "close descriptor-pinned race directory");
+  rc_is(re_dir_destroy(race_dir), 0, "destroy descriptor-pinned race directory");
+  ok(unlink(race_proof) == 0, "remove descriptor-pinned race proof");
+  ok(rmdir(race_sub) == 0, "remove displaced trusted child");
+  ok(rmdir(ancestor_race_displaced) == 0, "remove displaced trusted parent");
+  ok(unlink(ancestor_race_original) == 0, "remove substituted trusted symlink");
+  ok(rmdir(race_attacker_sub) == 0, "remove attacker traversal child");
+  ok(rmdir(ancestor_race_attacker) == 0, "remove attacker traversal parent");
+
   re_dir *dir = NULL;
   rc_is(re_dir_open_trusted(root, &dir), 0, "open pinned test directory");
   rc_is(re_dir_assert_private(dir), 0, "private root accepted for quarantine publish");
@@ -344,6 +413,6 @@ int main(void) {
   char ambiguous_eio[512]; snprintf(ambiguous_eio, sizeof(ambiguous_eio), "%s/ambiguous-close-eio.tmp", root);
   unlink(payload_path); unlink(staged); unlink(ambiguous); unlink(ambiguous_eio); unlink(unlink_path); rmdir(sub_path);
   ok(rmdir(root) == 0, "remove test root");
-  puts("PASS: read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, unsupported openat2/renameat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, allocation/pthread-init cleanup with fd accounting, rename failure, ambiguous close EINTR/EIO");
+  puts("PASS: descriptor-pinned ancestor replacement during traversal; read/write EINTR and EIO, write ENOSPC, short-write/zero-progress, fsync faults, unsupported openat2/renameat2 fail-closed, unlinkat EIO, readdir/realloc/strdup/closedir failures, allocation/pthread-init cleanup with fd accounting, rename failure, ambiguous close EINTR/EIO");
   return 0;
 }
