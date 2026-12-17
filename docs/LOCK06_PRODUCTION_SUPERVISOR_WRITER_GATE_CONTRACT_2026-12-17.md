@@ -574,3 +574,27 @@ This pass inspected the exact store source blob `ededb958088820f6deb29f840bba774
 - Verify cross-process serialization and crash recovery against the actual approved host/mount topology before claiming production safety.
 
 **G0 status:** semantic nested-call review expanded for the high-risk paths above; full 60-method call graph and all branch coverage remain incomplete. LOCK-06 remains OPEN.
+
+
+### A.19 Current pre-operation backup caller recheck
+
+The exact current store source blob `ededb958088820f6deb29f840bba774e6b6aa446` was rechecked after the earlier historical caller summaries. It contains **10 operational callsites** for `createPreOperationBackup` (plus the helper declaration). All 10 currently inspect the returned manifest and abort the protected operation when it is null:
+
+| Caller line | Operation | Failure behavior |
+|---:|---|---|
+| 2814 | Owner password claim | Returns failure before credential mutation |
+| 3075 | User provisioning | Returns failure before new user mutation |
+| 3202 | User governance update | Returns failure before governance mutation |
+| 3266 | Global policy update | Throws before policy mutation |
+| 3378 | Sector update | Throws before sector mutation |
+| 5474 | Supabase hydration/sync merge | Returns before remote merge commit |
+| 6620 | Ecosystem checkpoint restore | Returns before checkpoint restore |
+| 6824 | RECOIN policy update | Throws before policy mutation |
+| 8166 | Creation lifecycle update | Returns before lifecycle mutation |
+| 10030 | Encrypted backup restore | Aborts before restore candidate commit |
+
+The helper itself (1934–1975) creates the backup bundle first, then calls `recordAuditDurably(BACKUP_PRE_OP_CREATED)`; if that audit cannot be committed, it returns null so callers fail closed. This is stronger than the earlier main-branch snapshot summary that reported ignored pre-operation backup results; that earlier count is stale for this PR source and must not be repeated as a current-head finding.
+
+**Residual transaction issue:** backup artifact publication and its durable audit record are two separate side effects. If bundle publication succeeds but the audit commit fails, the protected mutation is correctly aborted, but the newly created backup artifact may remain without a committed audit receipt. It must be reconciled as an orphan or retained with a verifiable manifest/receipt; it must not be silently pruned. The backup artifact + manifest + audit receipt + subsequent protected state commit need an explicit operation transaction/recovery model.
+
+**Disposition:** all 10 current protected callers fail closed on a missing backup manifest. This closes the narrow source-review question “does a protected caller ignore a null pre-operation backup result?” for this source blob only. It does not close archive/backup atomicity, concurrency, or LOCK-06.
