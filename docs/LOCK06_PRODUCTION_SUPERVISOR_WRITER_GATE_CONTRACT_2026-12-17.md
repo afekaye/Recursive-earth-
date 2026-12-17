@@ -294,3 +294,29 @@ The receipt archive is a separate capability-based subsystem with an injected ou
 - design a single shared admission point or a separately approved migration to one supervised commit authority.
 
 Until those steps are complete, the production writer-gate contract remains a design target and LOCK-06 remains OPEN.
+
+
+### A.5 Runtime entry point and process lifecycle (initial repository inspection)
+
+Files:
+- `package.json`, blob `1817b08a0530d7ec08382b9e73892298bba8563c`
+- `server.ts`, blob `83908316007741c4a65bb362af9b3b69ad784efd`
+- `server/store.ts`, blob `ededb958088820f6deb29f840bba774e6b6aa446`
+
+Observed repository configuration:
+- `npm run start` and `npm run dev` both execute `tsx server.ts`; no cluster, worker-thread, child-process or scheduled-worker command is defined in the package scripts.
+- `server.ts` has one `app.listen(PORT, '0.0.0.0')` call at line 3313 and ends by invoking `startServer()`. The inspected server file has no SIGTERM/SIGINT/uncaught-exception/unhandled-rejection shutdown handler or explicit listener close/drain protocol.
+- `server/store.ts` exports a module-level singleton at line 10240. Its constructor at 1860–1875 resolves the canonical state/backup paths, immediately calls `loadFromDisk()`, rebuilds descendant seals, and calls `cleanupAbandonedStagingDirs(..., maxAgeMs: 0)`.
+- The constructor therefore performs startup state/recovery/temporary-cleanup work during module initialization, before the HTTP listener is opened. Audit retention can also call `archiveOverflowAuditEntries()` through `enforceAuditRetentionWithArchival()`.
+- The repository tree at this head contains example systemd units for the experimental archive broker, but no application server systemd unit, Docker/Compose deployment definition, PM2 ecosystem file, Procfile or equivalent application process-manager contract was found in the inspected tree.
+- No child-process, cluster, worker-thread or timer-driven persistence API was found by the initial narrow scan of `server.ts` and `server/store.ts`. This does not exclude external process managers, multiple independently started server instances, host-level schedulers, or provider-side deployment behavior.
+
+### A.6 Additional G0 blockers
+
+1. The actual application service manager, restart policy, cgroup path and stop semantics are not defined by the repository files inspected. Production supervisor integration cannot be designed against an assumed host.
+2. A module-level store singleton is per Node process, not a cross-process lock or coordinator. The repository's `start` script does not prevent a second server process from being started against the same state directory.
+3. The store constructor performs load/recovery and staging cleanup before the HTTP server starts. Any future central supervisor must own or gate this startup path, not merely gate HTTP handlers after listen.
+4. Audit retention can publish audit-archive chunks/indexes during an ordinary store operation. That path must be serialized with canonical state commits and must have its own failure/rollback semantics.
+5. Backup, quarantine, restore, audit archive and staging cleanup need a shared operation classification and lock policy. A state-write gate that protects only `persistToDisk()` would be incomplete.
+
+The G0 inventory is therefore **partial and source-scoped**. It has not yet established the actual deployment process tree, whether multiple instances share the same files, the complete call graph for every mutation, or every possible descriptor inheritance/transfer path.
