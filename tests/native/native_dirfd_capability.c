@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <linux/openat2.h>
 #include <linux/fs.h>
+#include <linux/stat.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,6 +28,28 @@
 #ifndef SYS_renameat2
 #error "Linux renameat2 is required; no pathname fallback is permitted"
 #endif
+#ifndef SYS_statx
+#error "Linux statx is required for mount-boundary identity; no pathname fallback is permitted"
+#endif
+#ifndef STATX_MNT_ID
+#error "Linux STATX_MNT_ID headers are required for mount-boundary identity"
+#endif
+
+static int fd_mount_id(int fd, uint64_t *mount_id) {
+  if (!mount_id) return EINVAL;
+  struct statx metadata;
+  memset(&metadata, 0, sizeof(metadata));
+  long result;
+  do { result = syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &metadata); }
+  while (result != 0 && errno == EINTR);
+  if (result != 0) {
+    if (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP || errno == EPERM) return ENOTSUP;
+    return errno;
+  }
+  if ((metadata.stx_mask & STATX_MNT_ID) == 0) return ENOTSUP;
+  *mount_id = metadata.stx_mnt_id;
+  return 0;
+}
 
 enum cap_state { CAP_OPEN = 1, CAP_CLOSING = 2, CAP_CLOSED = 3 };
 
@@ -464,7 +487,15 @@ int re_dir_get_identity(re_dir *dir, re_dir_identity *identity) {
   struct stat current;
   if (fstat(fd, &current) != 0) rc = errno;
   else if (!S_ISDIR(current.st_mode)) rc = ENOTDIR;
-  else { identity->dev = (uint64_t)current.st_dev; identity->ino = (uint64_t)current.st_ino; }
+  else {
+    uint64_t mount_id = 0;
+    rc = fd_mount_id(fd, &mount_id);
+    if (!rc) {
+      identity->dev = (uint64_t)current.st_dev;
+      identity->ino = (uint64_t)current.st_ino;
+      identity->mount_id = mount_id;
+    }
+  }
   dir_release(dir);
   return rc;
 }
@@ -751,10 +782,14 @@ int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_di
   if (rc) { dir_release(source); return rc; }
 
   struct stat source_stat, target_stat, staged_stat;
+  uint64_t source_mount = 0, target_mount = 0;
   if (fstat(source_fd, &source_stat) != 0) rc = errno;
   else if (fstat(target_fd, &target_stat) != 0) rc = errno;
   else if (fstatat(source_fd, staged, &staged_stat, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
   else if (source_stat.st_dev != target_stat.st_dev || staged_stat.st_dev != source_stat.st_dev) rc = EXDEV;
+  else if ((rc = fd_mount_id(source_fd, &source_mount)) != 0) { }
+  else if ((rc = fd_mount_id(target_fd, &target_mount)) != 0) { }
+  else if (source_mount != target_mount) rc = EXDEV;
   else {
     unsigned int flags = no_replace ? RENAME_NOREPLACE : 0;
     if (syscall(SYS_renameat2, source_fd, staged, target_fd, target, flags) != 0) {
@@ -783,9 +818,13 @@ int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file
   if (rc) { dir_release(target_dir); dir_release(source); return rc; }
 
   struct stat source_stat, target_stat, pinned, named;
+  uint64_t source_mount = 0, target_mount = 0;
   if (fstat(source_fd, &source_stat) != 0) rc = errno;
   else if (fstat(target_fd, &target_stat) != 0) rc = errno;
   else if (source_stat.st_dev != target_stat.st_dev) rc = EXDEV;
+  else if ((rc = fd_mount_id(source_fd, &source_mount)) != 0) { }
+  else if ((rc = fd_mount_id(target_fd, &target_mount)) != 0) { }
+  else if (source_mount != target_mount) rc = EXDEV;
   else if (fstat(file_fd, &pinned) != 0) rc = errno;
   else if (!S_ISREG(pinned.st_mode)) rc = EINVAL;
   else if (pinned.st_dev != source_stat.st_dev) rc = EXDEV;
