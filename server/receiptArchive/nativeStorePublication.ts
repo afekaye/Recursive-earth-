@@ -42,17 +42,21 @@ export function publishNativeStoreSnapshot(
     }
 
     file.sync();
-
-    // assertUnchanged compares against the descriptor's opening stat and is
-    // intentionally invalid after these writes. Publication instead binds the
-    // rename to this still-open descriptor and verifies the destination inode.
-    // Keep the descriptor open: native publication checks that the source
-    // directory entry still identifies this exact inode before and after rename.
-    directory.publishFileBetween(stageName, file, directory, name, false);
-    directory.sync();
-    directory.assertEntryIdentity(name, file);
     file.close();
     file = null;
+
+    // Reopen the completed stage read-only so its opening-stat snapshot reflects
+    // the finished bytes. The native publication API then binds the rename to
+    // this pinned descriptor and checks the source entry before and after rename.
+    const pinnedFile = directory.openRead(stageName);
+    try {
+      pinnedFile.assertUnchanged();
+      directory.publishFileBetween(stageName, pinnedFile, directory, name, false);
+      directory.sync();
+      directory.assertEntryIdentity(name, pinnedFile);
+    } finally {
+      pinnedFile.close();
+    }
 
     const published = readBack(name);
     if (!published.existed || !published.bytes ||
