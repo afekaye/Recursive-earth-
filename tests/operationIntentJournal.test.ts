@@ -61,6 +61,46 @@ test("principal and operation namespace scope idempotency independently", async 
   } finally { await f.close(); }
 });
 
+test("generation and artifact-role bindings are immutable across replay and transitions", async () => {
+  const f = await fixture();
+  try {
+    const bound = {
+      ...input("bound-key"),
+      expectedGeneration: 41,
+      artifactBindings: [
+        { role: "primary-state", sha256: "a".repeat(64), size: 1200 },
+        { role: "last-good-state", sha256: "b".repeat(64), size: 1198 }
+      ]
+    };
+    const first = await beginOperation(f.root, bound);
+    assert.equal(first.expectedGeneration, 41);
+    assert.deepEqual(first.artifactBindings.map((item: { role: string }) => item.role), ["last-good-state", "primary-state"]);
+    const replay = await beginOperation(f.root, { ...bound, artifactBindings: [...bound.artifactBindings].reverse() });
+    assert.equal(replay.operationId, first.operationId, "binding order is canonicalized");
+    await assert.rejects(beginOperation(f.root, { ...bound, expectedGeneration: 42 }), /idempotency_conflict/);
+    await assert.rejects(beginOperation(f.root, {
+      ...bound,
+      artifactBindings: [{ role: "primary-state", sha256: "c".repeat(64), size: 1200 }]
+    }), /idempotency_conflict/);
+    await transitionOperation(f.root, first.operationId, "PREPARED");
+    const snapshot = await inspectOperations(f.root);
+    const current = snapshot.operations[0] as typeof first;
+    assert.equal(current.expectedGeneration, 41);
+    assert.deepEqual(current.artifactBindings, first.artifactBindings);
+  } finally { await f.close(); }
+});
+
+test("invalid generation or artifact bindings fail before journal mutation", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(beginOperation(f.root, { ...input(), expectedGeneration: -1 }), /invalid_intent/);
+    await assert.rejects(beginOperation(f.root, {
+      ...input(), artifactBindings: [{ role: "primary-state", sha256: "z".repeat(64), size: 1 }]
+    }), /invalid_intent/);
+    assert.equal((await inspectOperations(f.root)).recordCount, 0);
+  } finally { await f.close(); }
+});
+
 test("phase transitions are monotonic and COMMITTED receipt is replayable", async () => {
   const f = await fixture();
   try {
