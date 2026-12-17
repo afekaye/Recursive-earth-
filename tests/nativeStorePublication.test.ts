@@ -145,7 +145,7 @@ test('native store publication does not delete stage evidence after read-back fa
 test('native store publication enforces the bounded snapshot size before creating a stage', () => {
   const f = fixture();
   assert.throws(
-    () => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.alloc(128 * 1024 * 1024 + 1), f.readBack),
+    () => publishNativeStoreSnapshot(f.directory, 'state.json', ({ length: 128 * 1024 * 1024 + 1 } as Buffer), f.readBack),
     NativeStorePublicationError,
   );
   assert.equal(f.events.includes('directory.createExclusive'), false);
