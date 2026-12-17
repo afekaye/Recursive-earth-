@@ -122,3 +122,24 @@ At reviewed head 26428b287f120d2907afbd98c1091a69d01d5a0c:
 - No independent security review has been completed.
 
 All production, database, permission, deployment, RECOIN, protected-root and descendant boundaries remain unchanged.
+
+## 6. Follow-up implementation evidence (Agent 1 branch)
+
+At subsequent branch head `af9e584402804718e745a4c4943ceab537019ca1`:
+- `assertCompletionIdentifier` is shared by task invariants and journal event validation.
+- It rejects empty/oversized values, boundary whitespace, C0/DEL controls and unpaired UTF-16 surrogates. It preserves valid Unicode exactly and performs no normalization or case-folding.
+- Task and event malformed-input regression tests were added. The exact-identity tests remain in the journal suite.
+- This validator is a development adapter contract, not a claim that every API ingress or historical persisted record has been migrated and audited.
+
+An isolated pure uncertainty decision model and tests were added:
+- It permits the modeled write decision only when a COMMITTED anchor matches installation, journal, generation and snapshot digest, and its sequence meets a separately supplied trusted minimum.
+- Missing, unavailable, PREPARED, malformed, stale, mismatched or rolled-back observations fail closed.
+- The model has no I/O, persistence, independent anchor, trusted witness, Owner approval or production writer integration. It is not anti-rollback protection and cannot authorize real writes.
+
+The project archive path was partially hardened:
+- File inventory now records device/inode/size.
+- Archive generation opens each inventoried file once, compares descriptor identity and size, reads through that descriptor, then checks identity/size/mtime/ctime and byte count again.
+- A basic archive regression test was added to the test command.
+- This does not eliminate directory traversal races where an ancestor directory is replaced between path-based traversal operations, nor does it provide an atomic filesystem snapshot against privileged concurrent in-place mutation. Those remain open; no claim of complete archive-path confinement is made.
+
+Lifecycle event replay, authenticated Owner approval persistence, real independent anchor selection, durable writer fencing, and platform-qualified lock ownership remain unimplemented.
