@@ -828,3 +828,61 @@ test('idempotent replay conflicts when the bounded retry policy differs', async 
     f.cleanup();
   }
 });
+
+
+test('journal rejects accessor-backed task data without invoking getters', async () => {
+  const f = fixture();
+  let getterCalls = 0;
+  try {
+    const accessorTask = { ...base };
+    Object.defineProperty(accessorTask, 'task_type', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return 'evidence.scan';
+      },
+    });
+    await assert.rejects(
+      f.journal.createIfAbsent(accessorTask, event(base, 'created', 'event-accessor-task')),
+    );
+    assert.equal(getterCalls, 0);
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('journal rejects custom prototypes and toJSON hooks before persistence', async () => {
+  const f = fixture();
+  try {
+    const customPrototypeTask = Object.assign(Object.create({ inherited: true }), base);
+    await assert.rejects(
+      f.journal.createIfAbsent(customPrototypeTask, event(base, 'created', 'event-custom-prototype')),
+    );
+
+    const hookedTask = { ...base, task_id: 'journal-task-tojson' } as CompletionTask & { toJSON?: () => unknown };
+    hookedTask.toJSON = () => ({ ...hookedTask, payload_digest: '0'.repeat(64) });
+    await assert.rejects(
+      f.journal.createIfAbsent(hookedTask, event(hookedTask, 'created', 'event-tojson-hook')),
+    );
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('journal rejects sparse arrays in otherwise JSON-shaped task metadata', async () => {
+  const f = fixture();
+  try {
+    const sparse = new Array(2);
+    sparse[1] = 'value';
+    const candidate = { ...base, task_id: 'journal-task-sparse', metadata: sparse } as CompletionTask;
+    await assert.rejects(
+      f.journal.createIfAbsent(candidate, event(candidate, 'created', 'event-sparse-array')),
+    );
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
