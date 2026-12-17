@@ -130,20 +130,57 @@ function isAllowedOfflineOperation(request: OfflineOutboxRequest): boolean {
   if (request.operation === 'recoin_transfer') return request.endpoint === '/api/economy/transfer' && request.method === 'POST';
   return false;
 }
-function cloneValidatedQuarantineSnapshot(snapshot: unknown): OfflineOutboxSnapshot {
+function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSnapshot {
   let copied: unknown;
   try {
     copied = JSON.parse(canonicalLegacyRawJson(snapshot)) as unknown;
   } catch {
     throw new Error('offline_snapshot_invalid');
   }
-  if (
-    !copied || typeof copied !== 'object' || Array.isArray(copied) ||
-    (copied as Record<string, unknown>).schemaVersion !== 1 ||
-    !Array.isArray((copied as Record<string, unknown>).entries) ||
-    !Array.isArray((copied as Record<string, unknown>).quarantinedLegacy)
-  ) throw new Error('offline_snapshot_invalid');
-  return copied as OfflineOutboxSnapshot;
+  const invalid = (): never => { throw new Error('offline_snapshot_invalid'); };
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  const hasOnlyKeys = (value: Record<string, unknown>, required: string[], optional: string[] = []): boolean => {
+    const keys = Object.keys(value);
+    return required.every(key => Object.prototype.hasOwnProperty.call(value, key)) &&
+      keys.every(key => required.includes(key) || optional.includes(key));
+  };
+  const nonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+  const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!isRecord(copied) || !hasOnlyKeys(copied, ['schemaVersion', 'entries', 'quarantinedLegacy']) ||
+      copied.schemaVersion !== 1 || !Array.isArray(copied.entries) || !Array.isArray(copied.quarantinedLegacy)) invalid();
+
+  for (const value of copied.entries) {
+    if (!isRecord(value) || !hasOnlyKeys(value,
+      ['id', 'ownerUserId', 'transactionId', 'operation', 'endpoint', 'method', 'payload', 'payloadHash', 'idempotencyKeyHash', 'status', 'createdAt'],
+      ['financialIntent', 'serverReceiptId'])) invalid();
+    if (!nonEmptyString(value.id) || !nonEmptyString(value.ownerUserId) || !nonEmptyString(value.transactionId) ||
+        !['descendant_create', 'descendant_evolve', 'recoin_transfer'].includes(String(value.operation)) ||
+        !nonEmptyString(value.endpoint) || !['POST', 'PATCH'].includes(String(value.method)) ||
+        !isRecord(value.payload) || !hash(value.payloadHash) || !hash(value.idempotencyKeyHash) ||
+        !['queued_local', 'awaiting_server', 'conflict_review', 'rejected', 'confirmed'].includes(String(value.status)) ||
+        !nonEmptyString(value.createdAt)) invalid();
+    if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId') && !nonEmptyString(value.serverReceiptId)) invalid();
+    if (Object.prototype.hasOwnProperty.call(value, 'financialIntent')) {
+      const intent = value.financialIntent;
+      if (!isRecord(intent) || !hasOnlyKeys(intent,
+        ['unit', 'amount', 'destinationWalletId', 'state', 'confirmedBalanceDelta']) ||
+        intent.unit !== 'RECOIN' || !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
+        !nonEmptyString(intent.destinationWalletId) || !['draft_only', 'settled'].includes(String(intent.state)) ||
+        intent.confirmedBalanceDelta !== 0) invalid();
+    }
+    if (value.operation === 'recoin_transfer' && !Object.prototype.hasOwnProperty.call(value, 'financialIntent')) invalid();
+  }
+
+  for (const value of copied.quarantinedLegacy) {
+    if (!isRecord(value) || !hasOnlyKeys(value,
+      ['id', 'sourceId', 'identityHash', 'reason', 'raw', 'quarantinedAt'], ['sourceRowId'])) invalid();
+    if (!nonEmptyString(value.id) || !(value.sourceId === null || nonEmptyString(value.sourceId)) ||
+        (Object.prototype.hasOwnProperty.call(value, 'sourceRowId') && !nonEmptyString(value.sourceRowId)) ||
+        !hash(value.identityHash) || value.reason !== 'legacy_origin_unverifiable' ||
+        !nonEmptyString(value.quarantinedAt)) invalid();
+  }
+  return copied as unknown as OfflineOutboxSnapshot;
 }
 function cloneSnapshot(snapshot: OfflineOutboxSnapshot): OfflineOutboxSnapshot {
   return JSON.parse(JSON.stringify(snapshot)) as OfflineOutboxSnapshot;
@@ -202,7 +239,7 @@ export function quarantineLegacyOfflineEntries(
     throw new Error('legacy_duplicate_identity_ambiguous: provide stable source-row IDs');
   }
 
-  const next = cloneValidatedQuarantineSnapshot(snapshot);
+  const next = cloneValidatedOfflineOutboxSnapshot(snapshot);
   for (const row of prepared) {
     const id = `legacy:${row.identityHash}`;
     const sameRawExisting = next.quarantinedLegacy.find(item =>
@@ -237,6 +274,7 @@ export function quarantineLegacyOfflineEntries(
 }
 
 export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, authenticatedActorId: string, request: OfflineOutboxRequest, now = new Date().toISOString()): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
+  const safeSnapshot = cloneValidatedOfflineOutboxSnapshot(snapshot);
   if (
     typeof authenticatedActorId !== 'string' || !authenticatedActorId.trim() ||
     typeof request?.transactionId !== 'string' || !request.transactionId.trim() ||
@@ -248,10 +286,10 @@ export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, au
   try { payloadHash = payloadHashFor(authenticatedActorId, request); }
   catch { return { ok: false, code: 'invalid_request', message: 'Offline operation payload is not canonical JSON.' }; }
   const idempotencyKeyHash = idempotencyHashFor(authenticatedActorId, request.transactionId);
-  const existing = snapshot.entries.find(entry => entry.ownerUserId === authenticatedActorId && entry.idempotencyKeyHash === idempotencyKeyHash);
+  const existing = safeSnapshot.entries.find(entry => entry.ownerUserId === authenticatedActorId && entry.idempotencyKeyHash === idempotencyKeyHash);
   if (existing) {
     if (existing.payloadHash !== payloadHash) return { ok: false, code: 'idempotency_conflict', message: 'This actor-scoped transaction ID was reused with a different payload.' };
-    return { ok: true, entry: cloneEntry(existing), replay: true, snapshot: cloneSnapshot(snapshot) };
+    return { ok: true, entry: cloneEntry(existing), replay: true, snapshot: safeSnapshot };
   }
   const financialIntent = request.operation === 'recoin_transfer'
     ? { unit: 'RECOIN' as const, amount: Number(request.payload.amount), destinationWalletId: String(request.payload.to_wallet_id || ''), state: 'draft_only' as const, confirmedBalanceDelta: 0 as const }
@@ -265,16 +303,18 @@ export function enqueueForAuthenticatedActor(snapshot: OfflineOutboxSnapshot, au
     payload: JSON.parse(JSON.stringify(request.payload)) as Record<string, unknown>, payloadHash, idempotencyKeyHash,
     status: 'queued_local', createdAt: now, ...(financialIntent ? { financialIntent } : {}),
   };
-  const next = cloneSnapshot(snapshot); next.entries.push(entry);
+  const next = safeSnapshot; next.entries.push(entry);
   return { ok: true, entry: cloneEntry(entry), replay: false, snapshot: next };
 }
 
 export function listOfflineOutboxForActor(snapshot: OfflineOutboxSnapshot, authenticatedActorId: string): OfflineOutboxEntry[] {
-  return snapshot.entries.filter(entry => entry.ownerUserId === authenticatedActorId).map(cloneEntry);
+  const safeSnapshot = cloneValidatedOfflineOutboxSnapshot(snapshot);
+  return safeSnapshot.entries.filter(entry => entry.ownerUserId === authenticatedActorId).map(cloneEntry);
 }
 
 export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
-  const entry = snapshot.entries.find(item => item.id === entryId);
+  const safeSnapshot = cloneValidatedOfflineOutboxSnapshot(snapshot);
+  const entry = safeSnapshot.entries.find(item => item.id === entryId);
   if (!entry) return { ok: false, code: 'invalid_request', message: 'Offline queue entry was not found for this account.' };
   if (entry.ownerUserId !== authenticatedActorId) return { ok: false, code: 'actor_mismatch', message: 'Offline queue entry belongs to another account and cannot be replayed.' };
   let actualHash: string;
@@ -282,17 +322,18 @@ export function prepareOfflineReplay(snapshot: OfflineOutboxSnapshot, entryId: s
   catch { return { ok: false, code: 'payload_tampered', message: 'Offline queue payload failed canonical validation.' }; }
   if (actualHash !== entry.payloadHash) return { ok: false, code: 'payload_tampered', message: 'Offline queue payload hash does not match its stored receipt.' };
   if (entry.status === 'confirmed' || entry.status === 'rejected' || entry.status === 'conflict_review') return { ok: false, code: 'invalid_request', message: `Offline queue entry is not replayable in status ${entry.status}.` };
-  const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!; nextEntry.status = 'awaiting_server';
+  const next = safeSnapshot; const nextEntry = next.entries.find(item => item.id === entryId)!; nextEntry.status = 'awaiting_server';
   return { ok: true, entry: cloneEntry(nextEntry), replay: false, snapshot: next };
 }
 
 export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot, entryId: string, authenticatedActorId: string, receipt: DurableOfflineServerReceipt): OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot } {
-  const entry = snapshot.entries.find(item => item.id === entryId);
+  const safeSnapshot = cloneValidatedOfflineOutboxSnapshot(snapshot);
+  const entry = safeSnapshot.entries.find(item => item.id === entryId);
   if (!entry || entry.ownerUserId !== authenticatedActorId) return { ok: false, code: 'actor_mismatch', message: 'No matching account-owned queue entry exists for this receipt.' };
   if (receipt?.durable !== true || receipt.status !== 'committed' || receipt.ownerUserId !== authenticatedActorId || receipt.transactionId !== entry.transactionId || receipt.payloadHash !== entry.payloadHash || typeof receipt.receiptId !== 'string' || !receipt.receiptId.trim()) {
     return { ok: false, code: 'receipt_invalid', message: 'Server receipt is not durable or does not match the account, transaction and payload.' };
   }
-  const next = cloneSnapshot(snapshot); const nextEntry = next.entries.find(item => item.id === entryId)!;
+  const next = safeSnapshot; const nextEntry = next.entries.find(item => item.id === entryId)!;
   nextEntry.status = 'confirmed'; nextEntry.serverReceiptId = receipt.receiptId;
   if (nextEntry.financialIntent) nextEntry.financialIntent = { ...nextEntry.financialIntent, state: 'settled', confirmedBalanceDelta: 0 };
   return { ok: true, entry: { ...nextEntry }, replay: false, snapshot: next };
