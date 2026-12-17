@@ -28,6 +28,59 @@ const MAX_PREOP_BACKUPS = 80;
 export const MAX_BACKUP_COMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
 
+/**
+ * Open and read a local backup archive without following a final-component
+ * symlink. The opened descriptor is the only source of bytes; fstat before
+ * and after the bounded read detects replacement-in-place or concurrent
+ * modification while the archive is being consumed.
+ */
+function readRegularFileNoFollow(filePath: string): Buffer {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    throw new Error('Safe no-follow archive opening is unavailable on this platform.');
+  }
+
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile()) {
+      throw new Error('Backup archive is not a regular file.');
+    }
+    if (before.size < 0 || before.size > MAX_BACKUP_COMPRESSED_BYTES) {
+      throw new Error(`Archive exceeds compressed-size limit (${before.size} bytes).`);
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_BACKUP_COMPRESSED_BYTES) {
+        throw new Error(`Archive exceeds compressed-size limit (${totalBytes} bytes).`);
+      }
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+
+    const contents = Buffer.concat(chunks, totalBytes);
+    const after = fs.fstatSync(fd);
+    if (
+      !after.isFile() ||
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs ||
+      before.ctimeMs !== after.ctimeMs ||
+      contents.length !== after.size
+    ) {
+      throw new Error('Backup archive changed while being read.');
+    }
+    return contents;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function sha256Hex(input: Buffer | string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
@@ -567,26 +620,34 @@ export function verifyBackupRestorability(
   if (manifest) {
     const safeArchiveName = path.basename(manifest.archive_filename);
     const archivePath = path.join(backupDir, safeArchiveName);
-    if (safeArchiveName !== manifest.archive_filename || !fs.existsSync(archivePath)) {
-      const msg = `Archive file ${manifest.archive_filename} not found.`;
+    if (safeArchiveName !== manifest.archive_filename) {
+      const msg = `Archive file ${manifest.archive_filename} is not a canonical backup filename.`;
       errors.push(msg);
       checks.push({ name: 'archive_exists', passed: false, detail: msg });
     } else {
-      archiveExists = true;
-      checks.push({
-        name: 'archive_exists',
-        passed: true,
-        detail: `Archive ${safeArchiveName} present on disk.`,
-      });
-
-      const archiveStat = fs.statSync(archivePath);
-      if (archiveStat.size > MAX_BACKUP_COMPRESSED_BYTES) {
-        const msg = `Archive exceeds compressed-size limit (${archiveStat.size} bytes).`;
+      try {
+        gzBuf = readRegularFileNoFollow(archivePath);
+        archiveExists = true;
+        checks.push({
+          name: 'archive_exists',
+          passed: true,
+          detail: `Archive ${safeArchiveName} opened as a stable regular file.`,
+        });
+        checks.push({
+          name: 'archive_size_limit',
+          passed: true,
+          detail: `Archive size ${gzBuf.length} bytes is within the compressed-size limit.`,
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        const msg = `Unable to safely open backup archive: ${detail}`;
         errors.push(msg);
-        checks.push({ name: 'archive_size_limit', passed: false, detail: msg });
-      } else {
-        gzBuf = fs.readFileSync(archivePath);
+        checks.push({ name: 'archive_exists', passed: false, detail: msg });
+        if (detail.includes('compressed-size limit')) {
+          checks.push({ name: 'archive_size_limit', passed: false, detail });
+        }
       }
+
       const actualArchiveSha = gzBuf ? sha256Hex(gzBuf) : '';
       if (gzBuf && actualArchiveSha === manifest.archive_sha256) {
         archiveChecksumOk = true;
@@ -595,10 +656,12 @@ export function verifyBackupRestorability(
           passed: true,
           detail: `Archive SHA-256 verified (${actualArchiveSha.slice(0, 12)}...).`,
         });
-      } else {
+      } else if (gzBuf) {
         const msg = `Archive SHA-256 mismatch: expected ${manifest.archive_sha256}, got ${actualArchiveSha}.`;
         errors.push(msg);
         checks.push({ name: 'archive_sha256', passed: false, detail: msg });
+      } else {
+        checks.push({ name: 'archive_sha256', passed: false, detail: 'Archive bytes were not safely opened.' });
       }
     }
   }
@@ -793,7 +856,19 @@ export function readVerifiedBackupState<T>(
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  const rawBuf = zlib.gunzipSync(fs.readFileSync(path.join(backupDir, manifest.archive_filename)));
+  if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
+  let archiveBytes: Buffer;
+  try {
+    archiveBytes = readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+  } catch {
+    return null;
+  }
+  // Verification and consumption are separate opens. Re-check the digest on
+  // the bytes from the consumption descriptor so a pathname swap between
+  // those operations cannot substitute an unverified payload.
+  if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
+  const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+  if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
   const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
   if (!validateState(parsed)) return null;
   return { state: parsed, report };
