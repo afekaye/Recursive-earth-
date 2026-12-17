@@ -9,7 +9,7 @@ export type OfflineOutboxEntry = {
   financialIntent?: { unit: 'RECOIN'; amount: number; destinationWalletId: string; state: 'draft_only' | 'settled'; confirmedBalanceDelta: 0 };
   serverReceiptId?: string;
 };
-export type QuarantinedLegacyEntry = { id: string; reason: 'legacy_origin_unverifiable'; raw: unknown; quarantinedAt: string };
+export type QuarantinedLegacyEntry = { id: string; sourceId: string | null; sourceRowId?: string; identityHash: string; reason: 'legacy_origin_unverifiable'; raw: unknown; quarantinedAt: string };
 export type OfflineOutboxSnapshot = { schemaVersion: 1; entries: OfflineOutboxEntry[]; quarantinedLegacy: QuarantinedLegacyEntry[] };
 export type OfflineOutboxRequest = { transactionId: string; operation: OfflineOutboxEntry['operation']; endpoint: string; method: OfflineOutboxEntry['method']; payload: Record<string, unknown> };
 export type OfflineQueueResult =
@@ -62,42 +62,86 @@ export function createOfflineOutboxSnapshot(): OfflineOutboxSnapshot {
   return { schemaVersion: 1, entries: [], quarantinedLegacy: [] };
 }
 
-/** Legacy browser-global queue rows have no verifiable origin grant. Preserve every row in quarantine. */
-export function quarantineLegacyOfflineEntries(snapshot: OfflineOutboxSnapshot, legacyRows: unknown[], now = new Date().toISOString()): OfflineOutboxSnapshot {
-  const next = cloneSnapshot(snapshot);
-  const occurrenceByBaseId = new Map<string, number>();
-  for (let index = 0; index < legacyRows.length; index++) {
-    const raw = legacyRows[index];
-    const candidate = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-    const baseId = typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id : `legacy-unidentified-${index}`;
-    const occurrence = (occurrenceByBaseId.get(baseId) || 0) + 1;
-    occurrenceByBaseId.set(baseId, occurrence);
-    const preferredId = occurrence === 1 ? baseId : `${baseId}#duplicate-${occurrence}`;
-    const rawCopy = JSON.parse(JSON.stringify(raw ?? null));
-    const rawFingerprint = JSON.stringify(rawCopy);
+/**
+ * Legacy rows have no trustworthy account grant. A caller may provide stable source-row
+ * identities when available. Without them, identity is derived from source ID + canonical
+ * row content; an exact duplicate/replay is rejected as ambiguous rather than guessed.
+ */
+export function quarantineLegacyOfflineEntries(
+  snapshot: OfflineOutboxSnapshot,
+  legacyRows: unknown[],
+  now = new Date().toISOString(),
+  stableRowIds?: string[],
+): OfflineOutboxSnapshot {
+  if (!Array.isArray(legacyRows)) throw new Error('legacy_rows_invalid');
+  if (stableRowIds !== undefined && (
+    !Array.isArray(stableRowIds) ||
+    stableRowIds.length !== legacyRows.length ||
+    stableRowIds.some(id => typeof id !== 'string' || !id.trim()) ||
+    new Set(stableRowIds).size !== stableRowIds.length
+  )) throw new Error('legacy_row_identity_invalid');
 
-    let id = preferredId;
-    const existingPreferred = next.quarantinedLegacy.find(item => item.id === preferredId);
-    if (existingPreferred) {
-      if (JSON.stringify(existingPreferred.raw) === rawFingerprint) continue;
-      let collision = 2;
-      while (true) {
-        const candidateId = `${preferredId}#collision-${collision++}`;
-        const existingCollision = next.quarantinedLegacy.find(item => item.id === candidateId);
-        if (!existingCollision) {
-          id = candidateId;
-          break;
-        }
-        if (JSON.stringify(existingCollision.raw) === rawFingerprint) {
-          id = candidateId;
-          break;
+  const prepared = legacyRows.map((raw, index) => {
+    let rawFingerprint: string;
+    let rawCopy: unknown;
+    try {
+      rawFingerprint = sha256(canonicalJson(raw));
+      const serialized = JSON.stringify(raw);
+      if (typeof serialized !== 'string') throw new Error('not_json_serializable');
+      rawCopy = JSON.parse(serialized) as unknown;
+      if (sha256(canonicalJson(rawCopy)) !== rawFingerprint) throw new Error('lossy_json_round_trip');
+    } catch {
+      throw new Error(`legacy_raw_unsupported_at_index_${index}`);
+    }
+    const candidate = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? raw as Record<string, unknown>
+      : {};
+    const sourceId = typeof candidate.id === 'string' && candidate.id.trim()
+      ? candidate.id
+      : null;
+    const stableId = stableRowIds?.[index];
+    const identityMaterial = stableId !== undefined
+      ? `stable-row-id:${stableId}`
+      : `content-row:v1:${sourceId ?? 'unidentified'}:${rawFingerprint}`;
+    return { rawCopy, rawFingerprint, sourceId, stableId, identityHash: sha256(identityMaterial) };
+  });
+
+  const identityCounts = new Map<string, number>();
+  for (const row of prepared) identityCounts.set(row.identityHash, (identityCounts.get(row.identityHash) ?? 0) + 1);
+  if (!stableRowIds && [...identityCounts.values()].some(count => count > 1)) {
+    throw new Error('legacy_duplicate_identity_ambiguous: provide stable source-row IDs');
+  }
+
+  const next = cloneSnapshot(snapshot);
+  for (const row of prepared) {
+    const id = `legacy:${row.identityHash}`;
+    const sameRawExisting = next.quarantinedLegacy.find(item =>
+      item.sourceId === row.sourceId && sha256(canonicalJson(item.raw)) === row.rawFingerprint
+    );
+    if (sameRawExisting) {
+      if (!row.stableId || sameRawExisting.sourceRowId !== row.stableId) {
+        if (!row.stableId || sameRawExisting.sourceRowId === undefined) {
+          throw new Error('legacy_replay_ambiguous: stable source-row ID required to prove replay');
         }
       }
-      const existingExact = next.quarantinedLegacy.find(item => item.id === id);
-      if (existingExact && JSON.stringify(existingExact.raw) === rawFingerprint) continue;
     }
-
-    next.quarantinedLegacy.push({ id, reason: 'legacy_origin_unverifiable', raw: rawCopy, quarantinedAt: now });
+    const existing = next.quarantinedLegacy.find(item => item.id === id);
+    if (existing) {
+      const existingFingerprint = sha256(canonicalJson(existing.raw));
+      if (existing.identityHash !== row.identityHash || existingFingerprint !== row.rawFingerprint || existing.sourceId !== row.sourceId || existing.sourceRowId !== row.stableId) {
+        throw new Error('legacy_quarantine_identity_collision');
+      }
+      continue;
+    }
+    next.quarantinedLegacy.push({
+      id,
+      sourceId: row.sourceId,
+      ...(row.stableId ? { sourceRowId: row.stableId } : {}),
+      identityHash: row.identityHash,
+      reason: 'legacy_origin_unverifiable',
+      raw: row.rawCopy,
+      quarantinedAt: now,
+    });
   }
   return next;
 }
