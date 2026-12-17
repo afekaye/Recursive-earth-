@@ -29,6 +29,7 @@ directory = {
   assertEntryIdentity: (_name: string, _pinnedFile: NativeReceiptFileCapability) => undefined,
   createExclusive: (_name: string, _mode?: number) => file,
   publish: (_staged: string, _destination: string, _noReplace: boolean) => undefined,
+  publishFileBetween: (_source: string, _pinned: NativeReceiptFileCapability, _target: NativeReceiptDirectoryCapability, _name: string, _noReplace?: boolean) => undefined,
   unlink: (_name: string) => undefined,
   rmdir: (_name: string) => undefined,
   list: () => [],
