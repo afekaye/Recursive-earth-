@@ -14,6 +14,7 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
   const files = new Map<string, Buffer>();
   let stagedName = '';
   let open = false;
+  let pinnedOpen = false;
   let pinnedFile: NativeReceiptFileCapability | null = null;
   const file: NativeReceiptFileCapability = {
     assertIdentity: () => events.push('file.assertIdentity'),
@@ -53,8 +54,9 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
         ...file,
         read: () => data,
         assertUnchanged: () => events.push('pinned.assertUnchanged'),
-        close: () => events.push('pinned.close'),
+        close: () => { events.push('pinned.close'); pinnedOpen = false; },
       };
+      pinnedOpen = true;
       return pinnedFile;
     },
     openLock: () => file,
@@ -73,7 +75,8 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
     publish: () => { throw new Error('mutable-name publish must not be used'); },
     publishFileBetween: (source: string, pinned: NativeReceiptFileCapability, _target: NativeReceiptDirectoryCapability, target: string) => {
       events.push('directory.publishFileBetween');
-      assert.equal(open, true, 'staged descriptor must remain open during publication');
+      assert.equal(open, false, 'write descriptor is closed before pinning completed bytes');
+      assert.equal(pinnedOpen, true, 'read-pinned descriptor must remain open during publication');
       assert.equal(source, stagedName);
       assert.equal(target, 'state.json');
       assert.equal(pinned, pinnedFile);
@@ -132,7 +135,7 @@ test('native store publication preserves stage evidence when directory sync fail
   assert.throws(() => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.from('payload'), f.readBack), /injected directory sync failure/);
   assert.equal(f.files.has('state.json'), true, 'rename may have happened before the durability error');
   assert.equal(f.events.includes('directory.unlink'), false);
-  assert.equal(f.events[f.events.length - 1], 'file.close');
+  assert.equal(f.events[f.events.length - 1], 'pinned.close');
 });
 
 test('native store publication rejects a mismatched read-back digest', () => {
