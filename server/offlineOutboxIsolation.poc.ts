@@ -161,12 +161,13 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         !isRecord(value.payload) || !hash(value.payloadHash) || !hash(value.idempotencyKeyHash) ||
         !['queued_local', 'awaiting_server', 'conflict_review', 'rejected', 'confirmed'].includes(String(value.status)) ||
         !nonEmptyString(value.createdAt)) invalid();
+    const payload = value.payload as Record<string, unknown>;
     const request = {
       transactionId: value.transactionId as string,
       operation: value.operation as OfflineOutboxEntry['operation'],
       endpoint: value.endpoint as string,
       method: value.method as OfflineOutboxEntry['method'],
-      payload: value.payload,
+      payload,
     };
     if (!isAllowedOfflineOperation(request) ||
         value.payloadHash !== payloadHashFor(value.ownerUserId as string, request) ||
@@ -178,8 +179,8 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
       if (!isRecord(intentValue) || !hasOnlyKeys(intentValue,
         ['unit', 'amount', 'destinationWalletId', 'state', 'confirmedBalanceDelta'])) invalid();
       const intent = intentValue as Record<string, unknown>;
-      const expectedAmount = Number(value.payload.amount);
-      const expectedDestination = String(value.payload.to_wallet_id || '');
+      const expectedAmount = Number(payload.amount);
+      const expectedDestination = String(payload.to_wallet_id || '');
       if (value.operation !== 'recoin_transfer' || intent.unit !== 'RECOIN' ||
           !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
           intent.amount !== expectedAmount || !nonEmptyString(intent.destinationWalletId) ||
