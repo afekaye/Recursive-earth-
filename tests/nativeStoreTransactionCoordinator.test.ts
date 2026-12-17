@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
@@ -196,7 +197,7 @@ test('malformed historical displaced archive orphan fails closed without writing
   fs.mkdirSync(displacedPath, { mode: 0o700 });
   const archiveName = 'dcp_legacy_123.json.gz';
   const archivePath = path.join(displacedPath, archiveName);
-  const invalidBytes = require('node:zlib').gzipSync(Buffer.from(JSON.stringify({
+  const invalidBytes = zlib.gzipSync(Buffer.from(JSON.stringify({
     id: 'different-id',
     checkpoint_id: 'checkpoint-1',
   })));
