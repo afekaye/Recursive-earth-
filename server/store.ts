@@ -2024,6 +2024,7 @@ export class RecursiveEarthStore {
         trigger,
         actorEmail,
         backupDir: this.localBackupDir,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
         reason: `Automatic pre-operation safety backup before ${actionDescription}.`,
         preOperationAction: actionDescription,
       });
@@ -2562,6 +2563,7 @@ export class RecursiveEarthStore {
               trigger: 'pre_startup_migration',
               actorEmail: parsed.owner_email || resolveValidOwnerEmail(),
               backupDir: this.localBackupDir,
+              nativeDirectory: this.nativeBackupDirectory ?? undefined,
               reason: 'Automatic pre-operation safety backup before startup schema backfill.',
               preOperationAction: 'loadFromDisk:startup_backfill',
             });
@@ -2617,14 +2619,8 @@ export class RecursiveEarthStore {
       }
 
       // Primary state file exists but is unreadable, truncated, or structurally corrupt.
-      // Until descriptor-pinned quarantine and backup recovery are integrated, production
-      // must stop here rather than falling back to pathname-based recovery.
-      if (this.nativeStoreDirectory) {
-        this.persistenceBlockedOnCorruption = true;
-        this.lastPersistError =
-          'Descriptor-pinned startup recovery is unavailable; refusing pathname-based quarantine or backup recovery.';
-        throw new Error(this.lastPersistError);
-      }
+      // Native mode quarantines the exact pinned inode and recovers only through
+      // retained store/backup directory descriptors; no pathname fallback is permitted.
       // Non-native development mode retains the legacy quarantine/recovery path.
       // NEVER blindly overwrite disk with createInitialState().
       let quarantined: ReturnType<typeof quarantineCorruptFile> = null;
@@ -2632,7 +2628,10 @@ export class RecursiveEarthStore {
         quarantined = quarantineCorruptFile(
           this.dataFile,
           this.quarantineDir,
-          parseFailureReason || 'Primary state file corruption detected during startup.'
+          parseFailureReason || 'Primary state file corruption detected during startup.',
+          this.nativeStoreDirectory && this.nativeQuarantineDirectory
+            ? { sourceDirectory: this.nativeStoreDirectory, quarantineDirectory: this.nativeQuarantineDirectory }
+            : undefined,
         );
       } catch (qErr) {
         this.lastPersistError = `Corruption quarantine failed: ${qErr instanceof Error ? qErr.message : 'unknown error'}`;
@@ -2642,6 +2641,8 @@ export class RecursiveEarthStore {
         lastGoodFile: this.lastGoodFile,
         backupDir: this.localBackupDir,
         validateState: isValidLoadedState,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
+        nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
       });
 
       if (recovered) {
@@ -2709,6 +2710,8 @@ export class RecursiveEarthStore {
       lastGoodFile: this.lastGoodFile,
       backupDir: this.localBackupDir,
       validateState: isValidLoadedState,
+      nativeDirectory: this.nativeBackupDirectory ?? undefined,
+      nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
     });
     if (recoveredMissing) {
       const recState = recoveredMissing.recoveredState;
@@ -9918,7 +9921,7 @@ export class RecursiveEarthStore {
       persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
       last_recovery_event: this.lastRecoveryEvent,
       backups: listBackupManifests(this.localBackupDir),
-      quarantined_files: listQuarantinedFiles(this.quarantineDir),
+      quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
       last_encrypted_export_at: this.lastEncryptedExportAt,
       last_encrypted_restore_at: this.lastEncryptedRestoreAt,
       active_staged_imports_count: this.stagedEncryptedImports.size,
