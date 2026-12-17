@@ -117,3 +117,16 @@ Source identities inspected:
 - PR-head environment example blob: `89fa345c153a0069450df26d49ba433364857e0f`.
 
 Next environment evidence must come from the actual intended runtime or its Owner/operator: OS/version/architecture, filesystem/mount/options, local vs network/virtualized storage, Node/Bun versions, service identity/ACLs, configured data and backup roots, and backup/restore location. Do not request or expose secret values. Until this is supplied and independently checked, all deployment platforms remain NOT QUALIFIED.
+
+## 9. Netlify account state recheck (read-only, 2026-12-17)
+
+The connected Netlify account was queried for the named existing project `recursive-earth-app`:
+
+- Project record exists (site ID `539b7356-3083-46fc-aae7-3b4dfac42310`).
+- Project listing reports a current-deploy state but does not provide a deploy object or commit identity.
+- The read-only deployment listing returned **no deploys found** and no active deploys.
+- Therefore there is no verifiable published deployment or deploy commit from this account response. The project record alone does not establish a running Express server or persistent storage.
+- No build settings, runtime, filesystem, volume, service identity, backup path, or storage mount were changed or inferred.
+- This supports retaining the status: deployment target NOT ESTABLISHED; Linux/Windows/macOS and all storage configurations remain NOT QUALIFIED.
+
+This was a read-only account inspection only. No deploy was triggered, no site setting or environment variable was changed, and no secrets were requested or read.
