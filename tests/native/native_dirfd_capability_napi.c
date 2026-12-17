@@ -42,7 +42,7 @@ static int get_string(napi_env env, napi_value value, char **out) {
   if (!buffer) return ENOMEM;
   size_t copied = 0;
   status = napi_get_value_string_utf8(env, value, buffer, length + 1, &copied);
-  if (status != napi_ok || copied != length) { free(buffer); return EINVAL; }
+  if (status != napi_ok || copied != length || memchr(buffer, '\0', length) != NULL) { free(buffer); return EINVAL; }
   *out = buffer;
   return 0;
 }
@@ -264,7 +264,9 @@ static int read_entry_identity(napi_env env, napi_value value, re_entry_identity
       napi_get_named_property(env, value, "mtimeMs", &field) != napi_ok || napi_get_value_double(env, field, &mtime_ms) != napi_ok ||
       napi_get_named_property(env, value, "ctimeMs", &field) != napi_ok || napi_get_value_double(env, field, &ctime_ms) != napi_ok ||
       !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_ms) || !isfinite(ctime_ms) ||
-      dev < 0 || ino < 0 || size < 0) return EINVAL;
+      dev < 0 || ino < 0 || size < 0 || floor(dev) != dev || floor(ino) != ino ||
+      floor(size) != size || dev > 9007199254740991.0 || ino > 9007199254740991.0 ||
+      size > 9007199254740991.0) return EINVAL;
   out->dev = (uint64_t)dev; out->ino = (uint64_t)ino; out->size = (int64_t)size;
   out->mode = mode; out->mtime_ms = mtime_ms; out->ctime_ms = ctime_ms;
   return 0;
