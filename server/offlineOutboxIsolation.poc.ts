@@ -161,15 +161,31 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         !isRecord(value.payload) || !hash(value.payloadHash) || !hash(value.idempotencyKeyHash) ||
         !['queued_local', 'awaiting_server', 'conflict_review', 'rejected', 'confirmed'].includes(String(value.status)) ||
         !nonEmptyString(value.createdAt)) invalid();
+    const payload = value.payload as Record<string, unknown>;
+    const request = {
+      transactionId: value.transactionId as string,
+      operation: value.operation as OfflineOutboxEntry['operation'],
+      endpoint: value.endpoint as string,
+      method: value.method as OfflineOutboxEntry['method'],
+      payload,
+    };
+    if (!isAllowedOfflineOperation(request) ||
+        value.payloadHash !== payloadHashFor(value.ownerUserId as string, request) ||
+        value.idempotencyKeyHash !== idempotencyHashFor(value.ownerUserId as string, value.transactionId as string) ||
+        value.id !== `outbox:${value.idempotencyKeyHash}`) invalid();
     if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId') && !nonEmptyString(value.serverReceiptId)) invalid();
     if (Object.prototype.hasOwnProperty.call(value, 'financialIntent')) {
       const intentValue = value.financialIntent;
       if (!isRecord(intentValue) || !hasOnlyKeys(intentValue,
         ['unit', 'amount', 'destinationWalletId', 'state', 'confirmedBalanceDelta'])) invalid();
       const intent = intentValue as Record<string, unknown>;
-      if (intent.unit !== 'RECOIN' || !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
-          !nonEmptyString(intent.destinationWalletId) || !['draft_only', 'settled'].includes(String(intent.state)) ||
-          intent.confirmedBalanceDelta !== 0) invalid();
+      const expectedAmount = Number(payload.amount);
+      const expectedDestination = String(payload.to_wallet_id || '');
+      if (value.operation !== 'recoin_transfer' || intent.unit !== 'RECOIN' ||
+          !Number.isSafeInteger(intent.amount) || Number(intent.amount) <= 0 ||
+          intent.amount !== expectedAmount || !nonEmptyString(intent.destinationWalletId) ||
+          intent.destinationWalletId !== expectedDestination ||
+          !['draft_only', 'settled'].includes(String(intent.state)) || intent.confirmedBalanceDelta !== 0) invalid();
     }
   }
 
@@ -181,6 +197,15 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
         (Object.prototype.hasOwnProperty.call(value, 'sourceRowId') && !nonEmptyString(value.sourceRowId)) ||
         !hash(value.identityHash) || value.reason !== 'legacy_origin_unverifiable' ||
         !nonEmptyString(value.quarantinedAt)) invalid();
+    let rawFingerprint: string;
+    try { rawFingerprint = sha256(canonicalLegacyRawJson(value.raw)); } catch { return invalid(); }
+    const rawRecord = isRecord(value.raw) ? value.raw : undefined;
+    const rawSourceId = rawRecord && nonEmptyString(rawRecord.id) ? rawRecord.id : null;
+    if (value.sourceId !== rawSourceId) invalid();
+    const identityMaterial = value.sourceRowId !== undefined
+      ? `stable-row-id:${value.sourceRowId}`
+      : `content-row:v1:${rawSourceId ?? 'unidentified'}:${rawFingerprint}`;
+    if (value.identityHash !== sha256(identityMaterial) || value.id !== `legacy:${value.identityHash}`) invalid();
   }
   return copied as unknown as OfflineOutboxSnapshot;
 }
