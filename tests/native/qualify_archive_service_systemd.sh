@@ -343,4 +343,4 @@ echo "PASS: real systemd dedicated service UID, socket activation, 0660 group AC
 
 # The systemd qualification container is launched --privileged. Run the real
 # bind-mount plus unmount/remount test as root and fail if capability is absent.
-sudo env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node tests/native/native_dirfd_capability_node_test.cjs
+sudo env NATIVE_DIRFD_ADDON="$install_dir/native/native_dirfd_capability.node" node tests/native/native_dirfd_capability_node_test.cjs
