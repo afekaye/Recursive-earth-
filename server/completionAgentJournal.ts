@@ -547,6 +547,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         // identity comparison whenever it adds execution scope or policy fields.
         if (!prior || prior.payload_digest !== task.payload_digest ||
             prior.task_type !== task.task_type ||
+            prior.max_attempts !== task.max_attempts ||
             prior.owner_approval_required !== task.owner_approval_required ||
             prior.owner_approval_reference !== task.owner_approval_reference) {
           throw new CompletionJournalError(
