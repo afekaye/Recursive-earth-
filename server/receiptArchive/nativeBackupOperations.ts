@@ -68,7 +68,10 @@ export function publishNativeBackupFile(
       try { file.close(); } catch { /* preserve primary failure */ }
     }
     if (!published) {
-      try { directory.unlink(stagedName); } catch { /* staging cleanup is best effort */ }
+      // The directory API only offers mutable-name unlink. A same-UID actor
+      // could replace stagedName between any identity check and unlink, causing
+      // cleanup to delete an unrelated occupant. Preserve the artifact for
+      // bounded restart reconciliation until identity-bound cleanup exists.
       throw error;
     }
     throw new NativeBackupCommitUncertainError(
