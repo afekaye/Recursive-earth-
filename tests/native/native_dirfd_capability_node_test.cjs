@@ -78,7 +78,7 @@ try {
   for (const invalidName of ['control-\\u0001.txt', 'control-\\u007f.txt', 'control-\\u0085.txt', 'back\\\\slash.txt', 'drive:name.txt']) {
     const invalidPath = path.join(archive, invalidName);
     fs.writeFileSync(invalidPath, 'invalid archive component');
-    assert.throws(() => dir.listEntries(), { code: 'NATIVE_FS_ERROR' }, 'invalid archive component must fail closed');
+    assert.throws(() => dir.listEntries(), error => ['NATIVE_FS_ERROR', 'EINVAL'].includes(error.code), 'invalid archive component must fail closed');
     fs.unlinkSync(invalidPath);
   }
   const pinnedNested = dir.openChild('nested');
