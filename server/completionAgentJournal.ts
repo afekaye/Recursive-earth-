@@ -64,25 +64,95 @@ export class CompletionJournalError extends Error {
   }
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    const encoded = JSON.stringify(value);
-    if (encoded === undefined) throw new Error('Journal value cannot be canonically serialized');
-    return encoded;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('Journal contains a non-finite number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return '{' + keys.map((key) => JSON.stringify(key) + ':' + canonical(record[key])).join(',') + '}';
-  }
-  throw new Error('Journal contains an unsupported value');
-}
+// Canonical JSON v1: UTF-8 JSON strings, finite ECMAScript numbers (JSON
+// number rendering; -0 normalizes to 0), arrays in index order, and object keys
+// sorted by JavaScript UTF-16 code-unit order. Unicode is preserved verbatim;
+// identifiers are not silently normalized. Only plain data objects are accepted.
+const MAX_CANONICAL_DEPTH = 64;
+const MAX_CANONICAL_NODES = 250_000;
 
+function canonical(value: unknown): string {
+  let nodes = 0;
+  let bytes = 0;
+  const seen = new WeakSet<object>();
+  const append = (parts: string[], part: string): void => {
+    bytes += Buffer.byteLength(part, 'utf8');
+    if (bytes > MAX_JOURNAL_BYTES) throw new Error('Canonical journal encoding exceeds the byte limit');
+    parts.push(part);
+  };
+  const encode = (item: unknown, depth: number): string => {
+    nodes += 1;
+    if (nodes > MAX_CANONICAL_NODES || depth > MAX_CANONICAL_DEPTH) {
+      throw new Error('Canonical journal structure exceeds depth or node limits');
+    }
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') {
+      const encoded = JSON.stringify(item);
+      if (encoded === undefined) throw new Error('Journal value cannot be canonically serialized');
+      bytes += Buffer.byteLength(encoded, 'utf8');
+      if (bytes > MAX_JOURNAL_BYTES) throw new Error('Canonical journal encoding exceeds the byte limit');
+      return encoded;
+    }
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) throw new Error('Journal contains a non-finite number');
+      const encoded = JSON.stringify(item);
+      bytes += Buffer.byteLength(encoded, 'utf8');
+      if (bytes > MAX_JOURNAL_BYTES) throw new Error('Canonical journal encoding exceeds the byte limit');
+      return encoded;
+    }
+    if (typeof item !== 'object') throw new Error('Journal contains an unsupported value');
+    if (seen.has(item)) throw new Error('Journal contains a cycle');
+    seen.add(item);
+    try {
+      if (Array.isArray(item)) {
+        if (Object.getPrototypeOf(item) !== Array.prototype ||
+            Reflect.ownKeys(item).some((key) => typeof key === 'symbol') ||
+            Object.getOwnPropertyNames(item).length !== item.length + 1) {
+          throw new Error('Journal arrays must be dense plain arrays without extra properties');
+        }
+        const parts: string[] = [];
+        append(parts, '[');
+        for (let index = 0; index < item.length; index += 1) {
+          const descriptor = Object.getOwnPropertyDescriptor(item, String(index));
+          if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) {
+            throw new Error('Journal arrays cannot contain holes or accessors');
+          }
+          if (index > 0) append(parts, ',');
+          append(parts, encode(descriptor.value, depth + 1));
+        }
+        append(parts, ']');
+        return parts.join('');
+      }
+      const prototype = Object.getPrototypeOf(item);
+      if (prototype !== Object.prototype && prototype !== null) {
+        throw new Error('Journal objects must use a plain or null prototype');
+      }
+      const ownKeys = Reflect.ownKeys(item);
+      if (ownKeys.some((key) => typeof key === 'symbol')) {
+        throw new Error('Journal objects cannot contain symbol keys');
+      }
+      const keys = (ownKeys as string[]).sort();
+      const parts: string[] = [];
+      append(parts, '{');
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index];
+        const descriptor = Object.getOwnPropertyDescriptor(item, key);
+        if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) {
+          throw new Error('Journal objects cannot contain accessors or non-enumerable properties');
+        }
+        if (index > 0) append(parts, ',');
+        const encodedKey = JSON.stringify(key);
+        append(parts, encodedKey);
+        append(parts, ':');
+        append(parts, encode(descriptor.value, depth + 1));
+      }
+      append(parts, '}');
+      return parts.join('');
+    } finally {
+      seen.delete(item);
+    }
+  };
+  return encode(value, 0);
+}
 function digest(value: unknown): string {
   return crypto.createHash('sha256').update(canonical(value), 'utf8').digest('hex');
 }
@@ -383,7 +453,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private write(next: JournalEnvelope): void {
-    const serialized = JSON.stringify(next);
+    // Persist the exact canonical representation used for the snapshot digest.\n    const serialized = canonical(next);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_JOURNAL_BYTES) {
       throw new CompletionJournalError('Journal snapshot size limit exceeded', 'LIMIT');
     }
