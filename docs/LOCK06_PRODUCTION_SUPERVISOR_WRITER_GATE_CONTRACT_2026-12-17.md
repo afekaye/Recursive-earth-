@@ -336,3 +336,66 @@ Notable orchestration paths:
 - Several endpoints call `awardLoginCoin()` after authentication/claim operations (server.ts:540, 564, 619), which requires review for one-transaction auth/session/reward semantics.
 
 This first pass does not yet classify each of the 219 calls as read, write, or mixed; does not prove every indirect store call; and does not trace each mutation to its exact `persistToDisk()` callsite. That route/method/commit mapping remains a G0 deliverable. A route-level middleware gate alone would be insufficient because internal methods, constructor work and nested audit/backup paths can mutate state.
+
+
+### A.8 Classification of the direct store persistence callsites
+
+Exact source: `server/store.ts`, blob `ededb958088820f6deb29f840bba774e6b6aa446`, 10,243 lines.
+
+The 70 direct `persistToDisk()` call expressions resolve to 60 enclosing methods. Classification by the method's behavior at the callsite:
+
+**53 domain mutation methods (direct durable state writers):**
+
+- Identity, governance and core: `claimOwnerPassword`, `revokeSession`, `createLoveUser`, `updateUserGovernance`, `updatePolicies`, `createSector`, `updateSector`.
+- Descendants and technical records: `createDescendant`, `evolveDescendantVersion`, `addReverseEngineeringCase`, `addQuantumExperiment`, `addAfekayeSession`, `updateDescendantPolicy`.
+- Connectivity and desktop: `registerConnectionChannel`, `updateConnectionChannelStatus`, `updateDesktopPreferences`.
+- Sync, security and IP: `resolveHydrationConflict`, `updateAntiRePolicy`, `clearActorIsolation`, `recordSecurityIncident`, `grantIpException`, `revokeIpException`.
+- Ecosystem and checkpoints: `updateEcosystemConfig`, `runNegativeSandboxSimulation`, `createBalanceComparison`, `createEcosystemCheckpoint`, `restoreEcosystemCheckpoint`.
+- RECOIN and WILL: `updateRecoinPolicy`, `awardVerifiedRecoin`, `awardLoginCoin`, `addWillSession`.
+- Game, OS and social: `createGameModule`, `recordGamePlay`, `updateGameModuleGovernance`, `registerOsProfile`, `updateOsProfileStatus`, `createSocialCommunity`, `postSocialMessage`, `moderateSocialMessage`.
+- Launch, sponsorship and creation: `declareLaunchStatus`, `createSponsorshipRequest`, `updateSponsorshipStatus`, `updateCreationLifecycle`.
+- UCRE, negative challenge, value and Atomic Earth: `createUcreRecord`, `executeNegativeChallenge`, `submitLoveContribution`, `registerValueAsset`, `transferRecoin`, `createAtomicProject`, `advanceAtomicLifecycle`, `recordReinvestment`.
+- Owner credentials: `registerOwnerPasskeyMeta`, `removeOwnerPasskeyMeta`.
+
+**1 audit writer:** `recordAudit`. It appends the event, applies retention/archival, persists the full state, and only starts remote audit sync when local persistence reports success. `recordAuditDurably` is a wrapper that calls this writer and rolls back its in-memory audit entry on a reported persistence failure; it is a transitive writer even though it has no direct `persistToDisk()` call expression of its own.
+
+**6 mixed lifecycle / orchestration methods:**
+- `loadFromDisk`: startup migration, quarantine/recovery and initial-state persistence; also calls backup-manager filesystem mutations.
+- `invokeGovernedChannelProbe`: mostly policy evaluation, but writes durable denial diagnostics, rate/quota outcomes, usage counters and audit events.
+- `commitHydratedState`: replaces in-memory candidate state and seals, then persists or restores the prior state.
+- `getActiveActorIsolation`: read-like API that deactivates an expired isolation and persists it; on failure it restores the active isolation.
+- `reconcileOfflineMutations`: replays descendant mutations, writes processed transaction IDs/receipts/outbox and audit; nested methods and audit paths must be treated as one transaction boundary.
+- `confirmEncryptedBackupRestore`: staged restore, audit-retention archival, primary commit, independent verification, .last-good promotion and rollback.
+
+The direct callsite distribution is therefore **53 domain writers + 1 audit writer + 6 mixed lifecycle/orchestration methods = 60 enclosing methods**. The 70 call expressions include eight separate persistence branches inside `invokeGovernedChannelProbe` and four startup/recovery branches inside `loadFromDisk`.
+
+### A.9 Read-shaped methods and helpers that mutate in-memory state
+
+A second literal scan found 94 assignment-like expressions to `this.state` or its direct fields across 53 method/constructor contexts. This scan detects assignment operators and direct state replacement; it does not count every array/map mutator such as `push`, `splice`, `Map.set`, or mutations through object references.
+
+Important read-shaped methods with lazy state initialization/mutation:
+- `getAntiRePolicy` (line 5554) seeds the default anti-reverse-engineering policy in memory.
+- `getEcosystemConfigs` (line 6019) seeds default ecosystem configuration.
+- `getRecoinState` (lines 6780–6783) seeds RECOIN policy and ledger state; it calls `ensureWallet`, which can initialize wallet state.
+- `getSponsorshipSnapshot` (lines 7707–7710) seeds launch-governance and sponsorship state.
+- `getCurrentDescendantSyncRevision` (line 8244) initializes sync revision state.
+- `listUcreRecords` (line 8625) seeds UCRE records when absent.
+- `getAtomicEarthOverview` (lines 9249–9252) seeds Atomic Earth projects and digital twins.
+
+These methods are not pure reads. Some only mutate memory and rely on a later unrelated persistence operation to make the defaults durable. The future writer authority must either make initialization an explicit committed operation or keep it in a noncanonical read projection; it must not silently let a GET/read path mutate canonical state outside admission.
+
+Additional internal lifecycle helpers:
+- `restoreStateAfterFailedPersistence` replaces in-memory state after a failed persistence attempt; it is rollback logic and must run under the same coordinator/lock as the failed writer.
+- `ensureWallet` initializes RECOIN wallet state and is called from read-shaped and mutating paths.
+- The store constructor invokes `loadFromDisk` and staging cleanup before the HTTP listener starts.
+
+### A.10 Classification limitations and next G0 work
+
+This is a method/callsite classification, not yet a complete mutation graph. It does not prove that all mutations are captured by direct assignments or `persistToDisk()`. In particular:
+- indirect mutations through array/object references and collection methods need tracing;
+- nested calls can persist more than once or persist from a nominally read-shaped method;
+- `backupManager.ts` writes, quarantine, pruning, restore staging and audit archives remain a separate authority surface;
+- all 116 distinct methods called from `server.ts` still need read/write/mixed classification and mapping to these store methods;
+- non-HTTP internal callers, process multiplicity and the actual deployment supervisor remain unverified.
+
+No source/runtime implementation was changed during this inventory. The next step is to trace each of the 53 domain writers and 6 mixed methods through nested helpers, identify every state mutation and side-effecting collection operation, then map route and internal callers. LOCK-06 remains OPEN; complete mediation is not established.
