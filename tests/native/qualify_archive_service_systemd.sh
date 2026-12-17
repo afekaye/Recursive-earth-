@@ -324,7 +324,6 @@ lock_holder_state="$(sudo systemctl show -p ActiveState --value "$lock_holder_un
 # systemd records TimeoutStopSec escalation as Result=timeout / ActiveState=failed
 # even when KillMode=control-group has successfully removed every process.
 [[ "$lock_holder_state" == inactive || "$lock_holder_state" == failed ]]
-sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"
 control_group="$(sudo systemctl show -p ControlGroup --value "$lock_holder_unit")"
 if [[ -n "$control_group" ]]; then
   for _ in $(seq 1 100); do
@@ -333,6 +332,9 @@ if [[ -n "$control_group" ]]; then
   done
   [[ ! -e "/sys/fs/cgroup$control_group" ]]
 fi
+# Only after the old service cgroup is confirmed absent may a successor probe
+# acquire and validate the persistent lock inode/fencing ledger.
+sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"
 sudo systemctl reset-failed "$lock_holder_unit" >/dev/null 2>&1 || true
 echo "PASS: real systemd KillMode=control-group escalates against SIGTERM-ignoring lock grandchild; successor acquisition succeeds only after cgroup teardown."
 echo "PASS: real systemd dedicated service UID, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
