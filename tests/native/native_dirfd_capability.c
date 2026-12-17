@@ -135,14 +135,39 @@ static int trusted_mode(const struct stat *st, uid_t euid) {
   return 1;
 }
 
-static int dir_process_check(const re_dir *dir) {
+static int dir_process_check(re_dir *dir) {
   if (!dir) return EINVAL;
-  return dir->owner_pid == getpid() ? 0 : ECHILD;
+  if (dir->owner_pid == getpid()) return 0;
+
+  /*
+   * A fork child must never flock(LOCK_UN) the parent's shared open-file
+   * description. Drop only this child's inherited descriptor references,
+   * without touching inherited pthread state. The parent's references retain
+   * the lock; if the parent exits later, the child's copies cannot pin it.
+   */
+  if (dir->lock_fd >= 0) {
+    (void)close(dir->lock_fd);
+    dir->lock_fd = -1;
+  }
+  if (dir->fd >= 0) {
+    (void)close(dir->fd);
+    dir->fd = -1;
+  }
+  dir->state = CAP_CLOSED;
+  return ECHILD;
 }
 
-static int file_process_check(const re_file *file) {
+static int file_process_check(re_file *file) {
   if (!file) return EINVAL;
-  return file->owner_pid == getpid() ? 0 : ECHILD;
+  if (file->owner_pid == getpid()) return 0;
+
+  /* Drop only the fork child's duplicate; never mutate the parent's handle. */
+  if (file->fd >= 0) {
+    (void)close(file->fd);
+    file->fd = -1;
+  }
+  file->state = CAP_CLOSED;
+  return ECHILD;
 }
 
 static int dir_acquire(re_dir *dir, int *fd) {
