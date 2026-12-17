@@ -114,7 +114,7 @@ test('native store publication keeps the pinned descriptor open through rename a
   publishNativeStoreSnapshot(f.directory, 'state.json', payload, f.readBack);
   assert.deepEqual(f.files.get('state.json'), payload);
   assert.equal(f.events.includes('directory.unlink'), false);
-  assert.ok(f.events.indexOf('file.assertUnchanged') < f.events.indexOf('directory.publishFileBetween'));
+  assert.equal(f.events.includes('file.assertUnchanged'), false, 'opening-stat immutability check is not valid after intentional writes');
   assert.ok(f.events.indexOf('directory.publishFileBetween') < f.events.indexOf('file.close'));
   assert.ok(f.events.indexOf('directory.sync') < f.events.indexOf('readBack'));
 });
