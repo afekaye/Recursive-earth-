@@ -484,11 +484,13 @@ export function quarantineCorruptFile(
   if (native) {
     const entries = native.sourceDirectory.list();
     if (!entries.includes(sourceName)) return null;
-    const rawBuf = readNativeBackupFile(native.sourceDirectory, sourceName, MAX_BACKUP_PLAINTEXT_BYTES);
     const now = new Date().toISOString();
     const suffix = crypto.randomBytes(3).toString('hex');
     const filename = `state-corrupt-${now.replace(/[:.]/g, '-')}-${suffix}.json`;
-    quarantineNativeBackupFile(native.sourceDirectory, sourceName, native.quarantineDirectory, filename);
+    const rawBuf = quarantineNativeBackupFile(
+      native.sourceDirectory, sourceName, native.quarantineDirectory, filename,
+      MAX_BACKUP_PLAINTEXT_BYTES,
+    );
     const info: QuarantinedFileInfo = {
       filename,
       quarantined_at: now,
