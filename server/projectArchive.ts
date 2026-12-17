@@ -206,8 +206,12 @@ function collectProjectFiles(
   for (const entry of entries) {
     // Names are single directory components returned by getdents; all subsequent
     // opens remain relative to retained directory descriptors.
+    const hasControlCharacter = Array.from(entry.name).some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    });
     if (!entry.name || entry.name === '.' || entry.name === '..' || entry.name.includes('/') ||
-        entry.name.includes('\\') || entry.name.includes(':') || /[\\x00-\\x1f\\x7f]/.test(entry.name)) {
+        entry.name.includes('\\') || entry.name.includes(':') || hasControlCharacter) {
       throw new Error('Native archive enumerator returned an invalid directory entry name.');
     }
     if (entry.type === 'symlink' || entry.type === 'other') continue;
