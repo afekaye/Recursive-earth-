@@ -1144,3 +1144,134 @@ test('Owner approval rejects stale task revision or mismatched payload scope wit
     f.cleanup();
   }
 });
+
+
+test('Owner step-up references are consumed once in the same atomic journal snapshot', async () => {
+  const f = fixture();
+  try {
+    const first = { ...base, task_id: 'approval-task-first', idempotency_key: 'approval-idem-first', owner_approval_required: true };
+    const second = { ...base, task_id: 'approval-task-second', idempotency_key: 'approval-idem-second', owner_approval_required: true };
+    await f.journal.createIfAbsent(first, event(first, 'created', 'approval-first-created'));
+    await f.journal.createIfAbsent(second, event(second, 'created', 'approval-second-created'));
+
+    async function leaseAndCheckpoint(task: CompletionTask, suffix: string): Promise<void> {
+      const leased = claimCompletionTask(task, 'worker-a', 'lease-' + suffix, '2026-12-16T00:01:00.000Z', 30_000);
+      await f.journal.commit(task.task_id, 0, leased, event(leased, 'leased', 'approval-' + suffix + '-leased'));
+      const checkpointed = saveCompletionCheckpoint(
+        leased, 'worker-a', 'lease-' + suffix, 1, digest, '2026-12-16T00:01:01.000Z'
+      );
+      await f.journal.commit(
+        task.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'approval-' + suffix + '-checkpoint')
+      );
+    }
+    await leaseAndCheckpoint(first, 'first');
+    await leaseAndCheckpoint(second, 'second');
+
+    const verifier = async (_proof: unknown, task: CompletionTask) => ({
+      approval_reference: 'approval-ref-' + task.task_id,
+      actor_id: 'verified-owner-1',
+      session_reference: 'owner-session-ref-1',
+      step_up_reference: 'single-use-step-up-credential',
+      policy_version: 'completion-approval-v1',
+      task_id: task.task_id,
+      task_type: task.task_type,
+      payload_digest: task.payload_digest,
+      task_revision: task.revision,
+      action: 'approve' as const,
+      verified_at: '2026-12-16T00:01:02.000Z',
+    });
+    const ownerJournal = new FileCompletionAgentJournal(f.journalPath, fs, verifier);
+    assert.equal(await ownerJournal.commitOwnerApproval(
+      first.task_id, 2, 'first-proof', 'approval-first-consumed'
+    ), 'committed');
+    await assert.rejects(
+      ownerJournal.commitOwnerApproval(second.task_id, 2, 'replayed-proof', 'approval-second-replay'),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CONFLICT'
+    );
+
+    assert.equal((await ownerJournal.getTask(first.task_id))?.owner_approval_reference, 'approval-ref-' + first.task_id);
+    assert.equal((await ownerJournal.getTask(second.task_id))?.owner_approval_reference, null);
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8'));
+    assert.equal(Object.keys(snapshot.consumed_step_up_references).length, 1);
+    assert.equal(snapshot.consumed_step_up_references[crypto.createHash('sha256')
+      .update(canonicalTest({ step_up_reference: 'single-use-step-up-credential' }), 'utf8').digest('hex')],
+      'approval-first-consumed');
+    assert.equal(JSON.stringify(snapshot).includes('single-use-step-up-credential'), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+
+test('pre-rename journal failure leaves a read-only verified step-up proof retryable', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'recursive-earth-approval-retry-'));
+  const journalPath = path.join(directory, 'completion.journal.json');
+  let failSnapshotWrite = false;
+  const failingIo = new Proxy(fs, {
+    get(target, property, receiver) {
+      if (property === 'writeSync') {
+        return (fd: number, data: NodeJS.ArrayBufferView, ...args: unknown[]) => {
+          if (failSnapshotWrite && Buffer.isBuffer(data) &&
+              data.toString('utf8').includes('consumed_step_up_references')) {
+            failSnapshotWrite = false;
+            throw Object.assign(new Error('injected pre-rename snapshot write failure'), { code: 'EIO' });
+          }
+          return (target.writeSync as (...values: unknown[]) => number)(fd, data, ...args);
+        };
+      }
+      return Reflect.get(target, property, target);
+    },
+  }) as typeof fs;
+  let verificationCalls = 0;
+  const verifier = async (_proof: unknown, task: CompletionTask) => {
+    // Read-only: the same credential can be re-verified until the journal atomically consumes it.
+    verificationCalls += 1;
+    return {
+      approval_reference: 'retryable-approval-ref',
+      actor_id: 'verified-owner-retry',
+      session_reference: 'owner-session-retry',
+      step_up_reference: 'retryable-step-up-reference',
+      policy_version: 'completion-approval-v1',
+      task_id: task.task_id,
+      task_type: task.task_type,
+      payload_digest: task.payload_digest,
+      task_revision: task.revision,
+      action: 'approve' as const,
+      verified_at: '2026-12-16T00:01:02.000Z',
+    };
+  };
+  try {
+    const approvalTask = {
+      ...base,
+      owner_approval_required: true,
+    };
+    const setup = new FileCompletionAgentJournal(journalPath);
+    await setup.createIfAbsent(approvalTask, event(approvalTask, 'created', 'retry-approval-created'));
+    const leased = claimCompletionTask(approvalTask, 'worker-retry', 'lease-retry', '2026-12-16T00:01:00.000Z', 30_000);
+    await setup.commit(approvalTask.task_id, 0, leased, event(leased, 'leased', 'retry-approval-leased'));
+    const checkpointed = saveCompletionCheckpoint(
+      leased, 'worker-retry', 'lease-retry', 1, digest, '2026-12-16T00:01:01.000Z'
+    );
+    await setup.commit(approvalTask.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'retry-approval-checkpoint'));
+
+    const journal = new FileCompletionAgentJournal(journalPath, failingIo, verifier);
+    failSnapshotWrite = true;
+    await assert.rejects(
+      journal.commitOwnerApproval(approvalTask.task_id, 2, 'same-one-use-proof', 'retry-approval-event'),
+      (error: unknown) => error instanceof Error && error.message.includes('injected pre-rename snapshot write failure')
+    );
+    assert.equal(verificationCalls, 1);
+    assert.equal((await journal.getTask(approvalTask.task_id))?.owner_approval_reference, null);
+    const beforeRetry = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    assert.equal(Object.keys(beforeRetry.consumed_step_up_references).length, 0);
+
+    assert.equal(await journal.commitOwnerApproval(
+      approvalTask.task_id, 2, 'same-one-use-proof', 'retry-approval-event'
+    ), 'committed');
+    assert.equal(verificationCalls, 2);
+    assert.equal((await journal.getTask(approvalTask.task_id))?.owner_approval_reference, 'retryable-approval-ref');
+    assert.equal(Object.keys(JSON.parse(fs.readFileSync(journalPath, 'utf8')).consumed_step_up_references).length, 1);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

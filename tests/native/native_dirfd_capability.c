@@ -37,6 +37,7 @@ struct re_dir {
   unsigned active;
   int fd;
   int lock_fd;
+  pid_t owner_pid;
 #ifdef RE_TESTING
   int test_unlock_error;
 #endif
@@ -50,6 +51,7 @@ struct re_file {
   unsigned active;
   int fd;
   int close_error;
+  pid_t owner_pid;
   struct stat opened_stat;
   int has_opened_stat;
 };
@@ -133,8 +135,45 @@ static int trusted_mode(const struct stat *st, uid_t euid) {
   return 1;
 }
 
+static int dir_process_check(re_dir *dir) {
+  if (!dir) return EINVAL;
+  if (dir->owner_pid == getpid()) return 0;
+
+  /*
+   * A fork child must never flock(LOCK_UN) the parent's shared open-file
+   * description. Drop only this child's inherited descriptor references,
+   * without touching inherited pthread state. The parent's references retain
+   * the lock; if the parent exits later, the child's copies cannot pin it.
+   */
+  if (dir->lock_fd >= 0) {
+    (void)close(dir->lock_fd);
+    dir->lock_fd = -1;
+  }
+  if (dir->fd >= 0) {
+    (void)close(dir->fd);
+    dir->fd = -1;
+  }
+  dir->state = CAP_CLOSED;
+  return ECHILD;
+}
+
+static int file_process_check(re_file *file) {
+  if (!file) return EINVAL;
+  if (file->owner_pid == getpid()) return 0;
+
+  /* Drop only the fork child's duplicate; never mutate the parent's handle. */
+  if (file->fd >= 0) {
+    (void)close(file->fd);
+    file->fd = -1;
+  }
+  file->state = CAP_CLOSED;
+  return ECHILD;
+}
+
 static int dir_acquire(re_dir *dir, int *fd) {
   if (!dir || !fd) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -151,7 +190,8 @@ static void dir_release(re_dir *dir) {
 }
 
 int re_dir_lock_exclusive(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -169,7 +209,8 @@ int re_dir_lock_exclusive(re_dir *dir) {
 }
 
 int re_dir_assert_locked(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -184,7 +225,8 @@ int re_dir_assert_locked(re_dir *dir) {
 }
 
 int re_dir_unlock(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->lock_fd < 0) {
@@ -213,7 +255,9 @@ int re_dir_unlock(re_dir *dir) {
 
 #ifdef RE_TESTING
 int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
-  if (!dir || error_code <= 0) return EINVAL;
+  if (error_code <= 0) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -237,6 +281,8 @@ int re_dir_assert_private(re_dir *dir) {
 
 static int file_acquire(re_file *file, int *fd) {
   if (!file || !fd) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&file->mutex);
   if (rc) return rc;
   if (file->state != CAP_OPEN || file->fd < 0) rc = EBADF;
@@ -261,6 +307,7 @@ static int dir_wrap(int fd, re_dir **out) {
   if (rc) { pthread_mutex_destroy(&dir->mutex); close(fd); free(dir); return rc; }
   dir->state = CAP_OPEN;
   dir->fd = fd;
+  dir->owner_pid = getpid();
   dir->lock_fd = -1;
   *out = dir;
   return 0;
@@ -275,6 +322,7 @@ static int file_wrap(int fd, re_file **out) {
   if (rc) { pthread_mutex_destroy(&file->mutex); close(fd); free(file); return rc; }
   file->state = CAP_OPEN;
   file->fd = fd;
+  file->owner_pid = getpid();
   *out = file;
   return 0;
 }
@@ -383,17 +431,14 @@ int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_
   return rc;
 }
 
-static double stat_mtime_ms(const struct stat *st) {
-  return (double)st->st_mtim.tv_sec * 1000.0 + (double)st->st_mtim.tv_nsec / 1000000.0;
-}
-static double stat_ctime_ms(const struct stat *st) {
-  return (double)st->st_ctim.tv_sec * 1000.0 + (double)st->st_ctim.tv_nsec / 1000000.0;
-}
 static int stat_matches_identity(const struct stat *st, const re_entry_identity *expected) {
   return expected && (uint64_t)st->st_dev == expected->dev &&
     (uint64_t)st->st_ino == expected->ino && (int64_t)st->st_size == expected->size &&
     (uint32_t)st->st_mode == expected->mode &&
-    stat_mtime_ms(st) == expected->mtime_ms && stat_ctime_ms(st) == expected->ctime_ms;
+    (int64_t)st->st_mtim.tv_sec == expected->mtime_sec &&
+    (uint32_t)st->st_mtim.tv_nsec == expected->mtime_nsec &&
+    (int64_t)st->st_ctim.tv_sec == expected->ctime_sec &&
+    (uint32_t)st->st_ctim.tv_nsec == expected->ctime_nsec;
 }
 int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child) {
   if (!valid_name(name) || !pinned_child) return EINVAL;
@@ -693,7 +738,8 @@ int re_file_sync(re_file *file) {
 }
 
 int re_file_close(re_file *file) {
-  if (!file) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&file->mutex);
   if (file->state == CAP_CLOSED) { int e = file->close_error; pthread_mutex_unlock(&file->mutex); return e; }
   if (file->state == CAP_CLOSING) {
@@ -815,7 +861,8 @@ int re_dir_sync(re_dir *dir) {
 }
 
 int re_dir_close(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&dir->mutex);
   if (dir->state == CAP_CLOSED) { int e = dir->close_error; pthread_mutex_unlock(&dir->mutex); return e; }
   if (dir->state == CAP_CLOSING) {
@@ -839,7 +886,8 @@ int re_dir_close(re_dir *dir) {
 }
 
 int re_dir_destroy(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&dir->mutex);
   int ready = dir->state == CAP_CLOSED && dir->active == 0;
   pthread_mutex_unlock(&dir->mutex);
@@ -851,7 +899,8 @@ int re_dir_destroy(re_dir *dir) {
 }
 
 int re_file_destroy(re_file *file) {
-  if (!file) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&file->mutex);
   int ready = file->state == CAP_CLOSED && file->active == 0;
   pthread_mutex_unlock(&file->mutex);
@@ -872,6 +921,20 @@ int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier) {
   struct timespec pause = { .tv_sec = 0, .tv_nsec = 100000000L };
   while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
   dir_release(dir);
+  return rc;
+}
+int re_dir_test_hold_mutex(re_dir *dir, pthread_barrier_t *ready, pthread_barrier_t *release) {
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
+  if (!ready || !release) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  int ready_rc = pthread_barrier_wait(ready);
+  if (ready_rc != 0 && ready_rc != PTHREAD_BARRIER_SERIAL_THREAD) rc = ready_rc;
+  int release_rc = pthread_barrier_wait(release);
+  if (release_rc != 0 && release_rc != PTHREAD_BARRIER_SERIAL_THREAD && !rc) rc = release_rc;
+  int unlock_rc = pthread_mutex_unlock(&dir->mutex);
+  if (unlock_rc && !rc) rc = unlock_rc;
   return rc;
 }
 #endif

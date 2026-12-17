@@ -16,7 +16,7 @@ typedef struct { napi_ref dir_constructor; napi_ref file_constructor; } addon_st
 
 static const char *errno_name(int e) {
   switch (e) {
-    case EACCES: return "EACCES"; case EBADF: return "EBADF";
+    case EACCES: return "EACCES"; case EBADF: return "EBADF"; case ECHILD: return "ECHILD";
     case EEXIST: return "EEXIST"; case EINVAL: return "EINVAL";
     case EIO: return "EIO"; case ELOOP: return "ELOOP";
     case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
@@ -306,20 +306,24 @@ static napi_value dir_publish_file_between(napi_env env, napi_callback_info info
 
 static int read_entry_identity(napi_env env, napi_value value, re_entry_identity *out) {
   napi_value field;
-  double dev, ino, size, mtime_ms, ctime_ms;
-  uint32_t mode;
+  double dev, ino, size, mtime_sec, ctime_sec;
+  uint32_t mode, mtime_nsec, ctime_nsec;
   if (napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
       napi_get_named_property(env, value, "ino", &field) != napi_ok || napi_get_value_double(env, field, &ino) != napi_ok ||
       napi_get_named_property(env, value, "size", &field) != napi_ok || napi_get_value_double(env, field, &size) != napi_ok ||
       napi_get_named_property(env, value, "mode", &field) != napi_ok || napi_get_value_uint32(env, field, &mode) != napi_ok ||
-      napi_get_named_property(env, value, "mtimeMs", &field) != napi_ok || napi_get_value_double(env, field, &mtime_ms) != napi_ok ||
-      napi_get_named_property(env, value, "ctimeMs", &field) != napi_ok || napi_get_value_double(env, field, &ctime_ms) != napi_ok ||
-      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_ms) || !isfinite(ctime_ms) ||
+      napi_get_named_property(env, value, "mtimeSec", &field) != napi_ok || napi_get_value_double(env, field, &mtime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "mtimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &mtime_nsec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeSec", &field) != napi_ok || napi_get_value_double(env, field, &ctime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &ctime_nsec) != napi_ok ||
+      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_sec) || !isfinite(ctime_sec) ||
       dev < 0 || ino < 0 || size < 0 || floor(dev) != dev || floor(ino) != ino ||
-      floor(size) != size || dev > 9007199254740991.0 || ino > 9007199254740991.0 ||
-      size > 9007199254740991.0) return EINVAL;
+      floor(size) != size || floor(mtime_sec) != mtime_sec || floor(ctime_sec) != ctime_sec ||
+      dev > 9007199254740991.0 || ino > 9007199254740991.0 || size > 9007199254740991.0 ||
+      mtime_nsec >= 1000000000U || ctime_nsec >= 1000000000U) return EINVAL;
   out->dev = (uint64_t)dev; out->ino = (uint64_t)ino; out->size = (int64_t)size;
-  out->mode = mode; out->mtime_ms = mtime_ms; out->ctime_ms = ctime_ms;
+  out->mode = mode; out->mtime_sec = (int64_t)mtime_sec; out->mtime_nsec = mtime_nsec;
+  out->ctime_sec = (int64_t)ctime_sec; out->ctime_nsec = ctime_nsec;
   return 0;
 }
 
