@@ -403,6 +403,22 @@ static napi_value dir_assert_child_identity(napi_env env, napi_callback_info inf
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value dir_identity(napi_env env, napi_callback_info info) {
+  napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
+  re_dir_identity identity;
+  int rc = dir ? re_dir_get_identity(dir, &identity) : EINVAL;
+  if (rc) return throw_errno(env, rc, "directory descriptor identity");
+  char dev[32], ino[32];
+  snprintf(dev, sizeof(dev), "%llu", (unsigned long long)identity.dev);
+  snprintf(ino, sizeof(ino), "%llu", (unsigned long long)identity.ino);
+  napi_value result, value;
+  napi_create_object(env, &result);
+  napi_create_string_utf8(env, dev, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, result, "dev", value);
+  napi_create_string_utf8(env, ino, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, result, "ino", value);
+  return result;
+}
+
 static napi_value dir_assert_identity(napi_env env, napi_callback_info info) {
   size_t argc = 1; napi_value argv[1], self;
   napi_get_cb_info(env, info, &argc, argv, &self, NULL);
@@ -933,6 +949,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"assertLocked", 0, dir_assert_locked, 0, 0, 0, napi_default, 0},
     {"unlock", 0, dir_unlock, 0, 0, 0, napi_default, 0},
     {"assertIdentity", 0, dir_assert_identity, 0, 0, 0, napi_default, 0},
+    {"identity", 0, dir_identity, 0, 0, 0, napi_default, 0},
     {"assertChildIdentity", 0, dir_assert_child_identity, 0, 0, 0, napi_default, 0},
     {"assertChildArchiveIdentity", 0, dir_assert_child_archive_identity, 0, 0, 0, napi_default, 0},
     {"assertArchiveEntryIdentity", 0, dir_assert_archive_entry_identity, 0, 0, 0, napi_default, 0},
