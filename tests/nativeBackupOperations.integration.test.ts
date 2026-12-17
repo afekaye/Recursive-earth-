@@ -201,6 +201,18 @@ test('existing backup manager creates, verifies, lists and restores through the 
       nativeBackupDirectory: NativeReceiptDirectoryCapability | null;
       nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null;
     };
+    assert.ok(handles.nativeBackupDirectory, 'native workflow must exercise the store-retained backup directory');
+    const ownerUsers = (state as { users: Parameters<RecursiveEarthStore['createManualBackup']>[0][] }).users;
+    const owner = ownerUsers.find(user => user.role === 'owner');
+    assert.ok(owner, 'test store must contain its verified owner record');
+    const ownerBackup = store.createManualBackup(owner);
+    assert.equal(ownerBackup.ok, true, ownerBackup.error);
+    assert.ok(ownerBackup.backup);
+    assert.equal(
+      verifyBackupRestorability(ownerBackup.backup.id, path.join(f.rootPath, 'legacy-path-backups', 'local'), handles.nativeBackupDirectory).valid_and_recoverable,
+      true,
+      'Owner-initiated backup must use the retained native backup directory and verify successfully',
+    );
     handles.nativeQuarantineDirectory?.close();
     handles.nativeBackupDirectory?.close();
     handles.nativeStoreDirectory?.close();
