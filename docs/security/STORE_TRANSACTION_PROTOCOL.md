@@ -29,11 +29,13 @@ At the baseline commit:
 - `getActiveActorIsolation()` can persist a lazy expiry mutation even though its name resembles a read API.
 - `invokeGovernedChannelProbe()` persists distinct denial, expiration, quota, rate-limit, policy-denial and successful-usage outcomes. These semantics must not be collapsed into a generic success transaction.
 
-### Newly identified staging-cleanup race
+### Verified staging-cleanup status and remaining race
 
-The store constructor calls `cleanupAbandonedStagingDirs()` with `maxAgeMs: 0` and no `activeStageDirs`. That cleanup removes every matching staging directory it considers abandoned, without an age threshold. A second process starting while another process is using an encrypted-import staging directory can therefore remove that other process's active stage.
+At the inspected store revision, constructor-time blanket cleanup is disabled: the constructor explicitly retains staging evidence because cross-process stage leases are not implemented. Do not report the former `maxAgeMs: 0` startup-cleanup race as an active behavior at this revision.
 
-The later cleanup path uses a 15-minute age threshold and a process-local active-stage set. That is not a cross-process lease. `cancelStagedEncryptedImport()` and expiry pruning also use pathname-based recursive removal. Startup cleanup must be disabled until a cross-process-safe lease and descriptor-bound cleanup protocol exists.
+A separate cleanup path remains in the staged-import expiry/pruning flow. It uses a 15-minute age threshold and a process-local active-stage set, which is not a cross-process lease. `cancelStagedEncryptedImport()` and expiry pruning also use pathname-based recursive removal. A second process can therefore still race with another process's active stage through those paths unless a cross-process lease and descriptor-bound cleanup protocol is added.
+
+Required action: preserve the constructor's current no-blanket-cleanup behavior; implement durable cross-process stage leases and descriptor-bound, identity-checked cancellation/expiry cleanup before enabling automated stage reclamation.
 
 ## 3. Required invariants
 
@@ -222,7 +224,7 @@ Implementation must be isolated from PR248 and PR273. PR278 remains open/draft/u
 | STX-002 | Native store staging uses mutable-name publication/cleanup | High | Pinned publication and hostile replacement tests |
 | STX-003 | Audit and displaced archives are separate from state commit | High | Crash/retry artifact reconciliation tests |
 | STX-004 | Encrypted restore uses pathname snapshots/promotion/rollback | Critical | Descriptor-bound restore and restart tests |
-| STX-005 | Startup cleanup can remove another process's active staging directory | High | Concurrent-process stage lease tests |
+| STX-005 | Cross-process stage leases and descriptor-bound expiry/cancel cleanup are absent; constructor blanket cleanup is already disabled at the inspected revision | High | Concurrent-process lease, expiry, cancellation and hostile-replacement tests |
 | STX-006 | Backup archive and manifest are separate publications | High | Pair consistency and recovery tests |
 | STX-007 | Offline receipt outbox has no global stale-state fencing | High | Concurrent replay and receipt idempotency tests |
 | STX-008 | RECOIN balance and ledger decisions need latest-state serialization | Critical | Concurrent award/transfer invariants |
