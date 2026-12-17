@@ -3849,7 +3849,8 @@ test('AT-134: directory-fsync EBADF after rename is surfaced as commit uncertain
       () => atomicWriteFile(target, '{"phase":"published"}'),
       (error: unknown) => error instanceof Error &&
         error.name === 'AtomicWriteCommitUncertainError' &&
-        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN'
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-fsync'
     );
     assert.equal(injected, true);
     assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
@@ -3929,6 +3930,46 @@ test('AT-136: directory-open EISDIR is commit uncertainty, not an unsupported-fs
     assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
   } finally {
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-137: unsupported directory fsync is explicitly classified as uncertain after publication', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-unsupported-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  const originalFsync = fs.fsyncSync;
+  let directoryFd: number | null = null;
+  let injected = false;
+  try {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = ((file, flags, mode) => {
+      const fd = originalOpen(file, flags as never, mode as never);
+      if (String(file) === root) directoryFd = fd;
+      return fd;
+    }) as typeof fs.openSync;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = ((fd) => {
+      if (fd === directoryFd && !injected) {
+        injected = true;
+        const error = new Error('Injected unsupported directory fsync') as NodeJS.ErrnoException;
+        error.code = 'EINVAL';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-fsync-unsupported'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
+    (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
