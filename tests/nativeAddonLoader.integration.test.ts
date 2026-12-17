@@ -297,7 +297,7 @@ test('production startup quarantines corrupt primary state through retained desc
     assert.equal(fs.existsSync(primaryPath), false,
       'the corrupt primary pathname must be removed by descriptor-pinned quarantine');
     const quarantineDir = path.join(root, 'backups', 'quarantine');
-    const quarantined = fs.readdirSync(quarantineDir).filter(name => name.startsWith('state-corrupt-') && name.endsWith('.json'));
+    const quarantined = fs.readdirSync(quarantineDir).filter(name => name.startsWith('state-corrupt-') && name.endsWith('.json') && !name.endsWith('.meta.json'));
     assert.equal(quarantined.length, 1, 'exactly one corrupt primary inode must be quarantined');
     assert.deepEqual(fs.readFileSync(path.join(quarantineDir, quarantined[0])), corruptBytes,
       'quarantine must preserve the exact original corrupt bytes');
