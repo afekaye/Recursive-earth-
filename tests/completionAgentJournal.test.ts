@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import {
   claimCompletionTask,
+  finishCompletionTask,
   saveCompletionCheckpoint,
   type CompletionTask,
   type CompletionTaskEvent,
@@ -1010,6 +1011,135 @@ test('journal rejects a checksummed snapshot whose final task status contradicts
         error.code === 'CORRUPT' &&
         /Final task status/.test(error.message)
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+
+test('Owner approval is a separate verified CAS transaction with actor provenance and atomic event', async () => {
+  const f = fixture();
+  try {
+    const gated = { ...base, owner_approval_required: true };
+    await f.journal.createIfAbsent(gated, event(gated, 'created', 'event-owner-create'));
+    const leased = claimCompletionTask(gated, 'worker-a', 'lease-owner', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(gated.task_id, 0, leased, event(leased, 'leased', 'event-owner-lease'));
+    const checkpointed = saveCompletionCheckpoint(
+      leased, 'worker-a', 'lease-owner', 1, digest, '2026-12-16T00:01:01.000Z'
+    );
+    await f.journal.commit(
+      gated.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'event-owner-checkpoint')
+    );
+
+    const verifier = async (proof: unknown, task: CompletionTask) => {
+      if (proof !== 'valid-one-use-step-up') return null;
+      return {
+        approval_reference: 'approval-ref-1',
+        actor_id: 'verified-owner-1',
+        session_reference: 'owner-session-ref-1',
+        step_up_reference: 'step-up-receipt-1',
+        policy_version: 'completion-approval-v1',
+        task_id: task.task_id,
+        task_type: task.task_type,
+        payload_digest: task.payload_digest,
+        task_revision: task.revision,
+        action: 'approve' as const,
+        verified_at: '2026-12-16T00:01:02.000Z',
+      };
+    };
+    const ownerJournal = new FileCompletionAgentJournal(f.journalPath, fs, verifier);
+    assert.equal(await ownerJournal.commitOwnerApproval(
+      gated.task_id, 2, 'valid-one-use-step-up', 'event-owner-approved'
+    ), 'committed');
+
+    const approved = await ownerJournal.getTask(gated.task_id);
+    assert.equal(approved?.revision, 3);
+    assert.equal(approved?.owner_approval_reference, 'approval-ref-1');
+    assert.equal(approved?.status, 'leased');
+    const snapshot = JSON.parse(fs.readFileSync(f.journalPath, 'utf8'));
+    const approvalEvent = snapshot.events.at(-1);
+    assert.equal(approvalEvent.event_type, 'owner_approved');
+    assert.equal(approvalEvent.actor, 'verified-owner-1');
+    assert.equal(approvalEvent.task_revision, 3);
+    assert.equal(JSON.stringify(snapshot).includes('valid-one-use-step-up'), false);
+
+    const completed = finishCompletionTask(
+      approved!, 'worker-a', 'lease-owner', '2026-12-16T00:01:03.000Z'
+    );
+    assert.equal(await ownerJournal.commit(
+      gated.task_id, 3, completed, event(completed, 'succeeded', 'event-owner-success')
+    ), 'committed');
+    assert.equal((await ownerJournal.getTask(gated.task_id))?.status, 'succeeded');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Owner approval fails closed without a verifier or when step-up proof is rejected', async () => {
+  const f = fixture();
+  try {
+    const gated = { ...base, owner_approval_required: true };
+    await f.journal.createIfAbsent(gated, event(gated, 'created', 'event-owner-no-verifier-create'));
+    const leased = claimCompletionTask(gated, 'worker-a', 'lease-owner', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(gated.task_id, 0, leased, event(leased, 'leased', 'event-owner-no-verifier-lease'));
+    const checkpointed = saveCompletionCheckpoint(
+      leased, 'worker-a', 'lease-owner', 1, digest, '2026-12-16T00:01:01.000Z'
+    );
+    await f.journal.commit(
+      gated.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'event-owner-no-verifier-checkpoint')
+    );
+    await assert.rejects(
+      f.journal.commitOwnerApproval(gated.task_id, 2, 'unverified', 'event-owner-no-verifier'),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    const rejectingVerifier = async () => null;
+    const rejectingJournal = new FileCompletionAgentJournal(f.journalPath, fs, rejectingVerifier);
+    await assert.rejects(
+      rejectingJournal.commitOwnerApproval(gated.task_id, 2, 'replayed-or-invalid', 'event-owner-rejected'),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'INVALID'
+    );
+    assert.equal((await f.journal.getTask(gated.task_id))?.owner_approval_reference, null);
+    assert.equal(JSON.parse(fs.readFileSync(f.journalPath, 'utf8')).events.some(
+      (item: CompletionTaskEvent) => item.event_type === 'owner_approved'
+    ), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Owner approval rejects stale task revision or mismatched payload scope without mutation', async () => {
+  const f = fixture();
+  try {
+    const gated = { ...base, owner_approval_required: true };
+    await f.journal.createIfAbsent(gated, event(gated, 'created', 'event-owner-scope-create'));
+    const leased = claimCompletionTask(gated, 'worker-a', 'lease-owner', '2026-12-16T00:01:00.000Z', 30_000);
+    await f.journal.commit(gated.task_id, 0, leased, event(leased, 'leased', 'event-owner-scope-lease'));
+    const checkpointed = saveCompletionCheckpoint(
+      leased, 'worker-a', 'lease-owner', 1, digest, '2026-12-16T00:01:01.000Z'
+    );
+    await f.journal.commit(
+      gated.task_id, 1, checkpointed, event(checkpointed, 'checkpoint_saved', 'event-owner-scope-checkpoint')
+    );
+    const staleVerifier = async (_proof: unknown, task: CompletionTask) => ({
+      approval_reference: 'approval-stale',
+      actor_id: 'verified-owner-1',
+      session_reference: 'owner-session-ref-1',
+      step_up_reference: 'step-up-receipt-1',
+      policy_version: 'completion-approval-v1',
+      task_id: task.task_id,
+      task_type: task.task_type,
+      payload_digest: 'c'.repeat(64),
+      task_revision: task.revision - 1,
+      action: 'approve' as const,
+      verified_at: '2026-12-16T00:01:02.000Z',
+    });
+    const staleJournal = new FileCompletionAgentJournal(f.journalPath, fs, staleVerifier);
+    await assert.rejects(
+      staleJournal.commitOwnerApproval(gated.task_id, 2, 'proof', 'event-owner-stale'),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CONFLICT'
+    );
+    assert.equal((await f.journal.getTask(gated.task_id))?.revision, 2);
+    assert.equal((await f.journal.getTask(gated.task_id))?.owner_approval_reference, null);
   } finally {
     f.cleanup();
   }

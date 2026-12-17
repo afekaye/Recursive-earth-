@@ -13,6 +13,7 @@ import {
   type CompletionAgentStore,
   type CompletionTask,
   type CompletionTaskEvent,
+  type CompletionOwnerApprovalVerifier,
   assertCompletionIdentifier,
 } from './completionAgent';
 
@@ -163,7 +164,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function validateEvent(event: CompletionTaskEvent): void {
-  const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed']);
+  const allowedTypes = new Set(['created', 'leased', 'lease_renewed', 'checkpoint_saved', 'owner_approved', 'succeeded', 'failed']);
   if (!event || !allowedTypes.has(event.event_type)) {
     throw new CompletionJournalError('Journal event identity or actor is invalid', 'CORRUPT');
   }
@@ -251,7 +252,8 @@ function validateEnvelope(value: unknown): JournalEnvelope {
         created: ['leased'],
         leased: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
         lease_renewed: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
-        checkpoint_saved: ['leased', 'lease_renewed', 'checkpoint_saved', 'succeeded', 'failed'],
+        checkpoint_saved: ['leased', 'lease_renewed', 'checkpoint_saved', 'owner_approved', 'succeeded', 'failed'],
+        owner_approved: ['succeeded', 'failed'],
         succeeded: [],
         failed: [],
       };
@@ -276,6 +278,7 @@ function validateEnvelope(value: unknown): JournalEnvelope {
     leased: 'leased',
     lease_renewed: 'leased',
     checkpoint_saved: 'leased',
+    owner_approved: 'leased',
     succeeded: 'succeeded',
     failed: 'failed',
   };
@@ -311,9 +314,11 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   private readonly journalPath: string;
   private readonly lockPath: string;
   private readonly io: typeof fs;
+  private readonly verifyOwnerApproval?: CompletionOwnerApprovalVerifier;
 
-  constructor(journalPath: string, io: typeof fs = fs) {
+  constructor(journalPath: string, io: typeof fs = fs, verifyOwnerApproval?: CompletionOwnerApprovalVerifier) {
     this.io = io;
+    this.verifyOwnerApproval = verifyOwnerApproval;
     this.journalPath = path.resolve(journalPath);
     this.lockPath = `${this.journalPath}.lock`;
   }
@@ -548,13 +553,13 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     }
   }
 
-  private transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T }): T {
+  private async transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T } | Promise<{ next?: JournalEnvelope; result: T }>): Promise<T> {
     const token = this.acquireLock();
     let result!: T;
     let operationError: unknown;
     try {
       const current = this.read();
-      const outcome = operation(current);
+      const outcome = await operation(current);
       result = outcome.result;
       if (outcome.next) this.write(outcome.next);
     } catch (error) {
@@ -682,6 +687,99 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         events: [...current.events, event],
       };
       return { next: makeEnvelope(body), result: 'created' as const };
+    });
+  }
+
+  /**
+   * Development-journal Owner approval transition. Authority is supplied only by
+   * the injected verifier; request fields and worker commit() cannot set approval.
+   * This adapter is not a production approval endpoint or authority ledger.
+   */
+  async commitOwnerApproval(
+    taskId: string,
+    expectedRevision: number,
+    proof: unknown,
+    eventId: string,
+  ): Promise<'committed' | 'conflict'> {
+    const verifier = this.verifyOwnerApproval;
+    if (!verifier) {
+      throw new CompletionJournalError('Owner approval verifier is not configured; refusing approval', 'INVALID');
+    }
+    return this.transact(async (current) => {
+      const existing = current.tasks[taskId];
+      if (!existing || existing.revision !== expectedRevision) return { result: 'conflict' as const };
+      if (existing.status !== 'leased' || !existing.lease || !existing.checkpoint ||
+          !existing.owner_approval_required || existing.owner_approval_reference !== null) {
+        throw new CompletionJournalError('Task is not eligible for a new Owner approval', 'INVALID');
+      }
+      let verified;
+      try {
+        verified = await verifier(proof, existing);
+      } catch {
+        throw new CompletionJournalError('Owner approval proof verification failed', 'INVALID');
+      }
+      if (!verified) {
+        throw new CompletionJournalError('Owner approval proof was not verified', 'INVALID');
+      }
+      try {
+        assertCompletionIdentifier(eventId, 'event_id', 256);
+        assertCompletionIdentifier(verified.approval_reference, 'approval_reference', 256);
+        assertCompletionIdentifier(verified.actor_id, 'owner_actor_id', 128);
+        assertCompletionIdentifier(verified.session_reference, 'owner_session_reference', 256);
+        assertCompletionIdentifier(verified.step_up_reference, 'step_up_reference', 256);
+        assertCompletionIdentifier(verified.policy_version, 'approval_policy_version', 128);
+      } catch (error) {
+        throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid Owner approval evidence', 'INVALID');
+      }
+      const verifiedAt = Date.parse(verified.verified_at);
+      if (verified.task_id !== taskId || verified.task_type !== existing.task_type ||
+          verified.payload_digest !== existing.payload_digest || verified.task_revision !== expectedRevision ||
+          verified.action !== 'approve' || !Number.isFinite(verifiedAt) ||
+          verifiedAt < Date.parse(existing.updated_at) || verifiedAt >= Date.parse(existing.lease.expires_at) ||
+          Object.values(current.tasks).some(task => task.owner_approval_reference === verified.approval_reference) ||
+          current.events.some(event => event.event_id === eventId)) {
+        throw new CompletionJournalError('Owner approval evidence is stale, reused, or bound to a different task revision', 'CONFLICT');
+      }
+      const nextTask: CompletionTask = {
+        ...existing,
+        owner_approval_reference: verified.approval_reference,
+        revision: expectedRevision + 1,
+        updated_at: verified.verified_at,
+      };
+      try { assertCompletionTaskInvariant(nextTask); } catch (error) {
+        throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid approved task', 'INVALID');
+      }
+      const event: CompletionTaskEvent = {
+        event_id: eventId,
+        task_id: taskId,
+        task_revision: nextTask.revision,
+        event_type: 'owner_approved',
+        actor: verified.actor_id,
+        occurred_at: verified.verified_at,
+        details_digest: digest({
+          approval_reference: verified.approval_reference,
+          actor_id: verified.actor_id,
+          session_reference: verified.session_reference,
+          step_up_reference: verified.step_up_reference,
+          policy_version: verified.policy_version,
+          task_id: verified.task_id,
+          task_type: verified.task_type,
+          payload_digest: verified.payload_digest,
+          task_revision: verified.task_revision,
+          action: verified.action,
+          verified_at: verified.verified_at,
+        }),
+      };
+      validateEvent(event);
+      const body: SnapshotBody = {
+        format_version: FORMAT_VERSION,
+        journal_revision: current.journal_revision + 1,
+        previous_snapshot_sha256: current.snapshot_sha256,
+        tasks: { ...current.tasks, [taskId]: nextTask },
+        idempotency_index: current.idempotency_index,
+        events: [...current.events, event],
+      };
+      return { next: makeEnvelope(body), result: 'committed' as const };
     });
   }
 

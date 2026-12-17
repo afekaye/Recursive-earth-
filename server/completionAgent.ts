@@ -34,11 +34,30 @@ export interface CompletionTask {
   owner_approval_reference: string | null;
 }
 
+export interface CompletionOwnerApprovalVerification {
+  approval_reference: string;
+  actor_id: string;
+  session_reference: string;
+  step_up_reference: string;
+  policy_version: string;
+  task_id: string;
+  task_type: string;
+  payload_digest: string;
+  task_revision: number;
+  action: 'approve';
+  verified_at: string;
+}
+
+export type CompletionOwnerApprovalVerifier = (
+  proof: unknown,
+  task: CompletionTask,
+) => Promise<CompletionOwnerApprovalVerification | null>;
+
 export interface CompletionTaskEvent {
   event_id: string;
   task_id: string;
   task_revision: number;
-  event_type: 'created' | 'leased' | 'lease_renewed' | 'checkpoint_saved' | 'succeeded' | 'failed';
+  event_type: 'created' | 'leased' | 'lease_renewed' | 'checkpoint_saved' | 'owner_approved' | 'succeeded' | 'failed';
   actor: string;
   occurred_at: string;
   details_digest: string;
