@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createBackupBundle, listBackupManifests, listQuarantinedFiles, quarantineCorruptFile, readVerifiedBackupState, recoverStateFromBackups, verifyBackupRestorability } from '../server/backupManager.ts';
+import { RecursiveEarthStore } from '../server/store.ts';
 import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/nativeCapability.ts';
 import {
   NativeBackupCommitUncertainError,
@@ -151,5 +153,71 @@ test('native backup publication survives descriptor close and process-style reop
     }
   } finally {
     fs.rmSync(rootPath, { recursive: true, force: true });
+  }
+});
+
+
+test('existing backup manager creates, verifies, lists and restores through the retained native backup descriptor', () => {
+  const f = openFixture();
+  try {
+    const store = new RecursiveEarthStore({
+      dataFile: path.join(f.rootPath, 'store-state.json'),
+      backupRoot: path.join(f.rootPath, 'legacy-path-backups'),
+    });
+    const state = (store as unknown as { state: unknown }).state;
+    const backupDir = path.join(f.rootPath, 'source');
+    const manifest = createBackupBundle({
+      state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir,
+      reason: 'native backup manager integration',
+      nativeDirectory: f.source,
+    });
+    assert.equal(verifyBackupRestorability(manifest.id, backupDir, f.source).valid_and_recoverable, true);
+    assert.equal(listBackupManifests(backupDir, f.source).some(item => item.id === manifest.id), true);
+    const restored = readVerifiedBackupState(
+      manifest.id,
+      backupDir,
+      (value: unknown): value is { owner_email: string } =>
+        Boolean(value && typeof value === 'object' && typeof (value as { owner_email?: unknown }).owner_email === 'string'),
+      f.source,
+    );
+    assert.equal(restored?.state.owner_email, (state as { owner_email: string }).owner_email);
+
+    publishNativeBackupFile(f.root, '.last-good', Buffer.from('{invalid json'));
+    const recovered = recoverStateFromBackups({
+      lastGoodFile: path.join(f.rootPath, '.last-good'),
+      backupDir,
+      validateState: (value: unknown): value is { owner_email: string } =>
+        Boolean(value && typeof value === 'object' && typeof (value as { owner_email?: unknown }).owner_email === 'string'),
+      nativeDirectory: f.source,
+      nativeStoreDirectory: f.root,
+    });
+    assert.equal(recovered?.source, 'backup_archive');
+    assert.equal(recovered?.backupId, manifest.id);
+  } finally {
+    f.close();
+  }
+});
+
+test('existing backup manager quarantines the exact native source inode and publishes readable metadata', () => {
+  const f = openFixture();
+  try {
+    const original = Buffer.from('corrupt-primary-state-bytes');
+    publishNativeBackupFile(f.source, 'state.json', original);
+    const info = quarantineCorruptFile(
+      path.join(f.rootPath, 'source', 'state.json'),
+      path.join(f.rootPath, 'quarantine'),
+      'native startup corruption test',
+      { sourceDirectory: f.source, quarantineDirectory: f.quarantine },
+    );
+    assert.ok(info);
+    assert.deepEqual(readNativeBackupFile(f.quarantine, info.filename, 1024), original);
+    const listed = listQuarantinedFiles(path.join(f.rootPath, 'quarantine'), f.quarantine);
+    assert.equal(listed.some(item => item.filename === info.filename && item.sha256 === info.sha256), true);
+    assert.equal(f.source.list().includes('state.json'), false);
+  } finally {
+    f.close();
   }
 });
