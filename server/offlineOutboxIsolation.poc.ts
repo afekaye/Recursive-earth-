@@ -17,12 +17,7 @@ export type OfflineQueueResult =
   | { ok: false; code: 'invalid_request' | 'idempotency_conflict' | 'actor_mismatch' | 'payload_tampered' | 'receipt_invalid'; message: string };
 export type DurableOfflineServerReceipt = { receiptId: string; ownerUserId: string; transactionId: string; payloadHash: string; status: 'committed'; durable: true };
 
-/**
- * Canonicalize only strict JSON data properties. Inspect descriptors rather than reading
- * properties so accessors are rejected without invoking user code. Reject shared references,
- * cycles, and every own key
- * that JSON would otherwise silently omit (symbols, non-enumerables and array extras).
- */
+/** Canonicalize payload values for the established offline-outbox request hashing contract. */
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
