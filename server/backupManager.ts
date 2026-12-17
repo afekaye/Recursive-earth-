@@ -177,9 +177,14 @@ export function reconcileAtomicWrite(
     throw new Error('Invalid atomic-write reconciliation intent.');
   }
 
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number') {
+    return { outcome: 'UNREADABLE_OR_UNCERTAIN', operationId, reason: 'Safe no-follow target opening is unavailable on this platform.' };
+  }
+
   let fd: number;
   try {
-    fd = fs.openSync(targetPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    fd = fs.openSync(targetPath, fs.constants.O_RDONLY | noFollow);
   } catch (error) {
     const value = error as NodeJS.ErrnoException;
     if (value.code === 'ENOENT') return { outcome: 'ABSENT', operationId };
