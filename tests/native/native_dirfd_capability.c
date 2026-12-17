@@ -208,6 +208,22 @@ static int stat_matches_identity(const struct stat *st, const re_entry_identity 
     (uint32_t)st->st_mode == expected->mode &&
     stat_mtime_ms(st) == expected->mtime_ms && stat_ctime_ms(st) == expected->ctime_ms;
 }
+int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child) {
+  if (!valid_name(name) || !pinned_child) return EINVAL;
+  int parent_fd, child_fd;
+  int rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  rc = dir_acquire(pinned_child, &child_fd);
+  if (rc) { dir_release(parent); return rc; }
+  struct stat pinned, named;
+  if (fstat(child_fd, &pinned) != 0) rc = errno;
+  else if (!S_ISDIR(pinned.st_mode)) rc = ENOTDIR;
+  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
+  else if (!S_ISDIR(named.st_mode) || named.st_dev != pinned.st_dev || named.st_ino != pinned.st_ino) rc = ESTALE;
+  dir_release(pinned_child);
+  dir_release(parent);
+  return rc;
+}
 int re_dir_assert_identity(re_dir *dir, const re_entry_identity *expected) {
   if (!expected) return EINVAL;
   int fd, rc = dir_acquire(dir, &fd);
