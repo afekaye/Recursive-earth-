@@ -118,6 +118,7 @@ function validateJournal(value: unknown): TransactionJournal {
     throw new NativeStoreTransactionError('Store transaction journal digest is invalid', 'CORRUPT');
   }
   const names = new Set<string>();
+  const stageNames = new Set<string>();
   for (const entry of item.entries) {
     if (!entry || typeof entry !== 'object') {
       throw new NativeStoreTransactionError('Store transaction journal entry is invalid', 'CORRUPT');
@@ -125,13 +126,15 @@ function validateJournal(value: unknown): TransactionJournal {
     assertComponent(entry.name);
     assertComponent(entry.stage_name);
     if (entry.name === JOURNAL_NAME || entry.stage_name === JOURNAL_NAME ||
-        entry.name === entry.stage_name || names.has(entry.name) ||
-        !/^\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
+        entry.name.startsWith('.re-store-stage-') || entry.name === entry.stage_name ||
+        names.has(entry.name) || stageNames.has(entry.stage_name) || names.has(entry.stage_name) ||
+        !/^\\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
         !Number.isSafeInteger(entry.byte_length) || entry.byte_length < 0 || entry.byte_length > MAX_FILE_BYTES) {
       throw new NativeStoreTransactionError('Store transaction journal entry fields are invalid', 'CORRUPT');
     }
     names.add(entry.name);
+    stageNames.add(entry.stage_name);
   }
   return item as TransactionJournal;
 }
