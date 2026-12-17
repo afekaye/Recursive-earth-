@@ -24,6 +24,10 @@ jobs:
         run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
       - name: Exercise descriptor-relative lifecycle and failure boundaries
         run: /tmp/native_dirfd_capability_test
+      - name: Compile fork-inherited native capability guard
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_fork_guard_test.c -o /tmp/native_dirfd_fork_guard_test
+      - name: Verify forked child cannot use or unlock parent capabilities
+        run: /tmp/native_dirfd_fork_guard_test
       - name: Qualify dedicated service-UID cleanup isolation and crash recovery
         run: bash tests/native/qualify_service_uid_cleanup_boundary.sh
       - name: Compile deterministic syscall fault-injection harness
