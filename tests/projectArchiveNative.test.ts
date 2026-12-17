@@ -29,3 +29,24 @@ test('project ZIP uses native descriptor-relative enumeration and includes only 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('project ZIP rejects cross-platform path separators and drive/ADS components', t => {
+  const addon = path.resolve('build/native/native_dirfd_capability.node');
+  if (!fs.existsSync(addon)) {
+    t.skip('native descriptor addon is built in the production-build CI job');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-project-archive-portable-path-'));
+  try {
+    // Backslash is a legal Linux filename byte but is treated as a path separator
+    // by common Windows ZIP extraction APIs. A drive/ADS colon is also not portable.
+    fs.writeFileSync(path.join(root, '..\\\\outside.txt'), 'must-not-become-parent-entry');
+    assert.throws(() => buildRecursiveEarthProjectZip(root), /invalid directory entry name/);
+    fs.unlinkSync(path.join(root, '..\\\\outside.txt'));
+    fs.writeFileSync(path.join(root, 'C:escape.txt'), 'must-not-become-drive-or-ADS-entry');
+    assert.throws(() => buildRecursiveEarthProjectZip(root), /invalid directory entry name/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
