@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
-import { archiveOverflowAuditEntries, archiveDisplacedCheckpointRecords } from '../server/backupManager.ts';
+import { archiveOverflowAuditEntries, archiveDisplacedCheckpointRecords, prepareDisplacedCheckpointArchiveOrphanBatch } from '../server/backupManager.ts';
 
 const addon = loadNativeReceiptDescriptorAddon();
 
@@ -128,6 +128,87 @@ test('displaced checkpoint archive, manifest and state publish as one cross-dire
     assert.equal(manifest.id, prepared.meta!.id);
     assert.equal(manifest.archive_sha256, prepared.meta!.archive_sha256);
     assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+  } finally {
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('historical displaced archive orphan reconstruction is bounded, read-only, and transaction-ready', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-displaced-orphan-reconcile-'));
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const params = {
+    checkpointId: 'checkpoint-legacy-orphan',
+    ecosystemFace: 'positive' as const,
+    actorEmail: 'owner@example.invalid',
+    displacedDescendants: [],
+    preservedUcreRecords: [],
+    preservedCreationOverrides: {},
+    preservedRecoinWallets: [],
+    conflictReport: {} as never,
+  };
+  const created = archiveDisplacedCheckpointRecords(displacedPath, params);
+  assert.equal(created.ok, true);
+  assert.ok(created.meta);
+  const archivePath = path.join(displacedPath, created.meta!.archive_filename);
+  const manifestPath = path.join(displacedPath, created.meta!.manifest_filename);
+  const originalArchiveBytes = fs.readFileSync(archivePath);
+  fs.unlinkSync(manifestPath);
+
+  const rootDirectory = addon.openTrusted(root);
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    const prepared = prepareDisplacedCheckpointArchiveOrphanBatch(displacedDirectory, []);
+    assert.equal(prepared.ok, true, prepared.error);
+    assert.equal(prepared.artifacts.length, 1);
+    assert.deepEqual(prepared.artifacts.map(item => item.name), [created.meta!.manifest_filename]);
+    assert.equal(prepared.metas[0].id, created.meta!.id);
+    assert.equal(prepared.metas[0].archive_sha256, created.meta!.archive_sha256);
+    assert.equal(fs.existsSync(manifestPath), false,
+      'inventory must not publish a manifest or mutate the archive directory');
+    assert.deepEqual(fs.readFileSync(archivePath), originalArchiveBytes,
+      'the historical compressed archive bytes remain unchanged');
+
+    const stateBytes = Buffer.from(JSON.stringify({ displaced_checkpoint_archives: prepared.metas }));
+    new NativeStoreTransactionCoordinator(rootDirectory, undefined, { displaced: displacedDirectory }).commit([
+      { name: 'recursive-earth-state.json', bytes: stateBytes },
+      { name: 'recursive-earth-state.json.last-good', bytes: stateBytes },
+      ...prepared.artifacts.map(item => ({ ...item, directory: 'displaced' })),
+    ]);
+    assert.equal(fs.existsSync(manifestPath), true);
+    assert.deepEqual(fs.readFileSync(archivePath), originalArchiveBytes);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
+      created.meta,
+    );
+  } finally {
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('malformed historical displaced archive orphan fails closed without writing a manifest', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-displaced-orphan-invalid-'));
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const archiveName = 'dcp_legacy_123.json.gz';
+  const archivePath = path.join(displacedPath, archiveName);
+  const invalidBytes = require('node:zlib').gzipSync(Buffer.from(JSON.stringify({
+    id: 'different-id',
+    checkpoint_id: 'checkpoint-1',
+  })));
+  fs.writeFileSync(archivePath, invalidBytes, { mode: 0o600 });
+  const rootDirectory = addon.openTrusted(root);
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    const prepared = prepareDisplacedCheckpointArchiveOrphanBatch(displacedDirectory, []);
+    assert.equal(prepared.ok, false);
+    assert.equal(prepared.artifacts.length, 0);
+    assert.equal(fs.existsSync(path.join(displacedPath, 'dcp_legacy_123.manifest.json')), false);
+    assert.deepEqual(fs.readFileSync(archivePath), invalidBytes);
   } finally {
     displacedDirectory.close();
     rootDirectory.close();
