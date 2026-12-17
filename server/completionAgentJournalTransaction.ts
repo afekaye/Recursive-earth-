@@ -79,58 +79,68 @@ export async function commitJournalEnvelope(
   const lock = await directory.acquireStableLock();
   let temp: PinnedJournalTemp | null = null;
   let published = false;
+  let outcome: JournalCommitOutcome | null = null;
   let primaryError: unknown;
+  let cleanupError: unknown;
+  let releaseError: unknown;
   try {
     await lock.assertCurrentIdentity();
     const currentBytes = await directory.readRegular('journal.snapshot');
     const currentRevision = currentBytes ? codec.decode(currentBytes).revision : 0;
-    if (currentRevision !== expectedRevision) return { status: 'conflict', actualRevision: currentRevision };
-
-    temp = await directory.createExclusiveTemp();
-    await temp.writeAll(nextBytes);
-    await temp.sync();
-    const staged = await temp.readBack();
-    if (codec.sha256(staged) !== next.sha256) throw new Error('Staged journal read-back digest mismatch');
-    await temp.close();
-    await lock.assertCurrentIdentity();
-    await directory.publishReplace(temp, 'journal.snapshot');
-    published = true;
-
-    // A failure from this point onward cannot safely be reported as an ordinary failure:
-    // rename may have committed even if directory fsync/read-back did not complete.
-    try {
-      await directory.syncDirectory();
-      const readBack = await directory.readBack('journal.snapshot');
-      if (!readBack || codec.sha256(readBack) !== next.sha256) {
-        throw new Error('Published journal read-back does not match committed digest');
-      }
+    if (currentRevision !== expectedRevision) {
+      outcome = { status: 'conflict', actualRevision: currentRevision };
+    } else {
+      temp = await directory.createExclusiveTemp();
+      await temp.writeAll(nextBytes);
+      await temp.sync();
+      const staged = await temp.readBack();
+      if (codec.sha256(staged) !== next.sha256) throw new Error('Staged journal read-back digest mismatch');
+      await temp.close();
       await lock.assertCurrentIdentity();
-      return { status: 'committed', revision: next.revision, sha256: next.sha256 };
-    } catch (error) {
-      return { status: 'commit_uncertain', revision: next.revision, sha256: next.sha256, cause: error };
+      await directory.publishReplace(temp, 'journal.snapshot');
+      published = true;
+
+      try {
+        await directory.syncDirectory();
+        const readBack = await directory.readBack('journal.snapshot');
+        if (!readBack || codec.sha256(readBack) !== next.sha256) {
+          throw new Error('Published journal read-back does not match committed digest');
+        }
+        await lock.assertCurrentIdentity();
+        outcome = { status: 'committed', revision: next.revision, sha256: next.sha256 };
+      } catch (error) {
+        outcome = { status: 'commit_uncertain', revision: next.revision, sha256: next.sha256, cause: error };
+      }
     }
   } catch (error) {
     primaryError = error;
-    throw error;
   } finally {
-    let cleanupError: unknown;
     if (temp && !published) {
       try { await temp.close(); } catch (error) { cleanupError = error; }
       try { await directory.unlinkTemp(temp); } catch (error) { cleanupError ??= error; }
     }
-    let releaseError: unknown;
     try { await lock.release(); } catch (error) { releaseError = error; }
-    if (cleanupError) {
-      throw new JournalTransactionError('Journal temp cleanup failed', 'TEMP_CLEANUP_FAILED', {
-        primaryError: primaryError ?? null, secondaryError: cleanupError,
-      });
-    }
-    if (releaseError) {
-      throw new JournalTransactionError(
-        primaryError ? 'Journal transaction and lock release both failed' : 'Journal lock release failed',
-        primaryError ? 'TRANSACTION_AND_LOCK_RELEASE_FAILED' : 'LOCK_RELEASE_FAILED',
-        { primaryError: primaryError ?? null, secondaryError: releaseError },
-      );
-    }
   }
+
+  if (cleanupError) {
+    throw new JournalTransactionError('Journal temp cleanup failed', 'TEMP_CLEANUP_FAILED', {
+      primaryError: primaryError ?? null, secondaryError: cleanupError,
+    });
+  }
+  if (releaseError) {
+    if (published) {
+      return {
+        status: 'commit_uncertain', revision: next.revision, sha256: next.sha256,
+        cause: { publicationOutcome: outcome, lockReleaseError: releaseError },
+      };
+    }
+    throw new JournalTransactionError(
+      primaryError ? 'Journal transaction and lock release both failed' : 'Journal lock release failed',
+      primaryError ? 'TRANSACTION_AND_LOCK_RELEASE_FAILED' : 'LOCK_RELEASE_FAILED',
+      { primaryError: primaryError ?? null, secondaryError: releaseError },
+    );
+  }
+  if (primaryError) throw primaryError;
+  if (!outcome) throw new Error('Journal transaction completed without an outcome');
+  return outcome;
 }
