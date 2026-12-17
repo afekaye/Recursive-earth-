@@ -422,3 +422,55 @@ export function applyDurableOfflineServerReceipt(snapshot: OfflineOutboxSnapshot
   if (nextEntry.financialIntent) nextEntry.financialIntent = { ...nextEntry.financialIntent, state: 'settled', confirmedBalanceDelta: 0 };
   return { ok: true, entry: { ...nextEntry }, replay: false, snapshot: next };
 }
+
+
+import {
+  verifyTrustedOfflineReceipt,
+  type TrustedOfflineReceiptKey,
+} from './offlineReceiptAuth';
+
+/**
+ * Bridge a signed authoritative receipt into the isolated offline outbox.
+ * The expected audience comes from trusted server configuration, never the envelope.
+ * Confirmation requires signature verification and an exact match to the authenticated
+ * actor and queued request, plus a matching authoritative durable server record.
+ */
+export async function applyVerifiedDurableOfflineServerReceipt(
+  snapshot: OfflineOutboxSnapshot,
+  entryId: string,
+  authenticatedActorId: string,
+  envelope: unknown,
+  expectedAudience: string,
+  trustedKeys: ReadonlyMap<string, TrustedOfflineReceiptKey>,
+  lookup: (receiptId: string) => Promise<unknown>,
+): Promise<OfflineQueueResult & { snapshot?: OfflineOutboxSnapshot }> {
+  const ownedEntries = listOfflineOutboxForActor(snapshot, authenticatedActorId);
+  const entry = ownedEntries.find(item => item.id === entryId);
+  if (!entry) {
+    return { ok: false, code: 'actor_mismatch', message: 'No matching account-owned queue entry exists for this receipt.' };
+  }
+
+  const verified = await verifyTrustedOfflineReceipt(envelope, {
+    actor_id: authenticatedActorId,
+    transaction_id: entry.transactionId,
+    request_fingerprint: entry.payloadHash,
+    operation: entry.operation,
+    endpoint: entry.endpoint,
+    method: entry.method,
+    audience: expectedAudience,
+  }, trustedKeys, lookup);
+
+  if (!verified.ok) {
+    return { ok: false, code: 'receipt_invalid', message: 'Trusted server receipt rejected: ' + verified.reason + '.' };
+  }
+
+  const receipt: DurableOfflineServerReceipt = {
+    receiptId: verified.receipt.receipt_id,
+    ownerUserId: verified.receipt.owner_user_id,
+    transactionId: verified.receipt.transaction_id,
+    payloadHash: verified.receipt.request_fingerprint,
+    status: 'committed',
+    durable: true,
+  };
+  return applyDurableOfflineServerReceipt(snapshot, entryId, authenticatedActorId, receipt);
+}
