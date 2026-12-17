@@ -8,6 +8,7 @@ import {
   sortOfflineMutations,
   validateOfflineReconciliationResponse,
   partitionOfflineMutationsForReplay,
+  getOfflineReconciliationDisposition,
 } from '../src/lib/offlineSync';
 import type { OfflineMutation } from '../src/types/recursiveEarth';
 
@@ -180,10 +181,10 @@ test('offline conflict-review entries remain local and are excluded from automat
   assert.equal(conflict.status, 'conflict_review', 'review state must not be mutated by partitioning');
 });
 
-test('unauthorized reconciliation outcomes are classified as review holds, not transient retries', () => {
-  const unauthorized = { ...offlineMutationFixture('unauthorized-entry'), status: 'conflict_review' as const };
-  const retry = { ...offlineMutationFixture('transient-entry'), status: 'retry_required' as const };
-  const partition = partitionOfflineMutationsForReplay([unauthorized, retry]);
-  assert.deepEqual(partition.reviewRequired.map((item) => item.id), ['unauthorized-entry']);
-  assert.deepEqual(partition.replayable.map((item) => item.id), ['transient-entry']);
+test('unauthorized reconciliation outcomes are review holds, not transient retries', () => {
+  assert.equal(getOfflineReconciliationDisposition('rejected_unauthorized'), 'review');
+  assert.equal(getOfflineReconciliationDisposition('conflict_review'), 'review');
+  assert.equal(getOfflineReconciliationDisposition('error'), 'retry');
+  assert.equal(getOfflineReconciliationDisposition('applied'), 'acknowledge');
+  assert.equal(getOfflineReconciliationDisposition('already_applied_idempotent'), 'acknowledge');
 });
