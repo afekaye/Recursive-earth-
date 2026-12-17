@@ -261,7 +261,8 @@ export function atomicWriteFile(targetPath: string, content: string | Buffer, op
     dir,
     `${base}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`
   );
-  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;\n  const intent = options.intent;\n  if (intent && (typeof intent.operationId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(intent.operationId) || intent.expectedSha256 !== sha256Hex(buf) || intent.expectedBytes !== buf.length)) {\n    throw new Error('Atomic-write intent does not match the exact content bytes.');\n  }
+  const buf = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
+  const intent = options.intent;\n  if (intent && (typeof intent.operationId !== 'string' || !/^[A-Za-z0-9._:-]{1,200}$/.test(intent.operationId) || intent.expectedSha256 !== sha256Hex(buf) || intent.expectedBytes !== buf.length)) {\n    throw new Error('Atomic-write intent does not match the exact content bytes.');\n  }
 
   let fd: number | null = null;
   let renamed = false;
