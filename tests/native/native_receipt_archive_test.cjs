@@ -405,6 +405,8 @@ async function main() {
     await archive.root.unlinkAsync('manifest.json');
     await publishBytes(archive.root, 'manifest.json', inventoryManifestBefore, true);
     assert.deepEqual(await archive.verify(), originalInventoryManifest, 'test restores the original verified manifest');
+    await archive.root.unlinkAsync(inventoryStage);
+    await archive.root.syncAsync();
 
     process.stdout.write('NATIVE_RECEIPT_STAGE: compaction-and-backup-restore-complete\n');
     // An owner record without verifiable boot/process identity is preserved
