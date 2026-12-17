@@ -453,7 +453,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
   }
 
   private write(next: JournalEnvelope): void {
-    // Persist the exact canonical representation used for the snapshot digest.\n    const serialized = canonical(next);
+    // Persist the exact canonical representation used for the snapshot digest.
+    const serialized = canonical(next);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_JOURNAL_BYTES) {
       throw new CompletionJournalError('Journal snapshot size limit exceeded', 'LIMIT');
     }
