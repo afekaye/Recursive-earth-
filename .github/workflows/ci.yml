@@ -76,7 +76,7 @@ jobs:
             -o /tmp/native_dirfd_unlock_fault_test
           /tmp/native_dirfd_unlock_fault_test
       - name: Compile fork-inherited native capability guard
-        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_fork_guard_test.c -o /tmp/native_dirfd_fork_guard_test
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_fork_guard_test.c -o /tmp/native_dirfd_fork_guard_test
       - name: Verify forked child cannot use or unlock parent capabilities
         run: /tmp/native_dirfd_fork_guard_test
       - name: Exercise native project ZIP traversal integration
