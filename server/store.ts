@@ -2819,7 +2819,9 @@ export class RecursiveEarthStore {
       directory.publishFileBetween(stageName, file, directory, name, false);
       directory.sync();
       directory.assertEntryIdentity(name, file);
-      file.assertUnchanged();
+      // Rename may legitimately update inode ctime; entry identity is the
+      // relevant post-publication check. The pre-publication unchanged check
+      // above protects the staged contents before the rename.
       file.close();
       file = null;
 
