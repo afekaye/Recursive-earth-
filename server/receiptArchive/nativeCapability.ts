@@ -7,6 +7,10 @@ export interface NativeReceiptEntryMetadata {
   mode: number;
   mtimeMs: number;
   ctimeMs: number;
+  mtimeSec: number;
+  mtimeNsec: number;
+  ctimeSec: number;
+  ctimeNsec: number;
 }
 
 export interface NativeReceiptFileCapability {
@@ -27,7 +31,9 @@ export interface NativeReceiptDirectoryCapability {
   assertIdentity(expected: NativeReceiptEntryMetadata): void;
   assertChildIdentity(name: string, pinnedChild: NativeReceiptDirectoryCapability): void;
   listEntries(): NativeReceiptEntryMetadata[];
-  openChild(name: string): NativeReceiptDirectoryCapability;\n  openChildArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptDirectoryCapability;\n  openReadArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptFileCapability;
+  openChild(name: string): NativeReceiptDirectoryCapability;
+  openChildArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptDirectoryCapability;
+  openReadArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptFileCapability;
   mkdir(name: string, mode?: number): void;
   openRead(name: string): NativeReceiptFileCapability;
   openLock(name: string): NativeReceiptFileCapability;
