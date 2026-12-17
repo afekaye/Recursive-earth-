@@ -40,3 +40,10 @@ These are process-crash tests on the GitHub Actions runner. They do not simulate
 - Separate macOS and Windows native implementations and qualification.
 
 Passing process-kill tests is not evidence of hard-power-loss durability. This prototype must not be wired into `server/store.ts` or production callers until separate Owner approval and all platform-specific gates pass.
+
+
+## Additional process-tree inheritance probe (test-only)
+
+A separate native C test, `tests/native/native_state_lock_process_tree_test.c`, exercises an owner → child → grandchild fork chain. The owner acquires the stable lock; the grandchild deliberately retains the inherited lock open-file-description after both ancestors exit. A fresh contender must time out while that grandchild remains alive. The test then kills and reaps the final holder and verifies a fresh acquisition succeeds. The native workflow compiles this test with warnings as errors and runs it independently.
+
+This closes one specific kernel-lifecycle evidence gap: a surviving grandchild can keep the inherited lock alive after the original owner and intermediate child exit. It is not a production process supervisor, does not prove writer-gate behavior, holder process-group/cgroup containment, stuck-descendant escalation policy, control-pipe failure handling, or restart fencing. LOCK-06 remains OPEN. A production supervisor must still establish process-tree quiescence before authorizing a successor writer.
