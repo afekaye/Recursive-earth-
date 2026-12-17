@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
-    "build": "vite build",
+    "build": "vite build && bun run build:native",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "test": "tsx --test tests/ownerSessionMiddlewareIntegration.test.ts tests/ownerSessionAdapter.test.ts tests/supabaseDirectAuthSecurity.test.ts tests/remainingPersistenceCallers.test.ts tests/gameSectorPersistence.test.ts tests/backupManagerIntegrity.test.ts ws1_ws2_hardening.test.ts game-sector-authorization.test.ts tests/offlineSyncPersistence.test.ts tests/desktopWindowActions.test.ts tests/desktop-module-governance.test.ts tests/sectorCatalogue.test.ts tests/supabaseMigrationContract.test.ts tests/desktopRegistryAccess.test.ts tests/descendantAccessPolicy.test.ts tests/reverseEngineeringAccess.test.ts tests/dualEcosystemSnapshotAccess.test.ts tests/gameSectorAccess.test.ts tests/economyAndAtomicAccess.test.ts tests/roleCapabilityAccess.test.ts tests/durableReceiptArchive.test.ts tests/pinnedArchiveFs.test.ts tests/parentDirectoryRace.test.ts tests/receiptWriterLock.test.ts tests/receiptParentPathRace.test.ts tests/receiptIntegrityAnchor.test.ts tests/receiptOutboxContract.test.ts tests/nativeReceiptOutboxDrainer.test.ts tests/nativeReceiptCapability.test.ts tests/syntheticProcessSafeStateCommit.test.ts tests/syntheticProcessSafeStateCommitCrash.test.ts tests/operationIntentJournal.test.ts tests/nativeReceiptOrphanRecovery.test.ts",
@@ -16,7 +16,8 @@
     "lint": "tsc --noEmit -p tsconfig.project.json",
     "lint:server": "tsc --noEmit -p tsconfig.server.json",
     "typecheck:server": "tsc --noEmit -p tsconfig.server.json",
-    "typecheck:legacy": "tsc --noEmit -p tsconfig.json"
+    "typecheck:legacy": "tsc --noEmit -p tsconfig.json",
+    "build:native": "bash scripts/build-native-addon.sh"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
