@@ -960,3 +960,23 @@ test('journal preserves exact Unicode identifier identity without normalization'
     f.cleanup();
   }
 });
+
+
+test('journal rejects malformed event identifiers and actors without normalization', async () => {
+  const f = fixture();
+  try {
+    const invalidEventId = event(base, 'created', 'event-\ud800-invalid');
+    await assert.rejects(
+      f.journal.createIfAbsent(base, invalidEventId),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
+    );
+    const invalidActor = { ...event(base, 'created', 'event-invalid-actor'), actor: 'actor\u007f' };
+    await assert.rejects(
+      f.journal.createIfAbsent(base, invalidActor),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CORRUPT'
+    );
+    assert.equal(fs.existsSync(f.journalPath), false);
+  } finally {
+    f.cleanup();
+  }
+});
