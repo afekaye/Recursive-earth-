@@ -163,8 +163,9 @@ function cloneValidatedOfflineOutboxSnapshot(snapshot: unknown): OfflineOutboxSn
     if (nonEmptyString(value.idempotencyKeyHash) && idempotencyKeys.has(value.idempotencyKeyHash)) invalid();
     if (nonEmptyString(value.idempotencyKeyHash)) idempotencyKeys.add(value.idempotencyKeyHash);
     if (Object.prototype.hasOwnProperty.call(value, 'serverReceiptId')) {
-      if (!nonEmptyString(value.serverReceiptId) || receiptIds.has(value.serverReceiptId)) invalid();
-      receiptIds.add(value.serverReceiptId);
+      const receiptId = value.serverReceiptId;
+      if (!nonEmptyString(receiptId) || receiptIds.has(receiptId)) invalid();
+      receiptIds.add(receiptId);
     }
     if (!nonEmptyString(value.id) || !nonEmptyString(value.ownerUserId) || !nonEmptyString(value.transactionId) ||
         !['descendant_create', 'descendant_evolve', 'recoin_transfer'].includes(String(value.operation)) ||
