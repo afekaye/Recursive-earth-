@@ -528,7 +528,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         throw new CompletionJournalError(error instanceof Error ? error.message : 'Invalid task', 'INVALID');
       }
       if (task.status !== 'queued' || task.revision !== 0 || task.lease !== null ||
-          task.owner_approval_reference !== null || current.tasks[task.task_id] ||
+          task.owner_approval_reference !== null ||
           event.task_id !== task.task_id || event.task_revision !== 0 || event.event_type !== 'created') {
         throw new CompletionJournalError(
           'New task must be queued, unleased, unapproved, and paired with its creation event',
@@ -556,6 +556,9 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
           );
         }
         return { result: 'duplicate' as const };
+      }
+      if (Object.hasOwn(current.tasks, task.task_id)) {
+        throw new CompletionJournalError('Task ID is already assigned to a different idempotency request', 'CONFLICT');
       }
       if (current.events.some((existing) => existing.event_id === event.event_id)) {
         throw new CompletionJournalError('Event ID already exists', 'INVALID');
