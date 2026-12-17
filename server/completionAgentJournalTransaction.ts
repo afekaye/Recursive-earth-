@@ -97,19 +97,55 @@ export async function commitJournalEnvelope(
       if (codec.sha256(staged) !== next.sha256) throw new Error('Staged journal read-back digest mismatch');
       await temp.close();
       await lock.assertCurrentIdentity();
-      await directory.publishReplace(temp, 'journal.snapshot');
-      published = true;
-
+      const previousDigest = currentBytes ? codec.sha256(currentBytes) : null;
       try {
-        await directory.syncDirectory();
-        const readBack = await directory.readBack('journal.snapshot');
-        if (!readBack || codec.sha256(readBack) !== next.sha256) {
-          throw new Error('Published journal read-back does not match committed digest');
+        await directory.publishReplace(temp, 'journal.snapshot');
+        published = true;
+      } catch (publishError) {
+        // A capability may complete rename and then lose its acknowledgement. Reconcile
+        // the target while the same stable lock is still held before deciding whether the
+        // staged name is safe to clean up or the commit outcome is uncertain.
+        let observed: Uint8Array | null;
+        try {
+          observed = await directory.readBack('journal.snapshot');
+        } catch (reconcileError) {
+          published = true; // retain possible staged/published artifacts for recovery
+          outcome = {
+            status: 'commit_uncertain', revision: next.revision, sha256: next.sha256,
+            cause: { publishError, reconcileError },
+          };
+          observed = null;
         }
-        await lock.assertCurrentIdentity();
-        outcome = { status: 'committed', revision: next.revision, sha256: next.sha256 };
-      } catch (error) {
-        outcome = { status: 'commit_uncertain', revision: next.revision, sha256: next.sha256, cause: error };
+        if (!outcome) {
+          const observedDigest = observed ? codec.sha256(observed) : null;
+          if (observedDigest === next.sha256) {
+            published = true;
+          } else if (observedDigest === previousDigest) {
+            // The old target is still authoritative; ordinary temp cleanup is safe.
+            throw publishError;
+          } else {
+            // The target changed to an unrecognized state. Do not unlink or retry.
+            published = true;
+            outcome = {
+              status: 'commit_uncertain', revision: next.revision, sha256: next.sha256,
+              cause: { publishError, observedDigest, previousDigest },
+            };
+          }
+        }
+      }
+
+      if (published && !outcome) {
+        try {
+          await directory.syncDirectory();
+          const readBack = await directory.readBack('journal.snapshot');
+          if (!readBack || codec.sha256(readBack) !== next.sha256) {
+            throw new Error('Published journal read-back does not match committed digest');
+          }
+          await lock.assertCurrentIdentity();
+          outcome = { status: 'committed', revision: next.revision, sha256: next.sha256 };
+        } catch (error) {
+          outcome = { status: 'commit_uncertain', revision: next.revision, sha256: next.sha256, cause: error };
+        }
       }
     }
   } catch (error) {
