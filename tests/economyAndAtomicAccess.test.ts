@@ -2486,7 +2486,7 @@ test('isolated quarantine rejects unsupported and lossy raw values without mutat
   sparse.length = 2;
   sparse[1] = 'present';
   const snapshot = createOfflineOutboxSnapshot();
-  for (const row of [circular, bigIntRow, sparse, undefined]) {
+  for (const row of [circular, bigIntRow, sparse, undefined, -0]) {
     assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [row]), /legacy_raw_unsupported_at_index_0/);
   }
   assert.equal(snapshot.quarantinedLegacy.length, 0);
