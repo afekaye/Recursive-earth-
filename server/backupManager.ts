@@ -537,7 +537,7 @@ export function listQuarantinedFiles(quarantineDir: string): QuarantinedFileInfo
   return results.sort((a, b) => (a.quarantined_at < b.quarantined_at ? 1 : -1));
 }
 
-function pruneBackups(backupDir: string): void {
+function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): void {
   const manifests = listBackupManifests(backupDir, nativeDirectory);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
