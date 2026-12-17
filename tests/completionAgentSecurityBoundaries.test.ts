@@ -13,8 +13,8 @@ import {
   type OwnerApprovalStore,
   type OwnerApprovalTransaction,
   type OwnerApprovalRecord,
+  type OwnerApprovalTaskSnapshot,
 } from '../server/completionAgentOwnerApproval';
-import type { CompletionTask } from '../server/completionAgent';
 
 function digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex'); }
 function envelope(revision: number): Uint8Array {
@@ -88,7 +88,7 @@ test('descriptor journal transaction reports uncertain outcome after rename but 
   assert.equal(f.released, 1);
 });
 
-function task(): CompletionTask {
+function task(): OwnerApprovalTaskSnapshot {
   return {
     task_id: 'task-1', idempotency_key: 'task-key', task_type: 'test',
     payload_digest: 'a'.repeat(64), status: 'blocked', attempt: 0, max_attempts: 3,
