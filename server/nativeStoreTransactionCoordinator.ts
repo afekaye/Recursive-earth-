@@ -165,11 +165,17 @@ export class NativeStoreTransactionCoordinator {
   }
 
   private getTargetDirectory(directoryId: string): NativeReceiptDirectoryCapability {
-    const target = this.targetDirectories[directoryId];
-    if (!target) {
+    if (!Object.prototype.hasOwnProperty.call(this.targetDirectories, directoryId)) {
       throw new NativeStoreTransactionError(`Transaction references unavailable directory ${directoryId}`, 'CORRUPT');
     }
-    return target;
+    return this.targetDirectories[directoryId];
+  }
+
+  private syncTargetDirectories(entries: JournalEntry[]): void {
+    const targets = new Set(entries.map(entry => this.getTargetDirectory(entry.directory_id)));
+    for (const target of targets) {
+      if (target !== this.directory) target.sync();
+    }
   }
 
   recover(): void {
@@ -261,10 +267,10 @@ export class NativeStoreTransactionCoordinator {
         this.publishEntryIfNeeded(journalEntries[index]);
         this.onPhase?.('after_target_published', index);
       }
+      this.syncTargetDirectories(journalEntries);
+      // Sync target directories before the journal directory so a cross-dir
+      // rename cannot become durable at the source before its destination.
       this.directory.sync();
-      for (const targetDirectory of new Set(journalEntries.map(entry => this.getTargetDirectory(entry.directory_id)))) {
-        if (targetDirectory !== this.directory) targetDirectory.sync();
-      }
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
       this.directory.unlink(JOURNAL_NAME);
@@ -353,6 +359,7 @@ export class NativeStoreTransactionCoordinator {
     }
     const journal = validateJournal(parsed);
     for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+    this.syncTargetDirectories(journal.entries);
     this.directory.sync();
     this.verifyTargets(journal.entries);
     this.directory.unlink(JOURNAL_NAME);
