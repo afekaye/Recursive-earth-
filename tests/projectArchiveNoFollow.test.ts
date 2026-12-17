@@ -60,14 +60,14 @@ test('descriptor-pinned archive reader rejects mutation during the descriptor re
     fs.writeFileSync(file, Buffer.alloc(128 * 1024, 0x41));
     const expected = identity(file);
     let mutated = false;
-    fs.readSync = function(...args: Parameters<typeof fs.readSync>) {
-      const result = original.apply(this, args as never);
+    fs.readSync = ((...args: Parameters<typeof fs.readSync>) => {
+      const result = Reflect.apply(original, undefined, args) as number;
       if (!mutated && result > 0) {
         mutated = true;
         fs.appendFileSync(file, Buffer.from('changed'));
       }
       return result;
-    } as typeof fs.readSync;
+    }) as typeof fs.readSync;
     assert.throws(() => readRegularFileNoFollow(file, expected), /grew|changed/i);
     assert.equal(mutated, true);
   } finally {
