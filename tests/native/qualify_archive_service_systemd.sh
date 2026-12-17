@@ -315,6 +315,11 @@ for _ in $(seq 1 100); do
   sleep 0.05
 done
 [[ "$ready" == 1 ]]
+# Capture the live cgroup path before stopping the unit. A blank value is a
+# qualification failure, never a reason to silently skip the teardown check.
+control_group="$(sudo systemctl show -p ControlGroup --value "$lock_holder_unit")"
+[[ -n "$control_group" && "$control_group" == /* && "$control_group" != *".."* ]]
+[[ -d "/sys/fs/cgroup$control_group" ]]
 if sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"; then
   echo "FAIL: successor acquired while systemd lock-holder cgroup was still live." >&2
   exit 1
@@ -324,14 +329,11 @@ lock_holder_state="$(sudo systemctl show -p ActiveState --value "$lock_holder_un
 # systemd records TimeoutStopSec escalation as Result=timeout / ActiveState=failed
 # even when KillMode=control-group has successfully removed every process.
 [[ "$lock_holder_state" == inactive || "$lock_holder_state" == failed ]]
-control_group="$(sudo systemctl show -p ControlGroup --value "$lock_holder_unit")"
-if [[ -n "$control_group" ]]; then
-  for _ in $(seq 1 100); do
-    [[ ! -e "/sys/fs/cgroup$control_group" ]] && break
-    sleep 0.05
-  done
-  [[ ! -e "/sys/fs/cgroup$control_group" ]]
-fi
+for _ in $(seq 1 100); do
+  [[ ! -e "/sys/fs/cgroup$control_group" ]] && break
+  sleep 0.05
+done
+[[ ! -e "/sys/fs/cgroup$control_group" ]]
 # Only after the old service cgroup is confirmed absent may a successor probe
 # acquire and validate the persistent lock inode/fencing ledger.
 sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" probe "$lock_root"
