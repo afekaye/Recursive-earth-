@@ -361,6 +361,34 @@ static napi_value dir_list_entries(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static napi_value dir_assert_child_archive_identity(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *parent = NULL, *child = NULL; napi_unwrap(env, self, (void **)&parent);
+  if (!parent || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "assertChildArchiveIdentity requires a name and pinned child directory."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (!rc) napi_unwrap(env, argv[1], (void **)&child);
+  if (!rc && !child) rc = EINVAL;
+  if (!rc) rc = re_dir_assert_child_archive_identity(parent, name, child);
+  free(name);
+  if (rc) return throw_errno(env, rc, "assertChildArchiveIdentity");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value dir_assert_archive_entry_identity(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; re_file *file = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "assertArchiveEntryIdentity requires a name and pinned file capability."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (!rc) napi_unwrap(env, argv[1], (void **)&file);
+  if (!rc && !file) rc = EINVAL;
+  if (!rc) rc = re_dir_assert_archive_file_identity(dir, name, file);
+  free(name);
+  if (rc) return throw_errno(env, rc, "assertArchiveEntryIdentity");
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+
 static napi_value dir_assert_child_identity(napi_env env, napi_callback_info info) {
   size_t argc = 2; napi_value argv[2], self;
   napi_get_cb_info(env, info, &argc, argv, &self, NULL);
@@ -879,6 +907,8 @@ static napi_value init(napi_env env, napi_value exports) {
     {"assertPrivate", 0, dir_assert_private, 0, 0, 0, napi_default, 0},
     {"assertIdentity", 0, dir_assert_identity, 0, 0, 0, napi_default, 0},
     {"assertChildIdentity", 0, dir_assert_child_identity, 0, 0, 0, napi_default, 0},
+    {"assertChildArchiveIdentity", 0, dir_assert_child_archive_identity, 0, 0, 0, napi_default, 0},
+    {"assertArchiveEntryIdentity", 0, dir_assert_archive_entry_identity, 0, 0, 0, napi_default, 0},
     {"listEntries", 0, dir_list_entries, 0, 0, 0, napi_default, 0},
     {"openChild", 0, dir_open_child, 0, 0, 0, napi_default, 0},
     {"openChildArchive", 0, dir_open_child_archive, 0, 0, 0, napi_default, 0},
