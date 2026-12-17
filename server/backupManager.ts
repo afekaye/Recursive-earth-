@@ -1976,15 +1976,15 @@ function prepareNativeAuditOverflowArtifacts(
     for (const entry of entries) {
       if (indexedNames.has(entry.name)) continue;
       if (entry.type !== 'file' || entry.size < 0 || entry.size > MAX_BACKUP_PLAINTEXT_BYTES) {
-        throw new Error(\`Unindexed audit chunk \${entry.name} is not a bounded regular file.\`);
+        throw new Error(`Unindexed audit chunk ${entry.name} is not a bounded regular file.`);
       }
       const raw = readNativeAuditFile(directory, entry.name);
-      if (!raw) throw new Error(\`Unindexed audit chunk \${entry.name} disappeared during reconciliation.\`);
+      if (!raw) throw new Error(`Unindexed audit chunk ${entry.name} disappeared during reconciliation.`);
       const payload = JSON.parse(raw.toString('utf8')) as Partial<AuditArchiveChunkPayload>;
       const chunkId = entry.name.slice(0, -'.json'.length);
       if (payload.chunk_id !== chunkId || !Array.isArray(payload.entries) ||
           payload.entry_count !== payload.entries.length || typeof payload.created_at !== 'string') {
-        throw new Error(\`Unindexed audit chunk \${entry.name} failed payload validation.\`);
+        throw new Error(`Unindexed audit chunk ${entry.name} failed payload validation.`);
       }
       const timestamps = payload.entries
         .map(item => item?.created_at)
@@ -2011,11 +2011,11 @@ function prepareNativeAuditOverflowArtifacts(
       }
       const raw = readNativeAuditFile(directory, meta.filename);
       if (!raw || sha256Hex(raw) !== meta.sha256) {
-        throw new Error(\`Indexed audit chunk \${meta.filename} is missing or failed digest verification.\`);
+        throw new Error(`Indexed audit chunk ${meta.filename} is missing or failed digest verification.`);
       }
       const parsed = JSON.parse(raw.toString('utf8')) as Partial<AuditArchiveChunkPayload>;
       if (!Array.isArray(parsed.entries)) {
-        throw new Error(\`Indexed audit chunk \${meta.filename} has no valid entries array.\`);
+        throw new Error(`Indexed audit chunk ${meta.filename} has no valid entries array.`);
       }
       for (const item of parsed.entries) {
         if (item && typeof item.id === 'string') knownIds.add(item.id);
@@ -2034,8 +2034,8 @@ function prepareNativeAuditOverflowArtifacts(
     let chunkId: string | undefined;
     if (dedupedBatch.length > 0) {
       const safeTs = now.replace(/[:.]/g, '-');
-      chunkId = \`audit_chunk_\${safeTs}_\${crypto.randomBytes(3).toString('hex')}\`;
-      const filename = \`\${chunkId}.json\`;
+      chunkId = `audit_chunk_${safeTs}_${crypto.randomBytes(3).toString('hex')}`;
+      const filename = `${chunkId}.json`;
       const sortedTimestamps = dedupedBatch
         .map(item => item.created_at)
         .filter((value): value is string => typeof value === 'string' && value.length > 0)
