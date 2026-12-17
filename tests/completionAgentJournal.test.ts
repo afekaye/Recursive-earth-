@@ -808,3 +808,23 @@ test('duplicate idempotency key does not bypass full task or event validation', 
     f.cleanup();
   }
 });
+
+
+test('idempotent replay conflicts when the bounded retry policy differs', async () => {
+  const f = fixture();
+  try {
+    await f.journal.createIfAbsent(base, event(base, 'created', 'event-retry-policy-seed'));
+    const altered = {
+      ...base,
+      task_id: 'journal-task-retry-policy-replay',
+      max_attempts: 5,
+    };
+    await assert.rejects(
+      f.journal.createIfAbsent(altered, event(altered, 'created', 'event-retry-policy-replay')),
+      (error: unknown) => error instanceof CompletionJournalError && error.code === 'CONFLICT'
+    );
+    assert.equal((await f.journal.getTask(base.task_id))?.max_attempts, 3);
+  } finally {
+    f.cleanup();
+  }
+});
