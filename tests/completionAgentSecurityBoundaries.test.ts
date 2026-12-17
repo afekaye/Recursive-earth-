@@ -30,7 +30,7 @@ function codec() {
     sha256: digest,
   };
 }
-function journalFixture(initial: Uint8Array | null, failSync = false, failRelease = false) {
+function journalFixture(initial: Uint8Array | null, failSync = false, failRelease = false, failPublishAfterEffect = false, failReconcileReadback = false) {
   let current = initial;
   let released = 0;
   let published = false;
@@ -56,9 +56,13 @@ function journalFixture(initial: Uint8Array | null, failSync = false, failReleas
       const bytes = (temp as PinnedJournalTemp & { staged?: Uint8Array }).staged;
       if (!bytes) throw new Error('test temp did not expose staged bytes');
       current = bytes.slice(); published = true;
+      if (failPublishAfterEffect) throw new Error('injected lost publish acknowledgement after rename');
     },
     async syncDirectory() { if (failSync) throw new Error('injected directory fsync failure'); },
-    async readBack() { return current; },
+    async readBack() {
+      if (failReconcileReadback && published) throw new Error('injected target reconciliation read failure');
+      return current;
+    },
     async unlinkTemp() {},
   };
   return { directory, get current() { return current; }, get released() { return released; }, get published() { return published; } };
@@ -86,6 +90,24 @@ test('descriptor journal transaction reports uncertain outcome after rename but 
   assert.equal(result.status, 'commit_uncertain');
   assert.equal(f.published, true);
   assert.equal(f.released, 1);
+});
+
+test('descriptor journal transaction reconciles a lost publish acknowledgement after rename', async () => {
+  const f = journalFixture(envelope(1), false, false, true);
+  const result = await commitJournalEnvelope(f.directory, codec(), 1, envelope(2));
+  assert.equal(result.status, 'committed');
+  assert.equal(f.published, true);
+  assert.equal(f.released, 1);
+  assert.equal(JSON.parse(new TextDecoder().decode(f.current!)).revision, 2);
+});
+
+test('descriptor journal transaction retains artifacts and reports uncertainty when publish reconciliation fails', async () => {
+  const f = journalFixture(envelope(1), false, false, true, true);
+  const result = await commitJournalEnvelope(f.directory, codec(), 1, envelope(2));
+  assert.equal(result.status, 'commit_uncertain');
+  assert.equal(f.published, true);
+  assert.equal(f.released, 1);
+  assert.equal(JSON.parse(new TextDecoder().decode(f.current!)).revision, 2);
 });
 
 
