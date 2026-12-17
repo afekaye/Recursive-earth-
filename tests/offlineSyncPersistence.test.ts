@@ -179,7 +179,16 @@ test('cached ecosystem snapshots require matching account identity and core coll
     hardware_profiles: [],
     reverse_engineering_cases: [],
     audit_logs: [],
-    desktop_preferences: {},
+    desktop_preferences: {
+      theme: 'sovereign-obsidian',
+      pinned_app_ids: ['app:overview'],
+      desktop_shortcut_ids: [],
+      recent_app_ids: [],
+      favorite_app_ids: [],
+      compact_dock: false,
+      show_desktop_clock_widget: true,
+      updated_at: '2026-12-17T00:00:00.000Z',
+    },
     ecosystem_checkpoints: [],
     sync_revision: 4,
   };
