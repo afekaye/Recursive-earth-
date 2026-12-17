@@ -2437,6 +2437,27 @@ async function startServer() {
     }
   );
 
+  app.post(
+    '/api/owner/ecosystems/checkpoints/displaced-archives/reconcile',
+    requireAuth,
+    requireOwner,
+    (req: AuthenticatedRequest, res) => {
+      const owner = req.authUser!;
+      const confirmPhrase =
+        typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : undefined;
+      const out = store.reconcileDisplacedCheckpointArchiveOrphans(owner, confirmPhrase);
+      if (!out.ok) {
+        res.status(out.status_code || 409).json({
+          error: out.error,
+          persistence_failed: out.persistenceFailed === true,
+          reconciled_count: out.reconciled_count,
+        });
+        return;
+      }
+      res.json({ reconciled_count: out.reconciled_count });
+    }
+  );
+
   // ---------------------------------------------------------------------------
   // Unified Owner Creation Registry
   // ---------------------------------------------------------------------------
