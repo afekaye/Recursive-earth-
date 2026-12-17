@@ -278,7 +278,7 @@ test('production native root opener rejects pre-existing symlinked ancestors', (
 });
 
 
-test('production startup refuses pathname-based quarantine and recovery when primary state is corrupt', async () => {
+test('production startup quarantines corrupt primary state through retained descriptors and blocks writes without recovery', async () => {
   assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-corrupt-startup-'));
   fs.chmodSync(root, 0o700);
@@ -306,6 +306,14 @@ test('production startup refuses pathname-based quarantine and recovery when pri
     const internals = store as unknown as { persistenceBlockedOnCorruption: boolean };
     assert.equal(internals.persistenceBlockedOnCorruption, true,
       'without a verified recovery point, writes remain blocked after quarantine');
+    const handles = store as unknown as {
+      nativeStoreDirectory: { close(): void };
+      nativeBackupDirectory: { close(): void };
+      nativeQuarantineDirectory: { close(): void };
+    };
+    handles.nativeQuarantineDirectory.close();
+    handles.nativeBackupDirectory.close();
+    handles.nativeStoreDirectory.close();
   } finally {
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
