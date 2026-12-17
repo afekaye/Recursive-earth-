@@ -188,6 +188,14 @@ jobs:
             chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node
             chmod 0755 /tmp/native_state_lock_systemd_test
           '
+      - name: Require real bind-mount and unmount/remount identity qualification
+        run: |
+          output="$(docker exec re-systemd-qualification env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node /workspace/tests/native/native_dirfd_capability_node_test.cjs 2>&1)" || { printf '%s\\n' "$output"; exit 1; }
+          printf '%s\\n' "$output"
+          if printf '%s\\n' "$output" | grep -q 'SKIP: same-device/different-mount integration test requires bind-mount capability'; then
+            echo 'Privileged qualification unexpectedly skipped the real bind-mount test.' >&2
+            exit 1
+          fi
       - name: Qualify DynamicUser, systemd socket activation, peer credentials and restart
         run: |
           docker exec re-systemd-qualification sudo -u ci -- bash -lc 'cd /workspace && bash tests/native/qualify_archive_service_systemd.sh'
