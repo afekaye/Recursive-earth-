@@ -143,6 +143,21 @@ int re_dir_lock_exclusive(re_dir *dir) {
   return rc;
 }
 
+int re_dir_assert_locked(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->lock_fd < 0) rc = ENOLCK;
+  else {
+    struct stat directory_stat, lock_stat;
+    if (fstat(dir->fd, &directory_stat) != 0 || fstat(dir->lock_fd, &lock_stat) != 0) rc = errno;
+    else if (directory_stat.st_dev != lock_stat.st_dev || directory_stat.st_ino != lock_stat.st_ino) rc = ESTALE;
+  }
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+
 int re_dir_unlock(re_dir *dir) {
   if (!dir) return EINVAL;
   int rc = pthread_mutex_lock(&dir->mutex);
