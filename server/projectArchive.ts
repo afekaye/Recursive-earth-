@@ -171,7 +171,9 @@ function readPinnedArchiveFile(
   }
   const file = parent.openReadArchive(entry.name, entry);
   try {
-    file.assertIdentity(entry);
+    // openReadArchive atomically verifies the complete seconds/nanoseconds
+    // snapshot before returning this descriptor. assertUnchanged below then
+    // compares the pinned inode's full native stat after the bounded read.
     parent.assertEntryIdentity(entry.name, file);
     const chunks: Buffer[] = [];
     let total = 0;
@@ -185,7 +187,6 @@ function readPinnedArchiveFile(
       chunks.push(chunk);
     }
     file.assertUnchanged();
-    file.assertIdentity(entry);
     parent.assertEntryIdentity(entry.name, file);
     if (total !== entry.size) {
       throw new Error('Project archive file size changed during descriptor-pinned read.');
@@ -220,7 +221,10 @@ function collectProjectFiles(
       if (EXCLUDED_DIRS.has(entry.name)) continue;
       const child = currentDir.openChildArchive(entry.name, entry);
       try {
-        child.assertIdentity(entry);
+        // openChildArchive already checked the complete native timestamp
+        // identity (seconds plus nanoseconds) at the pathname-to-descriptor
+        // transition. The parent's final snapshot below checks it again after
+        // recursion without converting timestamps through millisecond doubles.
         collectProjectFiles(child, relativePath, out, state);
         currentDir.assertChildIdentity(entry.name, child);
       } finally {
@@ -247,7 +251,9 @@ function collectProjectFiles(
     const after = finalEntries[index];
     return entry.name === after.name && entry.type === after.type &&
       entry.dev === after.dev && entry.ino === after.ino && entry.size === after.size &&
-      entry.mode === after.mode && entry.mtimeMs === after.mtimeMs && entry.ctimeMs === after.ctimeMs;
+      entry.mode === after.mode && entry.mtimeSec === after.mtimeSec &&
+      entry.mtimeNsec === after.mtimeNsec && entry.ctimeSec === after.ctimeSec &&
+      entry.ctimeNsec === after.ctimeNsec;
   });
   if (!unchanged) throw new Error('Project archive directory changed during descriptor-pinned traversal.');
 }
