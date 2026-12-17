@@ -67,11 +67,12 @@ int main(void) {
 
   require(re_file_close(pinned_file) == 0, "parent closes pinned file capability");
   require(re_file_destroy(pinned_file) == 0, "parent destroys pinned file capability");
+  require(re_dir_unlink(parent, "pinned.dat") == 0, "remove pinned test file");
   require(re_dir_close(parent) == 0, "parent closes directory capability");
   require(re_dir_close(competitor) == 0, "parent closes competing capability");
   require(re_dir_destroy(parent) == 0, "parent destroys directory capability");
   require(re_dir_destroy(competitor) == 0, "parent destroys competing capability");
-  require(unlinkat(AT_FDCWD, root, AT_REMOVEDIR) == 0, "remove empty temporary directory");
+  require(rmdir(root) == 0, "remove empty temporary directory");
   puts("PASS: fork-inherited native capabilities fail closed and cannot unlock the parent flock");
   return 0;
 }
