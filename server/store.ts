@@ -9920,7 +9920,7 @@ export class RecursiveEarthStore {
       last_persist_error: this.lastPersistError,
       persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
       last_recovery_event: this.lastRecoveryEvent,
-      backups: listBackupManifests(this.localBackupDir),
+      backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
       quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
       last_encrypted_export_at: this.lastEncryptedExportAt,
       last_encrypted_restore_at: this.lastEncryptedRestoreAt,
@@ -9943,6 +9943,7 @@ export class RecursiveEarthStore {
         trigger: 'manual_owner',
         actorEmail: owner.email,
         backupDir: this.localBackupDir,
+        nativeDirectory: this.nativeBackupDirectory ?? undefined,
         reason: 'Manual Owner-initiated verified local backup.',
         note: typeof note === 'string' ? note : null,
       });
@@ -9980,7 +9981,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may verify backups.' };
     }
-    const report = verifyBackupRestorability(backupId, this.localBackupDir);
+    const report = verifyBackupRestorability(backupId, this.localBackupDir, this.nativeBackupDirectory ?? undefined);
     let auditPersisted = false;
     if (report.valid_and_recoverable) {
       const audit = this.recordAuditDurably({
