@@ -16,7 +16,7 @@ let pausedAtPrimaryTempFile = false;
 
 // Stop at the real atomic writer boundary after the temporary file has been
 // flushed, but before close/rename can publish it as the primary state file.
-fs.fsyncSync = ((fd: number) => {
+fs.fsyncSync = ((fd) => {
   if (!pausedAtPrimaryTempFile && fs.fstatSync(fd).isFile()) {
     originalFsyncSync(fd);
     pausedAtPrimaryTempFile = true;
