@@ -27,7 +27,7 @@ export interface NativeReceiptDirectoryCapability {
   assertIdentity(expected: NativeReceiptEntryMetadata): void;
   assertChildIdentity(name: string, pinnedChild: NativeReceiptDirectoryCapability): void;
   listEntries(): NativeReceiptEntryMetadata[];
-  openChild(name: string): NativeReceiptDirectoryCapability;
+  openChild(name: string): NativeReceiptDirectoryCapability;\n  openChildArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptDirectoryCapability;\n  openReadArchive(name: string, expected: NativeReceiptEntryMetadata): NativeReceiptFileCapability;
   mkdir(name: string, mode?: number): void;
   openRead(name: string): NativeReceiptFileCapability;
   openLock(name: string): NativeReceiptFileCapability;
@@ -58,7 +58,7 @@ export interface NativeReceiptDescriptorAddon {
 }
 
 const DIRECTORY_METHODS = [
-  "assertPrivate", "assertIdentity", "assertChildIdentity", "listEntries", "openChild", "mkdir", "openRead", "openLock", "assertEntryIdentity", "createExclusive",
+  "assertPrivate", "assertIdentity", "assertChildIdentity", "listEntries", "openChild", "openChildArchive", "openReadArchive", "mkdir", "openRead", "openLock", "assertEntryIdentity", "createExclusive",
   "publish", "publishFileBetween", "unlink", "rmdir", "list", "sync", "close",
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
