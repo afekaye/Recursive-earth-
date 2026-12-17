@@ -234,6 +234,17 @@ function collectProjectFiles(
     state.totalRawBytes += raw.length;
     out.push({ relativePath, mtime: new Date(entry.mtimeMs), size: raw.length, raw });
   }
+  // Re-enumerate through the same retained directory descriptor. Any addition,
+  // removal, rename, replacement, chmod, or metadata/content change during the
+  // recursive walk invalidates the whole archive rather than producing a partial view.
+  const finalEntries = currentDir.listEntries().sort((a, b) => a.name.localeCompare(b.name));
+  const unchanged = entries.length === finalEntries.length && entries.every((entry, index) => {
+    const after = finalEntries[index];
+    return entry.name === after.name && entry.type === after.type &&
+      entry.dev === after.dev && entry.ino === after.ino && entry.size === after.size &&
+      entry.mode === after.mode && entry.mtimeMs === after.mtimeMs && entry.ctimeMs === after.ctimeMs;
+  });
+  if (!unchanged) throw new Error('Project archive directory changed during descriptor-pinned traversal.');
 }
 
 export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): ProjectArchiveResult {
