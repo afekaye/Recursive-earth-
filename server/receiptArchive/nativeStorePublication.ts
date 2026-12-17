@@ -18,6 +18,7 @@ export class NativeStorePublicationError extends Error {
  */
 export function publishNativeStoreSnapshot(
   directory: NativeReceiptDirectoryCapability,
+  publicationDirectory: NativeReceiptDirectoryCapability,
   name: string,
   bytes: Buffer,
   readBack: (publishedName: string) => { existed: boolean; bytes?: Buffer },
@@ -51,9 +52,10 @@ export function publishNativeStoreSnapshot(
     const pinnedFile = directory.openRead(stageName);
     try {
       pinnedFile.assertUnchanged();
-      directory.publishFileBetween(stageName, pinnedFile, directory, name, false);
+      directory.publishFileBetween(stageName, pinnedFile, publicationDirectory, name, false);
       directory.sync();
-      directory.assertEntryIdentity(name, pinnedFile);
+      publicationDirectory.sync();
+      publicationDirectory.assertEntryIdentity(name, pinnedFile);
     } finally {
       pinnedFile.close();
     }
