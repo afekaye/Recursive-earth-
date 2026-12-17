@@ -137,7 +137,8 @@ test('native directory-inode flock blocks competing journal adapters and release
       (error: unknown) => error instanceof Error && 'code' in error &&
         ((error as CompletionJournalError).code === 'BUSY' || (error as NodeJS.ErrnoException).code === 'EBUSY')
     );
-    firstDirectory.unlock();
+    // Closing the retained capability releases the kernel lock, including crash-style teardown.
+    firstDirectory.close();
 
     assert.equal(await journal.createIfAbsent(base, event(base, 'created', 'native-lock-retry')), 'created');
     assert.equal(fs.existsSync(path.join(root, 'completion.journal.json.lock')), false);
