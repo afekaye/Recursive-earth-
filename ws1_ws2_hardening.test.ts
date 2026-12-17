@@ -399,6 +399,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1',
+          owner_user_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -419,6 +420,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1-replay',
+          owner_user_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -437,6 +439,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1-restart',
+          owner_user_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -454,6 +457,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-1-changed-payload',
+          owner_user_id: owner.id,
           transaction_id: txId,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -472,6 +476,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-stale',
+          owner_user_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: startRev,
           endpoint: '/api/descendants',
@@ -492,6 +497,7 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
       [
         {
           id: 'mut-blocked',
+          owner_user_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: reloadedStore.getCurrentDescendantSyncRevision(),
           endpoint: '/api/descendants',
@@ -505,6 +511,55 @@ test('WS-2.3: offline reconciliation enforces tx idempotency across restarts, de
     );
     assert.equal(blockedOut.results[0].status, 'error');
     assert.equal(reloadedStore.listDescendantsForUser(owner).length, countBeforeError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+
+test('WS-2.3: offline replay rejects unassigned and cross-account queue entries', () => {
+  const { dir, store, owner } = createIsolatedStore('re-ws2-offline-actor-boundary-');
+  try {
+    const baseRevision = store.getCurrentDescendantSyncRevision();
+    const result = store.reconcileOfflineMutations(
+      [
+        {
+          id: 'mut-unassigned',
+          transaction_id: 'tx-unassigned',
+          base_revision: baseRevision,
+          endpoint: '/api/descendants',
+          method: 'POST',
+          payload: { name: 'Must not replay unassigned legacy mutation' },
+          created_at: new Date().toISOString(),
+          label: 'Unassigned legacy mutation',
+        },
+        {
+          id: 'mut-other-account',
+          owner_user_id: 'different-authenticated-user',
+          transaction_id: 'tx-other-account',
+          base_revision: baseRevision,
+          endpoint: '/api/descendants',
+          method: 'POST',
+          payload: { name: 'Must not replay another account mutation' },
+          created_at: new Date().toISOString(),
+          label: 'Other account mutation',
+        },
+      ],
+      owner
+    );
+
+    assert.deepEqual(
+      result.results.map((item) => item.status),
+      ['rejected_unauthorized', 'rejected_unauthorized']
+    );
+    assert.equal(
+      store.listDescendantsForUser(owner).some((item) =>
+        item.name === 'Must not replay unassigned legacy mutation' ||
+        item.name === 'Must not replay another account mutation'
+      ),
+      false
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -542,6 +597,7 @@ test('WS-2.3: offline queued descendant evolution is replayed through the server
       [
         {
           id: 'mut-offline-evolve',
+          owner_user_id: owner.id,
           transaction_id: `tx-${crypto.randomUUID()}`,
           base_revision: baseRevision,
           endpoint: `/api/descendants/${created.descendant!.id}/evolve`,
@@ -595,6 +651,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
       [
         {
           id: 'mut-offline-batch-1',
+          owner_user_id: owner.id,
           transaction_id: 'tx-offline-batch-1',
           base_revision: baseRevision,
           endpoint,
@@ -605,6 +662,7 @@ test('WS-2.3: a queued batch accepts sequential mutations sharing one base revis
         },
         {
           id: 'mut-offline-batch-2',
+          owner_user_id: owner.id,
           transaction_id: 'tx-offline-batch-2',
           base_revision: baseRevision,
           endpoint,
