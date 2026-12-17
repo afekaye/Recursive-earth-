@@ -11,7 +11,6 @@ const sha256 = value => createHash("sha256").update(value).digest("hex");
 const HEX = /^[a-f0-9]{64}$/;
 const SAFE_NAMESPACE = /^[a-z0-9][a-z0-9._:-]{0,79}$/;
 const SAFE_KEY = /^[\x21-\x7e]{1,128}$/;
-const TERMINAL = new Set(["COMMITTED", "ABORTED"]);
 
 function canonical(value) {
   return JSON.stringify(value);
@@ -22,7 +21,7 @@ function fail(code) {
 function validateInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) ||
       typeof input.principalId !== "string" || !input.principalId.trim() ||
-      input.principalId.length > 256 || !SAFE_NAMESPACE.test(input.operationNamespace) ||
+      input.principalId.length > 256 || typeof input.operationNamespace !== "string" || !SAFE_NAMESPACE.test(input.operationNamespace) ||
       typeof input.idempotencyKey !== "string" || !SAFE_KEY.test(input.idempotencyKey) ||
       typeof input.fingerprint !== "string" || !HEX.test(input.fingerprint)) {
     fail("invalid_intent");
