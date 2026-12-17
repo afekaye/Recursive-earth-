@@ -1079,3 +1079,67 @@ Disposition:
 - Durable close-diagnostic consumption: **OPEN; all 20 direct call expressions across backupManager.ts and store.ts ignore the result**.
 - Production supervisor/writer-gate and production archive-service integration: **OPEN**.
 - No merge, deployment, production, database, permission, protected-record, descendant, RECOIN financial, or release change was made by this appendix.
+
+
+## A.29 Caller-owned operation identity — source mapping and design decision (2026-12-17)
+
+Reviewed exact PR source head: `816d4c21e79b701df361d59f30abfca3adc518b1`.
+This is a source/documentation review only. No application implementation, data migration, service integration or production configuration changed.
+
+### A.29.1 Existing identifiers: what is and is not retry-stable
+
+**Pre-operation backup callers.** The current branch has ten operational `createPreOperationBackup()` callsites. The helper calls `createBackupBundle()`, which constructs each backup ID from the current timestamp and a random suffix. The supplied `preOperationAction` is descriptive text. Examples include Owner claim, user provisioning/governance, policy update, sector update, Supabase hydration, checkpoint restore, RECOIN policy update, creation-lifecycle update and encrypted-import restore. Some descriptions include a target email, sector code, checkpoint ID or source ID, but none is a unique invocation identity: the same operation can legitimately be retried or repeated, and two distinct invocations can have the same description. The ten callers check for a null backup result and abort their protected mutation, but this does not make the artifact ID stable across retries.
+
+**Manual backup.** `createManualBackup()` similarly calls `createBackupBundle()` without an operation key. The optional note is user-authored descriptive text, not a uniqueness or idempotency contract. A repeated click/request can publish another bundle.
+
+**Audit overflow.** `recordAudit()` assigns a fresh `crypto.randomUUID()` and timestamp when constructing an audit entry. `archiveOverflowAuditEntries()` deduplicates entry IDs against recent chunks already referenced by `audit-index.json`, then creates a new timestamp/random chunk ID. It writes and verifies the chunk before writing/verifying the index. If the process stops after the chunk publication but before index publication, the chunk is an orphan not discoverable through the index; the current retry path does not scan and reconcile orphan chunks by a durable batch key and digest. Entry IDs help deduplicate only when the same entry objects are retried; they do not independently identify the original business request after a restart that reconstructs the audit event.
+
+**Existing durable offline request receipts.** The offline mutation flow is the one clear existing precedent for caller-supplied logical identity: it uses `transaction_id` (falling back to the mutation ID), rejects duplicate IDs within a submitted batch, binds the ID to actor plus a canonical request fingerprint, and stores an authoritative `offline_tx_receipts` record alongside the state mutation before `persistToDisk()`. The receipt ledger is documented as untruncated. This is useful evidence for the required semantics, but it is scoped to offline mutations. It is not a generic backup, audit-batch or state-transaction ID, and its current persistence path still writes primary and `.last-good` separately with rollback. Do not reuse an offline transaction ID for an unrelated side effect or treat the existing receipt as proof that the two-file state transaction is production-atomic.
+
+**State and restore transactions.** `persistToDisk()` accepts a target state and limited options, but no caller-owned logical operation identity. It serializes the state, publishes the primary file and then the `.last-good` mirror; on failure it attempts exact-file rollback. Startup migration/recovery, encrypted-restore promotion/rollback and ordinary mutations have different intent and phase semantics. Per-file random helper IDs would not identify the logical multi-file commit. A resource ID (for example checkpoint ID) identifies an object, not one invocation; it cannot safely serve as a retry key for repeated legitimate operations.
+
+### A.29.2 Required identity contract
+
+The operation key must originate before the first durable side effect, at the request/command boundary that owns the logical intent. The API must distinguish:
+- a retry of the same request, which must carry the same key and same canonical request fingerprint; and
+- a new intentional request, which must carry a new key even if actor, target and payload happen to match.
+
+The key must be caller-owned or allocated once by a trusted ingress coordinator and durably recorded before backup/archive/state publication begins. A key created inside `createBackupBundle()`, `recordAudit()`, `archiveOverflowAuditEntries()` or `persistToDisk()` is too late to survive a lost response before the caller can learn it.
+
+A versioned operation intent should bind at minimum: namespace/operation kind, opaque operation ID, actor/principal identity, canonical request fingerprint, expected state generation or audit range where applicable, exact artifact role, exact byte count and SHA-256 for each prepared payload, and creation/phase timestamps. It must be bounded, validated, append-only or compare-and-commit protected, and recoverable after process restart. Do not include credentials or raw sensitive payloads in diagnostic records.
+
+### A.29.3 Transaction-specific receipt phases
+
+1. **Backup bundle:** one logical backup operation owns the archive and manifest pair. Persist PREPARED intent with exact archive/manifest digests and lengths; publish/reconcile archive; publish/reconcile manifest; independently verify the pair; then commit a receipt naming both artifacts and their verification results. Retention is forbidden until this receipt is resolved. A matching archive without a manifest is an incomplete phase, not a second backup request.
+2. **Audit overflow:** derive a deterministic batch identity from a durable batch intent and the ordered entry identities plus canonical content digest/range. Persist PREPARED; publish/reconcile the chunk; publish/reconcile the index update using compare-and-commit against the expected prior index digest/generation; then record completion. Startup inventory must find unindexed candidate chunks and reconcile them against the intent ledger before retry or retention. Do not infer authority from filename alone or delete a conflicting orphan.
+3. **Canonical state:** one logical state transaction owns primary and `.last-good` publication, audit evidence required for that commit, and any local receipt/outbox entry. Bind it to expected prior generation/digest and next generation/digest. Record per-file phases, but acknowledge COMMITTED only when the declared primary/mirror and required local evidence reconcile to the same logical generation. If rollback or readback cannot prove COMMITTED or NOT_COMMITTED, mark INDETERMINATE and keep writer admission closed.
+4. **Restore/recovery:** use a distinct restore operation ID, source artifact digest, target generation and explicit phases (PREPARED, RESTORE_DECIDED, PRIMARY_PUBLISHED, MIRROR_PUBLISHED, VERIFIED, or ABORTED/INDETERMINATE). Do not reuse the checkpoint ID or backup ID as the restore invocation key.
+
+The receipt journal itself is a durability-critical artifact. Its framing, bounded growth/compaction, checksum chain, directory anchoring, sync semantics, corruption behavior, and recovery rules must be specified and tested before relying on it as the authority for another transaction. A receipt-write failure must not overwrite or obscure the original artifact publication outcome.
+
+### A.29.4 Required tests and implementation order
+
+- Same operation ID + same fingerprint after response loss returns the same authoritative result and creates no duplicate bundle/chunk/state generation.
+- Same operation ID + different actor or fingerprint is a conflict and performs no mutation.
+- New operation ID + identical payload is a distinct intentional operation.
+- Kill/restart after every backup archive/manifest, audit chunk/index, primary/mirror and restore phase; reconcile without duplicate logical publication or silent loss.
+- Two independent processes concurrently submit the same operation ID; one logical commit wins and the other returns the same receipt after reconciliation.
+- Inject matching, absent, conflicting, unsafe and unreadable targets; directory fsync unsupported/failure; file and directory close failures; receipt journal failure; rollback failure; and lost acknowledgement after successful publication.
+- Audit batch replay must detect an unindexed orphan by intent/digest without truncating active audit state before the index and receipt are resolved.
+- Verify receipt bounds, corruption fail-closed behavior, restart recovery, compaction and concurrent compare-and-commit.
+- Verify no business-level retry occurs while an operation is INDETERMINATE.
+
+Recommended sequence: (1) define the ingress idempotency contract and identify which public operations can accept stable request IDs; (2) specify and test the durable intent/receipt journal independently; (3) plumb the identity through backup and audit helpers without changing current production callers; (4) add transaction-level coordinator semantics for primary/mirror and restore; (5) only then consider caller migration and LOCK-06 production integration under separate Owner approval.
+
+### A.29.5 Disposition
+
+- Ten pre-operation backup callsites: mapped; no existing invocation-stable key established by this source pass.
+- Manual backup: no stable request key in the current store API.
+- Audit entry UUIDs: stable only for the in-memory entry instance; not a restart-stable business-request key by themselves.
+- Audit chunk identity: timestamp/random; orphan-by-intent reconciliation remains OPEN.
+- Offline mutation transaction ID/receipt: existing scoped precedent; not a general transaction coordinator.
+- Primary/.last-good logical transaction ID and durable receipt: OPEN.
+- Durable receipt-journal format and lifecycle: OPEN; design contract required before implementation.
+- Close/cleanup diagnostic consumption: OPEN; all 20 direct atomic-write call expressions still ignore returned results.
+- LOCK-06 complete mediation and production supervisor/writer-gate integration: OPEN.
+- No production code, database, permissions, protected records, descendants, RECOIN financial operations, deployment, merge or release change was made.
