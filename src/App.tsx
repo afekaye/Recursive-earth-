@@ -9,6 +9,7 @@ import {
   loadOfflineSnapshot,
   saveOfflineSnapshot,
   updateOfflineMutation,
+  validateOfflineReconciliationResponse,
 } from './lib/offlineSync';
 import type {
   AtomicCreationProject,
@@ -432,27 +433,17 @@ export default function App() {
       let hasConflict = false;
       let hasRetry = false;
       if (queued.length > 0) {
-        const res = await apiRequest<{
-          results: {
-            id: string;
-            transaction_id?: string;
-            status:
-              | 'applied'
-              | 'already_applied_idempotent'
-              | 'conflict_review'
-              | 'rejected_unauthorized'
-              | 'error';
-            message: string;
-            current_revision?: number;
-          }[];
-          current_revision?: number;
-        }>('/api/sync/reconcile', {
+        const rawResponse = await apiRequest<unknown>('/api/sync/reconcile', {
           method: 'POST',
           body: { mutations: queued },
         });
-        if (typeof res.current_revision === 'number') {
-          setSyncRevision(res.current_revision);
+        const res = validateOfflineReconciliationResponse(rawResponse, queued);
+        if (!res) {
+          throw new Error(
+            'The server returned an incomplete or malformed reconciliation response. All submitted offline mutations were preserved for safe retry.'
+          );
         }
+        setSyncRevision(res.current_revision);
         const byId = new Map(queued.map((m) => [m.id, m]));
         for (const item of res.results) {
           const orig = byId.get(item.id);
