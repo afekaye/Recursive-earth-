@@ -8,6 +8,7 @@ on:
       - repair/test-foundation-game-authorization-2026-12-05
       - agent2/production-addon-loader-store-capability-20261217
       - agent2/native-dirfd-enumeration-archive-20261217
+      - agent1/native-descriptor-journal-integration-20261217
 
 permissions:
   contents: read
