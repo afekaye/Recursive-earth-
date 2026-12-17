@@ -1,0 +1,30 @@
+name: Prototype security tests
+
+on:
+  push:
+    branches:
+      - "prototype/cycle-247-offline-queue-account-binding-2026-12-07"
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-security-tests.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-security-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prototype-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run offline queue account-binding prototype tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_offline_queue_account_binding.py
