@@ -1155,6 +1155,7 @@ test('offline descendant reconciliation treats primary commit as applied despite
     };
     const mutation = {
       id: 'offline-descendant-1',
+      owner_user_id: owner.id,
       transaction_id: 'offline-descendant-tx-1',
       base_revision: store.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',
@@ -1213,6 +1214,7 @@ test('offline descendant reconciliation rolls back all staged state when the pri
     };
     const mutation = {
       id: 'offline-descendant-failure-1',
+      owner_user_id: owner.id,
       transaction_id: 'offline-descendant-failure-tx-1',
       base_revision: store.getCurrentDescendantSyncRevision(),
       endpoint: '/api/descendants',
