@@ -1,0 +1,49 @@
+name: Native mkdir identity-safe cleanup
+on:
+  pull_request:
+    paths:
+      - "tests/native/native_dirfd_capability.c"
+      - "tests/native/native_dirfd_capability.h"
+      - "tests/native/native_dirfd_capability_napi.c"
+      - "tests/native/native_dirfd_syscall_fault_test.c"
+      - ".github/workflows/native-mkdir-cleanup.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "tests/native/native_dirfd_capability.c"
+      - "tests/native/native_dirfd_capability.h"
+      - "tests/native/native_dirfd_capability_napi.c"
+      - "tests/native/native_dirfd_syscall_fault_test.c"
+      - ".github/workflows/native-mkdir-cleanup.yml"
+permissions:
+  contents: read
+jobs:
+  native-mkdir-cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Node-API headers
+        run: sudo apt-get update && sudo apt-get install -y libnode-dev
+      - name: Compile deterministic syscall fault harness
+        run: >-
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native
+          tests/native/native_dirfd_capability.c
+          tests/native/native_dirfd_syscall_fault_test.c
+          -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=fsync
+          -Wl,--wrap=close -Wl,--wrap=syscall -Wl,--wrap=unlinkat
+          -Wl,--wrap=readdir -Wl,--wrap=realloc -Wl,--wrap=strdup
+          -Wl,--wrap=closedir -Wl,--wrap=calloc
+          -Wl,--wrap=pthread_mutex_init -Wl,--wrap=pthread_cond_init
+          -Wl,--wrap=mkdirat -o /tmp/native_dirfd_fault_test
+      - name: Exercise mkdir failure and deterministic replacement race
+        run: /tmp/native_dirfd_fault_test
+      - name: Compile Node-API binding with warnings as errors
+        run: >-
+          cc -shared -fPIC -DNAPI_VERSION=8
+          -DNODE_GYP_MODULE_NAME=native_dirfd_capability
+          -std=c11 -Wall -Wextra -Werror -O2 -pthread
+          -I/usr/include/node -Itests/native
+          tests/native/native_dirfd_capability.c
+          tests/native/native_dirfd_capability_napi.c
+          -o /tmp/native_dirfd_capability.node
