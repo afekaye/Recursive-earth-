@@ -37,6 +37,46 @@ test('native store coordinator publishes primary and last-good as one recoverabl
   }
 });
 
+test('cross-device coordinator targets fail before staging or durable intent publication', (t) => {
+  if (!fs.existsSync('/dev/shm')) {
+    t.skip('/dev/shm is unavailable on this runner');
+    return;
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-cross-device-root-'));
+  const targetRoot = fs.mkdtempSync(path.join('/dev/shm', 're-store-cross-device-target-'));
+  const sourceDevice = fs.statSync(root, { bigint: true }).dev.toString();
+  const targetDevice = fs.statSync(targetRoot, { bigint: true }).dev.toString();
+  if (sourceDevice === targetDevice) {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(targetRoot, { recursive: true, force: true });
+    t.skip('runner exposes no distinct filesystem for EXDEV integration test');
+    return;
+  }
+  const rootDirectory = addon.openTrusted(root);
+  const targetDirectory = addon.openTrusted(targetRoot);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+      remote: targetDirectory,
+    });
+    assert.throws(
+      () => coordinator.commit([
+        { name: 'remote-state.json', bytes: Buffer.from('must-not-publish'), directory: 'remote' },
+      ]),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'EXDEV'),
+    );
+    assert.deepEqual(fs.readdirSync(root), [],
+      'device preflight must happen before any stage or journal artifact is created');
+    assert.deepEqual(fs.readdirSync(targetRoot), [],
+      'cross-device target must remain unchanged');
+  } finally {
+    targetDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(targetRoot, { recursive: true, force: true });
+  }
+});
+
 test('AT-133 recovery reconciles an orphan audit chunk into the index in the same state transaction', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-orphan-reconcile-'));
   const auditPath = path.join(root, 'audit');
