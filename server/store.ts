@@ -2630,6 +2630,13 @@ export class RecursiveEarthStore {
         );
       } catch (qErr) {
         this.lastPersistError = `Corruption quarantine failed: ${qErr instanceof Error ? qErr.message : 'unknown error'}`;
+        if (this.nativeStoreDirectory) {
+          this.persistenceBlockedOnCorruption = true;
+          throw new Error(
+            'Descriptor-pinned corruption quarantine failed or has uncertain durability; startup recovery is blocked pending Owner inspection.',
+            { cause: qErr },
+          );
+        }
       }
 
       const recovered = recoverStateFromBackups<RecursiveEarthState>({
