@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
 import {
+  atomicWriteFile,
   createBackupBundle,
   listBackupManifests,
   MAX_LOCAL_BACKUP_ARCHIVE_BYTES,
@@ -320,5 +321,68 @@ test('local backup verifier rejects a gzip expansion beyond the decompressed-sta
     assert.ok(report.errors.some((message) => message.includes('128-byte') || message.includes('134217728-byte')));
   } finally {
     f.cleanup();
+  }
+});
+
+
+test('AT-140: directory-open EISDIR after rename is reported as commit uncertainty', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-open-eisdir-'));
+  const target = path.join(root, 'state.json');
+  const originalOpen = fs.openSync;
+  let injected = false;
+  try {
+    fs.openSync = ((file, flags, mode) => {
+      if (String(file) === root && !injected) {
+        injected = true;
+        const error = new Error('Injected directory open EISDIR') as NodeJS.ErrnoException;
+        error.code = 'EISDIR';
+        throw error;
+      }
+      return originalOpen(file, flags as never, mode as never);
+    }) as typeof fs.openSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-open'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    fs.openSync = originalOpen;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-141: unexpected directory-fsync EBADF after rename is commit uncertainty', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-dir-fsync-ebadf-'));
+  const target = path.join(root, 'state.json');
+  const originalFsync = fs.fsyncSync;
+  let injected = false;
+  try {
+    fs.fsyncSync = ((fd: number) => {
+      if (!injected && fs.fstatSync(fd).isDirectory()) {
+        injected = true;
+        const error = new Error('Injected directory fsync EBADF') as NodeJS.ErrnoException;
+        error.code = 'EBADF';
+        throw error;
+      }
+      return originalFsync(fd);
+    }) as typeof fs.fsyncSync;
+
+    assert.throws(
+      () => atomicWriteFile(target, '{"phase":"published"}'),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'AtomicWriteCommitUncertainError' &&
+        (error as NodeJS.ErrnoException).code === 'COMMIT_UNCERTAIN' &&
+        (error as Error & { phase?: string }).phase === 'directory-fsync'
+    );
+    assert.equal(injected, true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"phase":"published"}');
+  } finally {
+    fs.fsyncSync = originalFsync;
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
