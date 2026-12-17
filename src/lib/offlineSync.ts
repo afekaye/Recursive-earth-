@@ -299,6 +299,27 @@ export interface OfflineMutationQueueReadResult {
   blockedLegacyCount: number;
 }
 
+export interface OfflineReplayQueuePartition {
+  replayable: OfflineMutation[];
+  reviewRequired: OfflineMutation[];
+}
+
+/** Keep conflict-review entries visible locally but never submit them for automatic replay. */
+export function partitionOfflineMutationsForReplay(
+  mutations: readonly OfflineMutation[]
+): OfflineReplayQueuePartition {
+  const replayable: OfflineMutation[] = [];
+  const reviewRequired: OfflineMutation[] = [];
+  for (const mutation of mutations) {
+    if (mutation.status === 'conflict_review') reviewRequired.push(mutation);
+    else replayable.push(mutation);
+  }
+  return {
+    replayable: sortOfflineMutations(replayable),
+    reviewRequired: sortOfflineMutations(reviewRequired),
+  };
+}
+
 /**
  * Partition persisted queue rows by the currently authenticated account.
  * Legacy rows without an owner binding are retained locally but never replayed.
