@@ -92,6 +92,7 @@ import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
+import { publishNativeStoreSnapshot } from './receiptArchive/nativeStorePublication.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -2795,51 +2796,9 @@ export class RecursiveEarthStore {
 
   private publishNativeStoreFile(name: string, bytes: Buffer): void {
     const directory = this.nativeStoreDirectory!;
-    if (bytes.length > 128 * 1024 * 1024) {
-      throw new Error('Native store write exceeds the 128 MiB safety limit.');
-    }
-    const stageName = `.${name}.${crypto.randomUUID()}.stage`;
-    const expectedSha256 = sha256Hex(bytes);
-    let file: NativeReceiptFileCapability | null = null;
-    try {
-      file = directory.createExclusive(stageName, 0o600);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const written = file.write(bytes.subarray(offset));
-        if (!Number.isInteger(written) || written <= 0 || written > bytes.length - offset) {
-          throw new Error('Native store write returned an invalid byte count.');
-        }
-        offset += written;
-      }
-      file.sync();
-      file.assertUnchanged();
-
-      // Keep the staged descriptor open through publication. The native operation
-      // verifies that stageName still names this exact inode before and after rename.
-      directory.publishFileBetween(stageName, file, directory, name, false);
-      directory.sync();
-      directory.assertEntryIdentity(name, file);
-      // Rename may legitimately update inode ctime; entry identity is the
-      // relevant post-publication check. The pre-publication unchanged check
-      // above protects the staged contents before the rename.
-      file.close();
-      file = null;
-
-      // Reopen the published name through the retained directory capability and
-      // verify the exact bytes. A successful rename alone is not a commit proof.
-      const readBack = this.readNativeStoreFile(name);
-      if (!readBack.existed || !readBack.bytes ||
-          readBack.bytes.length !== bytes.length ||
-          sha256Hex(readBack.bytes) !== expectedSha256) {
-        throw new Error('Native store publication read-back digest verification failed.');
-      }
-    } finally {
-      if (file) {
-        // Do not unlink by mutable staging name on an uncertain path. The staged
-        // inode is retained for later identity-bound reconciliation.
-        try { file.close(); } catch { /* preserve the primary transaction error */ }
-      }
-    }
+    publishNativeStoreSnapshot(directory, name, bytes, (publishedName) =>
+      this.readNativeStoreFile(publishedName),
+    );
   }
 
   private removeNativeStoreFile(name: string): void {
