@@ -415,7 +415,8 @@ export class NativeStoreTransactionCoordinator {
   }
 
   private verifyTargets(entries: JournalEntry[]): void {
-    for (const entry of entries) {
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
       const targetDirectory = this.getTargetDirectory(entry.directory_id);
       const current = readBounded(targetDirectory, entry.name, MAX_FILE_BYTES);
       if (!current || current.length !== entry.byte_length || sha256(current) !== entry.sha256) {
@@ -424,7 +425,7 @@ export class NativeStoreTransactionCoordinator {
           'UNCERTAIN',
         );
       }
-      this.onPhase?.('after_target_verified');
+      this.onPhase?.('after_target_verified', index);
     }
   }
 
