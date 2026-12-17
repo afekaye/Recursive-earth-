@@ -115,3 +115,37 @@ test('receipt verifier rejects non-Ed25519 allow-list keys and the signer reject
     private_key: rsa.privateKey,
   }), /trusted_receipt_signing_key_invalid/);
 });
+
+
+test('receipt verification rejects Proxy envelopes without executing traps or accessors', async () => {
+  const f = fixture();
+  let trapCalls = 0;
+  const proxy = new Proxy(f.envelope, {
+    get() { trapCalls++; return undefined; },
+    getPrototypeOf() { trapCalls++; return Object.prototype; },
+    ownKeys() { trapCalls++; return []; },
+    getOwnPropertyDescriptor() { trapCalls++; return undefined; },
+  });
+  let lookupCalls = 0;
+  const proxyResult = await applyVerifiedDurableOfflineServerReceipt(
+    f.awaiting.snapshot!, f.queued.entry.id, 'owner-292', proxy,
+    'recursive-earth-offline-sync', f.keys, async () => { lookupCalls++; return f.envelope; },
+  );
+  assert.equal(proxyResult.ok, false);
+  assert.equal(trapCalls, 0, 'Proxy traps must not execute during receipt validation');
+  assert.equal(lookupCalls, 0, 'malformed Proxy envelopes must be rejected before receipt lookup');
+
+  let getterCalls = 0;
+  const accessor = { ...f.envelope } as Record<string, unknown>;
+  Object.defineProperty(accessor, 'signature', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls++; return f.envelope.signature; },
+  });
+  const accessorResult = await applyVerifiedDurableOfflineServerReceipt(
+    f.awaiting.snapshot!, f.queued.entry.id, 'owner-292', accessor,
+    'recursive-earth-offline-sync', f.keys, async () => f.envelope,
+  );
+  assert.equal(accessorResult.ok, false);
+  assert.equal(getterCalls, 0, 'receipt accessors must be rejected without invocation');
+});
