@@ -8,6 +8,16 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+typedef struct {
+  uint32_t failures;
+  int owner_read_result;
+  int owner_read_errno;
+  int post_lock_rc;
+  int post_unlock_rc;
+  int post_close_rc;
+  int post_destroy_rc;
+} fork_result;
+
 static void require(int condition, const char *message) {
   if (!condition) {
     fprintf(stderr, "FAIL: %s\n", message);
@@ -52,42 +62,52 @@ int main(void) {
       close(owner_to_worker[1]);
       close(worker_to_owner[0]);
 
-      uint32_t failures = 0;
+      fork_result result = { .owner_read_result = -99, .owner_read_errno = 0,
+        .post_lock_rc = -99, .post_unlock_rc = -99, .post_close_rc = -99, .post_destroy_rc = -99 };
       char byte = 0;
       size_t bytes_read = 0;
-      if (re_dir_unlock(parent) != ECHILD) failures |= 1u << 0;
-      if (re_dir_assert_locked(parent) != ECHILD) failures |= 1u << 1;
-      if (re_dir_sync(parent) != ECHILD) failures |= 1u << 2;
-      if (re_dir_close(parent) != ECHILD) failures |= 1u << 3;
-      if (re_dir_destroy(parent) != ECHILD) failures |= 1u << 4;
-      if (re_file_read(pinned_file, &byte, sizeof(byte), &bytes_read) != ECHILD) failures |= 1u << 5;
-      if (re_file_close(pinned_file) != ECHILD) failures |= 1u << 6;
-      if (re_file_destroy(pinned_file) != ECHILD) failures |= 1u << 7;
+      if (re_dir_unlock(parent) != ECHILD) result.failures |= 1u << 0;
+      if (re_dir_assert_locked(parent) != ECHILD) result.failures |= 1u << 1;
+      if (re_dir_sync(parent) != ECHILD) result.failures |= 1u << 2;
+      if (re_dir_close(parent) != ECHILD) result.failures |= 1u << 3;
+      if (re_dir_destroy(parent) != ECHILD) result.failures |= 1u << 4;
+      if (re_file_read(pinned_file, &byte, sizeof(byte), &bytes_read) != ECHILD) result.failures |= 1u << 5;
+      if (re_file_close(pinned_file) != ECHILD) result.failures |= 1u << 6;
+      if (re_file_destroy(pinned_file) != ECHILD) result.failures |= 1u << 7;
 
       /* The child may open its own capability, but it cannot take the live parent's lock. */
       re_dir *child_owned = NULL;
-      if (re_dir_open_trusted(root, &child_owned) != 0) failures |= 1u << 8;
-      else if (re_dir_lock_exclusive(child_owned) != EBUSY) failures |= 1u << 9;
+      if (re_dir_open_trusted(root, &child_owned) != 0) result.failures |= 1u << 8;
+      else if (re_dir_lock_exclusive(child_owned) != EBUSY) result.failures |= 1u << 9;
 
-      if (write_byte(worker_to_owner[1], failures == 0 ? 'R' : 'F') != 0) failures |= 1u << 10;
+      if (write_byte(worker_to_owner[1], result.failures == 0 ? 'R' : 'F') != 0) result.failures |= 1u << 10;
       close(worker_to_owner[1]);
 
-      /* Owner exits without unlocking. EOF means its kernel descriptors are gone. */
+      /* Owner exits without unlocking. Retry only interrupted reads; EOF proves owner teardown. */
       char owner_signal = 0;
-      if (read(owner_to_worker[0], &owner_signal, 1) != 0) failures |= 1u << 11;
+      do { result.owner_read_result = (int)read(owner_to_worker[0], &owner_signal, 1); }
+      while (result.owner_read_result < 0 && errno == EINTR);
+      result.owner_read_errno = errno;
+      if (result.owner_read_result != 0) result.failures |= 1u << 11;
       close(owner_to_worker[0]);
 
       /* The child's closed duplicate must not pin the flock after owner exit. */
       if (child_owned) {
-        if (re_dir_lock_exclusive(child_owned) != 0) failures |= 1u << 12;
-        else if (re_dir_unlock(child_owned) != 0) failures |= 1u << 13;
-        if (re_dir_close(child_owned) != 0) failures |= 1u << 14;
-        if (re_dir_destroy(child_owned) != 0) failures |= 1u << 15;
+        result.post_lock_rc = re_dir_lock_exclusive(child_owned);
+        if (result.post_lock_rc != 0) result.failures |= 1u << 12;
+        else {
+          result.post_unlock_rc = re_dir_unlock(child_owned);
+          if (result.post_unlock_rc != 0) result.failures |= 1u << 13;
+        }
+        result.post_close_rc = re_dir_close(child_owned);
+        if (result.post_close_rc != 0) result.failures |= 1u << 14;
+        result.post_destroy_rc = re_dir_destroy(child_owned);
+        if (result.post_destroy_rc != 0) result.failures |= 1u << 15;
       }
-      ssize_t result_written = write(worker_to_harness[1], &failures, sizeof(failures));
-      if (result_written != (ssize_t)sizeof(failures)) failures |= 1u << 16;
+      ssize_t result_written = write(worker_to_harness[1], &result, sizeof(result));
+      if (result_written != (ssize_t)sizeof(result)) result.failures |= 1u << 16;
       close(worker_to_harness[1]);
-      _exit(failures == 0 ? 0 : 20);
+      _exit(result.failures == 0 ? 0 : 20);
     }
 
     close(worker_to_owner[1]);
@@ -108,15 +128,17 @@ int main(void) {
 
   int owner_status = 0;
   require(waitpid(owner, &owner_status, 0) == owner, "wait for lock-owning process exit");
+
+  fork_result result;
+  ssize_t result_bytes = read(worker_to_harness[0], &result, sizeof(result));
+  if (result_bytes == (ssize_t)sizeof(result) && result.failures != 0) {
+    fprintf(stderr, "fork worker mask=0x%08x read=%d errno=%d post_lock=%d post_unlock=%d post_close=%d post_destroy=%d\n",
+      result.failures, result.owner_read_result, result.owner_read_errno, result.post_lock_rc,
+      result.post_unlock_rc, result.post_close_rc, result.post_destroy_rc);
+  }
   require(WIFEXITED(owner_status) && WEXITSTATUS(owner_status) == 0,
           "lock owner exits only after child-side inherited-capability checks");
-
-  uint32_t failure_mask = 0;
-  ssize_t result_bytes = read(worker_to_harness[0], &failure_mask, sizeof(failure_mask));
-  if (result_bytes == (ssize_t)sizeof(failure_mask) && failure_mask != 0) {
-    fprintf(stderr, "fork worker failure mask=0x%08x\n", failure_mask);
-  }
-  require(result_bytes == (ssize_t)sizeof(failure_mask) && failure_mask == 0,
+  require(result_bytes == (ssize_t)sizeof(result) && result.failures == 0,
           "fork child drops inherited descriptors and acquires after owner exits");
   char eof_probe = 0;
   require(read(worker_to_harness[0], &eof_probe, 1) == 0,
