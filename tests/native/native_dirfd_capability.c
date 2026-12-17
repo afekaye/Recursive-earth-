@@ -37,6 +37,7 @@ struct re_dir {
   unsigned active;
   int fd;
   int lock_fd;
+  pid_t owner_pid;
 #ifdef RE_TESTING
   int test_unlock_error;
 #endif
@@ -50,6 +51,7 @@ struct re_file {
   unsigned active;
   int fd;
   int close_error;
+  pid_t owner_pid;
   struct stat opened_stat;
   int has_opened_stat;
 };
@@ -133,8 +135,20 @@ static int trusted_mode(const struct stat *st, uid_t euid) {
   return 1;
 }
 
+static int dir_process_check(const re_dir *dir) {
+  if (!dir) return EINVAL;
+  return dir->owner_pid == getpid() ? 0 : ECHILD;
+}
+
+static int file_process_check(const re_file *file) {
+  if (!file) return EINVAL;
+  return file->owner_pid == getpid() ? 0 : ECHILD;
+}
+
 static int dir_acquire(re_dir *dir, int *fd) {
   if (!dir || !fd) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -151,7 +165,8 @@ static void dir_release(re_dir *dir) {
 }
 
 int re_dir_lock_exclusive(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -169,7 +184,8 @@ int re_dir_lock_exclusive(re_dir *dir) {
 }
 
 int re_dir_assert_locked(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -184,7 +200,8 @@ int re_dir_assert_locked(re_dir *dir) {
 }
 
 int re_dir_unlock(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->lock_fd < 0) {
@@ -213,7 +230,9 @@ int re_dir_unlock(re_dir *dir) {
 
 #ifdef RE_TESTING
 int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
-  if (!dir || error_code <= 0) return EINVAL;
+  if (error_code <= 0) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&dir->mutex);
   if (rc) return rc;
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
@@ -237,6 +256,8 @@ int re_dir_assert_private(re_dir *dir) {
 
 static int file_acquire(re_file *file, int *fd) {
   if (!file || !fd) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   int rc = pthread_mutex_lock(&file->mutex);
   if (rc) return rc;
   if (file->state != CAP_OPEN || file->fd < 0) rc = EBADF;
@@ -261,6 +282,7 @@ static int dir_wrap(int fd, re_dir **out) {
   if (rc) { pthread_mutex_destroy(&dir->mutex); close(fd); free(dir); return rc; }
   dir->state = CAP_OPEN;
   dir->fd = fd;
+  dir->owner_pid = getpid();
   dir->lock_fd = -1;
   *out = dir;
   return 0;
@@ -275,6 +297,7 @@ static int file_wrap(int fd, re_file **out) {
   if (rc) { pthread_mutex_destroy(&file->mutex); close(fd); free(file); return rc; }
   file->state = CAP_OPEN;
   file->fd = fd;
+  file->owner_pid = getpid();
   *out = file;
   return 0;
 }
@@ -690,7 +713,8 @@ int re_file_sync(re_file *file) {
 }
 
 int re_file_close(re_file *file) {
-  if (!file) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&file->mutex);
   if (file->state == CAP_CLOSED) { int e = file->close_error; pthread_mutex_unlock(&file->mutex); return e; }
   if (file->state == CAP_CLOSING) {
@@ -812,7 +836,8 @@ int re_dir_sync(re_dir *dir) {
 }
 
 int re_dir_close(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&dir->mutex);
   if (dir->state == CAP_CLOSED) { int e = dir->close_error; pthread_mutex_unlock(&dir->mutex); return e; }
   if (dir->state == CAP_CLOSING) {
@@ -836,7 +861,8 @@ int re_dir_close(re_dir *dir) {
 }
 
 int re_dir_destroy(re_dir *dir) {
-  if (!dir) return EINVAL;
+  int owner_rc = dir_process_check(dir);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&dir->mutex);
   int ready = dir->state == CAP_CLOSED && dir->active == 0;
   pthread_mutex_unlock(&dir->mutex);
@@ -848,7 +874,8 @@ int re_dir_destroy(re_dir *dir) {
 }
 
 int re_file_destroy(re_file *file) {
-  if (!file) return EINVAL;
+  int owner_rc = file_process_check(file);
+  if (owner_rc) return owner_rc;
   pthread_mutex_lock(&file->mutex);
   int ready = file->state == CAP_CLOSED && file->active == 0;
   pthread_mutex_unlock(&file->mutex);
