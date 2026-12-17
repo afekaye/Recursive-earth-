@@ -67,24 +67,28 @@ static int openat2_call(int dirfd, const char *name, int flags, mode_t mode) {
 }
 
 static int valid_utf8(const unsigned char *s) {
-  while (*s) {
-    if (*s <= 0x7f) { s++; continue; }
-    if (*s >= 0xc2 && *s <= 0xdf) {
-      if ((s[1] & 0xc0) != 0x80) return 0;
-      s += 2; continue;
+  size_t length = strnlen((const char *)s, NAME_MAX + 1);
+  size_t index = 0;
+  while (index < length) {
+    unsigned char lead = s[index];
+    if (lead <= 0x7f) { index++; continue; }
+    if (lead >= 0xc2 && lead <= 0xdf) {
+      if (index + 1 >= length || (s[index + 1] & 0xc0) != 0x80) return 0;
+      index += 2; continue;
     }
-    if (*s >= 0xe0 && *s <= 0xef) {
-      unsigned char b1 = s[1], b2 = s[2];
-      if (!b1 || !b2 || (b1 & 0xc0) != 0x80 || (b2 & 0xc0) != 0x80 ||
-          (*s == 0xe0 && b1 < 0xa0) || (*s == 0xed && b1 >= 0xa0)) return 0;
-      s += 3; continue;
+    if (lead >= 0xe0 && lead <= 0xef) {
+      if (index + 2 >= length) return 0;
+      unsigned char b1 = s[index + 1], b2 = s[index + 2];
+      if ((b1 & 0xc0) != 0x80 || (b2 & 0xc0) != 0x80 ||
+          (lead == 0xe0 && b1 < 0xa0) || (lead == 0xed && b1 >= 0xa0)) return 0;
+      index += 3; continue;
     }
-    if (*s >= 0xf0 && *s <= 0xf4) {
-      unsigned char b1 = s[1], b2 = s[2], b3 = s[3];
-      if (!b1 || !b2 || !b3 || (b1 & 0xc0) != 0x80 ||
-          (b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80 ||
-          (*s == 0xf0 && b1 < 0x90) || (*s == 0xf4 && b1 >= 0x90)) return 0;
-      s += 4; continue;
+    if (lead >= 0xf0 && lead <= 0xf4) {
+      if (index + 3 >= length) return 0;
+      unsigned char b1 = s[index + 1], b2 = s[index + 2], b3 = s[index + 3];
+      if ((b1 & 0xc0) != 0x80 || (b2 & 0xc0) != 0x80 || (b3 & 0xc0) != 0x80 ||
+          (lead == 0xf0 && b1 < 0x90) || (lead == 0xf4 && b1 >= 0x90)) return 0;
+      index += 4; continue;
     }
     return 0;
   }
