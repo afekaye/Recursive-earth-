@@ -147,7 +147,8 @@ function validateEnvelope(value: unknown): JournalEnvelope {
   for (const [taskId, task] of Object.entries(body.tasks)) {
     try {
       assertCompletionTaskInvariant(task);
-    } catch (error) {      throw new CompletionJournalError(
+    } catch (error) {
+      throw new CompletionJournalError(
         `Invalid task ${taskId}: ${error instanceof Error ? error.message : 'unknown error'}`,
         'CORRUPT'
       );
@@ -297,6 +298,7 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       if (!stat.isFile() || stat.size > MAX_JOURNAL_BYTES) {
         throw new CompletionJournalError('Journal file exceeds the supported size or is not a file', 'LIMIT');
       }
+
       // Enforce the limit while reading as well: the file can grow after fstat.
       // The extra byte distinguishes an exactly-at-limit file from an oversized one.
       const chunks: Buffer[] = [];
@@ -445,7 +447,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
     }
   }
 
-  private transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T }): T {    const token = this.acquireLock();
+  private transact<T>(operation: (current: JournalEnvelope) => { next?: JournalEnvelope; result: T }): T {
+    const token = this.acquireLock();
     let result!: T;
     let operationError: unknown;
     try {
@@ -594,7 +597,8 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
       };
       switch (event.event_type) {
         case 'leased': {
-          const reclaimingExpiredLease = existing.status === 'leased' && existing.lease !== null &&            Date.parse(existing.lease.expires_at) <= Date.parse(nextTask.updated_at);
+          const reclaimingExpiredLease = existing.status === 'leased' && existing.lease !== null &&
+            Date.parse(existing.lease.expires_at) <= Date.parse(nextTask.updated_at);
           if (!(existing.status === 'queued' || reclaimingExpiredLease) ||
               nextTask.status !== 'leased' || nextTask.attempt !== existing.attempt + 1 ||
               !nextTask.lease || nextTask.lease.acquired_at !== nextTask.updated_at ||
