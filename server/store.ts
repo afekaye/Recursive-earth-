@@ -1884,7 +1884,21 @@ export class RecursiveEarthStore {
           path.dirname(this.dataFile),
         )
       : null;
-    this.state = this.loadFromDisk();
+    try {
+      this.state = this.loadFromDisk();
+    } catch (startupError) {
+      if (this.nativeStoreDirectory) {
+        try {
+          this.nativeStoreDirectory.close();
+        } catch (closeError) {
+          throw new AggregateError(
+            [startupError, closeError],
+            'Startup failed and the retained native store descriptor could not be closed safely.',
+          );
+        }
+      }
+      throw startupError;
+    }
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
