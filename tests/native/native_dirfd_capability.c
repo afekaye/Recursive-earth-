@@ -574,7 +574,8 @@ int re_file_assert_unchanged(re_file *file) {
 }
 
 int re_dir_assert_file_identity(re_dir *dir, const char *name, re_file *identity_file) {
-  if (!valid_name(name) || !identity_file) return EINVAL;
+  int name_error = archive_component_error((const unsigned char *)name);
+  if (name_error || !identity_file) return name_error ? name_error : EINVAL;
   int dirfd, filefd;
   int rc = dir_acquire(dir, &dirfd);
   if (rc) return rc;
