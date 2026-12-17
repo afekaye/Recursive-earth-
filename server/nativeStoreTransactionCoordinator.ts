@@ -5,7 +5,7 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = 're-store-transaction.json';
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
 const MAX_TRANSACTION_BYTES = 512 * 1024 * 1024;
@@ -35,7 +35,7 @@ export interface NativeStoreTransactionEntry {
   directory?: string;
 }
 
-interface JournalDirectoryIdentity { dev: string; ino: string; }
+interface JournalDirectoryIdentity { dev: string; ino: string; mountId: string; }
 
 interface JournalEntry {
   directory_id: string;
@@ -135,8 +135,8 @@ function validateJournal(value: unknown): TransactionJournal {
     throw new NativeStoreTransactionError('Store transaction journal is not an object', 'CORRUPT');
   }
   const item = value as Partial<TransactionJournal>;
-  if (item.format_version === 1) {
-    throw new NativeStoreTransactionError('Legacy transaction journal has no persistent directory inode bindings; preserve it for owner-directed reconciliation and do not replay automatically', 'UNCERTAIN');
+  if (item.format_version === 1 || item.format_version === 2) {
+    throw new NativeStoreTransactionError('Legacy transaction journal has no persistent mount identity binding; preserve it for owner-directed reconciliation and do not replay automatically', 'UNCERTAIN');
   }
   if (item.format_version !== FORMAT_VERSION ||
       typeof item.transaction_id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
@@ -179,7 +179,8 @@ function validateJournal(value: unknown): TransactionJournal {
   for (const [directoryId, identity] of Object.entries(item.directory_identities)) {
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(directoryId) || !identity ||
         typeof identity.dev !== 'string' || !/^[0-9]{1,20}$/.test(identity.dev) ||
-        typeof identity.ino !== 'string' || !/^[0-9]{1,20}$/.test(identity.ino)) {
+        typeof identity.ino !== 'string' || !/^[0-9]{1,20}$/.test(identity.ino) ||
+        typeof identity.mountId !== 'string' || !/^[0-9]{1,20}$/.test(identity.mountId)) {
       throw new NativeStoreTransactionError('Store transaction journal directory identity is invalid', 'CORRUPT');
     }
   }
@@ -226,16 +227,16 @@ export class NativeStoreTransactionCoordinator {
   }
 
   private assertPublicationDevices(entries: Array<{ directory?: string }>): void {
-    const sourceDevice = this.directory.identity().dev;
+    const sourceIdentity = this.directory.identity();
     const checked = new Set<string>();
     for (const entry of entries) {
       const directoryId = entry.directory ?? 'store';
       if (checked.has(directoryId)) continue;
       checked.add(directoryId);
-      const targetDevice = this.getTargetDirectory(directoryId).identity().dev;
-      if (targetDevice !== sourceDevice) {
+      const targetIdentity = this.getTargetDirectory(directoryId).identity();
+      if (targetIdentity.dev !== sourceIdentity.dev || targetIdentity.mountId !== sourceIdentity.mountId) {
         throw new NativeStoreTransactionError(
-          `Transaction target directory ${directoryId} is on a different filesystem; refusing before staging or durable intent publication`,
+          `Transaction target directory ${directoryId} is on a different device or mount; refusing before staging or durable intent publication`,
           'EXDEV',
         );
       }
@@ -245,8 +246,8 @@ export class NativeStoreTransactionCoordinator {
   private assertJournalDirectoryIdentities(journal: TransactionJournal): void {
     for (const [directoryId, expected] of Object.entries(journal.directory_identities)) {
       const actual = this.getTargetDirectory(directoryId).identity();
-      if (actual.dev !== expected.dev || actual.ino !== expected.ino) {
-        throw new NativeStoreTransactionError(`Transaction directory ${directoryId} inode identity changed across restart; recovery is blocked and evidence is preserved`, 'UNCERTAIN');
+      if (actual.dev !== expected.dev || actual.ino !== expected.ino || actual.mountId !== expected.mountId) {
+        throw new NativeStoreTransactionError(`Transaction directory ${directoryId} device, inode, or mount identity changed across restart; recovery is blocked and evidence is preserved`, 'UNCERTAIN');
       }
     }
   }

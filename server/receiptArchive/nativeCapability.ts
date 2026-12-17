@@ -26,7 +26,7 @@ export interface NativeReceiptFileCapability {
   closeAsync(): Promise<void>;
 }
 
-export interface NativeReceiptDirectoryIdentity { dev: string; ino: string; }
+export interface NativeReceiptDirectoryIdentity { dev: string; ino: string; mountId: string; }
 
 export interface NativeReceiptDirectoryCapability {
   identity(): NativeReceiptDirectoryIdentity;

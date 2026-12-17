@@ -265,7 +265,7 @@ test('recovery refuses a replaced cross-directory target inode and preserves jou
       }).recover(),
       (error: unknown) => Boolean(error && typeof error === 'object' &&
         (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
-        String((error as Error).message).includes('inode identity changed')),
+        String((error as Error).message).includes('identity changed across restart')),
     );
     assert.equal(fs.existsSync(journalPath), true, 'mismatched target identity must preserve the transaction journal');
     assert.equal(fs.existsSync(path.join(auditPath, 'audit_chunk_recovered.json')), false,
@@ -441,3 +441,47 @@ for (const { phase: crashPhase, index: crashIndex } of durableCrashPhases) {
     }
   });
 }
+
+
+test('same-device separate-mount transaction targets fail before staging or durable intent', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-same-device-root-'));
+  const targetRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-same-device-mount-'));
+  let mounted = false;
+  let rootDirectory: ReturnType<typeof addon.openTrusted> | undefined;
+  let targetDirectory: ReturnType<typeof addon.openTrusted> | undefined;
+  try {
+    const mount = spawnSync('mount', ['--bind', root, targetRoot], { encoding: 'utf8' });
+    if (mount.status !== 0) {
+      t.skip('same-device/different-mount integration test requires bind-mount capability');
+      return;
+    }
+    mounted = true;
+    rootDirectory = addon.openTrusted(root);
+    targetDirectory = addon.openTrusted(targetRoot);
+    const sourceIdentity = rootDirectory.identity();
+    const targetIdentity = targetDirectory.identity();
+    assert.equal(sourceIdentity.dev, targetIdentity.dev, 'bind mount must retain the same device');
+    assert.notEqual(sourceIdentity.mountId, targetIdentity.mountId, 'bind mount must have a distinct mount ID');
+    const coordinator = new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+      remote: targetDirectory,
+    });
+    assert.throws(
+      () => coordinator.commit([
+        { name: 'remote-state.json', bytes: Buffer.from('must-not-publish'), directory: 'remote' },
+      ]),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'EXDEV'),
+    );
+    assert.deepEqual(fs.readdirSync(root), [], 'mount preflight must precede stage and journal creation');
+    assert.deepEqual(fs.readdirSync(targetRoot), [], 'same-device separate mount must remain unchanged');
+  } finally {
+    targetDirectory?.close();
+    rootDirectory?.close();
+    if (mounted) {
+      const unmount = spawnSync('umount', [targetRoot], { encoding: 'utf8' });
+      if (unmount.status !== 0) process.stderr.write(`WARNING: test bind mount cleanup failed: ${unmount.stderr}`);
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(targetRoot, { recursive: true, force: true });
+  }
+});

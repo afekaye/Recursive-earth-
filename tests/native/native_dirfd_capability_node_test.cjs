@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,13 +21,15 @@ fs.mkdirSync(attacker, { mode: 0o700 });
 let dir;
 try {
   dir = native.openTrusted(archive);
-  assert.deepEqual(Object.keys(dir.identity()).sort(), ['dev', 'ino']);
+  assert.deepEqual(Object.keys(dir.identity()).sort(), ['dev', 'ino', 'mountId']);
   const pinnedIdentity = dir.identity();
   assert.match(pinnedIdentity.dev, /^[0-9]{1,20}$/);
   assert.match(pinnedIdentity.ino, /^[0-9]{1,20}$/);
+  assert.match(pinnedIdentity.mountId, /^[0-9]{1,20}$/);
   const statIdentity = fs.statSync(archive, { bigint: true });
   assert.equal(pinnedIdentity.dev, statIdentity.dev.toString());
   assert.equal(pinnedIdentity.ino, statIdentity.ino.toString());
+  assert.ok(BigInt(pinnedIdentity.mountId) > 0n, 'descriptor mount ID must be exposed as an exact decimal string');
   assert.equal(typeof dir.assertPrivate, 'function');
   dir.assertPrivate();
   dir.mkdir('nested');
@@ -337,6 +340,56 @@ try {
 
   dir.close();
   assert.throws(() => dir.openChild('nested'), { code: 'EBADF' });
+
+  // A bind mount can share st_dev while having a distinct mount ID. Exercise
+  // the real kernel boundary when this runner grants mount-namespace capability.
+  {
+    const bindSource = path.join(root, 'same-device-bind-source');
+    const bindTarget = path.join(root, 'same-device-bind-target');
+    fs.mkdirSync(bindSource, { mode: 0o700 });
+    fs.mkdirSync(bindTarget, { mode: 0o700 });
+    let mounted = false;
+    let sourceCapability;
+    let targetCapability;
+    let staged;
+    try {
+      try {
+        execFileSync('mount', ['--bind', bindSource, bindTarget], { stdio: 'ignore' });
+        mounted = true;
+      } catch {
+        process.stdout.write('SKIP: same-device/different-mount integration test requires bind-mount capability\\n');
+      }
+      if (mounted) {
+        sourceCapability = native.openTrusted(bindSource);
+        targetCapability = native.openTrusted(bindTarget);
+        const sourceIdentity = sourceCapability.identity();
+        const targetIdentity = targetCapability.identity();
+        assert.equal(sourceIdentity.dev, targetIdentity.dev, 'bind mount must retain the same device');
+        assert.notEqual(sourceIdentity.mountId, targetIdentity.mountId, 'bind mount must have a distinct mount ID');
+        staged = sourceCapability.createExclusive('mount-boundary.stage');
+        const payload = Buffer.from('must-remain-before-cross-mount-publication');
+        assert.equal(staged.write(payload), payload.length);
+        staged.sync();
+        assert.throws(
+          () => sourceCapability.publishFileBetween('mount-boundary.stage', staged, targetCapability, 'published.dat', false),
+          { code: 'EXDEV' },
+          'native publication must reject same-device/different-mount targets'
+        );
+        assert.deepEqual(fs.readFileSync(path.join(bindSource, 'mount-boundary.stage')), payload);
+        assert.equal(fs.existsSync(path.join(bindTarget, 'published.dat')), false);
+      }
+    } finally {
+      if (staged) staged.close();
+      if (targetCapability) targetCapability.close();
+      if (sourceCapability) sourceCapability.close();
+      if (mounted) {
+        try { execFileSync('umount', [bindTarget], { stdio: 'ignore' }); }
+        catch { process.stderr.write('WARNING: failed to unmount test bind mount; runner cleanup may be required\\n'); }
+      }
+      fs.rmSync(bindSource, { recursive: true, force: true });
+      fs.rmSync(bindTarget, { recursive: true, force: true });
+    }
+  }
 
   // When the runner exposes a second filesystem, cross-device publication must
   // fail before rename and preserve the source stage inode and bytes.

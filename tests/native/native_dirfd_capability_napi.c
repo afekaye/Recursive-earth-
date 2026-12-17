@@ -409,13 +409,15 @@ static napi_value dir_identity(napi_env env, napi_callback_info info) {
   re_dir_identity identity;
   int rc = dir ? re_dir_get_identity(dir, &identity) : EINVAL;
   if (rc) return throw_errno(env, rc, "directory descriptor identity");
-  char dev[32], ino[32];
+  char dev[32], ino[32], mount_id[32];
   snprintf(dev, sizeof(dev), "%llu", (unsigned long long)identity.dev);
   snprintf(ino, sizeof(ino), "%llu", (unsigned long long)identity.ino);
+  snprintf(mount_id, sizeof(mount_id), "%llu", (unsigned long long)identity.mount_id);
   napi_value result, value;
   napi_create_object(env, &result);
   napi_create_string_utf8(env, dev, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, result, "dev", value);
   napi_create_string_utf8(env, ino, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, result, "ino", value);
+  napi_create_string_utf8(env, mount_id, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, result, "mountId", value);
   return result;
 }
 
