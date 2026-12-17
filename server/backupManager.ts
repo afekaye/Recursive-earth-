@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
-import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability.ts';
 import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
 import type {
   AuditArchiveStatus,
@@ -2325,6 +2325,191 @@ export function readArchivedAuditEntries(
   }
 
   return { entries, errors };
+}
+
+const MAX_DISPLACED_ARCHIVE_ORPHAN_CANDIDATES = 512;
+const MAX_DISPLACED_ARCHIVE_ORPHAN_BYTES = 256 * 1024 * 1024;
+export const MAX_DISPLACED_ARCHIVE_ORPHAN_BATCH = 4;
+
+export interface DisplacedCheckpointArchiveOrphanBatch {
+  ok: boolean;
+  metas: DisplacedCheckpointArchiveMeta[];
+  artifacts: Array<{ name: string; bytes: Buffer }>;
+  scanned: number;
+  error?: string;
+}
+
+function isPlainArchiveRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sameDisplacedArchiveMeta(
+  left: DisplacedCheckpointArchiveMeta,
+  right: DisplacedCheckpointArchiveMeta,
+): boolean {
+  return left.id === right.id &&
+    left.checkpoint_id === right.checkpoint_id &&
+    left.ecosystem_face === right.ecosystem_face &&
+    left.created_at === right.created_at &&
+    left.actor_email === right.actor_email &&
+    left.archive_filename === right.archive_filename &&
+    left.manifest_filename === right.manifest_filename &&
+    left.displaced_descendants_count === right.displaced_descendants_count &&
+    left.preserved_ucre_count === right.preserved_ucre_count &&
+    left.preserved_override_count === right.preserved_override_count &&
+    left.archive_sha256 === right.archive_sha256;
+}
+
+/**
+ * Read-only, bounded reconstruction of manifests missing from historical
+ * displaced-checkpoint archives. Archive bytes are read through the pinned
+ * native directory capability and never modified. Returned manifests are
+ * proposals for a caller to commit atomically with the state index.
+ */
+export function prepareDisplacedCheckpointArchiveOrphanBatch(
+  directory: NativeReceiptDirectoryCapability,
+  existingMetas: DisplacedCheckpointArchiveMeta[] = [],
+  maxArtifacts = MAX_DISPLACED_ARCHIVE_ORPHAN_BATCH,
+): DisplacedCheckpointArchiveOrphanBatch {
+  const empty = (error?: string, scanned = 0): DisplacedCheckpointArchiveOrphanBatch => ({
+    ok: !error,
+    metas: [],
+    artifacts: [],
+    scanned,
+    ...(error ? { error } : {}),
+  });
+  if (!Number.isSafeInteger(maxArtifacts) || maxArtifacts < 1 ||
+      maxArtifacts > MAX_DISPLACED_ARCHIVE_ORPHAN_BATCH) {
+    return empty('Displaced archive orphan batch limit is invalid.');
+  }
+
+  try {
+    const knownById = new Map<string, DisplacedCheckpointArchiveMeta>();
+    for (const meta of existingMetas) {
+      if (!meta || typeof meta.id !== 'string' || !meta.id) {
+        return empty('Existing displaced archive metadata contains an invalid identity.');
+      }
+      if (knownById.has(meta.id)) {
+        return empty(`Existing displaced archive metadata contains duplicate id ${meta.id}.`);
+      }
+      knownById.set(meta.id, meta);
+    }
+
+    const entries = directory.listEntries();
+    const candidates = entries.filter(entry => /^dcp_[A-Za-z0-9_-]{1,160}\.json\.gz$/.test(entry.name));
+    if (candidates.length > MAX_DISPLACED_ARCHIVE_ORPHAN_CANDIDATES) {
+      return empty('Displaced archive orphan inventory exceeds its candidate-count limit.');
+    }
+    const byName = new Map(entries.map(entry => [entry.name, entry]));
+    const metas: DisplacedCheckpointArchiveMeta[] = [];
+    const artifacts: Array<{ name: string; bytes: Buffer }> = [];
+    let totalBytes = 0;
+    let scanned = 0;
+
+    for (const entry of candidates) {
+      const id = entry.name.slice(0, -'.json.gz'.length);
+      const manifestName = `${id}.manifest.json`;
+      const manifestEntry = byName.get(manifestName);
+      if (manifestEntry) {
+        if (manifestEntry.type !== 'file') {
+          return empty(`Displaced archive manifest ${manifestName} is not a regular file.`, scanned);
+        }
+        continue;
+      }
+      scanned += 1;
+      if (entry.type !== 'file' || !Number.isSafeInteger(entry.size) ||
+          entry.size < 1 || entry.size > MAX_BACKUP_COMPRESSED_BYTES) {
+        return empty(`Displaced archive orphan ${entry.name} is not a bounded regular file.`, scanned);
+      }
+      totalBytes += entry.size;
+      if (totalBytes > MAX_DISPLACED_ARCHIVE_ORPHAN_BYTES) {
+        return empty('Displaced archive orphan inventory exceeds its aggregate byte limit.', scanned);
+      }
+
+      let file: ReturnType<NativeReceiptDirectoryCapability['openReadArchive']> | null = null;
+      let compressed: Buffer;
+      try {
+        file = directory.openReadArchive(entry.name, entry as NativeReceiptEntryMetadata);
+        const chunks: Buffer[] = [];
+        let length = 0;
+        while (length <= MAX_BACKUP_COMPRESSED_BYTES) {
+          const chunk = file.read(Math.min(1024 * 1024, MAX_BACKUP_COMPRESSED_BYTES + 1 - length));
+          if (chunk.length === 0) break;
+          length += chunk.length;
+          if (length > MAX_BACKUP_COMPRESSED_BYTES) {
+            throw new Error('Displaced archive orphan exceeds the compressed-size limit.');
+          }
+          chunks.push(chunk);
+        }
+        file.assertUnchanged();
+        directory.assertArchiveEntryIdentity(entry.name, file);
+        compressed = Buffer.concat(chunks, length);
+        if (compressed.length !== entry.size) {
+          throw new Error('Displaced archive orphan byte length changed during descriptor read.');
+        }
+      } finally {
+        if (file) file.close();
+      }
+
+      let payloadValue: unknown;
+      try {
+        const plaintext = zlib.gunzipSync(compressed, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+        payloadValue = JSON.parse(plaintext.toString('utf8'));
+      } catch (error) {
+        throw new Error(`Displaced archive orphan ${entry.name} failed bounded gzip/JSON validation: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!isPlainArchiveRecord(payloadValue)) {
+        return empty(`Displaced archive orphan ${entry.name} payload is not an object.`, scanned);
+      }
+      const payload = payloadValue;
+      const descendants = payload.displaced_descendants;
+      const ucreRecords = payload.preserved_ucre_records;
+      const overrides = payload.preserved_creation_overrides;
+      const wallets = payload.preserved_recoin_wallets;
+      const face = payload.ecosystem_face;
+      const archivedAt = payload.archived_at;
+      const actorEmail = payload.actor_email;
+      if (payload.id !== id ||
+          typeof payload.checkpoint_id !== 'string' || payload.checkpoint_id.length < 1 || payload.checkpoint_id.length > 256 ||
+          (face !== 'positive' && face !== 'negative' && face !== 'balance') ||
+          typeof archivedAt !== 'string' || !Number.isFinite(Date.parse(archivedAt)) ||
+          typeof actorEmail !== 'string' || actorEmail.length > 320 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(actorEmail) ||
+          !isPlainArchiveRecord(payload.conflict_report) ||
+          !Array.isArray(descendants) || !descendants.every(isPlainArchiveRecord) ||
+          !Array.isArray(ucreRecords) || !ucreRecords.every(isPlainArchiveRecord) ||
+          !isPlainArchiveRecord(overrides) ||
+          !Array.isArray(wallets) || !wallets.every(isPlainArchiveRecord)) {
+        return empty(`Displaced archive orphan ${entry.name} payload identity or schema is invalid.`, scanned);
+      }
+
+      const meta: DisplacedCheckpointArchiveMeta = {
+        id,
+        checkpoint_id: payload.checkpoint_id,
+        ecosystem_face: face as PrimaryEcosystemId,
+        created_at: archivedAt,
+        actor_email: actorEmail,
+        archive_filename: entry.name,
+        manifest_filename: manifestName,
+        displaced_descendants_count: descendants.length,
+        preserved_ucre_count: ucreRecords.length,
+        preserved_override_count: Object.keys(overrides).length,
+        archive_sha256: sha256Hex(compressed),
+      };
+      const known = knownById.get(id);
+      if (known && !sameDisplacedArchiveMeta(known, meta)) {
+        return empty(`Displaced archive orphan ${entry.name} conflicts with existing state metadata; evidence was preserved.`, scanned);
+      }
+      metas.push(meta);
+      artifacts.push({
+        name: manifestName,
+        bytes: Buffer.from(JSON.stringify(meta, null, 2), 'utf8'),
+      });
+      if (artifacts.length >= maxArtifacts) break;
+    }
+    return { ok: true, metas, artifacts, scanned };
+  } catch (error) {
+    return empty(error instanceof Error ? error.message : 'Unable to inventory displaced archive orphans.');
+  }
 }
 
 export function archiveDisplacedCheckpointRecords(
