@@ -10,6 +10,8 @@ import {
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
+  reconcileAtomicWrite,
+  sha256Hex,
   verifyBackupRestorability,
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
@@ -4058,5 +4060,94 @@ test('AT-139: backup verification detects archive mutation during bounded descri
   } finally {
     (fs as unknown as { readSync: typeof fs.readSync }).readSync = originalRead;
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-140: intent-bound atomic publication reconciles matching bytes by stable operation ID', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-match-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('stable logical operation payload');
+  const intent = { operationId: 'backup:owner-action:42', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    const result = atomicWriteFile(target, bytes, { intent });
+    assert.equal(result.operationId, intent.operationId);
+    assert.equal(result.expectedSha256, intent.expectedSha256);
+    assert.deepEqual(reconcileAtomicWrite(target, intent), {
+      outcome: 'MATCHING_PUBLISHED',
+      operationId: intent.operationId,
+      sha256: intent.expectedSha256,
+      bytes: intent.expectedBytes,
+      device: fs.statSync(target).dev,
+      inode: fs.statSync(target).ino,
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-141: reconciliation distinguishes an absent target without retrying or creating it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-absent-'));
+  const target = path.join(root, 'missing.json');
+  const bytes = Buffer.from('not published');
+  const intent = { operationId: 'audit-batch:stable-7', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    assert.deepEqual(reconcileAtomicWrite(target, intent), { outcome: 'ABSENT', operationId: intent.operationId });
+    assert.equal(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-142: reconciliation classifies a different regular-file payload as conflicting content', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-conflict-'));
+  const target = path.join(root, 'state.json');
+  const expected = Buffer.from('expected');
+  const actual = Buffer.from('unexpected');
+  const intent = { operationId: 'checkpoint:stable-9', expectedSha256: sha256Hex(expected), expectedBytes: expected.length };
+  try {
+    fs.writeFileSync(target, actual);
+    assert.deepEqual(reconcileAtomicWrite(target, intent), {
+      outcome: 'CONFLICTING_CONTENT',
+      operationId: intent.operationId,
+      actualSha256: '',
+      actualBytes: actual.length,
+    });
+    assert.deepEqual(fs.readFileSync(target), actual);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-143: reconciliation refuses a final-component symlink and preserves its target', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-reconcile-symlink-'));
+  const target = path.join(root, 'state.json');
+  const outside = path.join(root, 'outside.json');
+  const bytes = Buffer.from('expected');
+  const intent = { operationId: 'state:stable-10', expectedSha256: sha256Hex(bytes), expectedBytes: bytes.length };
+  try {
+    fs.writeFileSync(outside, bytes);
+    fs.symlinkSync(outside, target);
+    const result = reconcileAtomicWrite(target, intent);
+    assert.equal(result.outcome, 'NON_REGULAR_OR_UNSAFE');
+    assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+    assert.deepEqual(fs.readFileSync(outside), bytes);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-144: intent validation prevents binding an operation ID to different bytes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-atomic-intent-mismatch-'));
+  const target = path.join(root, 'state.json');
+  const bytes = Buffer.from('actual payload');
+  const other = Buffer.from('different payload');
+  try {
+    assert.throws(() => atomicWriteFile(target, bytes, {
+      intent: { operationId: 'state:stable-11', expectedSha256: sha256Hex(other), expectedBytes: other.length },
+    }), /intent does not match the exact content bytes/);
+    assert.equal(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
