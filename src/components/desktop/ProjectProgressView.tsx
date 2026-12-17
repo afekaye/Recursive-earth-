@@ -2,7 +2,7 @@ import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
 const PR230_HEAD = '417bba02e5bcd54410b6a37daa8994d335582ed7';
-const PR233_HEAD = 'b6f26ae6423e4dd0022cb20e2cb776f6cea21d34';
+const PR233_HEAD = '6cf3cdb9c352f712db09b6fcb1771695b0e41e72';
 const PR240_HEAD = '0131704216ecdd14e4a7c6607f17d443cd18319f';
 const PR241_HEAD = 'b662bcc86f744354a8684fce74cc57857b77c6c8';
 const PR242_HEAD = '48391a5e52183398a32fa53bb0a6534e05487494';
@@ -47,11 +47,20 @@ export const ProjectProgressView: React.FC = () => (
         <div><dt className="text-slate-400">Agent 1 PR #230 head · exact-head rechecked 17 Dec 2026</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR230_HEAD}</dd></div>
         <div><dt className="text-slate-400">PR #230</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/230" target="_blank" rel="noreferrer">Review current PR evidence</a></dd></div>
         <div><dt className="text-slate-400">Agent 2 PR #233 head · exact-head rechecked 17 Dec 2026</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR233_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · exact-head app 4/4 + native/systemd 2/2 passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/233" target="_blank" rel="noreferrer">Review PR #233</a></dd></div>
-        <div><dt className="text-slate-400">PR #240 · store rollback fault injection</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR240_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 382 tests passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/240" target="_blank" rel="noreferrer">Review PR #240</a></dd></div>
-        <div><dt className="text-slate-400">PR #241 · project ZIP descriptor pin</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR241_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 383 tests passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/241" target="_blank" rel="noreferrer">Review PR #241</a></dd></div>
-        <div><dt className="text-slate-400">PR #242 · adapter contract transplant</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR242_HEAD}</dd><dd className="text-amber-200">Open · Draft · Unmerged · app CI 4/4 passed · 180 passed, 0 failed, 2 skipped</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/242" target="_blank" rel="noreferrer">Review PR #242</a></dd></div>
+        <div><dt className="text-slate-400">PR #240 · store rollback fault injection</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR240_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 382 tests passed in prior exact-head run</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/240" target="_blank" rel="noreferrer">Review PR #240</a></dd></div>
+        <div><dt className="text-slate-400">PR #241 · project ZIP descriptor pin</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR241_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed in prior exact-head run</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/241" target="_blank" rel="noreferrer">Review PR #241</a></dd></div>
+        <div><dt className="text-slate-400">PR #242 · adapter contract transplant</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR242_HEAD}</dd><dd className="text-amber-200">Open · Draft · Unmerged · app CI 4/4 passed in prior exact-head run · prototype only</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/242" target="_blank" rel="noreferrer">Review PR #242</a></dd></div>
         <div><dt className="text-slate-400">PR #127</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged · stale branch under reconciliation</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/127" target="_blank" rel="noreferrer">Review dashboard source PR</a></dd></div>
       </dl>
+    </section>
+
+    <section className="rounded-xl border border-amber-500/20 bg-slate-900/70 p-4">
+      <h2 className="text-sm font-semibold">Base reconciliation status</h2>
+      <ul className="mt-3 list-disc space-y-2 pl-5 text-xs leading-5 text-slate-300">
+        <li>PR #240 and #241 still derive from the older #233 base SHA 7834d34; current #233 head is 6cf3cdb. GitHub compare confirms both branches diverged from the old common base and require controlled replay, not a metadata-only refresh.</li>
+        <li>PR #242 still derives from the older #230 base SHA 76f66bc; current #230 head is 417bba0. Its eight-file patch needs overlap review and controlled replay.</li>
+        <li>All three remain open/draft/unmerged. Existing branch histories must not be force-reset or overwritten during reconciliation.</li>
+      </ul>
     </section>
 
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -70,7 +79,7 @@ export const ProjectProgressView: React.FC = () => (
     </section>
 
     <footer className="border-t border-slate-800 pt-3 text-[11px] leading-5 text-slate-400">
-      Snapshot owner: Recursive Earth Agent 1 continuation. Snapshot refreshed 17 Dec 2026 after exact-head PR metadata and CI rechecks. PR #234 and PR #239 were closed as superseded by PR #242 and PR #241 respectively; neither was merged. Values are static and must be rechecked before decisions. Re-check linked repository records before making release, merge or production decisions.
+      Snapshot owner: Recursive Earth Agent 1 continuation. Snapshot refreshed 17 Dec 2026 after exact-head PR metadata, comparison and CI rechecks. PR #234 and PR #239 were closed as superseded by PR #242 and PR #241 respectively; neither was merged. Values are static and must be rechecked before decisions. Re-check linked repository records before making release, merge or production decisions.
     </footer>
   </main>
 );
