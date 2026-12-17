@@ -55,6 +55,7 @@ int re_dir_destroy(re_dir *dir);
 int re_file_destroy(re_file *file);
 #ifdef RE_TESTING
 int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier);
+int re_dir_test_fail_next_unlock(re_dir *dir, int error_code);
 #endif
 
 #endif
