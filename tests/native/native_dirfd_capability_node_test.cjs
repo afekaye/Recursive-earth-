@@ -93,17 +93,21 @@ try {
   fs.unlinkSync(publishedPath);
   fs.renameSync(displacedPath, publishedPath);
   await asyncChild.assertEntryIdentity('published.dat', pinnedRead);
-  assert.equal(typeof pinnedRead.assertUnchanged, 'function');
-  pinnedRead.assertUnchanged();
+  await pinnedRead.closeAsync();
+  // Take a fresh metadata snapshot after the intentional rename/restore race.
+  // Renames legitimately change ctime, so isolate the in-place mutation test.
+  const mutationRead = await asyncChild.openReadAsync('published.dat');
+  assert.equal(typeof mutationRead.assertUnchanged, 'function');
+  mutationRead.assertUnchanged();
   const mutateFd = fs.openSync(publishedPath, 'r+');
   try {
     const mutation = Buffer.alloc(asyncStageBytes.length, 0x42);
     fs.writeSync(mutateFd, mutation, 0, mutation.length, 0);
     fs.fsyncSync(mutateFd);
   } finally { fs.closeSync(mutateFd); }
-  assert.throws(() => pinnedRead.assertUnchanged(), { code: 'ESTALE' },
+  assert.throws(() => mutationRead.assertUnchanged(), { code: 'ESTALE' },
     'in-place mutation of the pinned inode must be detected even when its pathname is unchanged');
-  await pinnedRead.closeAsync();
+  await mutationRead.closeAsync();
   await assert.rejects(asyncChildRead.readAsync(1), { code: 'EBADF' });
   await asyncChild.unlinkAsync('published.dat');
   await asyncChild.syncAsync();
