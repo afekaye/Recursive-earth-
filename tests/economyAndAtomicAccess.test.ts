@@ -2510,9 +2510,11 @@ test('isolated quarantine rejects symbol, non-enumerable, accessor, custom-proto
   const customPrototypeRow = Object.assign(Object.create({ inherited: true }), { id: 'custom-prototype-row' });
   const arrayExtra: unknown[] = ['valid'];
   Object.defineProperty(arrayExtra, 'extra', { value: 'must-not-be-dropped', enumerable: true });
+  const shared = { value: 'shared-reference' };
+  const aliasedRow = { id: 'aliased-row', first: shared, second: shared };
 
   const snapshot = createOfflineOutboxSnapshot();
-  for (const row of [symbolRow, hiddenRow, accessorRow, customPrototypeRow, arrayExtra]) {
+  for (const row of [symbolRow, hiddenRow, accessorRow, customPrototypeRow, arrayExtra, aliasedRow]) {
     assert.throws(() => quarantineLegacyOfflineEntries(snapshot, [row]), /legacy_raw_unsupported_at_index_0/);
   }
   assert.equal(getterCalls, 0, 'validation must reject accessors without invoking them');
