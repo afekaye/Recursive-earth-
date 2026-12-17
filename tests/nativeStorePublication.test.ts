@@ -30,7 +30,8 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
     syncAsync: async () => undefined,
     closeAsync: async () => undefined,
   };
-  const directory = {
+  let directory!: NativeReceiptDirectoryCapability;
+  directory = {
     assertPrivate: () => undefined,
     lockExclusive: () => undefined,
     assertLocked: () => undefined,
@@ -123,7 +124,7 @@ test('native store publication preserves stage evidence when directory sync fail
   assert.throws(() => publishNativeStoreSnapshot(f.directory, 'state.json', Buffer.from('payload'), f.readBack), /injected directory sync failure/);
   assert.equal(f.files.has('state.json'), true, 'rename may have happened before the durability error');
   assert.equal(f.events.includes('directory.unlink'), false);
-  assert.equal(f.events.at(-1), 'file.close');
+  assert.equal(f.events[f.events.length - 1], 'file.close');
 });
 
 test('native store publication rejects a mismatched read-back digest', () => {
@@ -145,7 +146,7 @@ test('native store publication does not delete stage evidence after read-back fa
 test('native store publication enforces the bounded snapshot size before creating a stage', () => {
   const f = fixture();
   assert.throws(
-    () => publishNativeStoreSnapshot(f.directory, 'state.json', ({ length: 128 * 1024 * 1024 + 1 } as Buffer), f.readBack),
+    () => publishNativeStoreSnapshot(f.directory, 'state.json', ({ length: 128 * 1024 * 1024 + 1 } as unknown as Buffer), f.readBack),
     NativeStorePublicationError,
   );
   assert.equal(f.events.includes('directory.createExclusive'), false);
